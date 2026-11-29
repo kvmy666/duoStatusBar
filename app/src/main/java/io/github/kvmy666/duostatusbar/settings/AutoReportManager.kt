@@ -15,6 +15,7 @@ import io.github.kvmy666.duostatusbar.RootLogs
 import io.github.kvmy666.duostatusbar.hook.rom.RomMarkerSource
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
 import io.github.kvmy666.duostatusbar.ui.buildDiagnostics
+import io.github.kvmy666.duostatusbar.ui.dumpVersion
 import io.github.kvmy666.duostatusbar.ui.moduleLogFromDump
 import io.github.kvmy666.duostatusbar.ui.reportEvidence
 import io.github.kvmy666.duostatusbar.ui.reportRom
@@ -33,6 +34,8 @@ internal object AutoReportManager {
 
     const val FIRST_PULSE = "duo-auto-report-first"
     const val PERIODIC_PULSE = "duo-auto-report-24h"
+    const val BASELINE_PULSE = "duo-auto-report-baseline"
+    const val BASELINE_RECHECK = "duo-auto-report-baseline-recheck"
     const val PERIOD_HOURS = 24L
 
     /** Schedules or cancels work to match the stored consent. Idempotent; never throws. */
@@ -40,15 +43,33 @@ internal object AutoReportManager {
         val app = context.applicationContext
         try {
             val workManager = WorkManager.getInstance(app)
-            if (!ConsentGate.enabled(AutoReportStore.consent(app))) {
+            val state = AutoReportStore.open(app).load()
+            if (!ConsentGate.enabled(state.consent)) {
                 cancel(workManager)
                 return
             }
             val constraints = constraints()
-            if (!AutoReportStore.firstPulseDone(app)) {
+            val firstDone = AutoReportStore.firstPulseDone(app)
+            if (!firstDone) {
                 // KEEP: an app start must not replace a first pulse that is still waiting/running.
                 workManager.enqueueUniqueWork(
                     FIRST_PULSE,
+                    ExistingWorkPolicy.KEEP,
+                    OneTimeWorkRequestBuilder<AutoReportWorker>()
+                        .setConstraints(constraints)
+                        .build()
+                )
+            }
+            if (BaselineSchedule.shouldEnqueue(
+                    state.consent,
+                    state.baselineSentVersion,
+                    BuildConfig.VERSION_CODE,
+                    firstDone
+                )
+            ) {
+                // KEEP: one baseline per version; an app start must not replace a waiting one.
+                workManager.enqueueUniqueWork(
+                    BASELINE_PULSE,
                     ExistingWorkPolicy.KEEP,
                     OneTimeWorkRequestBuilder<AutoReportWorker>()
                         .setConstraints(constraints)
@@ -67,6 +88,25 @@ internal object AutoReportManager {
             )
         } catch (t: Throwable) {
             L.w("auto report schedule: ${t.javaClass.simpleName}: ${t.message}")
+            recordScheduleFailure(app, t)
+        }
+    }
+
+    /** Re-check a deferred baseline in ~2 h; REPLACE keeps one pending re-check and the 48 h rule ends the wait. */
+    fun scheduleBaselineRecheck(context: Context) {
+        val app = context.applicationContext
+        try {
+            if (!ConsentGate.enabled(AutoReportStore.consent(app))) return
+            WorkManager.getInstance(app).enqueueUniqueWork(
+                BASELINE_RECHECK,
+                ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<AutoReportWorker>()
+                    .setInitialDelay(BaselineGate.RECHECK_MS, TimeUnit.MILLISECONDS)
+                    .setConstraints(constraints())
+                    .build()
+            )
+        } catch (t: Throwable) {
+            L.w("auto report baseline recheck: ${t.javaClass.simpleName}: ${t.message}")
             recordScheduleFailure(app, t)
         }
     }
@@ -105,14 +145,16 @@ internal object AutoReportManager {
     fun runPulse(context: Context): PulseResult {
         val app = context.applicationContext
         val identity = identity(app)
+        val now = System.currentTimeMillis()
         return AutoReportPulse(
             store = AutoReportStore.open(app),
-            clock = { System.currentTimeMillis() },
+            clock = { now },
             elapsedClock = { System.nanoTime() / 1_000_000L },
             identity = identity,
             collector = { collect(app) },
             zipper = { zip(app, it) },
-            sender = RelaySender(app)
+            sender = RelaySender(app),
+            baseline = baselineTarget(app)
         ).run()
     }
 
@@ -166,6 +208,17 @@ internal object AutoReportManager {
     private fun cancel(workManager: WorkManager) {
         workManager.cancelUniqueWork(FIRST_PULSE)
         workManager.cancelUniqueWork(PERIODIC_PULSE)
+        workManager.cancelUniqueWork(BASELINE_PULSE)
+        workManager.cancelUniqueWork(BASELINE_RECHECK)
+    }
+
+    private fun baselineTarget(context: Context): BaselineTarget {
+        val updatedAt = try {
+            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        } catch (_: Throwable) {
+            0L
+        }
+        return BaselineTarget(BuildConfig.VERSION_CODE, updatedAt)
     }
 
     private fun identity(context: Context): AutoReportIdentity {
@@ -221,6 +274,18 @@ internal object AutoReportManager {
         // Health is read before the evidence decision: it is the live fact that says whether a
         // timed-out snapshot is a dead run's leftovers (NEVER_LOADED) or still this module's evidence.
         val health = collectorRead("health", failures) { ModuleHealthCheck.of(context) }
+        // NEVER_LOADED wins (a module that is not loaded is not a wait reason); a pending restart, or a
+        // running/dump version that is not this APK, means the evidence describes the previous build.
+        val dumpBuild = dumpVersion(snapshot.dump)?.trim()?.takeIf { it.isNotEmpty() }
+        val runningBuild = health?.runningVersion?.trim()?.takeIf { it.isNotEmpty() }
+        val runsPreviousBuild = health?.state == ModuleState.NEEDS_RESTART ||
+            (runningBuild != null && runningBuild != BuildConfig.VERSION_NAME) ||
+            (dumpBuild != null && dumpBuild != BuildConfig.VERSION_NAME)
+        val baselineFreshness = when {
+            health?.state == ModuleState.NEVER_LOADED -> BaselineFreshness.NOT_LOADED
+            runsPreviousBuild -> BaselineFreshness.STALE
+            else -> BaselineFreshness.FRESH
+        }
         val evidenceLive = SnapshotRefresh.evidenceUsable(snapshot, health?.state)
         val evidence = reportEvidence(status, dump, snapshot.dumpAt, evidenceLive)
         val current = DuoPrefs.read(context)
@@ -281,7 +346,8 @@ internal object AutoReportManager {
             dumpAt = evidence.dumpAt,
             sections = capture?.sections?.size ?: 0,
             problems = problems,
-            evidenceLive = evidenceLive
+            evidenceLive = evidenceLive,
+            baselineFreshness = baselineFreshness
         )
     }
 

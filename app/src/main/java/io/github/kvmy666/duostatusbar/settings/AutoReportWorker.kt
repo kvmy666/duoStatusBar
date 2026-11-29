@@ -56,6 +56,11 @@ class AutoReportWorker(context: Context, params: WorkerParameters) : CoroutineWo
         return try {
             val result = withContext(Dispatchers.IO) { AutoReportManager.runPulse(context) }
             L.i(result.logLine())
+            if (result.baselineDeferred) {
+                L.i("auto report baseline deferred: ${result.detail}")
+                // A problem ZIP may still have been sent this pulse; the baseline keeps waiting.
+                AutoReportManager.scheduleBaselineRecheck(context)
+            }
             if (pulseOutcome(result) == PulseAttempt.RETRY) {
                 L.w("auto report pulse failed: ${result.detail}")
                 // The pulse already persisted its own collect/zip/upload failure.

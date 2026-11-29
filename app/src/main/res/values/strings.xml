@@ -350,8 +350,8 @@
     <string name="consent_no">No</string>
     <!-- Whole seconds left before the No button unlocks, shown inside the button. -->
     <string name="consent_no_countdown">No (%1$d)</string>
-    <string name="settings_auto_report">Automatic problem reports</string>
-    <string name="settings_auto_report_detail">Collect logs and send them automatically when a problem is detected.</string>
+    <string name="settings_auto_report">Automatic reports</string>
+    <string name="settings_auto_report_detail">Collect logs and send them automatically after each update, and when a problem is detected.</string>
 
     <!-- SIM &amp; signal -->
     <string name="section_sim">SIM &amp; signal</string>

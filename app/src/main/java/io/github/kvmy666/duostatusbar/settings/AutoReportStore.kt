@@ -16,7 +16,8 @@ internal data class AutoReportState(
     val pending: List<PendingProblem> = emptyList(),
     val day: Long = 0L,
     val sendsToday: Int = 0,
-    val overflow: Int = 0
+    val overflow: Int = 0,
+    val baselineSentVersion: Int = 0
 )
 
 /** Persistence boundary: the real store is a dedicated prefs file; tests use an in-memory one. */
@@ -96,6 +97,10 @@ internal object AutoReportLedger {
     fun summaryDelivered(state: AutoReportState): AutoReportState =
         state.copy(counts = emptyMap(), overflow = 0)
 
+    /** Only a delivered baseline stamps the version; a failed upload is retried. */
+    fun baselineDelivered(state: AutoReportState, versionCode: Int): AutoReportState =
+        state.copy(baselineSentVersion = versionCode)
+
     fun queueReporterFailure(
         state: AutoReportState,
         stage: String,
@@ -127,6 +132,7 @@ internal object AutoReportStore {
     private const val KEY_DAY = "day"
     private const val KEY_SENDS = "sends_today"
     private const val KEY_OVERFLOW = "overflow"
+    private const val KEY_BASELINE = "baseline_sent_version"
 
     fun open(context: Context): AutoReportStateStore = PrefsStore(context.applicationContext)
 
@@ -176,7 +182,8 @@ internal object AutoReportStore {
                 pending = decodePending(p.getString(KEY_PENDING, "").orEmpty()),
                 day = p.getLong(KEY_DAY, 0L),
                 sendsToday = p.getInt(KEY_SENDS, 0).coerceAtLeast(0),
-                overflow = p.getInt(KEY_OVERFLOW, 0).coerceAtLeast(0)
+                overflow = p.getInt(KEY_OVERFLOW, 0).coerceAtLeast(0),
+                baselineSentVersion = p.getInt(KEY_BASELINE, 0).coerceAtLeast(0)
             )
         }
 
@@ -194,6 +201,7 @@ internal object AutoReportStore {
                 .putLong(KEY_DAY, state.day)
                 .putInt(KEY_SENDS, state.sendsToday)
                 .putInt(KEY_OVERFLOW, state.overflow)
+                .putInt(KEY_BASELINE, state.baselineSentVersion)
             when (state.consent) {
                 ConsentState.YES -> editor.putString(KEY_CONSENT, "yes")
                 ConsentState.NO -> editor.putString(KEY_CONSENT, "no")
