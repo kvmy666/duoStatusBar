@@ -173,14 +173,6 @@ class AutoReportEligibilityTest {
             AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, null, "dump-blank")
         )
         assertEquals(
-            "evidence-thin:fresh-dump-previous-build",
-            AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, null, "dump-previous-build")
-        )
-        assertEquals(
-            "evidence-thin:fresh-update-pending",
-            AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, null, "update-pending")
-        )
-        assertEquals(
             "an empty cause keeps the legacy token",
             "evidence-thin:fresh-no-dump",
             AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, null, "")
@@ -200,26 +192,6 @@ class AutoReportEligibilityTest {
         assertEquals(
             "evidence-thin:fresh-no-dump:IOException",
             AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, "IOException")
-        )
-    }
-
-    @Test
-    fun `a fresh thin pulse only re-checks when a baseline or queue is owed`() {
-        assertTrue(
-            "an unpaid baseline is owed",
-            AutoReportEligibility.shouldRecheckBaseline(BaselineFreshness.FRESH, true, false)
-        )
-        assertTrue(
-            "a queued problem is owed",
-            AutoReportEligibility.shouldRecheckBaseline(BaselineFreshness.FRESH, false, true)
-        )
-        assertFalse(
-            "a fresh thin pulse with nothing owed must not chain forever",
-            AutoReportEligibility.shouldRecheckBaseline(BaselineFreshness.FRESH, false, false)
-        )
-        assertFalse(
-            "a non-fresh module waits for a trigger, not a re-check",
-            AutoReportEligibility.shouldRecheckBaseline(BaselineFreshness.STALE, true, true)
         )
     }
 

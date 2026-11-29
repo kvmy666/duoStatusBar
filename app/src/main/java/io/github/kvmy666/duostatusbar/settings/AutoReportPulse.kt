@@ -22,9 +22,7 @@ internal data class PulseResult(
     val pending: Int = 0,
     /** How many capture sections the pulse read; measured by the cost test. */
     val sections: Int = 0,
-    val detail: String = "",
-    /** True when a FRESH-but-thin snapshot deferred its baseline and needs a 2 h re-check. */
-    val baselineDeferred: Boolean = false
+    val detail: String = ""
 ) {
     /** The one line the worker logs, so a device run can report the real pulse cost. */
     fun logLine(): String = "auto report pulse: ms=$elapsedMs bytes=$zipBytes problems=$problems sends=$sends"
@@ -154,8 +152,8 @@ internal fun whySentSection(
  * A consented install sends one baseline per app version — one full diagnostic ZIP even when no
  * problem is detected — plus one ZIP per new problem. R24 addendum A/B: nothing is sent before the
  * module has really run this build in System UI with a complete snapshot; a stale, never-loaded or
- * unreadable module keeps its queue and waits (no elapsed-time fallback). A FRESH-but-thin snapshot
- * asks for a 2 h re-check. Nothing else is sent.
+ * unreadable module keeps its queue and waits (no elapsed-time fallback) for a boot, an app open, a
+ * package replace or the periodic pulse. Nothing else is sent.
  *
  * Nothing is collected when consent is off, and nothing is sent when there is no problem and no
  * baseline is owed. Every failure of the reporter itself is persisted as a `reporter` fingerprint, so
@@ -215,22 +213,15 @@ internal class AutoReportPulse(
 
         // R24 addendum A/B: nothing leaves the device until the module has really run this build and
         // the snapshot carries its status and full dump. Keep the queue/counts and ask again on the
-        // next pulse; only a FRESH-but-thin snapshot gets the 2 h re-check, because a module that is
-        // not current waits for a boot, an app open, a package replace or the periodic pulse.
+        // next trigger (boot, app open, package replace or the periodic pulse).
         if (!collected.evidenceComplete) {
-            val owesBaseline = baseline != null && state.baselineSentVersion != baseline.versionCode
             return finish(
                 state,
                 PulseAction.DEFERRED,
                 start,
                 problems = 0,
                 sections = collected.sections,
-                detail = collected.deferDetail.ifBlank { "evidence-thin" },
-                baselineDeferred = AutoReportEligibility.shouldRecheckBaseline(
-                    collected.baselineFreshness,
-                    owesBaseline = owesBaseline,
-                    hasPending = state.pending.isNotEmpty()
-                )
+                detail = collected.deferDetail.ifBlank { "evidence-thin" }
             )
         }
 
@@ -241,19 +232,6 @@ internal class AutoReportPulse(
             collected.baselineFreshness,
             onByDefault
         )
-        // R24 finding 3: an owed baseline whose evidence is not current defers the whole pulse. It must
-        // not build a ZIP, send a pending problem against stale evidence, or stamp the baseline.
-        if (disposition == BaselineDisposition.DEFER) {
-            return finish(
-                state,
-                PulseAction.DEFERRED,
-                start,
-                problems = problems.size,
-                sections = collected.sections,
-                detail = "baseline-not-current",
-                baselineDeferred = false
-            )
-        }
         val sendBaseline = disposition == BaselineDisposition.SEND
         val baselineNote = if (sendBaseline) baselineReason() else null
 
@@ -364,7 +342,6 @@ internal class AutoReportPulse(
         zipBytes: Long = 0L,
         sections: Int = 0,
         detail: String = "",
-        baselineDeferred: Boolean = false,
         persist: Boolean = true
     ): PulseResult {
         // Every pulse stamps its result and time, including a skipped/failed one, so the next report can
@@ -389,8 +366,7 @@ internal class AutoReportPulse(
             elapsedMs = (elapsedClock() - start).coerceAtLeast(0L),
             pending = recorded.pending.size,
             sections = sections,
-            detail = detail,
-            baselineDeferred = baselineDeferred
+            detail = detail
         )
     }
 }

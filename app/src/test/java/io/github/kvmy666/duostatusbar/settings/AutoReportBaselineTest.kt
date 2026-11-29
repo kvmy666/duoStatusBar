@@ -266,13 +266,12 @@ class AutoReportBaselineTest {
         assertEquals("evidence-thin", result.detail)
         assertEquals(0, sender.zipCalls)
         assertEquals("a deferred baseline must not stamp the version", 0, store.state.baselineSentVersion)
-        assertFalse("a not-current module waits for boot/app-open", result.baselineDeferred)
         assertEquals("the counts must survive the deferral", counts, store.state.counts)
     }
 
-    /** R24 addendum A/B: a FRESH module with a thin snapshot asks for the 2 h re-check. */
+    /** R24 addendum A/B: a FRESH module with a thin snapshot defers; it never chains a re-check. */
     @Test
-    fun `a fresh thin snapshot defers with a recheck request`() {
+    fun `a fresh thin snapshot defers without a re-check`() {
         val store = FakeStore()
         val sender = FakeSender()
 
@@ -284,7 +283,6 @@ class AutoReportBaselineTest {
 
         assertEquals(PulseAction.DEFERRED, result.action)
         assertEquals("evidence-thin", result.detail)
-        assertTrue("only a FRESH-thin snapshot gets the 2 h re-check", result.baselineDeferred)
         assertEquals(0, sender.zipCalls)
         assertEquals(0, store.state.baselineSentVersion)
     }
@@ -304,7 +302,6 @@ class AutoReportBaselineTest {
                 now = BASE + waited
             ).run()
             assertEquals("pulse $index must defer", PulseAction.DEFERRED, result.action)
-            assertFalse("a pending restart waits for a boot/app-open", result.baselineDeferred)
         }
         assertEquals(0, sender.zipCalls)
         assertEquals(0, store.state.baselineSentVersion)
@@ -316,7 +313,7 @@ class AutoReportBaselineTest {
         val store = FakeStore()
         val sender = FakeSender()
 
-        val result = pulse(
+        pulse(
             store,
             FakeCollector(freshness = BaselineFreshness.STALE),
             sender = sender,
@@ -326,7 +323,6 @@ class AutoReportBaselineTest {
 
         assertEquals("no baseline before the current build loads", 0, sender.zipCalls)
         assertEquals(0, store.state.baselineSentVersion)
-        assertFalse("a stale module waits for boot/app-open, not a 2 h timer", result.baselineDeferred)
     }
 
     /** R24 addendum A: a module that never loaded sends nothing at all. */
@@ -335,7 +331,7 @@ class AutoReportBaselineTest {
         val store = FakeStore()
         val sender = FakeSender()
 
-        val result = pulse(
+        pulse(
             store,
             FakeCollector(freshness = BaselineFreshness.NOT_LOADED),
             sender = sender,
@@ -345,7 +341,6 @@ class AutoReportBaselineTest {
 
         assertEquals("no baseline from a module that never ran", 0, sender.zipCalls)
         assertEquals(0, store.state.baselineSentVersion)
-        assertFalse(result.baselineDeferred)
     }
 
     /** R24 addendum A: unreadable health is not evidence, so it sends nothing. */
@@ -354,7 +349,7 @@ class AutoReportBaselineTest {
         val store = FakeStore()
         val sender = FakeSender()
 
-        val result = pulse(
+        pulse(
             store,
             FakeCollector(freshness = BaselineFreshness.UNKNOWN),
             sender = sender,
@@ -364,7 +359,6 @@ class AutoReportBaselineTest {
 
         assertEquals("no baseline from unreadable health", 0, sender.zipCalls)
         assertEquals(0, store.state.baselineSentVersion)
-        assertFalse(result.baselineDeferred)
     }
 
     /** R24 addendum A: a never-loaded module sends nothing and keeps the queue for later. */
@@ -566,7 +560,6 @@ class AutoReportBaselineTest {
         ).run()
 
         assertEquals(PulseAction.DEFERRED, result.action)
-        assertFalse("a stale module waits for boot/app-open", result.baselineDeferred)
         assertEquals("no send clock is recorded", 0L, store.state.baselineDeferSince)
         assertEquals(0, store.state.baselineDeferVersion)
         assertEquals(0, store.state.baselineSentVersion)
@@ -590,7 +583,6 @@ class AutoReportBaselineTest {
                 now = BASE + waited
             ).run()
             assertEquals(PulseAction.DEFERRED, result.action)
-            assertFalse(result.baselineDeferred)
         }
         assertEquals(0, sender.zipCalls)
         assertEquals(0, store.state.baselineSentVersion)
@@ -613,7 +605,6 @@ class AutoReportBaselineTest {
                 now = BASE + waited
             ).run()
             assertEquals(PulseAction.DEFERRED, result.action)
-            assertFalse(result.baselineDeferred)
         }
         assertEquals(0, zipper.calls)
         assertEquals(0, sender.zipCalls)

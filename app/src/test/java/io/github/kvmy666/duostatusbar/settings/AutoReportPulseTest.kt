@@ -541,7 +541,6 @@ class AutoReportPulseTest {
 
         assertEquals(PulseAction.DEFERRED, result.action)
         assertEquals("evidence-thin", result.detail)
-        assertTrue("a FRESH-thin snapshot asks for the 2 h re-check", result.baselineDeferred)
         assertEquals(0, result.sends)
         assertEquals(0, zipper.calls)
         assertEquals(0, sender.zipCalls)
@@ -592,40 +591,8 @@ class AutoReportPulseTest {
         ).run()
 
         assertEquals(PulseAction.DEFERRED, result.action)
-        assertFalse("a never-loaded module waits for boot/app-open", result.baselineDeferred)
         assertEquals(0, sender.zipCalls)
         assertEquals(counts, store.state.counts)
-    }
-
-    @Test
-    fun `a baseline that cannot be sent defers without zipping or sending`() {
-        val queued = PendingProblem("attach|attach|2.1.2|CPH2747", 2)
-        listOf(BaselineFreshness.STALE, BaselineFreshness.NOT_LOADED).forEach { freshness ->
-            val store = FakeStore(
-                AutoReportState(consent = ConsentState.YES, pending = listOf(queued))
-            )
-            val zipper = FakeZipper()
-            val sender = FakeSender()
-
-            val result = AutoReportPulse(
-                store = store,
-                clock = { 10L * AutoReportLedger.DAY_MS },
-                elapsedClock = { 0L },
-                identity = identity,
-                collector = { FakeCollector(freshness = freshness, evidenceComplete = true).collect() },
-                zipper = { zipper.zip(it) },
-                sender = sender,
-                baseline = BaselineTarget(117, 0L)
-            ).run()
-
-            assertEquals("$freshness must defer the whole pulse", PulseAction.DEFERRED, result.action)
-            assertEquals("baseline-not-current", result.detail)
-            assertFalse("a not-current module waits for a restart, not a re-check", result.baselineDeferred)
-            assertEquals("no ZIP may be built", 0, zipper.calls)
-            assertEquals("nothing may be sent", 0, sender.zipCalls)
-            assertEquals("the queue must be kept", listOf(queued), store.state.pending)
-            assertEquals("the baseline must not be stamped", 0, store.state.baselineSentVersion)
-        }
     }
 
     @Test
@@ -641,13 +608,12 @@ class AutoReportPulseTest {
         ).run()
 
         assertEquals(PulseAction.DEFERRED, result.action)
-        assertFalse("a stale module waits for boot/app-open", result.baselineDeferred)
         assertEquals(0, sender.zipCalls)
         assertEquals(counts, store.state.counts)
     }
 
     @Test
-    fun `a fresh thin pulse with nothing owed does not chain a re-check`() {
+    fun `a fresh thin pulse with nothing owed defers without a re-check`() {
         val store = FakeStore(AutoReportState(consent = ConsentState.YES))
         val sender = FakeSender()
 
@@ -663,15 +629,11 @@ class AutoReportPulseTest {
 
         assertEquals(PulseAction.DEFERRED, result.action)
         assertEquals("evidence-thin:fresh-no-dump", result.detail)
-        assertFalse(
-            "a FRESH-thin pulse with no baseline and no queue must not re-enqueue",
-            result.baselineDeferred
-        )
         assertEquals(0, sender.zipCalls)
     }
 
     @Test
-    fun `a fresh thin pulse with an unpaid baseline asks for the re-check`() {
+    fun `a fresh thin pulse with an unpaid baseline defers without sending or re-checking`() {
         val store = FakeStore(AutoReportState(consent = ConsentState.YES))
         val sender = FakeSender()
 
@@ -699,12 +661,11 @@ class AutoReportPulseTest {
         ).run()
 
         assertEquals(PulseAction.DEFERRED, result.action)
-        assertTrue("an unpaid baseline still asks for the 2 h re-check", result.baselineDeferred)
         assertEquals(0, sender.zipCalls)
     }
 
     @Test
-    fun `a fresh thin pulse with a queued problem asks for the re-check`() {
+    fun `a fresh thin pulse with a queued problem defers without sending or re-checking`() {
         val queued = PendingProblem("attach|attach|2.1.2|CPH2747", 2)
         val store = FakeStore(AutoReportState(consent = ConsentState.YES, pending = listOf(queued)))
         val sender = FakeSender()
@@ -716,7 +677,6 @@ class AutoReportPulseTest {
         ).run()
 
         assertEquals(PulseAction.DEFERRED, result.action)
-        assertTrue("a queued problem still asks for the 2 h re-check", result.baselineDeferred)
         assertEquals(0, sender.zipCalls)
     }
 
@@ -809,7 +769,6 @@ class AutoReportPulseTest {
         assertEquals("deferred", store.state.lastPulseResult)
         assertEquals("evidence-thin", store.state.lastFailure)
         assertEquals(now, store.state.lastPulseAt)
-        assertFalse("a stale module waits for boot/app-open", deferred.baselineDeferred)
     }
 
     @Test

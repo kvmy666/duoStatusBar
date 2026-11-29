@@ -179,8 +179,9 @@ internal object RootLogs {
     /**
      * R24 finding 5: whether a background (automatic) capture may fire `su`. It requires the stored
      * grant, a real `su` path, and a last outcome that is not a measured dead end (including `no-su`),
-     * so a stale `rootAllowed` can prompt at most once and never on every worker pulse. Manual captures
-     * ignore this and keep their behaviour.
+     * so a stale `rootAllowed` can prompt at most once and never on every worker pulse. A manual
+     * capture attempts root only while the stored grant is true; re-granting goes through the settings
+     * root action (`requestRoot`), not the capture.
      */
     internal fun backgroundRootAttempt(allowed: Boolean, outcome: String, suExists: Boolean): Boolean =
         allowed && suExists && outcome !in setOf("denied", "timeout", "error", "no-su")
@@ -216,7 +217,8 @@ internal object RootLogs {
 
         // R24 finding 5: a background worker must not re-fire `su` after a measured denial/timeout/error.
         // It may only try when the user granted root and the last outcome is not a dead end, so a stale
-        // grant prompts at most once. The manual path keeps the old behaviour so the user can re-grant.
+        // grant prompts at most once. A manual capture attempts root only while the stored grant is
+        // true; re-granting happens through the settings root action (`requestRoot`), not the capture.
         val rootOutput = if (background) {
             if (backgroundRootAttempt(allowed, DuoPrefs.rootOutcome(context), suAbsolute)) {
                 runRoot(rootScript()).also { output ->

@@ -26,9 +26,10 @@ import kotlin.concurrent.withLock
 /**
  * Owns the schedule and the real collector/zipper/sender for automatic reports.
  *
- * The schedule follows consent: one immediate/first pulse, one baseline per version (with a 2 h
- * re-check chain), and the 24 h periodic pulse, or nothing at all. Turning consent off cancels every
- * unique work name immediately. The collector reads only what the module already wrote; it never adds
+ * The schedule follows consent: one immediate/first pulse, one baseline per version, and the 24 h
+ * periodic pulse, or nothing at all. Turning consent off cancels every unique work name immediately.
+ * The baseline re-check triggers are boot, app open, package replace and the periodic pulse; there is
+ * no private re-check chain. The collector reads only what the module already wrote; it never adds
  * work to the module's hot path.
  */
 internal object AutoReportManager {
@@ -89,30 +90,6 @@ internal object AutoReportManager {
             )
         } catch (t: Throwable) {
             L.w("auto report schedule: ${t.javaClass.simpleName}: ${t.message}")
-            recordScheduleFailure(app, t)
-        }
-    }
-
-    /**
-     * Re-check a FRESH-but-thin baseline in ~2 h. It appends to the single [BASELINE_PULSE] chain: a
-     * running/pending baseline chain is appended to, so there never is a second baseline work racing
-     * the first. A module that is not current is not re-checked here; it waits for a boot, an app
-     * open, a package replace or the periodic pulse.
-     */
-    fun scheduleBaselineRecheck(context: Context) {
-        val app = context.applicationContext
-        try {
-            if (!ConsentGate.enabled(AutoReportStore.consent(app), ReportDefaults.ON_BY_DEFAULT)) return
-            WorkManager.getInstance(app).enqueueUniqueWork(
-                BASELINE_PULSE,
-                ExistingWorkPolicy.APPEND_OR_REPLACE,
-                OneTimeWorkRequestBuilder<AutoReportWorker>()
-                    .setInitialDelay(BaselineGate.RECHECK_MS, TimeUnit.MILLISECONDS)
-                    .setConstraints(constraints())
-                    .build()
-            )
-        } catch (t: Throwable) {
-            L.w("auto report baseline recheck: ${t.javaClass.simpleName}: ${t.message}")
             recordScheduleFailure(app, t)
         }
     }
@@ -330,14 +307,13 @@ internal object AutoReportManager {
         )
         if (!evidenceComplete) {
             // R24 finding 4: name the specific reason a FRESH snapshot is thin, in the order the
-            // evidence checks fail. A dead run's leftovers outrank a blank field, and a pending update
-            // is the last cause because it also makes the OTHER stored values previous-build evidence.
+            // evidence checks fail. Only these causes are reachable: a differing dump is classified
+            // STALE and a pending update never passes `shouldRefresh`, so both are rejected before
+            // this FRESH-only cause list.
             val deferCause = when {
                 !evidenceLive -> "dead-evidence"
                 status.isBlank() -> "status-blank"
                 dump.isBlank() -> "dump-blank"
-                dumpBuild != null && dumpBuild != BuildConfig.VERSION_NAME -> "dump-previous-build"
-                updatePending -> "update-pending"
                 else -> ""
             }
             return thinCollected(baselineFreshness, failures, status, dump, evidenceLive, deferCause)

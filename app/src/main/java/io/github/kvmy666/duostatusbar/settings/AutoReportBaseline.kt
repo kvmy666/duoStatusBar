@@ -18,7 +18,6 @@ internal enum class BaselineDisposition { NONE, SEND, DEFER }
  * already-stamped version mean no baseline.
  */
 internal object BaselineGate {
-    const val RECHECK_MS = 2L * 60L * 60L * 1000L
 
     fun decide(
         consent: ConsentState,
@@ -32,6 +31,8 @@ internal object BaselineGate {
         return if (freshness == BaselineFreshness.FRESH) {
             BaselineDisposition.SEND
         } else {
+            // A pure decision result: the pulse cannot reach DEFER because non-FRESH evidence is
+            // rejected earlier by the `evidenceComplete` gate, before the baseline is decided.
             BaselineDisposition.DEFER
         }
     }

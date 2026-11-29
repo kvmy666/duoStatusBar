@@ -93,16 +93,4 @@ internal object AutoReportEligibility {
         val errorClass = failure?.trim()?.takeIf { it.isNotEmpty() }
         return if (errorClass == null) base else "$base:$errorClass"
     }
-
-    /**
-     * R24 finding 3: a FRESH-but-thin snapshot is re-checked only when the pulse actually owes work. A
-     * fresh thin pulse with neither an unpaid baseline nor a queued problem must not chain a 2 h
-     * re-check forever.
-     */
-    fun shouldRecheckBaseline(
-        freshness: BaselineFreshness,
-        owesBaseline: Boolean,
-        hasPending: Boolean
-    ): Boolean =
-        freshness == BaselineFreshness.FRESH && (owesBaseline || hasPending)
 }

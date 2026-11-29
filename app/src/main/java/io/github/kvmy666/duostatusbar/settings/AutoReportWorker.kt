@@ -63,11 +63,6 @@ class AutoReportWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 // The pulse already persisted its own collect/zip/upload failure.
                 return Result.retry()
             }
-            if (result.baselineDeferred) {
-                L.i("auto report baseline deferred: ${result.detail}")
-                // A FRESH-but-thin snapshot sent nothing; the queue is kept for the 2 h re-check.
-                AutoReportManager.scheduleBaselineRecheck(context)
-            }
             finishPulse(
                 failure = null,
                 markFirstPulseDone = { AutoReportStore.markFirstPulseDone(context) },

@@ -1,6 +1,8 @@
 package io.github.kvmy666.duostatusbar.settings
 
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -79,5 +81,33 @@ class AutoReportWorkerTest {
                 pulseOutcome(PulseResult(action = action))
             )
         }
+    }
+
+    /**
+     * Owner addendum A: the re-check triggers are boot, app open, package replaced and the periodic
+     * pulse. A thin pulse only defers; it must not chain a private baseline re-check or carry a
+     * `baselineDeferred` flag the worker can act on.
+     */
+    @Test
+    fun `a thin pulse never schedules a private baseline re-check`() {
+        val sources = listOf(
+            "settings/AutoReportPulse.kt",
+            "settings/AutoReportWorker.kt",
+            "settings/AutoReportManager.kt",
+            "settings/AutoReportBaseline.kt"
+        ).joinToString("\n") { sourceOf(it) }
+        assertFalse(
+            "the 2 h re-check chain and its flag must be gone",
+            sources.contains("scheduleBaselineRecheck") || sources.contains("baselineDeferred")
+        )
+        assertFalse("the re-check delay constant must be gone", sources.contains("RECHECK_MS"))
+    }
+
+    private fun sourceOf(relative: String): String {
+        val rel = "src/main/java/io/github/kvmy666/duostatusbar/$relative"
+        val file = listOf(File(rel), File("app/$rel"), File("../$rel"))
+            .firstOrNull { it.isFile }
+            ?: throw AssertionError("$relative not found from ${File(".").absolutePath}")
+        return file.readText()
     }
 }
