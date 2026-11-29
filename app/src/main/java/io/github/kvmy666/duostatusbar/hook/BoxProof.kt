@@ -11,7 +11,7 @@ internal const val BOX_GONE = 8
  * A closed set of reasons a view cannot be proven visible. [wire] is the stable report token.
  *
  * Priority (see [BoxProof.evaluate]): detached -> wrong-parent -> visibility (self/ancestor) ->
- * zero-size -> alpha0 -> window-hidden -> offscreen -> clipped -> ok.
+ * zero-size -> alpha0 -> window-unsized -> window-hidden -> offscreen -> clipped -> ok.
  */
 internal enum class BoxFailure(val wire: String) {
     OK("ok"),
@@ -21,6 +21,7 @@ internal enum class BoxFailure(val wire: String) {
     ANCESTOR_GONE("ancestor-gone"),
     ANCESTOR_INVISIBLE("ancestor-invisible"),
     ALPHA0("alpha0"),
+    WINDOW_UNSIZED("window-unsized"),
     WINDOW_HIDDEN("window-hidden"),
     ZERO_SIZE("zero-size"),
     CLIPPED("clipped"),
@@ -30,7 +31,7 @@ internal enum class BoxFailure(val wire: String) {
     val isPositionFault: Boolean get() = this == CLIPPED || this == OFFSCREEN
 }
 
-/** A window-coordinate rectangle. Pure, so the proof and its tests need no Android types. */
+/** A screen-coordinate rectangle. Pure, so the proof and its tests need no Android types. */
 internal data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
     val width: Int get() = right - left
     val height: Int get() = bottom - top
@@ -56,6 +57,7 @@ internal data class BoxFacts(
     val width: Int,
     val height: Int,
     val windowVisible: Boolean,
+    val windowSized: Boolean,
     val viewRect: Bounds,
     val windowRect: Bounds,
     val globalVisibleRect: Bounds
@@ -73,7 +75,12 @@ internal data class BoxNode(
     val clipChildren: Boolean,
     val visibility: Int,
     val alpha: Float,
-    val bounds: Bounds
+    val bounds: Bounds,
+    val measuredWidth: Int,
+    val measuredHeight: Int,
+    val lpWidth: Int,
+    val lpHeight: Int,
+    val weight: Float
 )
 
 /** The first view responsible for a failed proof, in the report's exact shape. */
@@ -124,6 +131,7 @@ internal object BoxProof {
         !facts.ancestorVisible || facts.ancestorInvisible -> BoxFailure.ANCESTOR_INVISIBLE
         facts.width <= 0 || facts.height <= 0 -> BoxFailure.ZERO_SIZE
         facts.alpha <= 0f -> BoxFailure.ALPHA0
+        !facts.windowSized -> BoxFailure.WINDOW_UNSIZED
         !facts.windowVisible -> BoxFailure.WINDOW_HIDDEN
         !facts.windowRect.contains(facts.viewRect) -> BoxFailure.OFFSCREEN
         facts.globalVisibleRect != facts.viewRect -> BoxFailure.CLIPPED
@@ -131,19 +139,31 @@ internal object BoxProof {
     }
 
     /** See [BoxProofResult.pending]: attached, in the right parent, but not shown. */
-    fun isPending(facts: BoxFacts): Boolean = facts.attached && facts.parentOk && !facts.shown
+    fun isPending(facts: BoxFacts): Boolean =
+        facts.attached && facts.parentOk && (!facts.shown || !facts.windowSized)
 
     /**
      * Self first, then the first ancestor responsible for a visibility failure. Every other reason is
      * the view itself (it is detached, in the wrong parent, has no size, no ink, or is moved/clipped).
      */
-    fun firstCulprit(failure: BoxFailure, chain: List<BoxNode>): Culprit? {
+    fun firstCulprit(failure: BoxFailure, chain: List<BoxNode>, viewRect: Bounds): Culprit? {
         if (failure == BoxFailure.OK || chain.isEmpty()) return null
+        val ancestors = chain.drop(1)
         val node = when (failure) {
+            BoxFailure.ALPHA0 ->
+                chain.firstOrNull { it.alpha <= 0f } ?: chain.first()
+            BoxFailure.ZERO_SIZE ->
+                ancestors.firstOrNull {
+                    it.measuredWidth <= 0 || it.measuredHeight <= 0 ||
+                        it.bounds.width <= 0 || it.bounds.height <= 0
+                } ?: chain.first()
+            BoxFailure.CLIPPED ->
+                ancestors.firstOrNull { it.clipChildren && !it.bounds.contains(viewRect) }
+                    ?: chain.first()
             BoxFailure.ANCESTOR_GONE ->
-                chain.drop(1).firstOrNull { it.visibility == BOX_GONE } ?: chain.first()
+                ancestors.firstOrNull { it.visibility == BOX_GONE } ?: chain.first()
             BoxFailure.ANCESTOR_INVISIBLE ->
-                chain.drop(1).firstOrNull { it.visibility == BOX_INVISIBLE } ?: chain.first()
+                ancestors.firstOrNull { it.visibility == BOX_INVISIBLE } ?: chain.first()
             else -> chain.first()
         }
         return Culprit(node.className, node.idName, node.left, node.translationX, node.clipChildren)
@@ -167,7 +187,9 @@ internal object BoxProof {
         "${node.className}#${node.idName} bounds=[" +
             "${node.bounds.left},${node.bounds.top},${node.bounds.right},${node.bounds.bottom}] " +
             "vis=${node.visibility} alpha=${boxNumber(node.alpha)} " +
-            "translationX=${boxNumber(node.translationX)} clip=${node.clipChildren}"
+            "translationX=${boxNumber(node.translationX)} clip=${node.clipChildren} " +
+            "measured=${node.measuredWidth}x${node.measuredHeight} " +
+            "lp=${lpSize(node.lpWidth)}x${lpSize(node.lpHeight)} weight=${boxNumber(node.weight)}"
 
     /** The one structured line a removal emits so `attached=false` always has a named cause. */
     fun detachLine(
@@ -182,6 +204,31 @@ internal object BoxProof {
     ): String =
         "detach: surface=$surface who=$who reason=$reason attached=$attached shown=$shown " +
             "size=${width}x$height culprit=${culprit?.render() ?: "none"}"
+}
+
+/**
+ * What the extra-bar ready gate does next: hide behind a proven box, defer while the slot is not
+ * shown, retry a shown failure for a bounded number of frames, then remove it.
+ */
+internal enum class BoxNext { HIDE, DEFER, RETRY, REMOVE }
+
+internal fun extraBoxNext(
+    failure: BoxFailure,
+    pending: Boolean,
+    frame: Int,
+    maxFrames: Int = 6
+): BoxNext = when {
+    failure == BoxFailure.OK -> BoxNext.HIDE
+    pending || failure == BoxFailure.ALPHA0 -> BoxNext.DEFER
+    frame < maxFrames -> BoxNext.RETRY
+    else -> BoxNext.REMOVE
+}
+
+/** LayoutParams width/height as the report spells them. */
+internal fun lpSize(value: Int): String = when (value) {
+    -1 -> "match"
+    -2 -> "wrap"
+    else -> value.toString()
 }
 
 /** Stable number formatting for the report: integral values lose the `.0`. */

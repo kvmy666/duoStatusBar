@@ -249,6 +249,9 @@ internal class DuoIconHost(private val context: Context) {
     private inner class ExtraBar(val name: String, val center: Boolean = true) {
         var container: ViewGroup? = null
 
+        /** The strip whose stock icons this slot hides (may differ from the element parent). */
+        var stockContainer: ViewGroup? = null
+
         /** What the element's size is capped by, and what it is centred in when [center]. */
         var bar: View? = null
         var element: DuoElement? = null
@@ -1837,6 +1840,7 @@ internal class DuoIconHost(private val context: Context) {
         val slot = ExtraBar(name, center)
         val candidate = createElement(elementRoot, stage, ringPart())
         slot.container = target
+        slot.stockContainer = stock
         slot.bar = cap ?: stock
         slot.qsCluster = qsCluster
         if (qsCluster) {
@@ -1875,9 +1879,10 @@ internal class DuoIconHost(private val context: Context) {
             syncExtraIndicators(slot)
             candidate.onReady {
                 candidate.ui.post {
-                    val width = candidate.ui.width
-                    val height = candidate.ui.height
-                    when (judgeBox(
+                    // Re-seat before the proof: the container width or the child left may have changed
+                    // while the element was binding (BUG-2: 53x60 at x=1094 used to pass and hide stock).
+                    applyExtraLayout(slot)
+                    when (val outcome = judgeBox(
                         candidate.ui,
                         candidate.ui.parent === target,
                         name,
@@ -1887,55 +1892,27 @@ internal class DuoIconHost(private val context: Context) {
                         },
                         { slot.stock.restore() }
                     )) {
-                        is BoxOutcome.Ready -> Unit
-                        // The bar is not shown yet: keep the element and leave its stock header alone.
+                        is BoxOutcome.Ready -> {
+                            if (slot.element !== candidate) return@post
+                            val width = candidate.ui.width
+                            val height = candidate.ui.height
+                            L.i(
+                                "$name layout target=${target.javaClass.name}[${target.width}x${target.height}] " +
+                                    "stock=${stock.javaClass.simpleName}[${stock.width}x${stock.height}] " +
+                                    "view=${width}x$height side=$side parent=" +
+                                    "${candidate.ui.parent?.javaClass?.simpleName ?: "none"}"
+                            )
+                            if (!commitExtraReady(slot, candidate)) return@post
+                            ShadeProbe.log(
+                                "shadeProbe attach qs=$qsCluster source=${source ?: "generic"}: $name " +
+                                    "container=${target.javaClass.simpleName} side=${side}px"
+                            )
+                            val sourceText = source?.let { " source=$it" } ?: ""
+                            L.i("Duo injected into $name ($logClass, ${side}px$sourceText) - FR-03b")
+                        }
+                        // Not shown: keep the element and leave this slot's stock icons visible.
                         is BoxOutcome.Pending, is BoxOutcome.Position -> return@post
-                        is BoxOutcome.Failed -> {
-                            // R9: a shown detached/0x0 element must never stay in the tree. It blocks a
-                            // later attach and leaks a view, so remove it unconditionally; the stock
-                            // icons are restored only while this candidate still owns the slot.
-                            runCatching { (candidate.ui.parent as? ViewGroup)?.removeView(candidate.ui) }
-                            runCatching { candidate.teardown() }
-                            if (slot.element === candidate) {
-                                L.w("$name element measured 0x0 - removed; stock kept")
-                                slot.stock.restore()
-                                extras.remove(slot)
-                            }
-                            return@post
-                        }
-                    }
-                    if (slot.element !== candidate) return@post
-                    L.i(
-                        "$name layout target=${target.javaClass.name}[${target.width}x${target.height}] " +
-                            "stock=${stock.javaClass.simpleName}[${stock.width}x${stock.height}] " +
-                            "view=${width}x$height side=$side parent=" +
-                            "${candidate.ui.parent?.javaClass?.simpleName ?: "none"}"
-                    )
-                    // The ready callback arrives from the Rive instance poll, i.e. outside attachExtraView's try.
-                    // Guard it here so a hiding failure in an optional bar can never propagate into SystemUI.
-                    try {
-                        hideSlotStock(slot, stock, candidate.ui)
-                        // A6: the arrival follows its own feature; extra surfaces do not animate it
-                        // when it is off (their alpha is owned by the panel hand-off).
-                        if (settings.animationsEnabled && settings.arrivalEnabled) {
-                            candidate.reveal(settings.revealMs)
-                        }
-                        // A cover that was held because this copy was not drawable gets its second
-                        // check once the copy is live. Still one frame, still no retry loop.
-                        if (mainCoverPending) armMainCoverGuard(force = true)
-                        // Hiding the stock battery keeps its INVISIBLE frame, but the cluster may still have
-                        // moved; re-anchor every slot (not only the QS cluster) so a reused shade header
-                        // cannot keep the pre-hide right seat.
-                        applyExtraLayout(slot)
-                        syncExtraIndicators(slot)
-                        ShadeProbe.log(
-                            "shadeProbe attach qs=$qsCluster source=${source ?: "generic"}: $name " +
-                                "container=${target.javaClass.simpleName} side=${side}px"
-                        )
-                        val sourceText = source?.let { " source=$it" } ?: ""
-                        L.i("Duo injected into $name ($logClass, ${side}px$sourceText) - FR-03b")
-                    } catch (t: Throwable) {
-                        L.w("$name ready: ${t.javaClass.simpleName}: ${t.message}")
+                        is BoxOutcome.Failed -> verifyExtraBox(slot, target, 0)
                     }
                 }
             }
@@ -1985,6 +1962,86 @@ internal class DuoIconHost(private val context: Context) {
             runCatching { target.removeView(candidate.ui) }
             dropSlot(slot)
             return false
+        }
+    }
+
+    /** Hides an extra slot's stock icons only after its box was proven; true when it ran. */
+    private fun commitExtraReady(slot: ExtraBar, candidate: DuoElement): Boolean {
+        if (slot.element !== candidate) return false
+        val container = slot.stockContainer ?: slot.container ?: return false
+        return try {
+            hideSlotStock(slot, container, candidate.ui)
+            // A6: the arrival follows its own feature; extra surfaces do not animate it when it is off
+            // (their alpha is owned by the panel hand-off).
+            if (settings.animationsEnabled && settings.arrivalEnabled) {
+                candidate.reveal(settings.revealMs)
+            }
+            // A cover that was held because this copy was not drawable gets its second check once the
+            // copy is live. Still one frame, still no retry loop.
+            if (mainCoverPending) armMainCoverGuard(force = true)
+            // Hiding the stock battery keeps its INVISIBLE frame, but the cluster may still have moved;
+            // re-anchor every slot (not only the QS cluster) so a reused shade header cannot keep the
+            // pre-hide right seat.
+            applyExtraLayout(slot)
+            syncExtraIndicators(slot)
+            true
+        } catch (t: Throwable) {
+            L.w("${slot.name} ready: ${t.javaClass.simpleName}: ${t.message}")
+            false
+        }
+    }
+
+    /**
+     * Bounded past-the-ready proof for an extra bar. The element is kept while the slot is not shown
+     * (pending) or was re-seated (position); a shown failure retries for six frames and only then
+     * removes the element, restores that slot's stock icons and records one proof line.
+     */
+    private fun verifyExtraBox(slot: ExtraBar, target: ViewGroup, frame: Int) {
+        val candidate = slot.element ?: return
+        if (!extras.contains(slot) || slot.element !== candidate) return
+        if (candidate.ui.parent === target) applyExtraLayout(slot)
+        val outcome = judgeBox(
+            candidate.ui,
+            candidate.ui.parent === target,
+            slot.name,
+            {
+                applyExtraLayout(slot)
+                syncExtraIndicators(slot)
+            },
+            { slot.stock.restore() }
+        )
+        when (outcome) {
+            is BoxOutcome.Ready -> {
+                if (commitExtraReady(slot, candidate)) {
+                    L.i("${slot.name} box verified after retry (${target.javaClass.simpleName})")
+                }
+                return
+            }
+            is BoxOutcome.Pending, is BoxOutcome.Position -> return
+            is BoxOutcome.Failed -> Unit
+        }
+        when (extraBoxNext(outcome.proof.failure, outcome.proof.pending, frame)) {
+            BoxNext.DEFER -> return
+            BoxNext.HIDE -> {
+                commitExtraReady(slot, candidate)
+                return
+            }
+            BoxNext.RETRY -> {
+                target.requestLayout()
+                candidate.ui.requestLayout()
+                candidate.ui.postOnAnimation { verifyExtraBox(slot, target, frame + 1) }
+            }
+            BoxNext.REMOVE -> {
+                // ONE line for this surface/process, then the element goes and its stock returns.
+                BoxProofReport.record(outcome.proof)
+                runCatching { (candidate.ui.parent as? ViewGroup)?.removeView(candidate.ui) }
+                runCatching { candidate.teardown() }
+                if (slot.element === candidate) {
+                    L.w("${slot.name} element never proved a box - removed; stock kept")
+                    slot.stock.restore()
+                    extras.remove(slot)
+                }
+            }
         }
     }
 
@@ -3487,13 +3544,14 @@ internal class DuoIconHost(private val context: Context) {
             rebuiltAwaitingHideReset = false
             L.i("live rebuild: hide state reset before the fresh element hides")
         }
-        when (judgeBox(
+        val outcome = judgeBox(
             candidate.ui,
             mainParentOk(candidate.ui),
             "main",
             { applyLayout() },
             { restoreStockGuarded("Duo main position proof failed") }
-        )) {
+        )
+        when (outcome) {
             is BoxOutcome.Ready -> Unit
             is BoxOutcome.Pending, is BoxOutcome.Position -> return
             is BoxOutcome.Failed -> {
@@ -3501,7 +3559,8 @@ internal class DuoIconHost(private val context: Context) {
                 L.w("Duo box detail: target=${target.javaClass.simpleName} host=${host?.javaClass?.simpleName ?: "none"} " +
                         "shown=${candidate.ui.isShown} vis=${candidate.ui.visibility} " +
                         "attached=${candidate.ui.isAttachedToWindow} ready=${candidate.isReady}")
-                onElementFailed(candidate, target, boxFailure = true)
+                if (candidate is DuoCanvasView) failCanvas(candidate, target, outcome, "onElementReady")
+                else onElementFailed(candidate, target, boxFailure = true)
                 return
             }
         }
@@ -3543,6 +3602,21 @@ internal class DuoIconHost(private val context: Context) {
      */
     private fun onElementFailed(candidate: DuoElement, target: ViewGroup, boxFailure: Boolean = false) {
         if (element !== candidate) return
+        // Finding 2: a Canvas that failed is final. Taking the Rive->Canvas fallback here would build
+        // another Canvas on every failed proof and loop; keep the stock bar instead.
+        if (canvasFailureIsFinal(candidate is DuoCanvasView)) {
+            if (candidate is DuoCanvasView) {
+                val outcome = judgeBox(
+                    candidate.ui,
+                    mainParentOk(candidate.ui),
+                    "main",
+                    { applyLayout() },
+                    { restoreStockGuarded("Duo main position proof failed") }
+                )
+                if (outcome is BoxOutcome.Failed) failCanvas(candidate, target, outcome, "onElementFailed")
+            }
+            return
+        }
         // B3: name the stage. The view recorded the first real reason; a box/host failure that did not
         // come through DuoRiveView still gets a stable code instead of an empty parenthesis.
         if (boxFailure) {
@@ -3663,14 +3737,15 @@ internal class DuoIconHost(private val context: Context) {
     /** Bounded post-layout validation for an attached element. Falls back to Canvas on a 0x0 box. */
     private fun verifyAttachedBox(candidate: DuoElement, target: ViewGroup, frame: Int) {
         if (element !== candidate) return
-        when (val outcome = judgeBox(
+        val outcome = judgeBox(
             candidate.ui,
             candidate.ui.parent === host || candidate.ui.parent === target ||
                 mainParentOk(candidate.ui),
             "main",
             { applyLayout() },
             { restoreStockGuarded("Duo main position proof failed") }
-        )) {
+        )
+        when (outcome) {
             is BoxOutcome.Ready -> {
                 if (candidate.isReady) onElementReady(candidate, target)
                 return
@@ -3687,12 +3762,49 @@ internal class DuoIconHost(private val context: Context) {
             L.w("Duo box detail: size=${candidate.ui.width}x${candidate.ui.height} parent=${candidate.ui.parent?.javaClass?.simpleName ?: "none"} target=${target.javaClass.simpleName} host=${host?.javaClass?.simpleName ?: "none"} " +
                     "shown=${candidate.ui.isShown} vis=${candidate.ui.visibility} " +
                     "attached=${candidate.ui.isAttachedToWindow} ready=${candidate.isReady}")
-            onElementFailed(candidate, target, boxFailure = true)
+            // A failed Canvas is final: never build another Canvas from it.
+            if (candidate is DuoCanvasView) failCanvas(candidate, target, outcome, "verifyAttachedBox")
+            else onElementFailed(candidate, target, boxFailure = true)
         }
     }
 
+    /**
+     * Final Canvas failure: one detach line, remove + tear down, restore stock. It never creates another
+     * element, so a failed proof cannot loop Rive->Canvas or Canvas->Canvas.
+     */
+    private fun failCanvas(
+        canvas: DuoCanvasView,
+        @Suppress("UNUSED_PARAMETER") target: ViewGroup,
+        outcome: BoxOutcome,
+        who: String
+    ) {
+        if (element !== canvas) return
+        val proof = outcome.proof
+        L.w(
+            BoxProof.detachLine(
+                surface = "main",
+                who = who,
+                reason = "canvas-no-box",
+                attached = proof.facts.attached,
+                shown = proof.facts.shown,
+                width = canvas.ui.width,
+                height = canvas.ui.height,
+                culprit = proof.culprit
+            )
+        )
+        Breadcrumb.step("detach:main:canvas-no-box")
+        try {
+            (canvas.ui.parent as? ViewGroup)?.removeView(canvas.ui)
+            canvas.teardown()
+        } catch (_: Throwable) {
+        }
+        element = null
+        L.w("Canvas fallback never got a box - restoring stock icons")
+        restoreStockGuarded("Canvas fallback never got a box")
+    }
+
     /** Bounded validation for the Canvas fallback; restores stock icons if it never gets a box. */
-    private fun ensureCanvasBox(canvas: DuoElement, target: ViewGroup, frame: Int) {
+    private fun ensureCanvasBox(canvas: DuoCanvasView, target: ViewGroup, frame: Int) {
         if (element !== canvas) return
         val outcome = judgeBox(
             canvas.ui,
@@ -3718,30 +3830,8 @@ internal class DuoIconHost(private val context: Context) {
         } else {
             L.w("fallback box: ${canvas.ui.width}x${canvas.ui.height} parent=${canvas.ui.parent?.javaClass?.simpleName ?: "none"}")
             L.w("fallback box detail: size=${canvas.ui.width}x${canvas.ui.height} parent=${canvas.ui.parent?.javaClass?.simpleName ?: "none"} target=${target.javaClass.simpleName} host=${host?.javaClass?.simpleName ?: "none"}")
-            // BUG-7: the removal names who detached the view and why, so a later `attached=false`
-            // report has a cause instead of an unexplained gap.
-            val proof = outcome.proof
-            L.w(
-                BoxProof.detachLine(
-                    surface = "main",
-                    who = "ensureCanvasBox",
-                    reason = "canvas-no-box",
-                    attached = proof.facts.attached,
-                    shown = proof.facts.shown,
-                    width = canvas.ui.width,
-                    height = canvas.ui.height,
-                    culprit = proof.culprit
-                )
-            )
-            Breadcrumb.step("detach:main:canvas-no-box")
-            try {
-                (canvas.ui.parent as? ViewGroup)?.removeView(canvas.ui)
-                canvas.teardown()
-            } catch (_: Throwable) {
-            }
-            element = null
-            L.w("Canvas fallback never got a box - restoring stock icons")
-            restoreStockGuarded("Canvas fallback never got a box")
+            // BUG-7 + finding 2: one detach line, remove, restore; never another Canvas.
+            failCanvas(canvas, target, outcome, "ensureCanvasBox")
         }
     }
 
@@ -4591,6 +4681,9 @@ internal class DuoIconHost(private val context: Context) {
          * still fails. [deferHidden] is kept for source compatibility; the rule no longer varies by
          * renderer.
          */
+        /** A failed Canvas is final; only a non-Canvas candidate may take the Canvas fallback. */
+        internal fun canvasFailureIsFinal(isCanvas: Boolean): Boolean = isCanvas
+
         internal fun attachBoxAcceptable(
             parentOk: Boolean,
             hasBox: Boolean,

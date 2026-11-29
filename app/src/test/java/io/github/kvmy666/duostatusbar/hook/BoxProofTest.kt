@@ -23,6 +23,7 @@ class BoxProofTest {
         width: Int = 53,
         height: Int = 60,
         windowVisible: Boolean = true,
+        windowSized: Boolean = true,
         viewRect: Bounds = Bounds(0, 0, 53, 60),
         windowRect: Bounds = Bounds(0, 0, 1080, 2400),
         globalVisibleRect: Bounds = viewRect
@@ -37,9 +38,40 @@ class BoxProofTest {
         width = width,
         height = height,
         windowVisible = windowVisible,
+        windowSized = windowSized,
         viewRect = viewRect,
         windowRect = windowRect,
         globalVisibleRect = globalVisibleRect
+    )
+
+    private fun node(
+        className: String = "DuoRiveView",
+        idName: String = "duo_view",
+        left: Int = 86,
+        translationX: Float = 160f,
+        clipChildren: Boolean = false,
+        visibility: Int = 0,
+        alpha: Float = 1f,
+        bounds: Bounds = Bounds(1112, 34, 1165, 94),
+        measuredWidth: Int = 53,
+        measuredHeight: Int = 60,
+        lpWidth: Int = -1,
+        lpHeight: Int = -1,
+        weight: Float = 0f
+    ): BoxNode = BoxNode(
+        className = className,
+        idName = idName,
+        left = left,
+        translationX = translationX,
+        clipChildren = clipChildren,
+        visibility = visibility,
+        alpha = alpha,
+        bounds = bounds,
+        measuredWidth = measuredWidth,
+        measuredHeight = measuredHeight,
+        lpWidth = lpWidth,
+        lpHeight = lpHeight,
+        weight = weight
     )
 
     @Test
@@ -51,6 +83,7 @@ class BoxProofTest {
         assertEquals("ancestor-gone", BoxFailure.ANCESTOR_GONE.wire)
         assertEquals("ancestor-invisible", BoxFailure.ANCESTOR_INVISIBLE.wire)
         assertEquals("alpha0", BoxFailure.ALPHA0.wire)
+        assertEquals("window-unsized", BoxFailure.WINDOW_UNSIZED.wire)
         assertEquals("window-hidden", BoxFailure.WINDOW_HIDDEN.wire)
         assertEquals("zero-size", BoxFailure.ZERO_SIZE.wire)
         assertEquals("clipped", BoxFailure.CLIPPED.wire)
@@ -136,6 +169,40 @@ class BoxProofTest {
     }
 
     @Test
+    fun `an unsized window is pending, never a failure`() {
+        assertEquals(
+            BoxFailure.WINDOW_UNSIZED,
+            BoxProof.evaluate(facts(windowSized = false, windowRect = Bounds(0, 0, 0, 0)))
+        )
+        assertTrue("a root that is not laid out yet is pending", BoxProof.isPending(facts(windowSized = false)))
+    }
+
+    @Test
+    fun `zero size and alpha still win over an unsized window`() {
+        assertEquals(
+            BoxFailure.ZERO_SIZE,
+            BoxProof.evaluate(facts(windowSized = false, width = 0, height = 0))
+        )
+        assertEquals(
+            BoxFailure.ALPHA0,
+            BoxProof.evaluate(facts(windowSized = false, alpha = 0f))
+        )
+    }
+
+    @Test
+    fun `an unsized window wins over offscreen`() {
+        assertEquals(
+            BoxFailure.WINDOW_UNSIZED,
+            BoxProof.evaluate(
+                facts(
+                    windowSized = false,
+                    viewRect = Bounds(1112, 34, 1165, 94)
+                )
+            )
+        )
+    }
+
+    @Test
     fun `the measured 1112 x on a 1080 window is offscreen`() {
         val outside = Bounds(1112, 34, 1165, 94)
         assertEquals(
@@ -145,6 +212,30 @@ class BoxProofTest {
         assertEquals(
             BoxFailure.OK,
             BoxProof.evaluate(facts(viewRect = Bounds(963, 34, 1016, 94)))
+        )
+    }
+
+    @Test
+    fun `the measured 1112 left edge of a 53 px view is offscreen`() {
+        val outside = Bounds(1112, 34, 1165, 87)
+        assertEquals(
+            BoxFailure.OFFSCREEN,
+            BoxProof.evaluate(facts(width = 53, height = 53, viewRect = outside, globalVisibleRect = outside))
+        )
+    }
+
+    @Test
+    fun `a window that does not start at the origin still contains its view`() {
+        val view = Bounds(1112, 34, 1165, 87)
+        assertEquals(
+            BoxFailure.OK,
+            BoxProof.evaluate(
+                facts(
+                    viewRect = view,
+                    windowRect = Bounds(100, 0, 1180, 2400),
+                    globalVisibleRect = view
+                )
+            )
         )
     }
 
@@ -167,6 +258,7 @@ class BoxProofTest {
             )
         )
         assertTrue(BoxProof.isPending(facts(windowVisible = false)))
+        assertTrue(BoxProof.isPending(facts(windowSized = false)))
         assertTrue("detached is never pending", !BoxProof.isPending(facts(attached = false)))
         assertTrue("wrong parent is never pending", !BoxProof.isPending(facts(parentOk = false)))
         assertTrue("a shown zero-size view is not pending", !BoxProof.isPending(facts(width = 0, height = 0)))
@@ -174,37 +266,117 @@ class BoxProofTest {
 
     @Test
     fun `the culprit is the first responsible ancestor`() {
-        val self = BoxNode(
-            className = "DuoRiveView",
-            idName = "duo_view",
-            left = 86,
-            translationX = 160f,
-            clipChildren = false,
-            visibility = 0,
-            alpha = 1f,
-            bounds = Bounds(1112, 34, 1165, 94)
-        )
-        val goneParent = BoxNode(
+        val self = node()
+        val goneParent = node(
             className = "LinearLayout",
             idName = "system_icons",
             left = 0,
             translationX = 0f,
             clipChildren = true,
             visibility = 8,
-            alpha = 1f,
             bounds = Bounds(866, 0, 1016, 60)
         )
         val chain = listOf(self, goneParent)
+        val viewRect = Bounds(1112, 34, 1165, 94)
 
-        val gone = BoxProof.firstCulprit(BoxFailure.ANCESTOR_GONE, chain)
+        val gone = BoxProof.firstCulprit(BoxFailure.ANCESTOR_GONE, chain, viewRect)
         assertEquals("LinearLayout", gone?.className)
         assertEquals("system_icons", gone?.idName)
         assertEquals(0, gone?.left)
         assertTrue(gone?.clipChildren == true)
 
-        val alpha = BoxProof.firstCulprit(BoxFailure.ALPHA0, chain)
+        val alpha = BoxProof.firstCulprit(BoxFailure.ALPHA0, chain, viewRect)
         assertEquals("DuoRiveView", alpha?.className)
-        assertNull(BoxProof.firstCulprit(BoxFailure.OK, chain))
+        assertNull(BoxProof.firstCulprit(BoxFailure.OK, chain, viewRect))
+    }
+
+    @Test
+    fun `alpha zero names the first zero-alpha node`() {
+        val self = node(alpha = 1f)
+        val transparentParent = node(
+            className = "FrameLayout",
+            idName = "bar",
+            alpha = 0f,
+            bounds = Bounds(0, 0, 1080, 60),
+            measuredWidth = 1080,
+            measuredHeight = 60
+        )
+        val culprit = BoxProof.firstCulprit(
+            BoxFailure.ALPHA0,
+            listOf(self, transparentParent),
+            Bounds(963, 34, 1016, 94)
+        )
+        assertEquals("FrameLayout", culprit?.className)
+        assertEquals("bar", culprit?.idName)
+    }
+
+    @Test
+    fun `zero size names the first zero-measured ancestor`() {
+        val self = node(measuredWidth = 53, measuredHeight = 60)
+        val zeroParent = node(
+            className = "LinearLayout",
+            idName = "system_icons",
+            bounds = Bounds(866, 0, 866, 60),
+            measuredWidth = 0,
+            measuredHeight = 60
+        )
+        val culprit = BoxProof.firstCulprit(
+            BoxFailure.ZERO_SIZE,
+            listOf(self, zeroParent),
+            Bounds(866, 0, 919, 60)
+        )
+        assertEquals("LinearLayout", culprit?.className)
+        assertEquals("system_icons", culprit?.idName)
+    }
+
+    @Test
+    fun `clipping names the first clipping ancestor that cuts the view`() {
+        val self = node(bounds = Bounds(900, 34, 953, 94))
+        val clippingParent = node(
+            className = "FrameLayout",
+            idName = "clipped_bar",
+            clipChildren = true,
+            bounds = Bounds(0, 0, 930, 60),
+            measuredWidth = 1080,
+            measuredHeight = 60
+        )
+        val culprit = BoxProof.firstCulprit(
+            BoxFailure.CLIPPED,
+            listOf(self, clippingParent),
+            Bounds(900, 34, 953, 94)
+        )
+        assertEquals("FrameLayout", culprit?.className)
+        assertEquals("clipped_bar", culprit?.idName)
+    }
+
+    @Test
+    fun `offscreen and detached name the element itself`() {
+        val self = node()
+        val parent = node(className = "FrameLayout", idName = "bar")
+        assertEquals(
+            "DuoRiveView",
+            BoxProof.firstCulprit(BoxFailure.OFFSCREEN, listOf(self, parent), self.bounds)?.className
+        )
+        assertEquals(
+            "DuoRiveView",
+            BoxProof.firstCulprit(BoxFailure.DETACHED, listOf(self), self.bounds)?.className
+        )
+    }
+
+    @Test
+    fun `the node line carries measured, layout params and weight`() {
+        val line = BoxProof.nodeLine(
+            node(
+                className = "LinearLayout",
+                idName = "system_icons",
+                measuredWidth = 0,
+                measuredHeight = 0,
+                lpWidth = -1,
+                lpHeight = -2,
+                weight = 1.5f
+            )
+        )
+        assertTrue(line, line.contains("measured=0x0 lp=matchxwrap weight=1.5"))
     }
 
     @Test

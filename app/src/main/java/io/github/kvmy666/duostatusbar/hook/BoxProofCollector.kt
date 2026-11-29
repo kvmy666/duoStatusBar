@@ -3,10 +3,15 @@ package io.github.kvmy666.duostatusbar.hook
 import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
 
 /**
  * Builds [BoxProof] facts from a live view. All Android reads are here; the model and its report stay
  * pure. Nothing is vendor/class/device specific: the chain is whatever the host's tree is.
+ *
+ * Coordinates are screen coordinates throughout: the view rect, every chain node and the window rect
+ * all come from `getLocationOnScreen`, so they can be compared with `getGlobalVisibleRect` even when
+ * the host's status-bar window origin is not (0, 0).
  */
 internal object BoxProofCollector {
 
@@ -20,13 +25,18 @@ internal object BoxProofCollector {
         val root = rootOf(view)
         val windowWidth = root?.width ?: 0
         val windowHeight = root?.height ?: 0
-        val location = IntArray(2)
-        try {
-            view.getLocationInWindow(location)
-        } catch (_: Throwable) {
-            location[0] = view.left
-            location[1] = view.top
+        val rootLocation = root?.let { locationOnScreen(it) }
+        val windowRect = if (rootLocation != null) {
+            Bounds(
+                rootLocation[0],
+                rootLocation[1],
+                rootLocation[0] + windowWidth,
+                rootLocation[1] + windowHeight
+            )
+        } else {
+            Bounds(0, 0, 0, 0)
         }
+        val location = locationOnScreen(view)
         val viewRect = Bounds(
             location[0],
             location[1],
@@ -44,6 +54,7 @@ internal object BoxProofCollector {
         } else {
             Bounds(0, 0, 0, 0)
         }
+        val windowSized = root != null && windowWidth > 0 && windowHeight > 0
         val windowVisible = try {
             root?.isShown == true
         } catch (_: Throwable) {
@@ -64,8 +75,9 @@ internal object BoxProofCollector {
             width = view.width,
             height = view.height,
             windowVisible = windowVisible,
+            windowSized = windowSized,
             viewRect = viewRect,
-            windowRect = Bounds(0, 0, windowWidth, windowHeight),
+            windowRect = windowRect,
             globalVisibleRect = globalRect
         )
         val failure = BoxProof.evaluate(facts)
@@ -76,7 +88,7 @@ internal object BoxProofCollector {
             viewRect = viewRect,
             windowWidth = windowWidth,
             windowHeight = windowHeight,
-            culprit = BoxProof.firstCulprit(failure, chain),
+            culprit = BoxProof.firstCulprit(failure, chain, viewRect),
             chain = chain
         )
     }
@@ -95,13 +107,7 @@ internal object BoxProofCollector {
     }
 
     private fun node(view: View): BoxNode {
-        val location = IntArray(2)
-        try {
-            view.getLocationInWindow(location)
-        } catch (_: Throwable) {
-            location[0] = view.left
-            location[1] = view.top
-        }
+        val location = locationOnScreen(view)
         return BoxNode(
             className = view.javaClass.simpleName,
             idName = idName(view),
@@ -115,8 +121,24 @@ internal object BoxProofCollector {
                 location[1],
                 location[0] + view.width,
                 location[1] + view.height
-            )
+            ),
+            measuredWidth = view.measuredWidth,
+            measuredHeight = view.measuredHeight,
+            lpWidth = view.layoutParams?.width ?: 0,
+            lpHeight = view.layoutParams?.height ?: 0,
+            weight = (view.layoutParams as? LinearLayout.LayoutParams)?.weight ?: 0f
         )
+    }
+
+    private fun locationOnScreen(view: View): IntArray {
+        val location = IntArray(2)
+        try {
+            view.getLocationOnScreen(location)
+        } catch (_: Throwable) {
+            location[0] = view.left
+            location[1] = view.top
+        }
+        return location
     }
 
     private fun rootOf(view: View): View? = try {

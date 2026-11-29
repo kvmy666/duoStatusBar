@@ -19,7 +19,12 @@ class BoxProofReportTest {
         clipChildren = false,
         visibility = 0,
         alpha = 1f,
-        bounds = Bounds(963, 34, 1016, 94)
+        bounds = Bounds(963, 34, 1016, 94),
+        measuredWidth = 53,
+        measuredHeight = 60,
+        lpWidth = -1,
+        lpHeight = -1,
+        weight = 0f
     )
 
     private fun result(
@@ -40,11 +45,12 @@ class BoxProofReportTest {
             width = if (failure == BoxFailure.ZERO_SIZE) 0 else 53,
             height = if (failure == BoxFailure.ZERO_SIZE) 0 else 60,
             windowVisible = failure != BoxFailure.WINDOW_HIDDEN,
+            windowSized = failure != BoxFailure.WINDOW_UNSIZED,
             viewRect = Bounds(963, 34, 1016, 94),
             windowRect = Bounds(0, 0, 1080, 2400),
             globalVisibleRect = globalVisibleRect
         )
-        val culprit = BoxProof.firstCulprit(failure, chain)
+        val culprit = BoxProof.firstCulprit(failure, chain, facts.viewRect)
         return BoxProofResult(
             surface = surface,
             failure = failure,
