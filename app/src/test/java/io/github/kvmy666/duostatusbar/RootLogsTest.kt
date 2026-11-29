@@ -672,6 +672,38 @@ class RootLogsTest {
     }
 
     @Test
+    fun `a background capture never re-prompts after a measured failure`() {
+        assertTrue(
+            "a granted module may use root in the background",
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "granted")
+        )
+        assertTrue(
+            "a never-asked module may be attempted once",
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "")
+        )
+        assertTrue(
+            "prompt-needed is not a measured failure",
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "prompt-needed")
+        )
+        assertFalse(
+            "a denied grant is never prompted again in the background",
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "denied")
+        )
+        assertFalse(
+            "a timed-out grant is never prompted again in the background",
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "timeout")
+        )
+        assertFalse(
+            "an errored grant is never prompted again in the background",
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "error")
+        )
+        assertFalse(
+            "root must still be allowed",
+            RootLogs.backgroundRootAttempt(allowed = false, outcome = "granted")
+        )
+    }
+
+    @Test
     fun `shizuku outcome tokens map granted denied not-running and timeout`() {
         assertEquals(
             "granted",

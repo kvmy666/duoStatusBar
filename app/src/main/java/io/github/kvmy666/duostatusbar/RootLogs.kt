@@ -177,6 +177,14 @@ internal object RootLogs {
     private fun rootUsable(context: Context): Boolean = DuoPrefs.rootAllowed(context)
 
     /**
+     * R24 finding 5: whether a background (automatic) capture may fire `su`. It requires the stored
+     * grant and a last outcome that is not a measured dead end, so a stale `rootAllowed` can prompt at
+     * most once and never on every worker pulse. Manual captures ignore this and keep their behaviour.
+     */
+    internal fun backgroundRootAttempt(allowed: Boolean, outcome: String): Boolean =
+        allowed && outcome !in setOf("denied", "timeout", "error")
+
+    /**
      * Collects the whole capture as one text block. Kept source-compatible for the settings/report
      * screens: it is exactly [collectSections] rendered. Never throws.
      */
@@ -190,7 +198,7 @@ internal object RootLogs {
      * One bounded merged shell script is used for the root route (single `su` prompt), the same script for
      * Shizuku where the shell uid can run it, and the app-side facts always run with no privilege.
      */
-    fun collectSections(context: Context): RootCapture {
+    fun collectSections(context: Context, background: Boolean = false): RootCapture {
         val su = findSuBinary()
         val suAbsolute = su != "su" && File(su).exists()
         val allowed = DuoPrefs.rootAllowed(context)
@@ -205,7 +213,27 @@ internal object RootLogs {
             false
         }
 
-        val rootOutput = if (rootUsable(context)) runRoot(rootScript()) else null
+        // R24 finding 5: a background worker must not re-fire `su` after a measured denial/timeout/error.
+        // It may only try when the user granted root and the last outcome is not a dead end, so a stale
+        // grant prompts at most once. The manual path keeps the old behaviour so the user can re-grant.
+        val rootOutput = if (background) {
+            if (backgroundRootAttempt(allowed, DuoPrefs.rootOutcome(context))) {
+                runRoot(rootScript()).also { output ->
+                    if (!usableRootOutput(output)) {
+                        DuoPrefs.writeRootOutcome(
+                            context,
+                            rootOutcome(false, suAbsolute, output)
+                        )
+                    }
+                }
+            } else {
+                null
+            }
+        } else if (rootUsable(context)) {
+            runRoot(rootScript())
+        } else {
+            null
+        }
         val shizukuOutput =
             if (shizukuRunning && shizukuGranted) shizukuExec(context, shellScript()) else null
 

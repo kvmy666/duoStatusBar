@@ -44,7 +44,8 @@ class AutoReportPulseTest {
         var problems: List<DetectedProblem> = emptyList(),
         var freshness: BaselineFreshness = BaselineFreshness.FRESH,
         var evidenceComplete: Boolean = true,
-        var failure: Throwable? = null
+        var failure: Throwable? = null,
+        var deferDetail: String = ""
     ) {
         var calls = 0
         fun collect(): AutoReportCollected {
@@ -58,7 +59,8 @@ class AutoReportPulseTest {
                 sections = 3,
                 problems = problems,
                 baselineFreshness = freshness,
-                evidenceComplete = evidenceComplete
+                evidenceComplete = evidenceComplete,
+                deferDetail = deferDetail
             )
         }
     }
@@ -611,6 +613,100 @@ class AutoReportPulseTest {
         assertFalse("a stale module waits for boot/app-open", result.baselineDeferred)
         assertEquals(0, sender.zipCalls)
         assertEquals(counts, store.state.counts)
+    }
+
+    @Test
+    fun `a fresh thin pulse with nothing owed does not chain a re-check`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES))
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(
+                freshness = BaselineFreshness.FRESH,
+                evidenceComplete = false,
+                deferDetail = "evidence-thin:fresh-no-dump"
+            ),
+            sender = sender
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals("evidence-thin:fresh-no-dump", result.detail)
+        assertFalse(
+            "a FRESH-thin pulse with no baseline and no queue must not re-enqueue",
+            result.baselineDeferred
+        )
+        assertEquals(0, sender.zipCalls)
+    }
+
+    @Test
+    fun `a fresh thin pulse with an unpaid baseline asks for the re-check`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES))
+        val sender = FakeSender()
+
+        val result = AutoReportPulse(
+            store = store,
+            clock = { 10L * AutoReportLedger.DAY_MS },
+            elapsedClock = { 0L },
+            identity = identity,
+            collector = {
+                AutoReportCollected(
+                    report = "diag",
+                    logs = "logs",
+                    status = "status",
+                    dump = "dump",
+                    sections = 0,
+                    problems = emptyList(),
+                    baselineFreshness = BaselineFreshness.FRESH,
+                    evidenceComplete = false,
+                    deferDetail = "evidence-thin:fresh-no-dump"
+                )
+            },
+            zipper = { ZipArtifact(null, 0) },
+            sender = sender,
+            baseline = BaselineTarget(117, 0L)
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertTrue("an unpaid baseline still asks for the 2 h re-check", result.baselineDeferred)
+        assertEquals(0, sender.zipCalls)
+    }
+
+    @Test
+    fun `a fresh thin pulse with a queued problem asks for the re-check`() {
+        val queued = PendingProblem("attach|attach|2.1.2|CPH2747", 2)
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES, pending = listOf(queued)))
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.FRESH, evidenceComplete = false),
+            sender = sender
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertTrue("a queued problem still asks for the 2 h re-check", result.baselineDeferred)
+        assertEquals(0, sender.zipCalls)
+    }
+
+    @Test
+    fun `a thin collection records the specific defer detail as the last failure`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES))
+        val now = 10L * AutoReportLedger.DAY_MS
+        val result = pulse(
+            store,
+            FakeCollector(
+                freshness = BaselineFreshness.STALE,
+                evidenceComplete = false,
+                deferDetail = "evidence-thin:stale"
+            ),
+            sender = FakeSender(),
+            now = now
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals("evidence-thin:stale", result.detail)
+        assertEquals("evidence-thin:stale", store.state.lastFailure)
     }
 
     @Test

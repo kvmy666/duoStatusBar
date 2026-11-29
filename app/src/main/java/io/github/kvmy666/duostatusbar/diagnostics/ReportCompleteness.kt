@@ -7,6 +7,7 @@ import io.github.kvmy666.duostatusbar.settings.ModuleState
 import io.github.kvmy666.duostatusbar.settings.SettingsHistory
 import io.github.kvmy666.duostatusbar.ui.dumpVersion
 import io.github.kvmy666.duostatusbar.ui.dumpWrittenAt
+import io.github.kvmy666.duostatusbar.ui.formatTimestamp
 
 /** How one report section ended. [MISSING] is for app-side inputs the report could not find. */
 internal enum class ReportSectionState { PRESENT, EMPTY, UNREADABLE, SKIPPED, MISSING }
@@ -35,6 +36,8 @@ internal data class CaptureInfo(
  */
 internal data class AutoReportFacts(
     val consent: String,
+    /** Whether consent is effective right now (an unanswered state follows the default policy). */
+    val consentEffective: Boolean,
     val onByDefault: Boolean,
     val baselineSentVersion: Int,
     val lastPulseAt: Long,
@@ -364,14 +367,20 @@ internal object ReportCompleteness {
             return@buildString
         }
         appendLine("consent=${facts.consent}")
+        appendLine("consentEffective=${facts.consentEffective}")
         appendLine("onByDefault=${facts.onByDefault}")
         appendLine("baselineSentVersion=${facts.baselineSentVersion}")
         appendLine("lastPulseAt=${facts.lastPulseAt}")
+        appendLine("lastPulseAtText=${pulseAtText(facts.lastPulseAt)}")
         appendLine("lastPulseResult=${facts.lastPulseResult.ifBlank { "none" }}")
         appendLine("lastFailure=${facts.lastFailure.ifBlank { "none" }}")
         appendLine("sendsToday=${facts.sendsToday}")
         appendLine("day=${facts.day}")
     }.trimEnd()
+
+    /** R24 finding 6: a readable timestamp next to the raw epoch; 0 means no pulse yet. */
+    private fun pulseAtText(epochMs: Long): String =
+        if (epochMs <= 0L) "none" else formatTimestamp(epochMs)
 
     fun render(sections: List<ReportSection>): String = buildString {
         appendLine(HEADER)

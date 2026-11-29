@@ -19,6 +19,8 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 import io.github.kvmy666.duostatusbar.settings.AutoReportLedger
 import io.github.kvmy666.duostatusbar.settings.AutoReportStore
+import io.github.kvmy666.duostatusbar.settings.ConsentGate
+import io.github.kvmy666.duostatusbar.settings.ConsentState
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import io.github.kvmy666.duostatusbar.settings.ModuleHealthCheck
@@ -340,7 +342,8 @@ internal fun buildDiagnostics(
         append(appEnvironment(context))
         appendLine()
         append(ReportCompleteness.autoReportBlock(autoFacts))
-        // The full dump (build identity, id probes, view tree, readers). Empty in release.
+        // The full dump (build identity, id probes, view tree, readers). Release dumps are present; a
+        // never-loaded report has no dump to print.
         if (evidenceDump.isNotEmpty()) {
             appendLine()
             append(
@@ -359,16 +362,18 @@ internal fun buildDiagnostics(
 
 /**
  * The automatic reporter facts printed in every report. The store read is guarded; an unreadable or
- * missing store prints `unavailable` instead of failing the report. `sendsToday` is day-rolled: a
- * stored count from another day reads as 0, exactly as the pulse would treat it.
+ * missing store gets a factual fallback instead of null, so the automatic-report section is never
+ * missing. `sendsToday` is day-rolled: a stored count from another day reads as 0, exactly as the
+ * pulse would treat it.
  */
 internal fun autoReportFacts(
     context: Context,
     now: Long = System.currentTimeMillis()
-): AutoReportFacts? = runCatching {
+): AutoReportFacts = runCatching {
     val state = AutoReportStore.open(context).load()
     AutoReportFacts(
         consent = state.consent.name.lowercase(),
+        consentEffective = ConsentGate.enabled(state.consent, ReportDefaults.ON_BY_DEFAULT),
         onByDefault = ReportDefaults.ON_BY_DEFAULT,
         baselineSentVersion = state.baselineSentVersion,
         lastPulseAt = state.lastPulseAt,
@@ -377,7 +382,23 @@ internal fun autoReportFacts(
         sendsToday = if (state.day == AutoReportLedger.dayOf(now)) state.sendsToday else 0,
         day = state.day
     )
-}.getOrNull()
+}.getOrElse { fallbackAutoReportFacts() }
+
+/**
+ * R24 finding 6: a store that cannot be read still prints a factual section. Consent is `unknown` and
+ * the effective consent is the default policy; every counter/string is zero/blank. No personal data.
+ */
+internal fun fallbackAutoReportFacts(): AutoReportFacts = AutoReportFacts(
+    consent = "unknown",
+    consentEffective = ConsentGate.enabled(ConsentState.UNANSWERED, ReportDefaults.ON_BY_DEFAULT),
+    onByDefault = ReportDefaults.ON_BY_DEFAULT,
+    baselineSentVersion = 0,
+    lastPulseAt = 0L,
+    lastPulseResult = "",
+    lastFailure = "",
+    sendsToday = 0,
+    day = 0L
+)
 
 /**
  * The ROM adapter for this device, with the SDK gate applied. Both the app environment and the report

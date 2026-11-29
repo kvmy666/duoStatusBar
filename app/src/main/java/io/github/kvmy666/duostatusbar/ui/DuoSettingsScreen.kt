@@ -296,43 +296,66 @@ fun DuoSettingsScreen(
         if (collecting) return
         collecting = true
         scope.launch {
-            val logs = withContext(Dispatchers.IO) { RootLogs.collect(context) }
-            collecting = false
-            val message = problem.trim()
-            // One bounded ask; the report builder and the ZIP share the same snapshot. A stored dump that
-            // did not refresh is still evidence while the module is alive; the report labels its build/time.
-            val snapshot = refreshedDump()
-            // A timed-out snapshot on a NEVER_LOADED module is the previous run's leftovers; the
-            // report and the ZIP must drop its status/dump instead of describing a dead process.
-            val evidenceLive = freshEvidenceUsable(snapshot)
-            val evidence = reportEvidence(
-                snapshot.status, snapshot.dump, snapshot.dumpAt, evidenceLive
-            )
-            val report = buildFullReport(
-                context, problem, settings,
-                evidence.status,
-                if (evidence.status.isNotBlank()) history else emptyList(),
-                evidence.dump,
-                moduleLoadAt,
-                logs,
-                dumpAt = evidence.dumpAt,
-                evidenceLive = evidenceLive
-            )
-            // Prefer the self-contained report ZIP; fall back to the legacy text path when it cannot be
-            // built (no diagnostics dir, IO failure, ...).
-            val zip = withContext(Dispatchers.IO) {
-                writeReportZip(
-                    context, report, logs, evidence.status, evidence.dump, evidence.dumpAt,
+            try {
+                val captureAttempt = withContext(Dispatchers.IO) {
+                    runCatching { RootLogs.collectSections(context) }
+                }
+                val capture = captureAttempt.getOrNull()
+                val captureFailure = captureAttempt.exceptionOrNull()
+                    ?.let { "${it.javaClass.simpleName}: ${it.message}" }
+                val logs = capture?.render().orEmpty()
+                val message = problem.trim()
+                // One bounded ask; the report builder and the ZIP share the same snapshot. A stored dump
+                // that did not refresh is still evidence while the module is alive; the report labels its
+                // build/time.
+                val snapshot = refreshedDump()
+                // A timed-out snapshot on a NEVER_LOADED module is the previous run's leftovers; the
+                // report and the ZIP must drop its status/dump instead of describing a dead process.
+                val evidenceLive = freshEvidenceUsable(snapshot)
+                val evidence = reportEvidence(
+                    snapshot.status, snapshot.dump, snapshot.dumpAt, evidenceLive
+                )
+                val report = buildFullReport(
+                    context, problem, settings,
+                    evidence.status,
+                    if (evidence.status.isNotBlank()) history else emptyList(),
+                    evidence.dump,
+                    moduleLoadAt,
+                    logs,
+                    capture = capture,
+                    captureFailure = captureFailure,
+                    dumpAt = evidence.dumpAt,
                     evidenceLive = evidenceLive
                 )
-            }
-            if (zip == null) {
-                val file = writeDiagnostics(context, report)
-                if (file == null) {
-                    shareText(context, report)
+                // Prefer the self-contained report ZIP; fall back to the legacy text path when it cannot
+                // be built (no diagnostics dir, IO failure, ...).
+                val zip = withContext(Dispatchers.IO) {
+                    writeReportZip(
+                        context, report, logs, evidence.status, evidence.dump, evidence.dumpAt,
+                        evidenceLive = evidenceLive
+                    )
+                }
+                if (zip == null) {
+                    val file = writeDiagnostics(context, report)
+                    if (file == null) {
+                        shareText(context, report)
+                    } else {
+                        val caption = message.take(200).ifBlank { "Duo Status Bar log" }
+                        val result = withContext(Dispatchers.IO) { TelegramLog.send(context, file, caption) }
+                        when (result) {
+                            TelegramLog.Result.SENT -> {
+                                Toast.makeText(context, R.string.settings_log_sent, Toast.LENGTH_LONG).show()
+                            }
+                            TelegramLog.Result.RATE_LIMITED -> Toast.makeText(
+                                context, R.string.settings_log_wait, Toast.LENGTH_LONG
+                            ).show()
+                            TelegramLog.Result.FAILED ->
+                                fileUri(context, file)?.let { shareLog(context, it) } ?: shareText(context, report)
+                        }
+                    }
                 } else {
                     val caption = message.take(200).ifBlank { "Duo Status Bar log" }
-                    val result = withContext(Dispatchers.IO) { TelegramLog.send(context, file, caption) }
+                    val result = withContext(Dispatchers.IO) { TelegramLog.send(context, zip, caption) }
                     when (result) {
                         TelegramLog.Result.SENT -> {
                             Toast.makeText(context, R.string.settings_log_sent, Toast.LENGTH_LONG).show()
@@ -341,22 +364,11 @@ fun DuoSettingsScreen(
                             context, R.string.settings_log_wait, Toast.LENGTH_LONG
                         ).show()
                         TelegramLog.Result.FAILED ->
-                            fileUri(context, file)?.let { shareLog(context, it) } ?: shareText(context, report)
+                            fileUri(context, zip)?.let { shareReportZip(context, it) } ?: shareText(context, report)
                     }
                 }
-            } else {
-                val caption = message.take(200).ifBlank { "Duo Status Bar log" }
-                val result = withContext(Dispatchers.IO) { TelegramLog.send(context, zip, caption) }
-                when (result) {
-                    TelegramLog.Result.SENT -> {
-                        Toast.makeText(context, R.string.settings_log_sent, Toast.LENGTH_LONG).show()
-                    }
-                    TelegramLog.Result.RATE_LIMITED -> Toast.makeText(
-                        context, R.string.settings_log_wait, Toast.LENGTH_LONG
-                    ).show()
-                    TelegramLog.Result.FAILED ->
-                        fileUri(context, zip)?.let { shareReportZip(context, it) } ?: shareText(context, report)
-                }
+            } finally {
+                collecting = false
             }
         }
     }
@@ -482,26 +494,37 @@ fun DuoSettingsScreen(
                     if (!collecting) {
                         collecting = true
                         scope.launch {
-                            val logs = withContext(Dispatchers.IO) { RootLogs.collect(context) }
-                            collecting = false
-                            val snapshot = refreshedDump()
-                            val evidenceLive = freshEvidenceUsable(snapshot)
-                            val evidence = reportEvidence(
-                                snapshot.status, snapshot.dump, snapshot.dumpAt, evidenceLive
-                            )
-                            pendingExport =
-                                buildFullReport(
-                                    context, "", settings,
-                                    evidence.status,
-                                    if (evidence.status.isNotBlank()) history else emptyList(),
-                                    evidence.dump,
-                                    moduleLoadAt,
-                                    logs,
-                                    dumpAt = evidence.dumpAt,
-                                    evidenceLive = evidenceLive
+                            try {
+                                val captureAttempt = withContext(Dispatchers.IO) {
+                                    runCatching { RootLogs.collectSections(context) }
+                                }
+                                val capture = captureAttempt.getOrNull()
+                                val captureFailure = captureAttempt.exceptionOrNull()
+                                    ?.let { "${it.javaClass.simpleName}: ${it.message}" }
+                                val logs = capture?.render().orEmpty()
+                                val snapshot = refreshedDump()
+                                val evidenceLive = freshEvidenceUsable(snapshot)
+                                val evidence = reportEvidence(
+                                    snapshot.status, snapshot.dump, snapshot.dumpAt, evidenceLive
                                 )
-                            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-                            exportLog.launch("duo-log-$stamp.txt")
+                                pendingExport =
+                                    buildFullReport(
+                                        context, "", settings,
+                                        evidence.status,
+                                        if (evidence.status.isNotBlank()) history else emptyList(),
+                                        evidence.dump,
+                                        moduleLoadAt,
+                                        logs,
+                                        capture = capture,
+                                        captureFailure = captureFailure,
+                                        dumpAt = evidence.dumpAt,
+                                        evidenceLive = evidenceLive
+                                    )
+                                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                                exportLog.launch("duo-log-$stamp.txt")
+                            } finally {
+                                collecting = false
+                            }
                         }
                     }
                 },
@@ -519,27 +542,38 @@ fun DuoSettingsScreen(
                     if (!collecting) {
                         collecting = true
                         scope.launch {
-                            // Same full log as the About button: the module dump plus the device capture.
-                            val logs = withContext(Dispatchers.IO) { RootLogs.collect(context) }
-                            collecting = false
-                            val snapshot = refreshedDump()
-                            val evidenceLive = freshEvidenceUsable(snapshot)
-                            val evidence = reportEvidence(
-                                snapshot.status, snapshot.dump, snapshot.dumpAt, evidenceLive
-                            )
-                            sendLogOnTelegram(
-                                context,
-                                buildFullReport(
-                                    context, "", settings,
-                                    evidence.status,
-                                    if (evidence.status.isNotBlank()) history else emptyList(),
-                                    evidence.dump,
-                                    moduleLoadAt,
-                                    logs,
-                                    dumpAt = evidence.dumpAt,
-                                    evidenceLive = evidenceLive
+                            try {
+                                // Same full log as the About button: the module dump plus the device capture.
+                                val captureAttempt = withContext(Dispatchers.IO) {
+                                    runCatching { RootLogs.collectSections(context) }
+                                }
+                                val capture = captureAttempt.getOrNull()
+                                val captureFailure = captureAttempt.exceptionOrNull()
+                                    ?.let { "${it.javaClass.simpleName}: ${it.message}" }
+                                val logs = capture?.render().orEmpty()
+                                val snapshot = refreshedDump()
+                                val evidenceLive = freshEvidenceUsable(snapshot)
+                                val evidence = reportEvidence(
+                                    snapshot.status, snapshot.dump, snapshot.dumpAt, evidenceLive
                                 )
-                            )
+                                sendLogOnTelegram(
+                                    context,
+                                    buildFullReport(
+                                        context, "", settings,
+                                        evidence.status,
+                                        if (evidence.status.isNotBlank()) history else emptyList(),
+                                        evidence.dump,
+                                        moduleLoadAt,
+                                        logs,
+                                        capture = capture,
+                                        captureFailure = captureFailure,
+                                        dumpAt = evidence.dumpAt,
+                                        evidenceLive = evidenceLive
+                                    )
+                                )
+                            } finally {
+                                collecting = false
+                            }
                         }
                     }
                 },
@@ -686,25 +720,36 @@ fun DuoSettingsScreen(
             onExport = {
                 exporting = true
                 scope.launch {
-                    val logs = withContext(Dispatchers.IO) { RootLogs.collect(context) }
-                    exporting = false
-                    val snapshot = refreshedDump()
-                    val evidenceLive = freshEvidenceUsable(snapshot)
-                    val evidence = reportEvidence(
-                        snapshot.status, snapshot.dump, snapshot.dumpAt, evidenceLive
-                    )
-                    pendingExport = buildFullReport(
-                        context, "", settings,
-                        evidence.status,
-                        if (evidence.status.isNotBlank()) history else emptyList(),
-                        evidence.dump,
-                        moduleLoadAt,
-                        logs,
-                        dumpAt = evidence.dumpAt,
-                        evidenceLive = evidenceLive
-                    )
-                    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-                    exportLog.launch("duo-log-$stamp.txt")
+                    try {
+                        val captureAttempt = withContext(Dispatchers.IO) {
+                            runCatching { RootLogs.collectSections(context) }
+                        }
+                        val capture = captureAttempt.getOrNull()
+                        val captureFailure = captureAttempt.exceptionOrNull()
+                            ?.let { "${it.javaClass.simpleName}: ${it.message}" }
+                        val logs = capture?.render().orEmpty()
+                        val snapshot = refreshedDump()
+                        val evidenceLive = freshEvidenceUsable(snapshot)
+                        val evidence = reportEvidence(
+                            snapshot.status, snapshot.dump, snapshot.dumpAt, evidenceLive
+                        )
+                        pendingExport = buildFullReport(
+                            context, "", settings,
+                            evidence.status,
+                            if (evidence.status.isNotBlank()) history else emptyList(),
+                            evidence.dump,
+                            moduleLoadAt,
+                            logs,
+                            capture = capture,
+                            captureFailure = captureFailure,
+                            dumpAt = evidence.dumpAt,
+                            evidenceLive = evidenceLive
+                        )
+                        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                        exportLog.launch("duo-log-$stamp.txt")
+                    } finally {
+                        exporting = false
+                    }
                 }
             },
             checkUpdates = checkUpdates,

@@ -56,7 +56,9 @@ internal data class AutoReportCollected(
      * R24 addendum B: whether the result carries this build's status and full diagnostic dump.
      * A thin result is never zipped; the pulse keeps the queue and waits for the next pulse.
      */
-    val evidenceComplete: Boolean = true
+    val evidenceComplete: Boolean = true,
+    /** R24 finding 4: why a thin result was deferred, so the last failure names the real reason. */
+    val deferDetail: String = ""
 ) {
     /** The status the ZIP may ship: none when the snapshot is a dead run's leftovers. */
     val evidenceStatus: String get() = if (evidenceLive) status else ""
@@ -216,14 +218,19 @@ internal class AutoReportPulse(
         // next pulse; only a FRESH-but-thin snapshot gets the 2 h re-check, because a module that is
         // not current waits for a boot, an app open, a package replace or the periodic pulse.
         if (!collected.evidenceComplete) {
+            val owesBaseline = baseline != null && state.baselineSentVersion != baseline.versionCode
             return finish(
                 state,
                 PulseAction.DEFERRED,
                 start,
                 problems = 0,
                 sections = collected.sections,
-                detail = "evidence-thin",
-                baselineDeferred = collected.baselineFreshness == BaselineFreshness.FRESH
+                detail = collected.deferDetail.ifBlank { "evidence-thin" },
+                baselineDeferred = AutoReportEligibility.shouldRecheckBaseline(
+                    collected.baselineFreshness,
+                    owesBaseline = owesBaseline,
+                    hasPending = state.pending.isNotEmpty()
+                )
             )
         }
 

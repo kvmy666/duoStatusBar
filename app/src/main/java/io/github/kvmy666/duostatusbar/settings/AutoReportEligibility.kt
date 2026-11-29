@@ -19,6 +19,14 @@ internal object AutoReportEligibility {
         ModuleState.IOS_UNSUPPORTED
     )
 
+    /**
+     * R24 finding 1: a loaded, reporting module is asked for a fresh snapshot before its evidence is
+     * classified. The three non-reporting states and an unreadable health cannot answer, so asking
+     * would only make the pulse wait for a process that cannot write.
+     */
+    fun shouldRefresh(health: ModuleHealth?): Boolean =
+        health != null && health.state in reportingStates
+
     fun freshnessFor(
         health: ModuleHealth?,
         dumpBuild: String?,
@@ -52,10 +60,45 @@ internal object AutoReportEligibility {
         updatePending: Boolean
     ): Boolean {
         val build = dumpBuild?.trim()?.takeIf { it.isNotEmpty() }
+        // R24 finding 2: a dump with no version header is not proof of this build. Only an explicit
+        // current-build header makes the report complete.
         return evidenceLive &&
             status.isNotBlank() &&
             dump.isNotBlank() &&
-            (build == null || build == currentVersion) &&
+            build != null &&
+            build == currentVersion &&
             !updatePending
     }
+
+    /**
+     * R24 finding 4: the token a thin pulse stores as its failure detail. It names why the evidence is
+     * thin, and appends the class of the health/snapshot read that failed when one did.
+     */
+    fun deferDetail(
+        freshness: BaselineFreshness,
+        evidenceComplete: Boolean,
+        failure: String?
+    ): String {
+        if (evidenceComplete) return ""
+        val base = when (freshness) {
+            BaselineFreshness.NOT_LOADED -> "evidence-thin:not-loaded"
+            BaselineFreshness.STALE -> "evidence-thin:stale"
+            BaselineFreshness.UNKNOWN -> "evidence-thin:unknown"
+            BaselineFreshness.FRESH -> "evidence-thin:fresh-no-dump"
+        }
+        val errorClass = failure?.trim()?.takeIf { it.isNotEmpty() }
+        return if (errorClass == null) base else "$base:$errorClass"
+    }
+
+    /**
+     * R24 finding 3: a FRESH-but-thin snapshot is re-checked only when the pulse actually owes work. A
+     * fresh thin pulse with neither an unpaid baseline nor a queued problem must not chain a 2 h
+     * re-check forever.
+     */
+    fun shouldRecheckBaseline(
+        freshness: BaselineFreshness,
+        owesBaseline: Boolean,
+        hasPending: Boolean
+    ): Boolean =
+        freshness == BaselineFreshness.FRESH && (owesBaseline || hasPending)
 }

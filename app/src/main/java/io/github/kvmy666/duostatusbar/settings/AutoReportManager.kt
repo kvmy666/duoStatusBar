@@ -290,41 +290,32 @@ internal object AutoReportManager {
      * builder. The automatic path adds no module work and no continuous collection.
      */
     private fun collect(context: Context): AutoReportCollected {
-        // R24 addendum A: no report before activation. Health is read before every other input (and
-        // before root capture or SnapshotRefresh) because it is the live fact that decides whether the
-        // module has really run this build. A never-loaded, restart-pending, unreadable or
-        // not-reporting module returns a thin result the pulse defers without building a ZIP.
+        // R24 addendum A: no report before activation. Health is read before every other input because
+        // it decides whether the module has really run this build. A never-loaded, restart-pending,
+        // unreadable or not-reporting module returns a thin result the pulse defers without building a
+        // ZIP and without asking a process that cannot answer.
         val failures = ArrayList<String>()
-        val health = collectorRead("health", failures) { ModuleHealthCheck.of(context) }
-        val storedDumpBuild = runCatching { DuoPrefs.dump(context) }
-            .getOrDefault("")
-            .let { dumpVersion(it)?.trim()?.takeIf { build -> build.isNotEmpty() } }
-        val baselineFreshness = AutoReportEligibility.freshnessFor(
-            health,
-            storedDumpBuild,
-            BuildConfig.VERSION_NAME
-        )
-        if (baselineFreshness != BaselineFreshness.FRESH) {
-            return AutoReportCollected(
-                report = "",
-                logs = "",
-                status = "",
-                dump = "",
-                sections = 0,
-                problems = emptyList(),
-                evidenceLive = false,
-                baselineFreshness = baselineFreshness,
-                evidenceComplete = false
-            )
+        val healthBefore = collectorRead("health", failures) { ModuleHealthCheck.of(context) }
+        if (!AutoReportEligibility.shouldRefresh(healthBefore)) {
+            val freshness = AutoReportEligibility.freshnessFor(healthBefore, null, BuildConfig.VERSION_NAME)
+            return thinCollected(freshness, failures)
         }
-        // One bounded ask per pulse, after the freshness gate: a module that is not current is never
-        // asked, so the pulse cannot hang on a process that cannot answer.
+        // R24 finding 1: a loaded module is refreshed FIRST. A stored dump that still names the previous
+        // build must not be classified STALE and returned thin before the refresh can replace it.
         val snapshot = collectorRead("snapshot", failures) {
             SnapshotRefresh.refresh(context)
         } ?: SnapshotRefresh.stored(context)
+        // Re-read health after the refresh, so the classification and every downstream fact use the
+        // state that actually answered the request (manual reports already read health after refresh).
+        val health = collectorRead("health", failures) { ModuleHealthCheck.of(context) } ?: healthBefore
         val status = snapshot.status
         val dump = snapshot.dump
         val dumpBuild = dumpVersion(snapshot.dump)?.trim()?.takeIf { it.isNotEmpty() }
+        val baselineFreshness = AutoReportEligibility.freshnessFor(
+            health,
+            dumpBuild,
+            BuildConfig.VERSION_NAME
+        )
         val updatePending = health?.state == ModuleState.NEEDS_RESTART
         val evidenceLive = SnapshotRefresh.evidenceUsable(snapshot, health?.state)
         // R24 addendum B: the report must carry this build's status and full dump. A FRESH module with
@@ -338,19 +329,9 @@ internal object AutoReportManager {
             updatePending = updatePending
         )
         if (!evidenceComplete) {
-            return AutoReportCollected(
-                report = "",
-                logs = "",
-                status = status,
-                dump = dump,
-                sections = 0,
-                problems = emptyList(),
-                evidenceLive = evidenceLive,
-                baselineFreshness = baselineFreshness,
-                evidenceComplete = false
-            )
+            return thinCollected(baselineFreshness, failures, status, dump, evidenceLive)
         }
-        val captureAttempt = runCatching { RootLogs.collectSections(context) }
+        val captureAttempt = runCatching { RootLogs.collectSections(context, background = true) }
         val capture = captureAttempt.getOrNull()
         captureAttempt.exceptionOrNull()?.let {
             failures += "${it.javaClass.simpleName}: ${it.message}"
@@ -424,6 +405,30 @@ internal object AutoReportManager {
             baselineFreshness = baselineFreshness
         )
     }
+
+    /** The class of the first guarded read that failed, so a thin detail names the real cause. */
+    private fun failureClass(failures: List<String>): String? =
+        failures.firstOrNull()?.substringAfter(':', "")?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** A thin collection: no report, no ZIP, the exact reason the pulse keeps waiting. */
+    private fun thinCollected(
+        freshness: BaselineFreshness,
+        failures: List<String>,
+        status: String = "",
+        dump: String = "",
+        evidenceLive: Boolean = false
+    ): AutoReportCollected = AutoReportCollected(
+        report = "",
+        logs = "",
+        status = status,
+        dump = dump,
+        sections = 0,
+        problems = emptyList(),
+        evidenceLive = evidenceLive,
+        baselineFreshness = freshness,
+        evidenceComplete = false,
+        deferDetail = AutoReportEligibility.deferDetail(freshness, false, failureClass(failures))
+    )
 
     private fun zip(context: Context, collected: AutoReportCollected): ZipArtifact {
         val file = writeReportZip(

@@ -80,6 +80,32 @@ class AutoReportCollectorTest {
         assertFalse("the automatic collector must not use the capture-less builder", src.contains("buildDiagnostics("))
     }
 
+    /**
+     * Finding 1: a loaded module whose stored dump still names the previous build must be refreshed
+     * before the collector classifies freshness, or the stored dump can be STALE forever.
+     */
+    @Test
+    fun `the automatic collector refreshes a loaded module before classifying freshness`() {
+        val src = sourceOf("settings/AutoReportManager.kt")
+        val refreshAt = src.indexOf("SnapshotRefresh.refresh(context)")
+        val classifyAt = src.lastIndexOf("AutoReportEligibility.freshnessFor(")
+        assertTrue("the collector must refresh the snapshot", refreshAt > 0)
+        assertTrue("freshness must be classified after the refresh", classifyAt > refreshAt)
+        assertTrue(
+            "the loaded-module gate must be a pure rule",
+            src.contains("AutoReportEligibility.shouldRefresh(")
+        )
+    }
+
+    @Test
+    fun `the automatic collector passes the background flag to the root capture`() {
+        val src = sourceOf("settings/AutoReportManager.kt")
+        assertTrue(
+            "the worker must not prompt for root again after a measured failure",
+            src.contains("RootLogs.collectSections(context, background = true)")
+        )
+    }
+
     private fun sourceOf(relative: String): String {
         val rel = "src/main/java/io/github/kvmy666/duostatusbar/$relative"
         val file = listOf(File(rel), File("app/$rel"), File("../$rel"))

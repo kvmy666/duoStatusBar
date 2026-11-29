@@ -92,7 +92,12 @@ class AutoReportEligibilityTest {
     @Test
     fun `a live current-build status and dump are complete`() {
         assertTrue(complete(dump = "dump", dumpBuild = version))
-        assertTrue("an older module with no dump version is still complete", complete(dumpBuild = null))
+    }
+
+    @Test
+    fun `a dump without a version header is not proof of this build`() {
+        assertFalse("a markerless dump is thin", complete(dumpBuild = null))
+        assertFalse("a blank version is thin", complete(dumpBuild = " "))
     }
 
     @Test
@@ -110,6 +115,79 @@ class AutoReportEligibilityTest {
     @Test
     fun `a dead run's leftovers are thin`() {
         assertFalse(complete(live = false))
+    }
+
+    @Test
+    fun `only a loaded reporting module is asked for a fresh snapshot`() {
+        assertFalse("unreadable health proves nothing", AutoReportEligibility.shouldRefresh(null))
+        assertFalse(AutoReportEligibility.shouldRefresh(health(ModuleState.NEVER_LOADED)))
+        assertFalse(AutoReportEligibility.shouldRefresh(health(ModuleState.NEEDS_RESTART)))
+        assertFalse(AutoReportEligibility.shouldRefresh(health(ModuleState.NOT_REPORTING)))
+        assertTrue(AutoReportEligibility.shouldRefresh(health(ModuleState.OK)))
+        assertTrue(AutoReportEligibility.shouldRefresh(health(ModuleState.DISABLED)))
+        assertTrue(AutoReportEligibility.shouldRefresh(health(ModuleState.IOS_ACTIVE)))
+        assertTrue(AutoReportEligibility.shouldRefresh(health(ModuleState.IOS_UNSUPPORTED)))
+    }
+
+    @Test
+    fun `a thin detail names the real freshness reason`() {
+        assertEquals(
+            "evidence-thin:not-loaded",
+            AutoReportEligibility.deferDetail(BaselineFreshness.NOT_LOADED, false, null)
+        )
+        assertEquals(
+            "evidence-thin:stale",
+            AutoReportEligibility.deferDetail(BaselineFreshness.STALE, false, null)
+        )
+        assertEquals(
+            "evidence-thin:unknown",
+            AutoReportEligibility.deferDetail(BaselineFreshness.UNKNOWN, false, null)
+        )
+        assertEquals(
+            "evidence-thin:fresh-no-dump",
+            AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, null)
+        )
+        assertEquals(
+            "a complete collection is not thin",
+            "",
+            AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, true, null)
+        )
+    }
+
+    @Test
+    fun `a failed health or snapshot read is appended to the thin detail`() {
+        assertEquals(
+            "evidence-thin:not-loaded:IllegalStateException",
+            AutoReportEligibility.deferDetail(
+                BaselineFreshness.NOT_LOADED,
+                false,
+                "IllegalStateException"
+            )
+        )
+        assertEquals(
+            "evidence-thin:fresh-no-dump:IOException",
+            AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, "IOException")
+        )
+    }
+
+    @Test
+    fun `a fresh thin pulse only re-checks when a baseline or queue is owed`() {
+        assertTrue(
+            "an unpaid baseline is owed",
+            AutoReportEligibility.shouldRecheckBaseline(BaselineFreshness.FRESH, true, false)
+        )
+        assertTrue(
+            "a queued problem is owed",
+            AutoReportEligibility.shouldRecheckBaseline(BaselineFreshness.FRESH, false, true)
+        )
+        assertFalse(
+            "a fresh thin pulse with nothing owed must not chain forever",
+            AutoReportEligibility.shouldRecheckBaseline(BaselineFreshness.FRESH, false, false)
+        )
+        assertFalse(
+            "a non-fresh module waits for a trigger, not a re-check",
+            AutoReportEligibility.shouldRecheckBaseline(BaselineFreshness.STALE, true, true)
+        )
     }
 
     private fun complete(

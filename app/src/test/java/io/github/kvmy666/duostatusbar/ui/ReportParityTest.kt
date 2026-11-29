@@ -8,9 +8,12 @@ import io.github.kvmy666.duostatusbar.diagnostics.SectionState
 import io.github.kvmy666.duostatusbar.settings.AutoReportLedger
 import io.github.kvmy666.duostatusbar.settings.AutoReportState
 import io.github.kvmy666.duostatusbar.settings.AutoReportStore
+import io.github.kvmy666.duostatusbar.settings.ConsentGate
 import io.github.kvmy666.duostatusbar.settings.ConsentState
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
+import io.github.kvmy666.duostatusbar.settings.ReportDefaults
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -110,7 +113,7 @@ class ReportParityTest {
                 lastFailure = "upload:IOException"
             )
         )
-        val staleDay = autoReportFacts(context, now)!!
+        val staleDay = autoReportFacts(context, now)
         assertEquals("a stored day that is not today reads as zero", 0, staleDay.sendsToday)
         assertEquals("yes", staleDay.consent)
         assertEquals(123L, staleDay.lastPulseAt)
@@ -120,6 +123,55 @@ class ReportParityTest {
         store.save(
             AutoReportState(consent = ConsentState.YES, day = today, sendsToday = 2)
         )
-        assertEquals(2, autoReportFacts(context, now)!!.sendsToday)
+        assertEquals(2, autoReportFacts(context, now).sendsToday)
+    }
+
+    @Test
+    fun `the auto report section is present and names the effective consent`() {
+        autoReportFacts(context)
+        val diagnostics = buildDiagnostics(
+            context = context,
+            settings = DuoSettings(),
+            status = "",
+            history = emptyList(),
+            dump = "",
+            moduleLoadAt = 0L,
+            capture = capture,
+            captureText = logs
+        )
+        assertTrue("the auto report block must be present", diagnostics.contains("=== auto report ==="))
+        assertTrue("the block must name the effective consent", diagnostics.contains("consentEffective="))
+        assertFalse("a readable store must not render unavailable", diagnostics.contains("state=unavailable"))
+    }
+
+    @Test
+    fun `an unreadable store falls back to factual defaults`() {
+        val facts = fallbackAutoReportFacts()
+        assertEquals("unknown", facts.consent)
+        assertEquals(
+            "the effective consent is the default policy",
+            ConsentGate.enabled(ConsentState.UNANSWERED, ReportDefaults.ON_BY_DEFAULT),
+            facts.consentEffective
+        )
+        assertEquals(ReportDefaults.ON_BY_DEFAULT, facts.onByDefault)
+        assertEquals(0, facts.baselineSentVersion)
+        assertEquals(0L, facts.lastPulseAt)
+        assertEquals(0, facts.sendsToday)
+    }
+
+    @Test
+    fun `every manual report path guards the capture and clears its busy flag in a finally`() {
+        val src = listOf(
+            java.io.File("src/main/java/io/github/kvmy666/duostatusbar/ui/DuoSettingsScreen.kt"),
+            java.io.File("app/src/main/java/io/github/kvmy666/duostatusbar/ui/DuoSettingsScreen.kt"),
+            java.io.File("../app/src/main/java/io/github/kvmy666/duostatusbar/ui/DuoSettingsScreen.kt")
+        ).firstOrNull { it.isFile }?.readText()
+            ?: throw AssertionError("DuoSettingsScreen.kt not found")
+        assertTrue("manual captures must be guarded", src.contains("runCatching { RootLogs.collectSections(context) }"))
+        assertFalse("no manual path may call the throwing collect", src.contains("RootLogs.collect(context)"))
+        val finallyCount = Regex("""finally\s*\{""").findAll(src).count()
+        assertTrue("each manual path must reset its busy flag in a finally", finallyCount >= 4)
+        assertTrue("buildFullReport must receive the structured capture", src.contains("capture = capture"))
+        assertTrue("buildFullReport must receive the capture failure", src.contains("captureFailure = captureFailure"))
     }
 }
