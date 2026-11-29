@@ -18,14 +18,24 @@ import org.junit.Test
 class AutoReportReplayTest {
 
     private val dir = "replay/u1127"
+    private val dir1129 = "replay/u1129"
 
     @Test
     fun `all 19 field reports replay to their exact trigger sets`() {
-        val ids = read("$dir/index.txt").lines().map { it.trim() }.filter { it.isNotEmpty() }
-        assertEquals("the evidence index must list every report once", 19, ids.size)
+        assertReplay(dir, 19)
+    }
+
+    @Test
+    fun `the u1129 false positives replay to their corrected trigger sets`() {
+        assertReplay(dir1129, 5)
+    }
+
+    private fun assertReplay(directory: String, expected: Int) {
+        val ids = read("$directory/index.txt").lines().map { it.trim() }.filter { it.isNotEmpty() }
+        assertEquals("the evidence index must list every report once", expected, ids.size)
 
         ids.forEach { id ->
-            val text = read("$dir/$id.txt")
+            val text = read("$directory/$id.txt")
             assertTrue("fixture $id is empty", text.isNotBlank())
             val fixture = Fixture.parse(text)
             val actual = ProblemDetector.detect(fixture.inputs)
@@ -81,6 +91,8 @@ class AutoReportReplayTest {
                         duoEnabled = bool(headers["duoenabled"]),
                         iosActive = bool(headers["iosactive"]),
                         updatePending = bool(headers["updatepending"]),
+                        moduleLoadAt = headers["moduleloadat"]?.toLongOrNull() ?: 0L,
+                        now = headers["now"]?.toLongOrNull() ?: 0L,
                         capture = capture(blocks["capture"].orEmpty()),
                         captureFailure = headers["capturefailure"]
                     ),

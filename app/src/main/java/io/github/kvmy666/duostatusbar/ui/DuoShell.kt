@@ -606,7 +606,8 @@ fun CustomizationPage() {
                     onUpdate = { persist(it) },
                     matches = search,
                     iosAvailable = iosAvailable,
-                    iosFamily = iosFamily
+                    iosFamily = iosFamily,
+                    iosPieces = capability?.pieces.orEmpty()
                 )
 
                 // Engine selector card.

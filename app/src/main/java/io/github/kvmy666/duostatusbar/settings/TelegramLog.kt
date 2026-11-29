@@ -6,6 +6,7 @@ import io.github.kvmy666.duostatusbar.L
 import java.io.File
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.UUID
 import org.json.JSONObject
@@ -30,6 +31,47 @@ internal object TelegramLog {
 
     /** The automatic reporter's outcome, with a stable reason for the reporter-failure fingerprint. */
     data class RelaySendResult(val sent: Boolean, val error: String = "")
+
+    /** How long a connection may take to open; a connect failure is a safe retry. */
+    internal const val UPLOAD_CONNECT_TIMEOUT_MS = 15_000
+
+    /** How long to wait for the response after the body was written; expiry there is delivery-unknown. */
+    internal const val UPLOAD_READ_TIMEOUT_MS = 60_000
+
+    /** The result of one multipart upload, including whether the outcome is delivery-unknown. */
+    internal data class UploadOutcome(
+        val body: String?,
+        val delivered: Boolean,
+        val error: String,
+        val deliveryUnknown: Boolean = false
+    )
+
+    internal enum class UploadFailure { RETRY, DELIVERY_UNKNOWN, DELIVERED }
+
+    /**
+     * Classify an upload throw. A timeout while reading the response body after a known 2xx is a
+     * delivered report, not a retry: the relay already accepted it. A timeout after the whole body was
+     * written but before any response code was read is delivery-unknown (the relay may have accepted
+     * it), so re-sending would duplicate the report. Anything else is a safe retry.
+     */
+    internal fun classifyUploadFailure(
+        bodyWritten: Boolean,
+        httpCode: Int?,
+        error: Throwable
+    ): UploadFailure = when {
+        !bodyWritten || error !is SocketTimeoutException -> UploadFailure.RETRY
+        httpCode == null -> UploadFailure.DELIVERY_UNKNOWN
+        httpCode in 200..299 -> UploadFailure.DELIVERED
+        else -> UploadFailure.RETRY
+    }
+
+    /** Map an automatic-path upload outcome to the reporter's stable result. */
+    internal fun relayResult(outcome: UploadOutcome): RelaySendResult =
+        if (outcome.delivered) {
+            RelaySendResult(true)
+        } else {
+            RelaySendResult(false, outcome.error.ifBlank { "upload" })
+        }
 
     private const val API = "https://api.telegram.org"
 
@@ -120,7 +162,7 @@ internal object TelegramLog {
             extraFields = emptyMap(),
             headers = mapOf("X-Duo-Key" to relayKey)
         )
-        return if (outcome.ok) RelaySendResult(true) else RelaySendResult(false, outcome.error)
+        return relayResult(outcome)
     }
 
     /** The chat id of the most recent message sent to the bot, or null. See the class note. */
@@ -142,6 +184,9 @@ internal object TelegramLog {
     /**
      * POSTs the log as `multipart/form-data`. [extraFields] are added as form fields (the direct bot path
      * sends `chat_id`; the relay needs none). Returns whether the endpoint accepted it.
+     *
+     * Only [sendRelayOnly] maps delivery-unknown and 2xx-response-body-timeout outcomes to delivered;
+     * the manual path needs a body/ticket, so it returns FAILED for those outcomes.
      */
     private fun postMultipart(
         url: String,
@@ -151,51 +196,76 @@ internal object TelegramLog {
         headers: Map<String, String> = emptyMap()
     ): String? = postMultipartOutcome(url, file, caption, extraFields, headers).body
 
-    private data class PostOutcome(val body: String?, val ok: Boolean, val error: String)
-
     /**
-     * The one multipart upload. [PostOutcome.error] is a stable token (`not-configured`, `http-403`,
+     * The one multipart upload. [UploadOutcome.error] is a stable token (`not-configured`, `http-403`,
      * an exception class) that the automatic reporter stores in its fingerprint.
+     *
+     * A throw after the body was written but before a response code was read is delivery-unknown: the
+     * relay may have accepted the report, so the automatic path must stamp it rather than re-send it. A
+     * timeout while reading the response body after a known 2xx is delivered for the same reason.
+     * [connectionFactory] is injectable so that rule is pinned by a unit test.
      */
-    private fun postMultipartOutcome(
+    internal fun postMultipartOutcome(
         url: String,
         file: File,
         caption: String,
         extraFields: Map<String, String>,
-        headers: Map<String, String> = emptyMap()
-    ): PostOutcome = try {
-        val boundary = "----duo" + UUID.randomUUID().toString().replace("-", "")
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            for ((name, value) in headers) setRequestProperty(name, value)
+        headers: Map<String, String> = emptyMap(),
+        connectionFactory: (String) -> HttpURLConnection = {
+            URL(it).openConnection() as HttpURLConnection
         }
-        conn.outputStream.use { out ->
-            for ((name, value) in extraFields) field(out, boundary, name, value)
-            if (caption.isNotBlank()) field(out, boundary, "caption", caption)
-            filePart(out, boundary, "document", file)
-            out.write("--$boundary--\r\n".toByteArray())
+    ): UploadOutcome {
+        var bodyWritten = false
+        var httpCode: Int? = null
+        return try {
+            val boundary = "----duo" + UUID.randomUUID().toString().replace("-", "")
+            val conn = connectionFactory(url).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = UPLOAD_CONNECT_TIMEOUT_MS
+                readTimeout = UPLOAD_READ_TIMEOUT_MS
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                for ((name, value) in headers) setRequestProperty(name, value)
+            }
+            conn.outputStream.use { out ->
+                for ((name, value) in extraFields) field(out, boundary, name, value)
+                if (caption.isNotBlank()) field(out, boundary, "caption", caption)
+                filePart(out, boundary, "document", file)
+                out.write("--$boundary--\r\n".toByteArray())
+            }
+            // Only after the whole block completes is the body fully handed to the socket.
+            bodyWritten = true
+            val code = conn.responseCode
+            httpCode = code
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() }
+            if (code !in 200..299) {
+                L.w("log upload HTTP $code: ${body?.take(200)}")
+            } else {
+                L.i("log delivered (${file.length()} bytes)")
+            }
+            runCatching { conn.disconnect() }
+            if (code in 200..299) {
+                UploadOutcome(body, true, "")
+            } else {
+                UploadOutcome(null, false, "http-$code")
+            }
+        } catch (t: Throwable) {
+            when (classifyUploadFailure(bodyWritten, httpCode, t)) {
+                UploadFailure.DELIVERY_UNKNOWN -> {
+                    L.w("log upload response timed out after the body was written; delivery unknown, treated as delivered")
+                    UploadOutcome(null, true, "", deliveryUnknown = true)
+                }
+                UploadFailure.DELIVERED -> {
+                    L.w("log upload response body timed out after HTTP $httpCode; treated as delivered")
+                    UploadOutcome(null, true, "", deliveryUnknown = false)
+                }
+                UploadFailure.RETRY -> {
+                    L.w("telegram send: ${t.javaClass.simpleName}: ${t.message}")
+                    UploadOutcome(null, false, t.javaClass.simpleName)
+                }
+            }
         }
-        val code = conn.responseCode
-        val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-            ?.bufferedReader()?.use { it.readText() }
-        if (code !in 200..299) {
-            L.w("log upload HTTP $code: ${body?.take(200)}")
-        } else {
-            L.i("log delivered (${file.length()} bytes)")
-        }
-        conn.disconnect()
-        if (code in 200..299) {
-            PostOutcome(body, true, "")
-        } else {
-            PostOutcome(null, false, "http-$code")
-        }
-    } catch (t: Throwable) {
-        L.w("telegram send: ${t.javaClass.simpleName}: ${t.message}")
-        PostOutcome(null, false, t.javaClass.simpleName)
     }
 
     private fun field(out: OutputStream, boundary: String, name: String, value: String) {

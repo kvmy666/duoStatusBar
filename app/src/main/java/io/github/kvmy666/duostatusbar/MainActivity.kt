@@ -7,15 +7,18 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import io.github.kvmy666.duostatusbar.settings.AutoReportManager
 import io.github.kvmy666.duostatusbar.settings.AutoReportStore
 import io.github.kvmy666.duostatusbar.settings.ConsentGate
+import io.github.kvmy666.duostatusbar.settings.ReportDefaults
 import io.github.kvmy666.duostatusbar.ui.ConsentDialog
 import io.github.kvmy666.duostatusbar.ui.DuoShell
 import io.github.kvmy666.duostatusbar.ui.DuoTheme
@@ -38,14 +41,15 @@ class MainActivity : ComponentActivity() {
             DuoTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val context = LocalContext.current
-                    // Shown only while the question is unanswered; a stored yes/no is never re-asked.
-                    var showConsent by remember {
-                        mutableStateOf(ConsentGate.shouldShow(AutoReportStore.consent(context)))
+                    val consent = remember { AutoReportStore.consent(context) }
+                    val reaskedVersion = remember { AutoReportStore.reaskedVersion(context) }
+                    var showConsent by rememberSaveable {
+                        mutableStateOf(ConsentGate.shouldShowDialog(consent, reaskedVersion, ReportDefaults.ON_BY_DEFAULT))
                     }
                     // The one automatic-report state: both the Settings switch and the Report switch
                     // read it, and the consent dialog writes it too, so the answer is visible at once.
                     var autoReport by remember {
-                        mutableStateOf(ConsentGate.enabled(AutoReportStore.consent(context)))
+                        mutableStateOf(ConsentGate.enabled(consent, ReportDefaults.ON_BY_DEFAULT))
                     }
                     fun setAutoReport(on: Boolean) {
                         AutoReportManager.answerConsent(context, on)
@@ -56,6 +60,12 @@ class MainActivity : ComponentActivity() {
                         onToggleAutoReport = ::setAutoReport
                     )
                     if (showConsent) {
+                        // R23: record the one-time re-ask when it is actually shown (not the opt-in first question).
+                        LaunchedEffect(Unit) {
+                            if (ConsentGate.shouldReask(consent, reaskedVersion, ReportDefaults.ON_BY_DEFAULT)) {
+                                AutoReportStore.markReasked(context, BuildConfig.VERSION_CODE)
+                            }
+                        }
                         ConsentDialog { allow ->
                             setAutoReport(allow)
                             showConsent = false

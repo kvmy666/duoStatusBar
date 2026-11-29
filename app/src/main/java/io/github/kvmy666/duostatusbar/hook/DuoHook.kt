@@ -24,6 +24,8 @@ import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.Breadcrumb
 import io.github.kvmy666.duostatusbar.hook.events.flashlightStateFromDispatch
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.OplusMarker
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.rom.RomDetection
@@ -295,6 +297,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             if (iosLive && !keepIosOnUnreachable(next.owner, action)) {
                 iosTeardown(next)
             }
+            // BUG-4: the renderer the live element was created with, before either commit below moves
+            // the cached feature set to the newly read stage.
+            val liveRenderer = features.renderer
             commitFeatures(stage, snapshot, override, next)
             if (!next.duoRuntime) {
                 settingsRereadAttempt = 0
@@ -329,6 +334,40 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 enable(ctx, attempt = 0)
                 reporter.report(ctx, stage, settings, features.owner)
                 return@guard
+            }
+            // BUG-4: a live stage change (2 -> 1 or 1 -> 2) resolves a different renderer. Rebuild the
+            // element with the same safe teardown + fresh attach path; the fresh attach reads the
+            // current stage, so it creates the right renderer without a System UI restart. Stage 0
+            // already returned above on its existing teardown path.
+            val duoHost = host
+            if (refreshed.owner == BarOwner.DUO && duoHost != null &&
+                LiveApply.needsRendererRebuild(liveRenderer, refreshed.renderer, duoHost.duo != null)
+            ) {
+                val root = liveStatusBarRoot()
+                if (root == null) {
+                    L.w("renderer change with no attached status-bar window - will retry")
+                    // commitFeatures already moved the cached renderer to the new stage, so the retry
+                    // would return early on the live element; keep the plan for attach() to consume.
+                    duoHost.requestRebuild(LiveRebuild.ENGINE)
+                    scheduleAttach(attempt = 0)
+                    reporter.report(ctx, stage, settings, features.owner)
+                    return@guard
+                }
+                L.i("renderer change: stage=$stage ${liveRenderer.tag} -> ${refreshed.renderer.tag}")
+                if (!duoHost.rebuildForLiveSettings(root, LiveRebuild.ENGINE)) {
+                    L.w("renderer rebuild failed - retrying the attach (no restart)")
+                    scheduleAttach(attempt = 0)
+                    reporter.report(ctx, stage, settings, features.owner)
+                    return@guard
+                }
+                // The rebuild dropped every extra bar with the old element; rebuild them exactly as the
+                // existing settings-rebuild branch does.
+                lastDuoExtraAttachAt = 0L
+                shadeRoot?.let { attachExtraBars(it) }
+                host?.setMainBarVisible(!shadedOrQsExpanded)
+                if (qsExpanded || notificationExpanded) {
+                    host?.setPanelOwner(if (qsExpanded) "qs header" else "shade header")
+                }
             }
             when (action) {
                 // B: a teardown must diff the stopped set, not the DUO set that triggered it, or it
@@ -484,14 +523,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // R4: the battery owner and the Oplus placement binder are per-family pieces. A skipped
             // family logs one `unsupported` line (never on OxygenOS, whose log is frozen) and keeps
             // the stock piece; the resource engine stays process-wide as before.
-            if (IosV2Profile.batteryFamily(rom.id)) {
+            if (CapabilityTable.legacyGate(rom.id, "battery")) {
                 IosBatteryV2.install(lp.classLoader, rom.id)
                 Breadcrumb.step("install:ios-battery-ok")
             } else {
                 logIosPieceUnsupported("battery")
                 Breadcrumb.step("install:ios-battery-skip")
             }
-            if (IosV2Profile.typePlacementFamily(rom.id)) {
+            if (CapabilityTable.legacyGate(rom.id, "type")) {
                 IosMobileTypePlacement.install(lp.classLoader)
                 Breadcrumb.step("install:ios-placement-ok")
             } else {
@@ -653,7 +692,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      * Uses the family's own battery owner ([IosBatteryV2.installedFor]); a foreign hook never counts.
      */
     private fun iosDeliverable(): Boolean =
-        IosV2Profile.engineFamily(rom.id) &&
+        CapabilityTable.legacyGate(rom.id, "engine") &&
             IosResourceEngine.installed &&
             IosBatteryV2.installedFor(rom.id)
 
@@ -720,7 +759,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 settings
             )
             IosMobileTypePlacement.activate(
-                if (IosV2Profile.typePlacementFamily(rom.id)) rom.id else null,
+                if (CapabilityTable.legacyGate(rom.id, "type")) rom.id else null,
                 rom.systemUiPackage
             )
             // R8 owners are installed only on the iOS path; a Duo user pays nothing for them. The boot
@@ -728,15 +767,15 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // first bind; a late V2 switch installs them here and the next bind reconciles.
             // R4: the stacked-SIM and hide-extras binder hooks are measured Oplus classes only, so they
             // are installed only on a family that owns them (never on Samsung).
-            val stackedSupported = IosV2Profile.stackedFamily(rom.id)
-            val extrasSupported = IosV2Profile.extrasFamily(rom.id)
+            val stackedSupported = CapabilityTable.legacyGate(rom.id, "stacked")
+            val extrasSupported = CapabilityTable.legacyGate(rom.id, "extras")
             if (stackedSupported) IosStackedSim.install(lp.classLoader)
             if (extrasSupported) IosExtras.install(lp.classLoader, rom.systemUiPackage)
             // R8: the order path is enabled only on OxygenOS, where the swap is measured. Samsung
             // exposes the same class names but the permutation is UNVERIFIED there; enabling it could
             // desynchronise slot/view indices, so every other family keeps stock order (restore is a
             // no-op when inactive).
-            if (IosV2Profile.orderFamily(rom.id)) {
+            if (CapabilityTable.legacyGate(rom.id, "order")) {
                 // Repeat the idempotent install in case a previous teardown released the hooks.
                 IosIconOrder.install(lp.classLoader)
                 IosIconOrder.activate()
@@ -841,7 +880,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private fun logIosV2Unavailable(next: FeatureSet) {
         if (!features.iosRuntime && !next.iosRuntime) return
         when {
-            !IosV2Profile.engineFamily(rom.id) ->
+            !CapabilityTable.legacyGate(rom.id, "engine") ->
                 IosV2Log.branchOnce("ios.route", "v2 missing family=${rom.id} - stock bar kept")
             !IosResourceEngine.installed ->
                 IosV2Log.branchOnce("ios.route", "v2 missing class=IosResourceEngine - stock bar kept")
@@ -1047,6 +1086,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // not visible) must not downgrade the family the one-shot iOS hooks were installed for; the
         // resolver merges that install record, so every context caller sees the same family.
         rom = RomResolver.resolve(ctx)
+        if (rom.id != "oxygenos") L.guard("capability shadow") { CapabilityLog.record(ctx, rom) }
         // R6/D13/D14: the family is known now, so the iOS owner decision can stop trusting a saved ON.
         // A new process has not attempted a route yet, so it starts from "not failed".
         IosAvailability.routeFailed = false
@@ -1599,36 +1639,33 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     "com.android.systemui.shade.NotificationShadeWindowControllerImpl",
                     lp.classLoader
                 )
-                try {
-                    handles += XposedHelpers.findAndHookMethod(
-                        cls, "onShadeOrQsExpanded", java.lang.Boolean::class.java,
-                        coverageCallback
-                    )
-                    DuoLog.event(
-                        ui = rom.id, surface = "shade", stage = "hook",
-                        clazz = "NotificationShadeWindowControllerImpl",
-                        hook = "onShadeOrQsExpanded", result = "ok"
-                    )
-                    L.i("shade/QS coverage hook installed")
-                } catch (t: Throwable) {
-                    DuoLog.event(
-                        ui = rom.id, surface = "shade", stage = "hook",
-                        clazz = "NotificationShadeWindowControllerImpl",
-                        hook = "onShadeOrQsExpanded", result = "fail",
-                        reason = DuoLog.HOOK_INSTALL_FAILED,
-                        detail = "${t.javaClass.simpleName}: ${t.message}"
-                    )
-                    L.w("shade/QS coverage hook install failed: ${t.javaClass.simpleName}: ${t.message}")
+                val cover = ShadeCoverLookup.find(cls)
+                if (cover == null) {
+                    logCoverFallback("method absent")
+                } else {
+                    try {
+                        handles += XposedBridge.hookMethod(cover, coverageCallback)
+                        DuoLog.event(
+                            ui = rom.id, surface = "shade", stage = "hook",
+                            clazz = "NotificationShadeWindowControllerImpl",
+                            hook = "onShadeOrQsExpanded", result = "ok"
+                        )
+                        L.i("shade/QS coverage hook installed")
+                    } catch (t: Throwable) {
+                        DuoLog.event(
+                            ui = rom.id, surface = "shade", stage = "hook",
+                            clazz = "NotificationShadeWindowControllerImpl",
+                            hook = "onShadeOrQsExpanded", result = "fail",
+                            reason = DuoLog.HOOK_INSTALL_FAILED,
+                            detail = "${t.javaClass.simpleName}: ${t.message}"
+                        )
+                        logOnce.once("shade-cover-error") {
+                            L.w("shade/QS coverage hook error (onShadeOrQsExpanded): ${t.javaClass.simpleName}: ${t.message}")
+                        }
+                    }
                 }
             } catch (t: Throwable) {
-                DuoLog.event(
-                    ui = rom.id, surface = "shade", stage = "hook",
-                    clazz = "NotificationShadeWindowControllerImpl",
-                    hook = "onShadeOrQsExpanded", result = "fail",
-                    reason = DuoLog.HOOK_ABSENT,
-                    detail = "${t.javaClass.simpleName}: ${t.message}"
-                )
-                L.w("shade/QS coverage hook absent: ${t.javaClass.simpleName}: ${t.message}")
+                logCoverFallback("${t.javaClass.simpleName}: ${t.message}")
             }
 
             var phase = "manager"
@@ -1730,7 +1767,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 DuoLog.event(
                     ui = rom.id, surface = "shade", stage = "hook",
                     clazz = "ShadeExpansionStateManager",
-                    hook = "onPanelExpansionChanged", result = "fail",
+                    hook = "onPanelExpansionChanged", result = "fallback",
                     reason = DuoLog.PANEL_HOOK_ABSENT,
                     detail = "${t.javaClass.simpleName}: ${t.message}"
                 )
@@ -1751,6 +1788,23 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             qsExpanded = false
             notificationExpanded = false
             shadedOrQsExpanded = false
+        }
+    }
+
+    /**
+     * The shade/QS coverage hook is optional: without it the panel owner uses the attach-order fallback.
+     * Log once and record a per-piece fallback event, never the required-hook failure wording.
+     */
+    private fun logCoverFallback(detail: String) {
+        DuoLog.event(
+            ui = rom.id, surface = "shade", stage = "hook",
+            clazz = "NotificationShadeWindowControllerImpl",
+            hook = "onShadeOrQsExpanded", result = "fallback",
+            reason = DuoLog.HOOK_ABSENT,
+            detail = detail
+        )
+        logOnce.once("shade-cover-fallback") {
+            L.i("shade/QS coverage hook unavailable ($detail) - panel owner uses attach order")
         }
     }
 

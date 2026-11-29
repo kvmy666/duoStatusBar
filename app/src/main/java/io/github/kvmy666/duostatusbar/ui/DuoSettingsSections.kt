@@ -146,13 +146,28 @@ internal fun iosTuningEnabled(
 ): Boolean = settings.iosMode && available
 
 // --------------------------------------------------------------------- iOS 27 mode
+
+/** The iOS piece ids the app can label, in the order the section lists them. */
+private val IOS_PIECE_LABELS = listOf(
+    "engine" to R.string.settings_ios_piece_engine,
+    "battery" to R.string.settings_ios_piece_battery,
+    "wifi" to R.string.settings_ios_piece_wifi,
+    "cell" to R.string.settings_ios_piece_cell,
+    "label" to R.string.settings_ios_piece_label,
+    "stacked" to R.string.settings_ios_piece_stacked,
+    "extras" to R.string.settings_ios_piece_extras,
+    "order" to R.string.settings_ios_piece_order,
+    "clock" to R.string.settings_ios_piece_clock
+)
+
 @Composable
 internal fun IosModeSection(
     settings: DuoSettings,
     onUpdate: (DuoSettings) -> Unit,
     matches: SearchGate,
     iosAvailable: Boolean = true,
-    iosFamily: String = ""
+    iosFamily: String = "",
+    iosPieces: Map<String, String> = emptyMap()
 ) {
     val available = iosAvailable
     if (matches(
@@ -195,6 +210,20 @@ internal fun IosModeSection(
                     text = stringResource(
                         R.string.settings_ios_unsupported_detail,
                         IosCapability.availableHint(iosFamily)
+                    ),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            val unsupportedPieceLabels = IOS_PIECE_LABELS
+                .filter { (id, _) -> iosPieces[id] == "UNSUPPORTED" }
+                .map { (_, label) -> stringResource(label) }
+            if (unsupportedPieceLabels.isNotEmpty()) {
+                // A supported UI can still lack individual pieces; keep the switch usable and name
+                // exactly which pieces fall back to the stock bar.
+                Text(
+                    text = stringResource(
+                        R.string.settings_ios_piece_unsupported,
+                        unsupportedPieceLabels.joinToString(", ")
                     ),
                     style = MaterialTheme.typography.bodySmall
                 )

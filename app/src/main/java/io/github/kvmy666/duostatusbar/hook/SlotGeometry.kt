@@ -224,3 +224,72 @@ internal fun normalSeatTranslationX(
     offsetPx: Int,
     rtl: Boolean
 ): Int = containerWidth - viewWidth - endPadding + offsetPx
+
+/**
+ * The (container width, child left) pair a right-seat translation was computed from.
+ *
+ * A right seat is an absolute translation derived from both numbers. The first attach runs before the
+ * stock icons are hidden and before the strip has laid the element out, so both values change on the
+ * next layout; the recorded pair is what lets [seatIsStale] detect that and re-derive the translation.
+ */
+internal data class SeatStamp(
+    val parentWidth: Int,
+    val childLeft: Int,
+    val clipRight: Int = Int.MAX_VALUE
+)
+
+/** True when a layout changed a number the right-seat translation depends on. */
+internal fun seatIsStale(
+    stamp: SeatStamp?,
+    parentWidth: Int,
+    childLeft: Int,
+    clipRight: Int = Int.MAX_VALUE
+): Boolean =
+    stamp != null &&
+        (stamp.parentWidth != parentWidth || stamp.childLeft != childLeft || stamp.clipRight != clipRight)
+
+/**
+ * Moves [translation] left only as far as needed for a [viewWidth] view at [viewScreenLeft] to end at
+ * the nearest clipping ancestor's screen right. Clipping is a hard bound, so a positive result may
+ * become negative when the view is wider than the space left.
+ */
+internal fun fitTranslationToClip(
+    translation: Int,
+    viewScreenLeft: Int,
+    viewWidth: Int,
+    clipRight: Int
+): Int = minOf(translation, clipRight - viewScreenLeft - viewWidth)
+
+/** What a seat-owner layout pass should do while another animation may own `translationX`. */
+internal enum class SeatDecision {
+    /** The (width, child left) pair is unchanged; nothing to do. */
+    NONE,
+
+    /** The pair changed, but holding/shaking owns the translation; remember it for a later flush. */
+    DEFER,
+
+    /** The pair changed and the translation is free; re-derive it now. */
+    RESEAT
+}
+
+internal fun seatDecision(holding: Boolean, shaking: Boolean, stale: Boolean): SeatDecision = when {
+    !stale -> SeatDecision.NONE
+    holding || shaking -> SeatDecision.DEFER
+    else -> SeatDecision.RESEAT
+}
+
+/**
+ * Right-seat translation for a [viewLeft] child in a [parentWidth] container.
+ *
+ * [normalSeatTranslationX] seats a child that gravity puts at the parent's start; the child may already
+ * have flowed to [viewLeft], so the translation is the remaining distance. The pair ([parentWidth],
+ * [viewLeft]) is exactly what [SeatStamp] records.
+ */
+internal fun rightSeatTranslationX(
+    parentWidth: Int,
+    side: Int,
+    endPadding: Int,
+    offsetPx: Int,
+    viewLeft: Int,
+    rtl: Boolean
+): Int = normalSeatTranslationX(parentWidth, side, endPadding, offsetPx, rtl) - viewLeft

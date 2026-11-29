@@ -1,0 +1,35 @@
+name: 20261128-183753
+moduleState: OK
+moduleEnabled: true
+duoEnabled: true
+iosActive: false
+updatePending: false
+expect:
+--- status
+process=com.android.systemui pid=28465 · owner=duo · stage=2 · renderer=Rive · attached=true · size=132% · offset=0dp · split=false · lock=false · icons=0dp · edge=100% · percent=true · rev=276 · riveAttempts=0
+--- dump
+--- moduleLog
+1795862256078 process=com.android.systemui pid=28465 ui=aosp surface=shade stage=hook class=NotificationShadeWindowControllerImpl id=- hook=onShadeOrQsExpanded result=fail reason=HOOK_INSTALL_FAILED detail=NoSuchMethodError: com.android.systemui.shade.NotificationShadeWindowControllerImpl#onShadeOrQsExpanded[class java.lang.Boolean]#exact build=2.1.6
+1795862256079 process=com.android.systemui pid=28465 shade/QS coverage hook install failed: NoSuchMethodError: com.android.systemui.shade.NotificationShadeWindowControllerImpl#onShadeOrQsExpanded[class java.lang.Boolean]#exact
+1795862256087 process=com.android.systemui pid=28465 ui=aosp surface=shade stage=hook class=ShadeExpansionStateManager id=- hook=onPanelExpansionChanged result=fail reason=PANEL_HOOK_ABSENT detail=XposedHelpers$ClassNotFoundError: java.lang.ClassNotFoundException: com$android$systemui$shade$PanelType build=2.1.6
+1795862256088 process=com.android.systemui pid=28465 shade panel expansion lookup failed at phase=panelType sdk=35 panelFallback=attach-order - panel owner falls back to attach order: XposedHelpers$ClassNotFoundError: java.lang.ClassNotFoundException: com$android$systemui$shade$PanelType
+--- capture
+=== capture route ===
+state=present reason=-
+rootKind=none · route=module_log · su=su · suAbs=false · shizuku=off · sui=false · rootGranted=false
+rootAttempted=false shizukuAttempted=false
+=== safe mode ===
+state=present reason=-
+safeMode=no
+counter=1
+=== systemui deaths ===
+state=present reason=-
+deaths=0
+safeMode=no
+safeModeCounter=1
+uptime=unknown
+crashRecords=0
+=== app-side facts (no privilege) ===
+state=present reason=-
+MANUFACTURER=INFINIX BRAND=Infinix MODEL=redacted
+SDK=35 RELEASE=15

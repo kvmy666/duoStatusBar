@@ -28,11 +28,30 @@ class AutoReportStoreTest {
     private fun fp() = ProblemDetector.fingerprint(problem, identity.version, identity.model)
 
     @Test
-    fun `default consent is unanswered and therefore off`() {
+    fun `default consent is unanswered and enabled by default`() {
         val store = AutoReportStore.open(context)
         assertEquals(ConsentState.UNANSWERED, store.load().consent)
-        assertFalse(ConsentGate.enabled(store.load().consent))
+        assertTrue(ConsentGate.enabled(store.load().consent))
         assertFalse(AutoReportStore.firstPulseDone(context))
+    }
+
+    @Test
+    fun `opt-in fallback leaves unanswered disabled`() {
+        val store = AutoReportStore.open(context)
+        assertFalse(ConsentGate.enabled(store.load().consent, onByDefault = false))
+        assertTrue(ConsentGate.shouldShow(store.load().consent, onByDefault = false))
+    }
+
+    @Test
+    fun `the re-ask marker defaults to zero and persists without touching consent`() {
+        AutoReportStore.writeConsent(context, ConsentState.NO)
+        assertEquals(0, AutoReportStore.reaskedVersion(context))
+
+        AutoReportStore.markReasked(context, 117)
+
+        assertEquals(117, AutoReportStore.reaskedVersion(context))
+        assertEquals(ConsentState.NO, AutoReportStore.consent(context))
+        assertFalse(ConsentGate.shouldReask(AutoReportStore.consent(context), 117))
     }
 
     @Test

@@ -118,13 +118,14 @@ class DuoIconHostBoxTest {
     }
 
     /**
-     * The fallback decision is wider than [DuoIconHost.hasBox], which stays strict, but only for an
-     * attached Rive: a not-shown bar is deferred instead of treated as a bind failure. Canvas and
-     * detached views keep the strict rule. Evidence: the 2026-11-27 LG LM-V600, OnePlus PLK110 and
-     * Samsung SM-S948Q reports, where Rive bound before the main bar was shown.
+     * The fallback decision is wider than [DuoIconHost.hasBox], which stays strict: a not-shown but
+     * attached bar is pending, never a bind failure. The rule is renderer-independent (R22 BUG-3):
+     * Canvas used to be held to the strict rule and lost its box while the bar was not shown.
+     * Evidence: the 2026-11-27 reports, where Rive bound before the main bar was shown, and the R21
+     * Canvas 0x0 / anti-thrash restore.
      */
     @Test
-    fun `a not-shown attached Rive defers the box judgement`() {
+    fun `a not-shown attached element defers the box judgement for every renderer`() {
         assertTrue(
             DuoIconHost.attachBoxAcceptable(
                 parentOk = true, hasBox = false, shown = false, attached = true, deferHidden = true
@@ -153,15 +154,21 @@ class DuoIconHostBoxTest {
             )
         )
         assertFalse(
-            "a detached Rive is not deferred",
+            "a detached element is not deferred",
             DuoIconHost.attachBoxAcceptable(
                 parentOk = true, hasBox = false, shown = false, attached = false, deferHidden = true
             )
         )
-        assertFalse(
-            "Canvas keeps the strict rule",
+        assertTrue(
+            "Canvas defers exactly like Rive when attached and not shown (R22 BUG-3)",
             DuoIconHost.attachBoxAcceptable(
                 parentOk = true, hasBox = false, shown = false, attached = true, deferHidden = false
+            )
+        )
+        assertFalse(
+            "a shown 0x0 Canvas still fails",
+            DuoIconHost.attachBoxAcceptable(
+                parentOk = true, hasBox = false, shown = true, attached = true, deferHidden = false
             )
         )
     }

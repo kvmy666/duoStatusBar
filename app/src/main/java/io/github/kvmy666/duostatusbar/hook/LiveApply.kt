@@ -8,6 +8,9 @@ import io.github.kvmy666.duostatusbar.settings.DuoPrefs
  */
 internal enum class LiveRebuild { NONE, DESIGN, ENGINE, SIZE }
 
+/** The branch `attach()` takes before it would otherwise return true for a live element. */
+internal enum class LiveAttachAction { CREATE, KEEP, REBUILD }
+
 /**
  * Decides, without touching Android, whether a settings change can be applied to the live element.
  *
@@ -18,6 +21,33 @@ internal enum class LiveRebuild { NONE, DESIGN, ENGINE, SIZE }
  * would tear down a working element on every rotation. No element means nothing to rebuild.
  */
 internal object LiveApply {
+
+    /**
+     * BUG-4: a live stage change that resolves a different renderer must rebuild the element. Only a
+     * live element can be rebuilt, and only a renderer-to-renderer switch counts: NONE is the stage-0
+     * teardown path, and no element means the next attach already reads the current stage.
+     */
+    fun needsRendererRebuild(
+        previous: DuoRenderer?,
+        next: DuoRenderer?,
+        hasElement: Boolean
+    ): Boolean =
+        hasElement && previous != null && next != null &&
+            previous != DuoRenderer.NONE && next != DuoRenderer.NONE && previous != next
+
+    /**
+     * Merge a requested rebuild into the one already pending. A real plan is never clobbered by a
+     * later request; this is what lets a null-root retry keep the reason it was scheduled for.
+     */
+    fun nextPendingRebuild(current: LiveRebuild, requested: LiveRebuild): LiveRebuild =
+        if (current != LiveRebuild.NONE) current else requested
+
+    /** What `attach()` does with a live element: keep it, consume a pending rebuild, or create one. */
+    fun attachAction(hasElement: Boolean, pending: LiveRebuild): LiveAttachAction = when {
+        !hasElement -> LiveAttachAction.CREATE
+        pending != LiveRebuild.NONE -> LiveAttachAction.REBUILD
+        else -> LiveAttachAction.KEEP
+    }
 
     fun plan(
         previousDesign: String?,

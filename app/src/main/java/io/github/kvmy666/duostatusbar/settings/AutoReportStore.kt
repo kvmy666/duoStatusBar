@@ -16,13 +16,19 @@ internal data class AutoReportState(
     val pending: List<PendingProblem> = emptyList(),
     val day: Long = 0L,
     val sendsToday: Int = 0,
-    val overflow: Int = 0
+    val overflow: Int = 0,
+    val baselineSentVersion: Int = 0,
+    val baselineDeferSince: Long = 0L,
+    val baselineDeferVersion: Int = 0
 )
 
 /** Persistence boundary: the real store is a dedicated prefs file; tests use an in-memory one. */
 internal interface AutoReportStateStore {
     fun load(): AutoReportState
     fun save(state: AutoReportState)
+
+    /** Saves pulse progress without touching the consent key; a pulse cannot write YES back. */
+    fun saveProgress(state: AutoReportState) = save(state)
 }
 
 /**
@@ -96,6 +102,14 @@ internal object AutoReportLedger {
     fun summaryDelivered(state: AutoReportState): AutoReportState =
         state.copy(counts = emptyMap(), overflow = 0)
 
+    /** Only a delivered baseline stamps the version; a failed upload is retried. */
+    fun baselineDelivered(state: AutoReportState, versionCode: Int): AutoReportState =
+        state.copy(
+            baselineSentVersion = versionCode,
+            baselineDeferSince = 0L,
+            baselineDeferVersion = 0
+        )
+
     fun queueReporterFailure(
         state: AutoReportState,
         stage: String,
@@ -127,14 +141,23 @@ internal object AutoReportStore {
     private const val KEY_DAY = "day"
     private const val KEY_SENDS = "sends_today"
     private const val KEY_OVERFLOW = "overflow"
+    private const val KEY_BASELINE = "baseline_sent_version"
+    private const val KEY_BASELINE_DEFER_SINCE = "baseline_defer_since"
+    private const val KEY_BASELINE_DEFER_VERSION = "baseline_defer_version"
+    private const val KEY_REASKED = "reasked_version"
 
     fun open(context: Context): AutoReportStateStore = PrefsStore(context.applicationContext)
 
     fun consent(context: Context): ConsentState = open(context).load().consent
 
     fun writeConsent(context: Context, state: ConsentState) {
-        val store = open(context)
-        store.save(store.load().copy(consent = state))
+        val editor = prefs(context).edit()
+        when (state) {
+            ConsentState.YES -> editor.putString(KEY_CONSENT, "yes")
+            ConsentState.NO -> editor.putString(KEY_CONSENT, "no")
+            ConsentState.UNANSWERED -> editor.remove(KEY_CONSENT)
+        }
+        editor.apply()
     }
 
     fun firstPulseDone(context: Context): Boolean =
@@ -147,6 +170,18 @@ internal object AutoReportStore {
     /** Consent (or a fresh toggle-on) asks for the one immediate pulse again. */
     fun markFirstPulsePending(context: Context) {
         prefs(context).edit().putBoolean(KEY_FIRST_PULSE_DONE, false).apply()
+    }
+
+    /**
+     * The version whose no was already re-asked, or 0 when it never was. Kept outside
+     * [AutoReportState] so a pulse writing progress can never reset the marker.
+     */
+    fun reaskedVersion(context: Context): Int =
+        prefs(context).getInt(KEY_REASKED, 0).coerceAtLeast(0)
+
+    /** Records that the no-re-ask was shown; any non-zero value satisfies [ConsentGate.shouldReask]. */
+    fun markReasked(context: Context, versionCode: Int) {
+        prefs(context).edit().putInt(KEY_REASKED, versionCode).apply()
     }
 
     private fun prefs(context: Context) =
@@ -176,11 +211,18 @@ internal object AutoReportStore {
                 pending = decodePending(p.getString(KEY_PENDING, "").orEmpty()),
                 day = p.getLong(KEY_DAY, 0L),
                 sendsToday = p.getInt(KEY_SENDS, 0).coerceAtLeast(0),
-                overflow = p.getInt(KEY_OVERFLOW, 0).coerceAtLeast(0)
+                overflow = p.getInt(KEY_OVERFLOW, 0).coerceAtLeast(0),
+                baselineSentVersion = p.getInt(KEY_BASELINE, 0).coerceAtLeast(0),
+                baselineDeferSince = p.getLong(KEY_BASELINE_DEFER_SINCE, 0L).coerceAtLeast(0L),
+                baselineDeferVersion = p.getInt(KEY_BASELINE_DEFER_VERSION, 0).coerceAtLeast(0)
             )
         }
 
-        override fun save(state: AutoReportState) {
+        override fun save(state: AutoReportState) = write(state, includeConsent = true)
+
+        override fun saveProgress(state: AutoReportState) = write(state, includeConsent = false)
+
+        private fun write(state: AutoReportState, includeConsent: Boolean) {
             val editor = prefs().edit()
                 .putString(KEY_SENT, state.sent.joinToString("\n"))
                 .putString(
@@ -194,10 +236,15 @@ internal object AutoReportStore {
                 .putLong(KEY_DAY, state.day)
                 .putInt(KEY_SENDS, state.sendsToday)
                 .putInt(KEY_OVERFLOW, state.overflow)
-            when (state.consent) {
-                ConsentState.YES -> editor.putString(KEY_CONSENT, "yes")
-                ConsentState.NO -> editor.putString(KEY_CONSENT, "no")
-                ConsentState.UNANSWERED -> editor.remove(KEY_CONSENT)
+                .putInt(KEY_BASELINE, state.baselineSentVersion)
+                .putLong(KEY_BASELINE_DEFER_SINCE, state.baselineDeferSince)
+                .putInt(KEY_BASELINE_DEFER_VERSION, state.baselineDeferVersion)
+            if (includeConsent) {
+                when (state.consent) {
+                    ConsentState.YES -> editor.putString(KEY_CONSENT, "yes")
+                    ConsentState.NO -> editor.putString(KEY_CONSENT, "no")
+                    ConsentState.UNANSWERED -> editor.remove(KEY_CONSENT)
+                }
             }
             editor.apply()
         }

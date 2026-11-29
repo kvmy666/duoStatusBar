@@ -15,24 +15,28 @@ import io.github.kvmy666.duostatusbar.RootLogs
 import io.github.kvmy666.duostatusbar.hook.rom.RomMarkerSource
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
 import io.github.kvmy666.duostatusbar.ui.buildDiagnostics
+import io.github.kvmy666.duostatusbar.ui.dumpVersion
 import io.github.kvmy666.duostatusbar.ui.moduleLogFromDump
 import io.github.kvmy666.duostatusbar.ui.reportEvidence
 import io.github.kvmy666.duostatusbar.ui.reportRom
 import io.github.kvmy666.duostatusbar.ui.writeReportZip
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.withLock
 
 /**
  * Owns the schedule and the real collector/zipper/sender for automatic reports.
  *
- * The schedule follows consent: one immediate unique pulse, then a unique 24-hour periodic pulse, or
- * nothing at all. Turning consent off cancels both unique work names immediately. The collector reads
- * only what the module already wrote; it never adds work to the module's hot path.
+ * The schedule follows consent: one immediate/first pulse, one baseline per version (with a 2 h
+ * re-check chain), and the 24 h periodic pulse, or nothing at all. Turning consent off cancels every
+ * unique work name immediately. The collector reads only what the module already wrote; it never adds
+ * work to the module's hot path.
  */
 internal object AutoReportManager {
 
     const val FIRST_PULSE = "duo-auto-report-first"
     const val PERIODIC_PULSE = "duo-auto-report-24h"
+    const val BASELINE_PULSE = "duo-auto-report-baseline"
     const val PERIOD_HOURS = 24L
 
     /** Schedules or cancels work to match the stored consent. Idempotent; never throws. */
@@ -40,15 +44,34 @@ internal object AutoReportManager {
         val app = context.applicationContext
         try {
             val workManager = WorkManager.getInstance(app)
-            if (!ConsentGate.enabled(AutoReportStore.consent(app))) {
+            val state = AutoReportStore.open(app).load()
+            if (!ConsentGate.enabled(state.consent, ReportDefaults.ON_BY_DEFAULT)) {
                 cancel(workManager)
                 return
             }
             val constraints = constraints()
-            if (!AutoReportStore.firstPulseDone(app)) {
+            val firstDone = AutoReportStore.firstPulseDone(app)
+            if (!firstDone) {
                 // KEEP: an app start must not replace a first pulse that is still waiting/running.
                 workManager.enqueueUniqueWork(
                     FIRST_PULSE,
+                    ExistingWorkPolicy.KEEP,
+                    OneTimeWorkRequestBuilder<AutoReportWorker>()
+                        .setConstraints(constraints)
+                        .build()
+                )
+            }
+            if (BaselineSchedule.shouldEnqueue(
+                    state.consent,
+                    state.baselineSentVersion,
+                    BuildConfig.VERSION_CODE,
+                    firstDone,
+                    ReportDefaults.ON_BY_DEFAULT
+                )
+            ) {
+                // KEEP: one baseline per version; an app start must not replace a waiting one.
+                workManager.enqueueUniqueWork(
+                    BASELINE_PULSE,
                     ExistingWorkPolicy.KEEP,
                     OneTimeWorkRequestBuilder<AutoReportWorker>()
                         .setConstraints(constraints)
@@ -71,11 +94,36 @@ internal object AutoReportManager {
         }
     }
 
+    /**
+     * Re-check a deferred baseline in ~2 h. It appends to the single [BASELINE_PULSE] chain: a
+     * running/pending baseline chain is appended to, so there never is a second baseline work racing
+     * the first; the 48 h rule ends the chain.
+     */
+    fun scheduleBaselineRecheck(context: Context) {
+        val app = context.applicationContext
+        try {
+            if (!ConsentGate.enabled(AutoReportStore.consent(app), ReportDefaults.ON_BY_DEFAULT)) return
+            WorkManager.getInstance(app).enqueueUniqueWork(
+                BASELINE_PULSE,
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                OneTimeWorkRequestBuilder<AutoReportWorker>()
+                    .setInitialDelay(BaselineGate.RECHECK_MS, TimeUnit.MILLISECONDS)
+                    .setConstraints(constraints())
+                    .build()
+            )
+        } catch (t: Throwable) {
+            L.w("auto report baseline recheck: ${t.javaClass.simpleName}: ${t.message}")
+            recordScheduleFailure(app, t)
+        }
+    }
+
     /** Stores the dialog/toggle answer and immediately starts or cancels the schedule. */
     fun answerConsent(context: Context, allow: Boolean) {
         val app = context.applicationContext
         AutoReportStore.writeConsent(app, if (allow) ConsentState.YES else ConsentState.NO)
         if (!allow) {
+            // A user who just turned it off must never see the no-re-ask for this build.
+            AutoReportStore.markReasked(app, BuildConfig.VERSION_CODE)
             try {
                 cancel(WorkManager.getInstance(app))
             } catch (t: Throwable) {
@@ -101,18 +149,29 @@ internal object AutoReportManager {
         apply(app)
     }
 
+    /** WorkManager can run the periodic and baseline workers together; one pulse at a time means the
+     *  second loads the first's stamp, so one version can never send two baselines. */
+    private val pulseLock = java.util.concurrent.locks.ReentrantLock()
+
+    /** Schedule failures can arrive on the main thread; never let them wait for a mid-upload pulse. */
+    private val failureWriter = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "duo-report-failure").apply { isDaemon = true }
+    }
+
     /** Runs one pulse synchronously; the worker calls this on its IO dispatcher. */
-    fun runPulse(context: Context): PulseResult {
+    fun runPulse(context: Context): PulseResult = pulseLock.withLock {
         val app = context.applicationContext
         val identity = identity(app)
-        return AutoReportPulse(
+        val now = System.currentTimeMillis()
+        AutoReportPulse(
             store = AutoReportStore.open(app),
-            clock = { System.currentTimeMillis() },
+            clock = { now },
             elapsedClock = { System.nanoTime() / 1_000_000L },
             identity = identity,
             collector = { collect(app) },
             zipper = { zip(app, it) },
-            sender = RelaySender(app)
+            sender = RelaySender(app),
+            baseline = baselineTarget(app)
         ).run()
     }
 
@@ -136,18 +195,34 @@ internal object AutoReportManager {
      * retries it. Recording is itself guarded — reporting must never be the reason a schedule dies.
      */
     internal fun recordScheduleFailure(context: Context, error: Throwable) {
-        runCatching { recordReporterFailure(context, "schedule", error) }
-            .onFailure {
-                L.w("auto report schedule failure not recorded: ${it.javaClass.simpleName}: ${it.message}")
+        val app = context.applicationContext
+        if (pulseLock.tryLock()) {
+            try {
+                recordFailureLocked(app, "schedule", error)
+            } catch (t: Throwable) {
+                L.w("auto report schedule failure not recorded: ${t.javaClass.simpleName}: ${t.message}")
+            } finally {
+                pulseLock.unlock()
             }
+        } else {
+            // A pulse is uploading; a boot/package broadcast must not block on it.
+            runCatching {
+                failureWriter.execute {
+                    runCatching { recordReporterFailure(app, "schedule", error) }
+                        .onFailure {
+                            L.w("auto report schedule failure not recorded: ${it.javaClass.simpleName}: ${it.message}")
+                        }
+                }
+            }.onFailure {
+                L.w("auto report schedule failure queue: ${it.javaClass.simpleName}: ${it.message}")
+            }
+        }
     }
 
-    /** Persists a failure of the reporter itself so the next pulse retries it. */
-    fun recordReporterFailure(context: Context, stage: String, error: Throwable) {
-        val app = context.applicationContext
+    private fun recordFailureLocked(app: Context, stage: String, error: Throwable) {
         val identity = identity(app)
         val store = AutoReportStore.open(app)
-        store.save(
+        store.saveProgress(
             AutoReportLedger.queueReporterFailure(
                 store.load(),
                 stage,
@@ -158,6 +233,10 @@ internal object AutoReportManager {
         )
     }
 
+    /** Persists a failure of the reporter itself so the next pulse retries it. */
+    fun recordReporterFailure(context: Context, stage: String, error: Throwable): Unit =
+        pulseLock.withLock { recordFailureLocked(context.applicationContext, stage, error) }
+
     private fun constraints(): Constraints = Constraints.Builder()
         .setRequiresBatteryNotLow(true)
         .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -166,6 +245,16 @@ internal object AutoReportManager {
     private fun cancel(workManager: WorkManager) {
         workManager.cancelUniqueWork(FIRST_PULSE)
         workManager.cancelUniqueWork(PERIODIC_PULSE)
+        workManager.cancelUniqueWork(BASELINE_PULSE)
+    }
+
+    private fun baselineTarget(context: Context): BaselineTarget {
+        val updatedAt = try {
+            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        } catch (_: Throwable) {
+            0L
+        }
+        return BaselineTarget(BuildConfig.VERSION_CODE, updatedAt)
     }
 
     private fun identity(context: Context): AutoReportIdentity {
@@ -221,6 +310,22 @@ internal object AutoReportManager {
         // Health is read before the evidence decision: it is the live fact that says whether a
         // timed-out snapshot is a dead run's leftovers (NEVER_LOADED) or still this module's evidence.
         val health = collectorRead("health", failures) { ModuleHealthCheck.of(context) }
+        val moduleLoadAt = health?.loadedAt
+            ?: runCatching { DuoPrefs.moduleLoadTime(context) }.getOrDefault(0L)
+        val detectedAt = System.currentTimeMillis()
+        // NEVER_LOADED wins (a module that is not loaded is not a wait reason); a pending restart, or a
+        // running/dump version that is not this APK, means the evidence describes the previous build.
+        val dumpBuild = dumpVersion(snapshot.dump)?.trim()?.takeIf { it.isNotEmpty() }
+        val runningBuild = health?.runningVersion?.trim()?.takeIf { it.isNotEmpty() }
+        val runsPreviousBuild = health?.state == ModuleState.NEEDS_RESTART ||
+            (runningBuild != null && runningBuild != BuildConfig.VERSION_NAME) ||
+            (dumpBuild != null && dumpBuild != BuildConfig.VERSION_NAME)
+        val baselineFreshness = when {
+            health?.state == ModuleState.NEVER_LOADED -> BaselineFreshness.NOT_LOADED
+            runsPreviousBuild -> BaselineFreshness.STALE
+            health == null -> BaselineFreshness.UNKNOWN
+            else -> BaselineFreshness.FRESH
+        }
         val evidenceLive = SnapshotRefresh.evidenceUsable(snapshot, health?.state)
         val evidence = reportEvidence(status, dump, snapshot.dumpAt, evidenceLive)
         val current = DuoPrefs.read(context)
@@ -256,7 +361,9 @@ internal object AutoReportManager {
                 iosActive = iosActive,
                 updatePending = updatePending,
                 capture = capture,
-                captureFailure = captureFailure
+                captureFailure = captureFailure,
+                moduleLoadAt = moduleLoadAt,
+                now = detectedAt
             )
         )
         val logs = capture?.render().orEmpty()
@@ -281,7 +388,8 @@ internal object AutoReportManager {
             dumpAt = evidence.dumpAt,
             sections = capture?.sections?.size ?: 0,
             problems = problems,
-            evidenceLive = evidenceLive
+            evidenceLive = evidenceLive,
+            baselineFreshness = baselineFreshness
         )
     }
 

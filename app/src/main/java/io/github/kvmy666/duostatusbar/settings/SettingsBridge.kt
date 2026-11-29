@@ -57,11 +57,18 @@ internal object SettingsBridge {
     }
 }
 
-/** Push the settings once after a reboot, so the module has them without waiting for the app to open. */
+/**
+ * Push the settings once after a reboot or an app update, so the module has them without waiting for
+ * the app to open, and reconcile the automatic-report schedule for the new build.
+ */
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
-            SettingsBridge.push(context.applicationContext)
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED ||
+            intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+        ) {
+            val app = context.applicationContext
+            SettingsBridge.push(app)
+            AutoReportManager.apply(app)
         }
     }
 }

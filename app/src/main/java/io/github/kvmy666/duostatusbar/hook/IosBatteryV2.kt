@@ -17,6 +17,7 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
 import java.util.Collections
@@ -98,12 +99,14 @@ internal object IosBatteryV2 : IosDiagnosticSource {
      * R17D: ColorOS also proves the Oplus binder hook ([IosV2Profile.requiresOplusBinder]); OxygenOS
      * keeps its measured view-only rule.
      */
-    internal fun installedFor(familyId: String): Boolean = IosV2Profile.batteryOwnerInstalled(
-        familyId,
-        oplusConstructorHooked,
-        aospConstructorHooked,
-        oplusBinderHooked
-    )
+    internal fun installedFor(familyId: String): Boolean =
+        CapabilityTable.legacyGate(familyId, "battery") &&
+            IosV2Profile.batteryOwnerInstalled(
+                familyId,
+                oplusConstructorHooked,
+                aospConstructorHooked,
+                oplusBinderHooked
+            )
 
     private var installDone = false
 

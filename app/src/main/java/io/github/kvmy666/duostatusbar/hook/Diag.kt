@@ -11,6 +11,7 @@ import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.DeviceFacts
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.ProcessIdentity
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
@@ -164,6 +165,7 @@ internal object Diag {
                     "panelExpansionKind=${rom.panelExpansionKind} panelHookMeasured=${rom.panelHookMeasured} " +
                     "panelOwnerAvailable=${rom.panelOwnerAvailable}")
             appendLine("  source=${if (fromAsset) "asset-profile" else "code-default"}")
+            CapabilityLog.romFamilyLine(rom.id, CapabilityLog.selectionFor(context, rom))?.let { appendLine("  $it") }
 
             appendLine("systemui:")
             appendLine(
@@ -262,6 +264,8 @@ internal object Diag {
             appendLine("  renderer=${element?.rendererName ?: "none"} ready=${element?.isReady ?: false}")
             // B3: one line, absent while Rive bound. The reason code names the failed stage.
             RiveBindReport.last()?.let { appendLine("  " + riveBindDiagLine(it)) }
+            // R22 rule 4: only a failed visibility proof writes here, so a healthy dump is unchanged.
+            BoxProofReport.dumpLines().forEach { appendLine(it) }
             // Additive: the iOS Rive breaker is gone, so `iosAttempts` stays 0 for dump compatibility.
             // Read the mode from the dump's settings when present, otherwise the last cached read;
             // never an extra provider read.

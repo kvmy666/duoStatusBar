@@ -1,5 +1,7 @@
 package io.github.kvmy666.duostatusbar.hook
 
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
+
 /**
  * How iOS mode is delivered on the current ROM.
  *
@@ -35,19 +37,24 @@ internal object IosV2Profile {
     /**
      * The resource engine owns Wi-Fi/cell/type replacement only on these families.
      *
-     * Every other family is DORMANT (R13) measured data, not unsupported hardware: its resource table
-     * is kept so a later route flip needs no new evidence, but no live route activates it.
+     * R20 M1: the table is the owner; this wrapper keeps the historical call sites and their exact
+     * boolean answer. Every other family is DORMANT (R13) measured data, not unsupported hardware: its
+     * resource table is kept so a later route flip needs no new evidence, but no live route activates it.
      */
-    fun engineFamily(id: String): Boolean =
-        id == "oxygenos" || id == "samsung" || id == "coloros"
+    fun engineFamily(id: String): Boolean = CapabilityTable.legacyGate(id, "engine")
 
     /** The battery hook is needed whenever the engine is (one owner per icon). */
-    fun batteryFamily(id: String): Boolean = engineFamily(id)
+    fun batteryFamily(id: String): Boolean = CapabilityTable.legacyGate(id, "battery")
 
     /**
      * R4: the single battery owner per family, or null when iOS battery mode is not delivered there.
      * OxygenOS and ColorOS/realme -> the measured Oplus view/binder; Samsung -> the AOSP
      * `BatteryMeterView`.
+     *
+     * R20 M1: the capability table names the battery owner `IMAGE`, which is the drawn-image owner, not
+     * the OPLUS/AOSP constructor split this function decides. The route/install gates therefore stay
+     * on the old owner split: it is the freeze-safe rule and changing owner terms here would change
+     * which hook satisfies the family.
      */
     fun batteryOwner(id: String): IosBatteryOwner? = when (id) {
         "oxygenos", "coloros" -> IosBatteryOwner.OPLUS
@@ -85,14 +92,14 @@ internal object IosV2Profile {
      * binder classes as OxygenOS; every hook is guarded and logs a per-piece miss when a class is
      * absent, so the stock bar is kept.
      */
-    fun stackedFamily(id: String): Boolean = id == "oxygenos" || id == "coloros"
+    fun stackedFamily(id: String): Boolean = CapabilityTable.legacyGate(id, "stacked")
 
     /**
      * R4/R8: the hide-extras leaves are measured Oplus binders. ColorOS/realme shares the same Oplus
      * binder classes as OxygenOS; every hook is guarded and logs a per-piece miss when a class is
      * absent, so the stock bar is kept.
      */
-    fun extrasFamily(id: String): Boolean = id == "oxygenos" || id == "coloros"
+    fun extrasFamily(id: String): Boolean = CapabilityTable.legacyGate(id, "extras")
 
     /**
      * R4: the route-unavailable battery line.
@@ -110,7 +117,7 @@ internal object IosV2Profile {
         }
 
     /** Data-type placement (OxygenOS `mobile_type` child) is measured only here. */
-    fun typePlacementFamily(id: String): Boolean = id == "oxygenos"
+    fun typePlacementFamily(id: String): Boolean = CapabilityTable.legacyGate(id, "type")
 
     /**
      * The order path is enabled only on OxygenOS, where the swap is measured. Samsung exposes the same
@@ -118,7 +125,7 @@ internal object IosV2Profile {
      * ColorOS is UNVERIFIED too, and enabling it could desynchronise slot/view indices. Every other
      * family keeps stock order.
      */
-    fun orderFamily(id: String): Boolean = id == "oxygenos"
+    fun orderFamily(id: String): Boolean = CapabilityTable.legacyGate(id, "order")
 }
 
 /**
@@ -135,6 +142,7 @@ internal fun iosRoute(
     batteryInstalled: Boolean
 ): IosRoute = when {
     !iosRuntime -> IosRoute.NONE
-    IosV2Profile.engineFamily(familyId) && engineInstalled && batteryInstalled -> IosRoute.V2
+    CapabilityTable.legacyGate(familyId, "engine") && engineInstalled && batteryInstalled ->
+        IosRoute.V2
     else -> IosRoute.NONE
 }

@@ -52,7 +52,9 @@ class AutoReportWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
     override suspend fun doWork(): Result {
         val context = applicationContext
-        if (!ConsentGate.enabled(AutoReportStore.consent(context))) return Result.success()
+        if (!ConsentGate.enabled(AutoReportStore.consent(context), ReportDefaults.ON_BY_DEFAULT)) {
+            return Result.success()
+        }
         return try {
             val result = withContext(Dispatchers.IO) { AutoReportManager.runPulse(context) }
             L.i(result.logLine())
@@ -60,6 +62,11 @@ class AutoReportWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 L.w("auto report pulse failed: ${result.detail}")
                 // The pulse already persisted its own collect/zip/upload failure.
                 return Result.retry()
+            }
+            if (result.baselineDeferred) {
+                L.i("auto report baseline deferred: ${result.detail}")
+                // A problem ZIP may still have been sent this pulse; the baseline keeps waiting.
+                AutoReportManager.scheduleBaselineRecheck(context)
             }
             finishPulse(
                 failure = null,

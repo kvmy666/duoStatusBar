@@ -5,6 +5,7 @@ import io.github.kvmy666.duostatusbar.R
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,12 +54,16 @@ import app.rive.runtime.kotlin.core.RendererType
 import app.rive.runtime.kotlin.core.ViewModelInstance
 import io.github.kvmy666.duostatusbar.hook.DuoBinder
 import io.github.kvmy666.duostatusbar.hook.DuoBinding
+import io.github.kvmy666.duostatusbar.hook.DuoCanvasView
 import io.github.kvmy666.duostatusbar.hook.DuoMapping
+import io.github.kvmy666.duostatusbar.hook.DuoPart
 import io.github.kvmy666.duostatusbar.hook.DuoVisual
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.ui.GlassSlider
 import io.github.kvmy666.duostatusbar.ui.GlassSwitch
 import io.github.kvmy666.duostatusbar.ui.demoPhase
+import io.github.kvmy666.duostatusbar.ui.rivePreviewBudget
+import io.github.kvmy666.duostatusbar.ui.shouldUseRivePreview
 import kotlinx.coroutines.delay
 
 /**
@@ -209,10 +214,21 @@ private fun PreviewPane(
     revealMs: Int = 1000
 ) {
     val context = LocalContext.current
-    val riveOk = remember { RiveInit.ensure(context) }
+    val nativeAvailable = remember { RiveInit.ensure(context) }
+    val resumed = rememberResumed()
+    val useRive = rememberRivePreviewPermit(nativeAvailable, resumed)
 
-    if (!riveOk) {
-        Box(modifier = modifier.background(Color(0xFF202024)))
+    if (!useRive) {
+        // No native runtime, no surface, or no budget: draw the same element with the plain Canvas
+        // renderer instead of composing a live TextureView (BUG-5/6). Never an empty box.
+        Box(modifier = modifier.alpha(if (active) 1f else 0f)) {
+            CanvasPreview(
+                visual = visual,
+                rawRes = rawRes,
+                modifier = Modifier.fillMaxSize().padding(8.dp),
+                active = active
+            )
+        }
         return
     }
 
@@ -293,16 +309,27 @@ private fun PreviewPane(
         AndroidView(
             modifier = Modifier.fillMaxSize().padding(8.dp),
             factory = { ctx ->
-                createRiveView(ctx, instance, rawRes, pollHandle).also { view ->
+                val view = createRiveView(ctx, instance, rawRes, pollHandle)
+                if (view != null) {
                     rive.value = view
                     if (!active) view.post {
                         try { view.artboardRenderer?.stop() } catch (t: Throwable) {
                             L.w("preview renderer stop: ${t.javaClass.simpleName}: ${t.message}")
                         }
                     }
+                    view
+                } else {
+                    // The native check passed but construction failed: keep the same box drawing.
+                    DuoCanvasView(ctx, DuoPart.ALL, canvasDesignStyle(rawRes))
                 }
             },
             update = { view ->
+                if (view is DuoCanvasView) {
+                    view.render(visual)
+                    view.setRenderActive(active)
+                    return@AndroidView
+                }
+                if (view !is RiveAnimationView) return@AndroidView
                 if (!active) {
                     try {
                         view.artboardRenderer?.stop()
@@ -350,6 +377,9 @@ fun DuoRivePreview(
     val handler = remember { Handler(Looper.getMainLooper()) }
     var phase by remember { mutableFloatStateOf(0f) }
     val resumed = rememberResumed()
+    val context = LocalContext.current
+    val nativeAvailable = remember { RiveInit.ensure(context) }
+    val useRive = rememberRivePreviewPermit(nativeAvailable, resumed)
     val idleStop = remember {
         Runnable {
             try {
@@ -403,29 +433,56 @@ fun DuoRivePreview(
     } else {
         modifier.size(size)
     }
+    val scale = scaleFrom + (1f - scaleFrom) * phase
     Box(
         modifier = surface,
         contentAlignment = Alignment.Center
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx -> createRiveView(ctx, instance, rawRes).also { rive.value = it } },
-            update = { view ->
-                val visual = visualAt(phase)
-                // Only push when the snapshot actually changes, and only once the view model has bound:
-                // the phase moves every frame, but the state machine needs one write per state.
-                val binding = instance.value
-                if (binding != null && visual != lastVisual.value) {
-                    pushVisual(binding, visual)
-                    lastVisual.value = visual
-                    wakeStillRenderer(view, handler, idleStop)
+        if (!useRive) {
+            CanvasPreview(
+                visual = visualAt(phase),
+                rawRes = rawRes,
+                modifier = Modifier.fillMaxSize(),
+                scaleX = scale,
+                scaleY = scale,
+                translationXDp = slideDp * phase
+            )
+        } else {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    val view = createRiveView(ctx, instance, rawRes)
+                    if (view != null) {
+                        rive.value = view
+                        view
+                    } else {
+                        DuoCanvasView(ctx, DuoPart.ALL, canvasDesignStyle(rawRes))
+                    }
+                },
+                update = { view ->
+                    val visual = visualAt(phase)
+                    if (view is DuoCanvasView) {
+                        view.render(visual)
+                        view.scaleX = scale
+                        view.scaleY = scale
+                        view.translationX = slideDp * phase * view.resources.displayMetrics.density
+                        return@AndroidView
+                    }
+                    if (view !is RiveAnimationView) return@AndroidView
+                    // Only push when the snapshot actually changes, and only once the view model has bound:
+                    // the phase moves every frame, but the state machine needs one write per state.
+                    val binding = instance.value
+                    if (binding != null && visual != lastVisual.value) {
+                        pushVisual(binding, visual)
+                        lastVisual.value = visual
+                        wakeStillRenderer(view, handler, idleStop)
+                    }
+                    view.scaleX = scale
+                    view.scaleY = scale
+                    view.translationX = slideDp * phase * view.resources.displayMetrics.density
                 }
-                val scale = scaleFrom + (1f - scaleFrom) * phase
-                view.scaleX = scale
-                view.scaleY = scale
-                view.translationX = slideDp * phase * view.resources.displayMetrics.density
-            }
-        )
+            )
+        }
     }
 }
 
@@ -446,109 +503,150 @@ fun DuoRiveStill(
     // A different drawing needs a different Rive view: the builder reads the resource once, so the
     // old view cannot be repointed. Keying on the resource recreates the view (and its binding) only
     // when the user actually switches design.
-    key(rawRes) {
-        val instance = remember { mutableStateOf<DuoBinding?>(null) }
-        val lastVisual = remember { mutableStateOf<DuoVisual?>(null) }
-        val lastTranslation = remember { mutableStateOf(Float.NaN) }
-        val rive = remember { mutableStateOf<RiveAnimationView?>(null) }
-        val handler = remember { Handler(Looper.getMainLooper()) }
-        val idleLogged = remember { booleanArrayOf(false) }
-
-        // The state machine's idle animations loop forever, so without this the still would advance and
-        // draw at frame rate for as long as the screen is open — the same drain the status-bar view
-        // pauses for in DuoRiveView. Every real change re-arms the pause; a still that settles costs
-        // nothing until the next change.
-        val idleStop = remember {
-            Runnable {
-                try {
-                    val renderer = rive.value?.artboardRenderer
-                    if (renderer?.isPlaying == true) {
-                        renderer.stop()
-                        if (!idleLogged[0]) {
-                            idleLogged[0] = true
-                            L.d("preview renderer paused (idle)")
-                        }
-                    }
-                } catch (t: Throwable) {
-                    L.w("preview idle stop: ${t.javaClass.simpleName}: ${t.message}")
-                }
-            }
-        }
-        val hardStop = remember {
-            Runnable {
-                try {
-                    rive.value?.artboardRenderer?.stop()
-                } catch (t: Throwable) {
-                    L.w("preview hard stop: ${t.javaClass.simpleName}: ${t.message}")
-                }
-            }
-        }
-        DisposableEffect(Unit) {
-            onDispose {
-                handler.removeCallbacks(idleStop)
-                handler.removeCallbacks(hardStop)
-                try {
-                    rive.value?.artboardRenderer?.stop()
-                } catch (t: Throwable) {
-                    L.w("preview renderer stop: ${t.javaClass.simpleName}: ${t.message}")
-                }
-                rive.value = null
-            }
-        }
-
-        // The caller supplies the bounded size (the Home/Customization previews pass an explicit
-        // square). Clipping keeps the Fit.CONTAIN drawing inside that slot on every device density
-        // without changing the update path, so a live settings change still pushes immediately.
-        AndroidView(
+    val context = LocalContext.current
+    val nativeAvailable = remember { RiveInit.ensure(context) }
+    val resumed = rememberResumed()
+    val useRive = rememberRivePreviewPermit(nativeAvailable, resumed)
+    if (!useRive) {
+        CanvasPreview(
+            visual = visual,
+            rawRes = rawRes,
             modifier = modifier.clipToBounds(),
-            factory = { ctx -> createRiveView(ctx, instance, rawRes).also { rive.value = it } },
-            update = { view ->
-                val binding = instance.value
-                val wasEventVisible = lastVisual.value?.eventVisible == true
-                var changed = false
-                if (binding != null && visual != lastVisual.value) {
-                    pushVisual(binding, visual)
-                    lastVisual.value = visual
-                    changed = true
-                }
-                if (translationXDp != lastTranslation.value) {
-                    lastTranslation.value = translationXDp
-                    view.translationX = translationXDp * view.resources.displayMetrics.density
-                    changed = true
-                }
-                // Never arm the stop before the first snapshot is drawn: the file's own first frame is
-                // not the caller's state, and the binding may not have landed yet.
-                if (changed && lastVisual.value != null) {
-                    when {
-                        // Event start: draw it and arm a bounded stop so the preview cannot loop forever.
-                        visual.eventVisible -> {
-                            wakeStillRenderer(view, handler, idleStop)
-                            if (hardStopAfterMs > 0L) {
-                                handler.removeCallbacks(hardStop)
-                                handler.postDelayed(hardStop, hardStopAfterMs)
+            translationXDp = translationXDp
+        )
+    } else {
+        key(rawRes) {
+            val instance = remember { mutableStateOf<DuoBinding?>(null) }
+            val lastVisual = remember { mutableStateOf<DuoVisual?>(null) }
+            val lastTranslation = remember { mutableStateOf(Float.NaN) }
+            val rive = remember { mutableStateOf<RiveAnimationView?>(null) }
+            val handler = remember { Handler(Looper.getMainLooper()) }
+            val idleLogged = remember { booleanArrayOf(false) }
+
+            // The state machine's idle animations loop forever, so without this the still would advance
+            // and draw at frame rate for as long as the screen is open — the same drain the status-bar
+            // view pauses for in DuoRiveView. Every real change re-arms the pause; a still that settles
+            // costs nothing until the next change.
+            val idleStop = remember {
+                Runnable {
+                    try {
+                        val renderer = rive.value?.artboardRenderer
+                        if (renderer?.isPlaying == true) {
+                            renderer.stop()
+                            if (!idleLogged[0]) {
+                                idleLogged[0] = true
+                                L.d("preview renderer paused (idle)")
                             }
                         }
-                        // Event end: do not wake the renderer again (that would cancel the idle stop).
-                        wasEventVisible -> Unit
-                        // Ordinary still change: show it, then pause when it settles.
-                        else -> wakeStillRenderer(view, handler, idleStop)
+                    } catch (t: Throwable) {
+                        L.w("preview idle stop: ${t.javaClass.simpleName}: ${t.message}")
                     }
                 }
             }
-        )
+            val hardStop = remember {
+                Runnable {
+                    try {
+                        rive.value?.artboardRenderer?.stop()
+                    } catch (t: Throwable) {
+                        L.w("preview hard stop: ${t.javaClass.simpleName}: ${t.message}")
+                    }
+                }
+            }
+            DisposableEffect(Unit) {
+                onDispose {
+                    handler.removeCallbacks(idleStop)
+                    handler.removeCallbacks(hardStop)
+                    try {
+                        rive.value?.artboardRenderer?.stop()
+                    } catch (t: Throwable) {
+                        L.w("preview renderer stop: ${t.javaClass.simpleName}: ${t.message}")
+                    }
+                    rive.value = null
+                }
+            }
+
+            // The caller supplies the bounded size (the Home/Customization previews pass an explicit
+            // square). Clipping keeps the Fit.CONTAIN drawing inside that slot on every device density
+            // without changing the update path, so a live settings change still pushes immediately.
+            AndroidView(
+                modifier = modifier.clipToBounds(),
+                factory = { ctx ->
+                    val view = createRiveView(ctx, instance, rawRes)
+                    if (view != null) {
+                        rive.value = view
+                        view
+                    } else {
+                        DuoCanvasView(ctx, DuoPart.ALL, canvasDesignStyle(rawRes))
+                    }
+                },
+                update = { view ->
+                    if (view is DuoCanvasView) {
+                        view.render(visual)
+                        view.translationX = translationXDp * view.resources.displayMetrics.density
+                        return@AndroidView
+                    }
+                    if (view !is RiveAnimationView) return@AndroidView
+                    val binding = instance.value
+                    val wasEventVisible = lastVisual.value?.eventVisible == true
+                    var changed = false
+                    if (binding != null && visual != lastVisual.value) {
+                        pushVisual(binding, visual)
+                        lastVisual.value = visual
+                        changed = true
+                    }
+                    if (translationXDp != lastTranslation.value) {
+                        lastTranslation.value = translationXDp
+                        view.translationX = translationXDp * view.resources.displayMetrics.density
+                        changed = true
+                    }
+                    // Never arm the stop before the first snapshot is drawn: the file's own first frame
+                    // is not the caller's state, and the binding may not have landed yet.
+                    if (changed && lastVisual.value != null) {
+                        when {
+                            // Event start: draw it and arm a bounded stop so the preview cannot loop forever.
+                            visual.eventVisible -> {
+                                wakeStillRenderer(view, handler, idleStop)
+                                if (hardStopAfterMs > 0L) {
+                                    handler.removeCallbacks(hardStop)
+                                    handler.postDelayed(hardStop, hardStopAfterMs)
+                                }
+                            }
+                            // Event end: do not wake the renderer again (that would cancel the idle stop).
+                            wasEventVisible -> Unit
+                            // Ordinary still change: show it, then pause when it settles.
+                            else -> wakeStillRenderer(view, handler, idleStop)
+                        }
+                    }
+                }
+            )
+        }
     }
 }
+
+/** The no-surface skip is expected during the first frame; one debug line per process is enough. */
+@Volatile
+private var surfaceSkipLogged = false
 
 /**
  * Starts the still's renderer and re-arms its idle pause. `start()` is idempotent, so the burst of
  * changes during a drag costs nothing extra and the pause lands after the last one.
  */
+@Suppress("USELESS_IS_CHECK") // RiveAnimationView is a TextureView today; the guard must not assume it.
 private fun wakeStillRenderer(
     view: RiveAnimationView,
     handler: Handler,
     idleStop: Runnable
 ) {
     handler.removeCallbacks(idleStop)
+    // A TextureView without a live surface would make RenderThread abort (BUG-6). Rive starts the
+    // renderer itself when the surface arrives; the next real change re-arms the idle stop.
+    if (view !is TextureView || !view.isAvailable) {
+        if (!surfaceSkipLogged) {
+            surfaceSkipLogged = true
+            L.d("preview renderer start skipped: no surface")
+        }
+        return
+    }
     try {
         view.artboardRenderer?.start()
     } catch (t: Throwable) {
@@ -557,16 +655,18 @@ private fun wakeStillRenderer(
     handler.postDelayed(idleStop, STILL_IDLE_MS)
 }
 
-/** Builds the Rive view with the same renderer and layout the status bar uses. */
+/** Builds the Rive view with the same renderer and layout the status bar uses, or null if it cannot. */
 private fun createRiveView(
     context: Context,
     instance: MutableState<DuoBinding?>,
     rawRes: Int = R.raw.duo,
     pollHandle: MutableState<Runnable?>? = null
-): RiveAnimationView {
+): RiveAnimationView? {
     if (!RiveInit.ensure(context)) {
-        L.e("Rive preview setup failed: RiveInit.ensure returned false")
-        return RiveAnimationView(context)
+        // Never construct a Rive view without the native runtime: both RiveAnimationView(builder)
+        // and RiveAnimationView(context) throw UnsatisfiedLinkError on a host with no .so (BUG-5).
+        logRiveSetupFailure("native-unavailable")
+        return null
     }
     val view = try {
         val builder = RiveAnimationView.Builder(context)
@@ -579,12 +679,73 @@ private fun createRiveView(
             .setAutoBind(true)
         RiveAnimationView(builder)
     } catch (t: Throwable) {
-        // An empty preview box beats a crash in the app that exists to diagnose the module.
-        L.e("Rive preview setup failed: ${t.javaClass.simpleName}: ${t.message}")
-        return RiveAnimationView(context)
+        // A static preview beats a crash in the app that exists to diagnose the module.
+        logRiveSetupFailure("create-failed", t)
+        return null
     }
     watchForViewModelInstance(view, onFound = { vm -> instance.value = DuoBinder.bind(vm, view.file?.lock) }, pollHandle = pollHandle)
     return view
+}
+
+/** Logs each distinct setup failure once per process; the caller still falls back to Canvas. */
+private val riveSetupFailureReasons =
+    java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+private fun logRiveSetupFailure(reason: String, error: Throwable? = null) {
+    if (!riveSetupFailureReasons.add(reason)) return
+    val detail = error?.let { ": ${it.javaClass.simpleName}: ${it.message}" }.orEmpty()
+    L.e("Rive preview setup failed: $reason$detail")
+}
+
+/** The drawing's design style, derived from the resource exactly as the status bar does. */
+private fun canvasDesignStyle(rawRes: Int): String =
+    if (rawRes == R.raw.duo_old) DuoPrefs.DESIGN_OLD else DuoPrefs.DESIGN_NEW
+
+/**
+ * One slot of the live-preview budget, held for as long as this composed preview exists. When the
+ * slot is not granted (or native/surface is unavailable) the caller draws [CanvasPreview] instead.
+ */
+@Composable
+private fun rememberRivePreviewPermit(nativeAvailable: Boolean, surfaceReady: Boolean): Boolean {
+    val budgetGranted = remember(nativeAvailable) {
+        nativeAvailable && rivePreviewBudget.tryAcquire()
+    }
+    DisposableEffect(budgetGranted) {
+        onDispose {
+            if (budgetGranted) rivePreviewBudget.release()
+        }
+    }
+    return shouldUseRivePreview(nativeAvailable, surfaceReady, budgetGranted)
+}
+
+/**
+ * The static preview used when a live Rive view cannot be used: the same [DuoVisual] and geometry
+ * drawn by the module's own [DuoCanvasView], so the box is never empty and nothing can crash.
+ */
+@Composable
+private fun CanvasPreview(
+    visual: DuoVisual,
+    rawRes: Int,
+    modifier: Modifier = Modifier,
+    scaleX: Float = 1f,
+    scaleY: Float = 1f,
+    translationX: Float = 0f,
+    translationXDp: Float = 0f,
+    active: Boolean = true
+) {
+    val designStyle = canvasDesignStyle(rawRes)
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx -> DuoCanvasView(ctx, DuoPart.ALL, designStyle) },
+        update = { view ->
+            view.render(visual)
+            view.scaleX = scaleX
+            view.scaleY = scaleY
+            val density = view.resources.displayMetrics.density
+            view.translationX = translationX + translationXDp * density
+            view.setRenderActive(active)
+        }
+    )
 }
 
 private fun pushVisual(binding: DuoBinding?, visual: DuoVisual) {

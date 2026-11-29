@@ -145,6 +145,59 @@ class IosCapabilityReporterTest {
     }
 
     @Test
+    fun `a samsung report carries the table pieces`() {
+        IosCapabilityReporter.report(context, features(BarOwner.DUO), "samsung", IosRoute.NONE, 5L)
+
+        val parsed = IosCapability.parse(
+            Settings.Global.getString(context.contentResolver, IosCapability.KEY)
+        )!!
+
+        assertEquals("PARTIAL", parsed.pieces["engine"])
+        assertEquals("UNSUPPORTED", parsed.pieces["stacked"])
+        assertEquals(listOf("extras", "order", "stacked"), parsed.unsupportedPieces())
+    }
+
+    @Test
+    fun `the frozen oxygenos family publishes no pieces but other families do`() {
+        assertTrue(IosCapabilityReporter.piecesFor("oxygenos").isEmpty())
+        // An OxygenOS alias resolves to the same frozen object; it must not reintroduce pieces.
+        assertTrue(IosCapabilityReporter.piecesFor("oneplus").isEmpty())
+        assertEquals("UNSUPPORTED", IosCapabilityReporter.piecesFor("samsung")["stacked"])
+    }
+
+    @Test
+    fun `an oxygenos report keeps the old wire format without pieces`() {
+        IosCapabilityReporter.report(context, features(BarOwner.IOS), "oxygenos", IosRoute.V2, 6L)
+
+        val raw = Settings.Global.getString(context.contentResolver, IosCapability.KEY)!!
+        assertFalse("oxygenos report must stay byte-identical (no pieces=): $raw", raw.contains("pieces="))
+        assertTrue(IosCapability.parse(raw)!!.pieces.isEmpty())
+    }
+
+    @Test
+    fun `a piece status change changes the state key and rewrites`() {
+        val base = IosCapabilityReporter.capabilityFor(
+            features = features(BarOwner.DUO),
+            family = "samsung",
+            route = IosRoute.NONE,
+            revision = 1L,
+            supported = true,
+            pid = 5,
+            at = 100L,
+            pieces = mapOf("stacked" to "UNSUPPORTED")
+        )
+        val changed = base.copy(pieces = mapOf("stacked" to "PARTIAL"))
+
+        assertNotEquals(
+            IosCapabilityReporter.stateKey(base),
+            IosCapabilityReporter.stateKey(changed)
+        )
+        assertTrue(
+            IosCapabilityReporter.shouldWrite(IosCapabilityReporter.stateKey(base), changed)
+        )
+    }
+
+    @Test
     fun `a fresh route failure does rewrite the report as unsupported`() {
         IosCapabilityReporter.report(context, features(BarOwner.IOS), "oxygenos", IosRoute.V2, 4L)
         assertTrue(IosCapability.parse(Settings.Global.getString(context.contentResolver, IosCapability.KEY))!!.supported)

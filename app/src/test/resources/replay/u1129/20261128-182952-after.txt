@@ -1,0 +1,36 @@
+name: 20261128-182952-after
+moduleState: NOT_REPORTING
+moduleEnabled: true
+duoEnabled: true
+iosActive: false
+updatePending: false
+moduleLoadAt: 1795879769475
+now: 1795879950475
+expect: module|report
+--- status
+--- dump
+--- moduleLog
+[app-process log; module log not present]
+1795879789274 process=io.github.kvmy666.duostatusbar pid=3474 preview ready (machines=1, inputs=[])
+1795879791272 process=io.github.kvmy666.duostatusbar pid=3474 module stock icon inventory stored (689 chars)
+--- capture
+=== capture route ===
+state=present reason=-
+rootKind=none · route=module_log · su=su · suAbs=false · shizuku=off · sui=false · rootGranted=false
+rootAttempted=false shizukuAttempted=false
+captureSkipped=no root: root access was not granted; Shizuku is not running
+=== safe mode ===
+state=skipped reason=no root: root access was not granted; Shizuku is not running
+=== LSPosed config (enabled / scope) ===
+state=skipped reason=no root: root access was not granted; Shizuku is not running
+=== systemui deaths ===
+state=present reason=-
+deaths=unknown
+safeMode=unknown
+safeModeCounter=unknown
+uptime=55s
+crashRecords=0
+=== app-side facts (no privilege) ===
+state=present reason=-
+MANUFACTURER=INFINIX BRAND=Infinix MODEL=redacted
+SDK=35 RELEASE=15

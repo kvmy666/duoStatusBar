@@ -1,3 +1,24 @@
+# Duo Status Bar 2.1.7
+
+Automatic diagnostic reports are on by default and can be turned off in Settings. Version 2.1.7 (117) sends one diagnostic report after each update, so a healthy-looking device is also visible in the field.
+
+## Changes
+
+- Automatic reports send one diagnostic report after each update: once per version, even when no problem is detected.
+- Reports are still sent when a problem is detected, at most 3 reports a day, through the relay with no bot token in the app.
+- The report caption starts with BASELINE when no problem was detected and PROBLEM when problems are listed, and the report states why it was sent.
+- If System UI still runs the previous build, the baseline waits and is checked about every two hours; after the update has been pending for 48 hours it is sent with a note saying so.
+- Nothing is sent after you turn automatic reports off. If you chose No before this version, the app asks once more; choosing No keeps reports off. Manual reports are unchanged.
+- A report whose upload response timed out after the phone finished sending it is recorded as delivered, so the same report is not sent again.
+- Devices without the optional shade/QS coverage hook use the attach-order fallback without raising a problem report; the hook is also found when the ROM declares it with a primitive boolean.
+- A module that has just loaded has three minutes to write its first status before the app reports its state as unreadable.
+- Duo stays in place on the first attach after a restart: the position is recomputed when the status bar lays out instead of leaving the element off-screen.
+- The simple drawing (used when Rive cannot start) gets the same box and is drawn instead of disappearing and falling back to the stock icons.
+- Setting the developer stage to 1 switches the live element to the simple drawing with no System UI restart.
+- The app previews use the simple drawing instead of crashing when the Rive runtime is missing or too many previews would run at once.
+- A failed visibility check now writes one line naming the reason and the responsible view, and a removed simple-drawing element names who detached it.
+- Restart the phone once after updating so System UI loads the new version.
+
 # Duo Status Bar 2.1.6
 
 Version 2.1.6 (116) makes automatic problem reports accurate, explains an unloaded module more clearly, and fixes Rive binding and iOS mode on Samsung One UI. It also recognises realme and OPPO ColorOS as part of the Oplus family, and corrects iOS icon spacing in the shade and a misleading missing-piece report.

@@ -9,7 +9,7 @@ import java.util.Locale
  *
  * The module writes one `Settings.Global` string, which a normal app can read without a permission:
  *
- *     owner=<none|duo|ios> family=<id> supported=<true|false> route=<none|v2> rev=<long> pid=<int> at=<epoch-ms>
+ *     owner=<none|duo|ios> family=<id> supported=<true|false> route=<none|v2> rev=<long> pid=<int> at=<epoch-ms> [pieces=<id:STATUS,...>]
  *
  * This is derived state, not a setting: there is no extra settings column and the app never writes it.
  * A report is trusted only for the module session that produced it ([read]): a missing, stale or
@@ -29,7 +29,12 @@ internal data class IosCapability(
     /** The System UI pid that wrote the report. */
     val pid: Int,
     /** When the report was written (wall clock ms). */
-    val at: Long
+    val at: Long,
+    /**
+     * Optional per-piece status (piece id -> status name), sorted when written. Only the pieces
+     * present in the report are described; an empty map means the module did not report any.
+     */
+    val pieces: Map<String, String> = emptyMap()
 ) {
     /** The canonical encoding the module writes; [parse] accepts it back. */
     fun format(): String = buildString {
@@ -40,7 +45,15 @@ internal data class IosCapability(
         append(" rev=").append(revision)
         append(" pid=").append(pid)
         append(" at=").append(at)
+        if (pieces.isNotEmpty()) {
+            append(" pieces=")
+            append(pieces.entries.sortedBy { it.key }.joinToString(",") { "${it.key}:${it.value}" })
+        }
     }
+
+    /** The piece ids reported as UNSUPPORTED, sorted; empty when none are. */
+    fun unsupportedPieces(): List<String> =
+        pieces.entries.filter { it.value == "UNSUPPORTED" }.map { it.key }.sorted()
 
     companion object {
         /** The `Settings.Global` key the module writes and this app reads. */
@@ -58,6 +71,35 @@ internal data class IosCapability(
 
         private val OWNERS = setOf(OWNER_NONE, OWNER_DUO, OWNER_IOS)
         private val ROUTES = setOf(ROUTE_NONE, ROUTE_V2)
+
+        /** The iOS pieces the app can label; any other piece token in a report is ignored. */
+        private val PIECES = setOf(
+            "engine", "battery", "wifi", "cell", "label", "stacked", "extras", "order", "clock"
+        )
+
+        /** The status names the table emits; a token with any other status is malformed. */
+        private val PIECE_STATUSES = setOf(
+            "MEASURED", "PARTIAL", "UNVERIFIED", "VENDOR_STATIC", "UNSUPPORTED"
+        )
+
+        /**
+         * Tolerant `pieces` reader: comma-separated `id:STATUS` tokens. An unknown piece, a missing
+         * separator or an unknown/blank status is skipped rather than failing the whole report.
+         */
+        private fun parsePieces(raw: String?): Map<String, String> {
+            val text = raw?.trim().orEmpty()
+            if (text.isEmpty()) return emptyMap()
+            val parsed = LinkedHashMap<String, String>()
+            for (token in text.split(',')) {
+                val separator = token.indexOf(':')
+                if (separator <= 0 || token.indexOf(':', separator + 1) >= 0) continue
+                val id = token.substring(0, separator).trim()
+                val status = token.substring(separator + 1).trim()
+                if (id !in PIECES || status !in PIECE_STATUSES) continue
+                parsed[id] = status
+            }
+            return parsed
+        }
 
         /**
          * Tolerant parser: unknown keys are ignored, whitespace separates fields, and anything that
@@ -93,7 +135,8 @@ internal data class IosCapability(
                 route = route,
                 revision = revision,
                 pid = pid,
-                at = at
+                at = at,
+                pieces = parsePieces(fields["pieces"])
             )
         }
 

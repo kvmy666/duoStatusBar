@@ -2,6 +2,7 @@ package io.github.kvmy666.duostatusbar.settings
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.BuildConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,6 +23,12 @@ class AutoReportConsentTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Test
+    fun `a fresh unanswered install is enabled by default`() {
+        assertEquals(ConsentState.UNANSWERED, AutoReportStore.consent(context))
+        assertTrue(ConsentGate.enabled(AutoReportStore.consent(context)))
+    }
+
+    @Test
     fun `answering yes stores consent and enables automatic reports`() {
         AutoReportManager.answerConsent(context, true)
 
@@ -37,5 +44,13 @@ class AutoReportConsentTest {
 
         assertEquals(ConsentState.NO, AutoReportStore.consent(context))
         assertFalse(ConsentGate.enabled(AutoReportStore.consent(context)))
+        // A user who just turned it off must not be re-asked for this build.
+        assertEquals(BuildConfig.VERSION_CODE, AutoReportStore.reaskedVersion(context))
+        assertFalse(
+            ConsentGate.shouldReask(
+                AutoReportStore.consent(context),
+                AutoReportStore.reaskedVersion(context)
+            )
+        )
     }
 }

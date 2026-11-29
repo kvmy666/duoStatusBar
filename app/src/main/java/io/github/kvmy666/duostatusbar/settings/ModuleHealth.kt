@@ -43,7 +43,12 @@ internal data class ModuleHealth(
      * The build the running module last wrote in its diagnostic dump. Wording only: the load/update
      * timestamps decide [ModuleState.NEEDS_RESTART], so a missing dump cannot hide the restart.
      */
-    val runningVersion: String? = null
+    val runningVersion: String? = null,
+    /**
+     * The iOS pieces the live capability report marks UNSUPPORTED, sorted. This is informational: a
+     * per-piece limitation falls back to the stock bar for that piece and does not disable iOS.
+     */
+    val unsupportedPieces: List<String> = emptyList()
 )
 
 /** Which host owns the bar, as the report labels it. */
@@ -105,7 +110,8 @@ internal object ModuleHealthCheck {
             loadedAt,
             updatedAt,
             modeFor(duoEnabled, iosEnabled),
-            runningVersion
+            runningVersion,
+            unsupportedPieces = capability?.unsupportedPieces().orEmpty()
         )
     }
 

@@ -1,0 +1,36 @@
+name: 20261129-135502
+moduleState: IOS_ACTIVE
+moduleEnabled: true
+duoEnabled: false
+iosActive: true
+updatePending: false
+expect:
+--- status
+process=com.android.systemui pid=2275 · owner=ios · stage=0 · renderer=none · attached=false · size=162% · offset=0dp · split=false · lock=true · icons=0dp · edge=100% · percent=true · rev=658 · riveAttempts=1
+1795849134483 stage=2 · renderer=Rive · attached=true · size=162% · offset=0dp · split=false · lock=true · icons=0dp · edge=100% · percent=true · rev=494 · riveAttempts=1
+--- dump
+--- moduleLog
+1795940221762 process=com.android.systemui pid=2275 ui=samsung surface=shade stage=hook class=NotificationShadeWindowControllerImpl id=- hook=onShadeOrQsExpanded result=fail reason=HOOK_INSTALL_FAILED detail=NoSuchMethodError: com.android.systemui.shade.NotificationShadeWindowControllerImpl#onShadeOrQsExpanded(java.lang.Boolean)#exact build=2.1.6
+1795940221762 process=com.android.systemui pid=2275 shade/QS coverage hook install failed: NoSuchMethodError: com.android.systemui.shade.NotificationShadeWindowControllerImpl#onShadeOrQsExpanded(java.lang.Boolean)#exact
+1795940221764 process=com.android.systemui pid=2275 ui=samsung surface=shade stage=hook class=ShadeExpansionStateManager id=- hook=onPanelExpansionChanged result=fail reason=PANEL_HOOK_ABSENT detail=XposedHelpers$ClassNotFoundError: java.lang.ClassNotFoundException: com.android.systemui.shade.PanelType build=2.1.6
+1795940221764 process=com.android.systemui pid=2275 shade panel expansion lookup failed at phase=panelType sdk=34 panelFallback=attach-order - panel owner falls back to attach order: XposedHelpers$ClassNotFoundError: java.lang.ClassNotFoundException: com.android.systemui.shade.PanelType
+--- capture
+=== capture route ===
+state=present reason=-
+rootKind=none · route=module_log · su=su · suAbs=false · shizuku=off · sui=false · rootGranted=false
+rootAttempted=false shizukuAttempted=false
+=== safe mode ===
+state=present reason=-
+safeMode=no
+counter=1
+=== systemui deaths ===
+state=present reason=-
+deaths=0
+safeMode=no
+safeModeCounter=1
+uptime=unknown
+crashRecords=0
+=== app-side facts (no privilege) ===
+state=present reason=-
+MANUFACTURER=samsung BRAND=samsung MODEL=redacted
+SDK=34 RELEASE=14

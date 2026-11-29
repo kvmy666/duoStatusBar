@@ -4,6 +4,7 @@ import android.content.Context
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -69,6 +70,54 @@ class IosCapabilityTest {
             IosCapability(IosCapability.OWNER_DUO, "aosp", false, IosCapability.ROUTE_NONE, 0L, 0, 5L),
             minimal
         )
+    }
+
+    // ------------------------------------------------------------- per-piece status
+
+    @Test
+    fun `pieces round trip and are formatted sorted`() {
+        val withPieces = capability.copy(
+            pieces = mapOf("stacked" to "UNSUPPORTED", "engine" to "PARTIAL")
+        )
+
+        val wire = withPieces.format()
+
+        assertTrue(
+            "pieces must be sorted by id, got: $wire",
+            wire.contains(" pieces=engine:PARTIAL,stacked:UNSUPPORTED")
+        )
+        assertEquals(withPieces, IosCapability.parse(wire))
+    }
+
+    @Test
+    fun `empty pieces add nothing to the wire`() {
+        assertFalse("an empty map must not add a pieces field", capability.format().contains("pieces="))
+        assertEquals(capability, IosCapability.parse(capability.format()))
+    }
+
+    @Test
+    fun `malformed and unknown piece tokens are ignored`() {
+        val wire = "owner=ios family=samsung supported=true route=v2 at=3 " +
+            "pieces=engine:PARTIAL,bogus:UNSUPPORTED,stacked,extras:,wifi:NOT_A_STATUS"
+
+        val parsed = IosCapability.parse(wire)
+
+        assertEquals(mapOf("engine" to "PARTIAL"), parsed?.pieces)
+    }
+
+    @Test
+    fun `unsupported pieces are only the unsupported status sorted`() {
+        val value = capability.copy(
+            pieces = mapOf(
+                "stacked" to "UNSUPPORTED",
+                "extras" to "UNSUPPORTED",
+                "engine" to "PARTIAL",
+                "order" to "UNSUPPORTED"
+            )
+        )
+
+        assertEquals(listOf("extras", "order", "stacked"), value.unsupportedPieces())
+        assertEquals(emptyList<String>(), capability.unsupportedPieces())
     }
 
     @Test
