@@ -224,3 +224,32 @@ internal fun normalSeatTranslationX(
     offsetPx: Int,
     rtl: Boolean
 ): Int = containerWidth - viewWidth - endPadding + offsetPx
+
+/**
+ * The (container width, child left) pair a right-seat translation was computed from.
+ *
+ * A right seat is an absolute translation derived from both numbers. The first attach runs before the
+ * stock icons are hidden and before the strip has laid the element out, so both values change on the
+ * next layout; the recorded pair is what lets [seatIsStale] detect that and re-derive the translation.
+ */
+internal data class SeatStamp(val parentWidth: Int, val childLeft: Int)
+
+/** True when a layout changed either number the right-seat translation depends on. */
+internal fun seatIsStale(stamp: SeatStamp?, parentWidth: Int, childLeft: Int): Boolean =
+    stamp != null && (stamp.parentWidth != parentWidth || stamp.childLeft != childLeft)
+
+/**
+ * Right-seat translation for a [viewLeft] child in a [parentWidth] container.
+ *
+ * [normalSeatTranslationX] seats a child that gravity puts at the parent's start; the child may already
+ * have flowed to [viewLeft], so the translation is the remaining distance. The pair ([parentWidth],
+ * [viewLeft]) is exactly what [SeatStamp] records.
+ */
+internal fun rightSeatTranslationX(
+    parentWidth: Int,
+    side: Int,
+    endPadding: Int,
+    offsetPx: Int,
+    viewLeft: Int,
+    rtl: Boolean
+): Int = normalSeatTranslationX(parentWidth, side, endPadding, offsetPx, rtl) - viewLeft

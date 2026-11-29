@@ -514,6 +514,33 @@ internal class DuoIconHost(private val context: Context) {
     /** Per-view 20 % charge shake, so a second trigger cancels the first cleanly. */
     private val shakes = WeakHashMap<View, Animator>()
 
+    /**
+     * The right-seat translations live in the tree, keyed by container.
+     *
+     * A right-seat translation is only valid for the (container width, child left) pair it was computed
+     * from. The first attach sees the pre-hide/pre-layout pair, so hiding the stock icons moves both
+     * numbers and the old translation points past the window (measured x=1112 on a 1080 px screen).
+     * Exactly one layout listener per container re-derives the translation when that pair changes; it
+     * never resizes or reparents the view (C2).
+     */
+    private val seats = HashMap<ViewGroup, SeatTarget>()
+
+    private inner class SeatTarget(
+        val view: View,
+        val container: ViewGroup,
+        val windowRoot: View?,
+        val side: Int,
+        val offsetDp: Int,
+        val center: Boolean,
+        val burnIn: Boolean,
+        val holdPx: Int,
+        var stamp: SeatStamp
+    ) {
+        val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            onSeatLayout(this)
+        }
+    }
+
     val duo: DuoElement? get() = element
 
     fun eventEnabled(type: LiveEventType): Boolean {
@@ -691,7 +718,12 @@ internal class DuoIconHost(private val context: Context) {
         // never a half-attached extra bar (FR-21).
         return try {
             val already = extras.firstOrNull { it.name == "shade header" }
-            if (already != null && slotElementAttached(already, already.container)) return true
+            if (already != null && slotElementAttached(already, already.container)) {
+                // A reused slot is not re-laid out by the attach path; re-seat it so a host layout that
+                // changed the container width or the child left cannot leave the stale right seat.
+                applyExtraLayout(already)
+                return true
+            }
             // Never remove/reparent a live Duo from a layout/hook callback. Ownership is checked
             // against the *resolved* container below; a live QS slot must not block the real shade
             // header (the boot-time split header can be the QS surface).
@@ -1871,11 +1903,10 @@ internal class DuoIconHost(private val context: Context) {
                         // check once the copy is live. Still one frame, still no retry loop.
                         if (mainCoverPending) armMainCoverGuard(force = true)
                         // Hiding the stock battery keeps its INVISIBLE frame, but the cluster may still have
-                        // moved; re-anchor after the hide pass so the element sits on the battery's end.
-                        if (qsCluster) {
-                            applyExtraLayout(slot)
-                            syncExtraIndicators(slot)
-                        }
+                        // moved; re-anchor every slot (not only the QS cluster) so a reused shade header
+                        // cannot keep the pre-hide right seat.
+                        applyExtraLayout(slot)
+                        syncExtraIndicators(slot)
                         ShadeProbe.log(
                             "shadeProbe attach qs=$qsCluster source=${source ?: "generic"}: $name " +
                                 "container=${target.javaClass.simpleName} side=${side}px"
@@ -2500,6 +2531,8 @@ internal class DuoIconHost(private val context: Context) {
         }
         lockFrame = frame
         lockAttempted = true
+        // The locked ring owns its own seat; no strip right-seat listener may move it back.
+        forgetSeat(view)
         host = frame
         allowOverflow(frame)
         if (view.parent !== frame) {
@@ -2649,6 +2682,78 @@ internal class DuoIconHost(private val context: Context) {
     }
 
     /**
+     * Records the pair a right-seat translation was computed from and installs the container's one
+     * re-seat listener. Reusing the same container/view updates the pair instead of stacking listeners.
+     */
+    private fun rememberSeat(
+        view: View,
+        container: ViewGroup,
+        windowRoot: View?,
+        side: Int,
+        offsetDp: Int,
+        center: Boolean,
+        burnIn: Boolean,
+        holdPx: Int
+    ) {
+        val existing = seats[container]
+        if (existing != null && existing.view === view) {
+            existing.stamp = SeatStamp(container.width, view.left)
+            return
+        }
+        if (existing != null) {
+            container.removeOnLayoutChangeListener(existing.listener)
+            seats.remove(container)
+        }
+        forgetSeat(view)
+        val target = SeatTarget(view, container, windowRoot, side, offsetDp, center, burnIn, holdPx,
+            SeatStamp(container.width, view.left))
+        seats[container] = target
+        container.addOnLayoutChangeListener(target.listener)
+    }
+
+    /** Drops the seat (and its listener) for [view]; a view owns at most one right seat. */
+    private fun forgetSeat(view: View) {
+        val iterator = seats.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value.view !== view) continue
+            entry.key.removeOnLayoutChangeListener(entry.value.listener)
+            iterator.remove()
+        }
+    }
+
+    /** Drops every seat listener (teardown). */
+    private fun forgetAllSeats() {
+        for ((container, target) in seats) {
+            container.removeOnLayoutChangeListener(target.listener)
+        }
+        seats.clear()
+    }
+
+    /**
+     * The one re-seat owner. A layout that changed the (width, child left) pair re-runs [place] with the
+     * saved arguments, translation only. Skipped while the ring is being moved onto the bar or a charge
+     * shake owns the translation; both deliberately take over `translationX`.
+     */
+    private fun onSeatLayout(target: SeatTarget) {
+        if (holding) return
+        if (shakes[target.view]?.isRunning == true) return
+        if (seats[target.container] !== target) return
+        if (!seatIsStale(target.stamp, target.container.width, target.view.left)) return
+        place(
+            target.view,
+            target.container,
+            target.windowRoot,
+            target.side,
+            target.offsetDp,
+            target.center,
+            target.burnIn,
+            rightSeat = true,
+            holdPx = target.holdPx
+        )
+    }
+
+    /**
      * Moves [view] by [offsetDp] and, unless this is an overlay, centres it the way the ring is centred.
      * The ring and the icon cluster share this so a split layout cannot drift from the original one.
      */
@@ -2673,6 +2778,7 @@ internal class DuoIconHost(private val context: Context) {
             // The parent is a plain FrameLayout that places children top-left, so the element is moved
             // onto the battery by translation. On One UI 8 the anchor is not a child of the hidden
             // strip, so this is what actually removes the stock cluster.
+            forgetSeat(view)
             hideOverlayAnchor()
             anchorOnBattery(view, container, side, offsetDp, burnIn = burnInShift)
             return
@@ -2691,11 +2797,17 @@ internal class DuoIconHost(private val context: Context) {
         // Indicators, and QS/shade extras that are battery-anchored, keep their flow nudge and never
         // recompute against the parent width.
         val seat: Int = if (rightSeat && parentWidth > 0) {
-            normalSeatTranslationX(parentWidth, side, endPadding, offsetPx, rtl) - view.left
+            rightSeatTranslationX(parentWidth, side, endPadding, offsetPx, view.left, rtl)
         } else {
             // Keep the unmeasured-parent fallback for the main view, and the old flow nudge for
-            // non-main views (indicators/QS/shade extras).
+            // non-main views (indicators/QS/shade extras). A right seat with no width yet is recorded
+            // and re-derived by the layout listener once the container has a real width.
             offsetPx + (if (container is LinearLayout) 0 else edgeInsetPx(side, settings.edgePadding))
+        }
+        if (rightSeat) {
+            rememberSeat(view, container, windowRoot, side, offsetDp, center, burnIn, holdPx)
+        } else {
+            forgetSeat(view)
         }
         applySeat(view, seat.toFloat(), burnInShift, holdPx, rtl)
         // The strip sits low in the window, so centring on it wastes the space above. Centre the
@@ -2967,6 +3079,7 @@ internal class DuoIconHost(private val context: Context) {
 
     private fun drop(view: DuoElement?, container: ViewGroup?) {
         view ?: return
+        forgetSeat(view.ui)
         try {
             (view.ui.parent as? ViewGroup ?: container)?.removeView(view.ui)
             view.teardown()
@@ -3933,6 +4046,7 @@ internal class DuoIconHost(private val context: Context) {
         lastSurfaceOwner = null
         mainBarVisible = true
         dropSpacer()
+        forgetAllSeats()
         element = null
         if (restoreStock) {
             hider.restore()
