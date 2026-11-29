@@ -1,3 +1,16 @@
+# Duo Status Bar 2.1.7
+
+Version 2.1.7 (117) sends one diagnostic report after each update for users who allowed automatic reports, so a healthy-looking device is also visible in the field.
+
+## Changes
+
+- If you allowed automatic reports, the app now sends one diagnostic report after each update: once per version, even when no problem is detected.
+- Reports are still sent when a problem is detected, at most 3 reports a day, through the relay with no bot token in the app.
+- The report caption starts with BASELINE when no problem was detected and PROBLEM when problems are listed, and the report states why it was sent.
+- If System UI still runs the previous build, the baseline waits and is checked about every two hours; after the update has been pending for 48 hours it is sent with a note saying so.
+- Nothing is sent if you chose No. Manual reports are unchanged.
+- Restart the phone once after updating so System UI loads the new version.
+
 # Duo Status Bar 2.1.6
 
 Version 2.1.6 (116) makes automatic problem reports accurate, explains an unloaded module more clearly, and fixes Rive binding and iOS mode on Samsung One UI. It also recognises realme and OPPO ColorOS as part of the Oplus family, and corrects iOS icon spacing in the shade and a misleading missing-piece report.
