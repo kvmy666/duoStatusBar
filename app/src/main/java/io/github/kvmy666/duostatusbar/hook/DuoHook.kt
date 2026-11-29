@@ -346,6 +346,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 val root = liveStatusBarRoot()
                 if (root == null) {
                     L.w("renderer change with no attached status-bar window - will retry")
+                    // commitFeatures already moved the cached renderer to the new stage, so the retry
+                    // would return early on the live element; keep the plan for attach() to consume.
+                    duoHost.requestRebuild(LiveRebuild.ENGINE)
                     scheduleAttach(attempt = 0)
                     reporter.report(ctx, stage, settings, features.owner)
                     return@guard

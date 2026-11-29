@@ -3378,7 +3378,13 @@ internal class DuoIconHost(private val context: Context) {
      */
     fun attach(statusBarRoot: View): Boolean {
         Breadcrumb.step("attach:begin")
-        if (element != null) return true
+        when (LiveApply.attachAction(element != null, pendingRebuild)) {
+            LiveAttachAction.KEEP -> return true
+            // Consume the deferred plan through the one safe rebuild path. Its teardown nulls the
+            // element before it calls attach() again, so the nested attach takes CREATE, not REBUILD.
+            LiveAttachAction.REBUILD -> return rebuildForLiveSettings(statusBarRoot)
+            LiveAttachAction.CREATE -> Unit
+        }
         return try {
             val stage = guard.stage()
             if (stage == DuoGuard.OFF) {
@@ -3513,6 +3519,14 @@ internal class DuoIconHost(private val context: Context) {
 
     /** True when [refreshSettings] found a change that needs a fresh element (see [LiveApply]). */
     fun hasPendingRebuild(): Boolean = pendingRebuild != LiveRebuild.NONE
+
+    /**
+     * Records a reason for the next [attach] to rebuild instead of returning true on the live element.
+     * Never clobbers an existing plan: the first reason wins until the rebuild consumes it.
+     */
+    internal fun requestRebuild(plan: LiveRebuild) {
+        pendingRebuild = LiveApply.nextPendingRebuild(pendingRebuild, plan)
+    }
 
     /**
      * Applies a pending design/engine/size change by replacing the live element in-process.
