@@ -80,7 +80,7 @@ internal object CapabilityTable {
             ),
             piece(
                 "order", CapabilityStatus.MEASURED, CapabilityOwner.NONE, CapabilityTier.MEASURED,
-                "$E29:2013 \"orderMoves=0\"; IosV2Profile.kt:121 order stays stock", gate = true,
+                "$E29:2013 \"orderMoves=0\"; stock order kept (owner NONE)", gate = true,
                 ids = listOf("statusIcons")
             ),
             piece(
@@ -179,7 +179,7 @@ internal object CapabilityTable {
             piece(
                 "order", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:364 \"A [VT:67 \\\"order A\\\"]\"; IosV2Profile.kt:121 only oxygenos",
+                ".pm/out-r20/matrix.md:364 \"A [VT:67 \\\"order A\\\"]\"; gate only oxygenos",
                 gate = false
             ),
             piece(
@@ -245,7 +245,7 @@ internal object CapabilityTable {
             ),
             piece(
                 "order", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                "$R44:1454 \"order=stock orderMoves=0\"; IosV2Profile.kt:121 only oxygenos",
+                "$R44:1454 \"order=stock orderMoves=0\"; gate only oxygenos",
                 gate = false
             ),
             piece(
