@@ -3718,6 +3718,22 @@ internal class DuoIconHost(private val context: Context) {
         } else {
             L.w("fallback box: ${canvas.ui.width}x${canvas.ui.height} parent=${canvas.ui.parent?.javaClass?.simpleName ?: "none"}")
             L.w("fallback box detail: size=${canvas.ui.width}x${canvas.ui.height} parent=${canvas.ui.parent?.javaClass?.simpleName ?: "none"} target=${target.javaClass.simpleName} host=${host?.javaClass?.simpleName ?: "none"}")
+            // BUG-7: the removal names who detached the view and why, so a later `attached=false`
+            // report has a cause instead of an unexplained gap.
+            val proof = outcome.proof
+            L.w(
+                BoxProof.detachLine(
+                    surface = "main",
+                    who = "ensureCanvasBox",
+                    reason = "canvas-no-box",
+                    attached = proof.facts.attached,
+                    shown = proof.facts.shown,
+                    width = canvas.ui.width,
+                    height = canvas.ui.height,
+                    culprit = proof.culprit
+                )
+            )
+            Breadcrumb.step("detach:main:canvas-no-box")
             try {
                 (canvas.ui.parent as? ViewGroup)?.removeView(canvas.ui)
                 canvas.teardown()

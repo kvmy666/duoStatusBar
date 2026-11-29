@@ -169,6 +169,19 @@ internal object BoxProof {
             "vis=${node.visibility} alpha=${boxNumber(node.alpha)} " +
             "translationX=${boxNumber(node.translationX)} clip=${node.clipChildren}"
 
+    /** The one structured line a removal emits so `attached=false` always has a named cause. */
+    fun detachLine(
+        surface: String,
+        who: String,
+        reason: String,
+        attached: Boolean,
+        shown: Boolean,
+        width: Int,
+        height: Int,
+        culprit: Culprit?
+    ): String =
+        "detach: surface=$surface who=$who reason=$reason attached=$attached shown=$shown " +
+            "size=${width}x$height culprit=${culprit?.render() ?: "none"}"
 }
 
 /** Stable number formatting for the report: integral values lose the `.0`. */
