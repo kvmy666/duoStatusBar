@@ -238,6 +238,24 @@ internal data class SeatStamp(val parentWidth: Int, val childLeft: Int)
 internal fun seatIsStale(stamp: SeatStamp?, parentWidth: Int, childLeft: Int): Boolean =
     stamp != null && (stamp.parentWidth != parentWidth || stamp.childLeft != childLeft)
 
+/** What a seat-owner layout pass should do while another animation may own `translationX`. */
+internal enum class SeatDecision {
+    /** The (width, child left) pair is unchanged; nothing to do. */
+    NONE,
+
+    /** The pair changed, but holding/shaking owns the translation; remember it for a later flush. */
+    DEFER,
+
+    /** The pair changed and the translation is free; re-derive it now. */
+    RESEAT
+}
+
+internal fun seatDecision(holding: Boolean, shaking: Boolean, stale: Boolean): SeatDecision = when {
+    !stale -> SeatDecision.NONE
+    holding || shaking -> SeatDecision.DEFER
+    else -> SeatDecision.RESEAT
+}
+
 /**
  * Right-seat translation for a [viewLeft] child in a [parentWidth] container.
  *

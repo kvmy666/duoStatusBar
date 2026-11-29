@@ -231,6 +231,10 @@ internal fun lpSize(value: Int): String = when (value) {
     else -> value.toString()
 }
 
+/** The breadcrumb step for a detach, carrying the same reason wire as the line. */
+internal fun detachBreadcrumb(surface: String, failure: BoxFailure): String =
+    "detach:$surface:${failure.wire}"
+
 /** Stable number formatting for the report: integral values lose the `.0`. */
 internal fun boxNumber(value: Float): String =
     if (value.isFinite() && value == value.toInt().toFloat()) {

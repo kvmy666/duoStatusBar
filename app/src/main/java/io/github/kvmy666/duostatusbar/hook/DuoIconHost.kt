@@ -523,25 +523,28 @@ internal class DuoIconHost(private val context: Context) {
     private val shakes = WeakHashMap<View, Animator>()
 
     /**
-     * The right-seat translations live in the tree, keyed by container.
+     * The right-seat translations, keyed by the view that owns the translation.
      *
      * A right-seat translation is only valid for the (container width, child left) pair it was computed
      * from. The first attach sees the pre-hide/pre-layout pair, so hiding the stock icons moves both
      * numbers and the old translation points past the window (measured x=1112 on a 1080 px screen).
-     * Exactly one layout listener per container re-derives the translation when that pair changes; it
-     * never resizes or reparents the view (C2).
+     * Ownership is the view, not the container: two views may live in one container, and each needs its
+     * own stale check/listener. It never resizes or reparents the view (C2).
      */
-    private val seats = HashMap<ViewGroup, SeatTarget>()
+    private val seats = HashMap<View, SeatTarget>()
+
+    /** Views whose stale seat arrived while holding/shaking owned translationX; flushed afterwards. */
+    private val seatDirty = LinkedHashSet<View>()
 
     private inner class SeatTarget(
         val view: View,
         val container: ViewGroup,
-        val windowRoot: View?,
-        val side: Int,
-        val offsetDp: Int,
-        val center: Boolean,
-        val burnIn: Boolean,
-        val holdPx: Int,
+        var windowRoot: View?,
+        var side: Int,
+        var offsetDp: Int,
+        var center: Boolean,
+        var burnIn: Boolean,
+        var holdPx: Int,
         var stamp: SeatStamp
     ) {
         val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -2421,6 +2424,8 @@ internal class DuoIconHost(private val context: Context) {
                     override fun onAnimationEnd(animation: Animator) {
                         view.translationX = 0f
                         if (shakes[view] === animation) shakes.remove(view)
+                        // A layout that arrived during the shake was deferred; re-check it now.
+                        flushSeatDirty()
                     }
                 })
                 shake.start()
@@ -2593,6 +2598,8 @@ internal class DuoIconHost(private val context: Context) {
             return holdRingNow(view, side, barRoot, strip)
         } finally {
             holding = false
+            // A layout that arrived during the lock attempt was deferred; re-check it now.
+            flushSeatDirty()
         }
     }
 
@@ -2760,8 +2767,9 @@ internal class DuoIconHost(private val context: Context) {
     }
 
     /**
-     * Records the pair a right-seat translation was computed from and installs the container's one
-     * re-seat listener. Reusing the same container/view updates the pair instead of stacking listeners.
+     * Records the pair a right-seat translation was computed from and installs the view's re-seat
+     * listener. Reusing the same view/container updates the pair and the saved arguments; a view that
+     * moved to a new container loses its old listener and gets a new one.
      */
     private fun rememberSeat(
         view: View,
@@ -2773,62 +2781,101 @@ internal class DuoIconHost(private val context: Context) {
         burnIn: Boolean,
         holdPx: Int
     ) {
-        val existing = seats[container]
-        if (existing != null && existing.view === view) {
+        val existing = seats[view]
+        if (existing != null && existing.container === container) {
+            existing.windowRoot = windowRoot
+            existing.side = side
+            existing.offsetDp = offsetDp
+            existing.center = center
+            existing.burnIn = burnIn
+            existing.holdPx = holdPx
             existing.stamp = SeatStamp(container.width, view.left)
             return
         }
         if (existing != null) {
-            container.removeOnLayoutChangeListener(existing.listener)
-            seats.remove(container)
+            existing.container.removeOnLayoutChangeListener(existing.listener)
+            seats.remove(view)
         }
-        forgetSeat(view)
         val target = SeatTarget(view, container, windowRoot, side, offsetDp, center, burnIn, holdPx,
             SeatStamp(container.width, view.left))
-        seats[container] = target
+        seats[view] = target
         container.addOnLayoutChangeListener(target.listener)
     }
 
-    /** Drops the seat (and its listener) for [view]; a view owns at most one right seat. */
+    /** Drops the seat, its listener and any pending flush for [view]; a view owns at most one seat. */
     private fun forgetSeat(view: View) {
-        val iterator = seats.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if (entry.value.view !== view) continue
-            entry.key.removeOnLayoutChangeListener(entry.value.listener)
-            iterator.remove()
-        }
+        seatDirty.remove(view)
+        val target = seats.remove(view) ?: return
+        target.container.removeOnLayoutChangeListener(target.listener)
     }
 
-    /** Drops every seat listener (teardown). */
+    /** Drops every seat listener and pending flush (teardown). */
     private fun forgetAllSeats() {
-        for ((container, target) in seats) {
-            container.removeOnLayoutChangeListener(target.listener)
+        for (target in seats.values) {
+            target.container.removeOnLayoutChangeListener(target.listener)
         }
         seats.clear()
+        seatDirty.clear()
     }
 
     /**
      * The one re-seat owner. A layout that changed the (width, child left) pair re-runs [place] with the
-     * saved arguments, translation only. Skipped while the ring is being moved onto the bar or a charge
-     * shake owns the translation; both deliberately take over `translationX`.
+     * saved arguments, translation only. While the ring is being moved onto the bar or a charge shake
+     * owns translationX the view is remembered in [seatDirty] and re-applied by [flushSeatDirty].
      */
     private fun onSeatLayout(target: SeatTarget) {
-        if (holding) return
-        if (shakes[target.view]?.isRunning == true) return
-        if (seats[target.container] !== target) return
-        if (!seatIsStale(target.stamp, target.container.width, target.view.left)) return
-        place(
-            target.view,
-            target.container,
-            target.windowRoot,
-            target.side,
-            target.offsetDp,
-            target.center,
-            target.burnIn,
-            rightSeat = true,
-            holdPx = target.holdPx
-        )
+        if (seats[target.view] !== target) return
+        val stale = seatIsStale(target.stamp, target.container.width, target.view.left)
+        when (seatDecision(holding, shakes[target.view]?.isRunning == true, stale)) {
+            SeatDecision.NONE -> seatDirty.remove(target.view)
+            SeatDecision.DEFER -> seatDirty.add(target.view)
+            SeatDecision.RESEAT -> {
+                seatDirty.remove(target.view)
+                place(
+                    target.view,
+                    target.container,
+                    target.windowRoot,
+                    target.side,
+                    target.offsetDp,
+                    target.center,
+                    target.burnIn,
+                    rightSeat = true,
+                    holdPx = target.holdPx
+                )
+            }
+        }
+    }
+
+    /** Re-applies seats whose layout arrived while holding/shaking owned translationX. */
+    private fun flushSeatDirty() {
+        if (seatDirty.isEmpty()) return
+        for (view in seatDirty.toList()) {
+            val target = seats[view]
+            if (target == null || seats[target.view] !== target) {
+                seatDirty.remove(view)
+                continue
+            }
+            val stale = seatIsStale(target.stamp, target.container.width, view.left)
+            when (seatDecision(holding, shakes[view]?.isRunning == true, stale)) {
+                SeatDecision.NONE -> seatDirty.remove(view)
+                // Still owned by an animation/hold: keep it for the next flush; never write now.
+                SeatDecision.DEFER -> Unit
+                SeatDecision.RESEAT -> {
+                    seatDirty.remove(view)
+                    place(
+                        target.view,
+                        target.container,
+                        target.windowRoot,
+                        target.side,
+                        target.offsetDp,
+                        target.center,
+                        target.burnIn,
+                        rightSeat = true,
+                        holdPx = target.holdPx
+                    )
+                }
+            }
+        }
     }
 
     /**
@@ -3780,19 +3827,24 @@ internal class DuoIconHost(private val context: Context) {
     ) {
         if (element !== canvas) return
         val proof = outcome.proof
-        L.w(
-            BoxProof.detachLine(
-                surface = "main",
-                who = who,
-                reason = "canvas-no-box",
-                attached = proof.facts.attached,
-                shown = proof.facts.shown,
-                width = canvas.ui.width,
-                height = canvas.ui.height,
-                culprit = proof.culprit
+        // One proof line for this surface/process names the real failing condition and culprit.
+        BoxProofReport.record(proof)
+        // One detach line per process; its reason is the proof's wire, not a canned canvas string.
+        logOnce.once("detach:main") {
+            L.w(
+                BoxProof.detachLine(
+                    surface = "main",
+                    who = who,
+                    reason = proof.failure.wire,
+                    attached = proof.facts.attached,
+                    shown = proof.facts.shown,
+                    width = canvas.ui.width,
+                    height = canvas.ui.height,
+                    culprit = proof.culprit
+                )
             )
-        )
-        Breadcrumb.step("detach:main:canvas-no-box")
+        }
+        Breadcrumb.step(detachBreadcrumb("main", proof.failure))
         try {
             (canvas.ui.parent as? ViewGroup)?.removeView(canvas.ui)
             canvas.teardown()
