@@ -3417,10 +3417,16 @@ internal class DuoIconHost(private val context: Context) {
      * state and the captured geometry, followed by a fresh view (never a resize of a live Rive
      * TextureView - C2). The old renderer is paused by its own teardown (C8). Nothing here kills or
      * restarts System UI: on failure the stock bar is put back and the caller retries the attach.
+     *
+     * [forced] lets a live renderer change (BUG-4) use the same safe path without a pending settings
+     * plan: the fresh attach reads the current stage, so stage 1 creates Canvas instead of the live
+     * Rive view. A live Rive is never resized (C2).
      */
-    fun rebuildForLiveSettings(barRoot: View): Boolean {
-        val plan = pendingRebuild
+    fun rebuildForLiveSettings(barRoot: View, forced: LiveRebuild = LiveRebuild.NONE): Boolean {
+        val pending = pendingRebuild
+        val plan = if (pending != LiveRebuild.NONE) pending else forced
         if (plan == LiveRebuild.NONE) return true
+        val forcedOnly = pending == LiveRebuild.NONE
         val oldDesign = DuoPrefs.normalizeDesignStyle(appliedDesignStyle)
         val oldEngine = DuoPrefs.normalizeEngine(appliedEngineMode)
         val oldSize = appliedSizePercent
@@ -3452,13 +3458,15 @@ internal class DuoIconHost(private val context: Context) {
             return false
         }
         pendingRebuild = LiveRebuild.NONE
-        when (plan) {
-            LiveRebuild.DESIGN ->
-                L.i("design $oldDesign -> ${DuoPrefs.normalizeDesignStyle(appliedDesignStyle)} applied live")
-            LiveRebuild.ENGINE ->
-                L.i("engine $oldEngine -> ${DuoPrefs.normalizeEngine(appliedEngineMode)} applied live")
-            LiveRebuild.SIZE -> L.i("size $oldSize% -> $appliedSizePercent% applied live")
-            LiveRebuild.NONE -> Unit
+        if (!forcedOnly) {
+            when (plan) {
+                LiveRebuild.DESIGN ->
+                    L.i("design $oldDesign -> ${DuoPrefs.normalizeDesignStyle(appliedDesignStyle)} applied live")
+                LiveRebuild.ENGINE ->
+                    L.i("engine $oldEngine -> ${DuoPrefs.normalizeEngine(appliedEngineMode)} applied live")
+                LiveRebuild.SIZE -> L.i("size $oldSize% -> $appliedSizePercent% applied live")
+                LiveRebuild.NONE -> Unit
+            }
         }
         publishStockIcons()
         return true

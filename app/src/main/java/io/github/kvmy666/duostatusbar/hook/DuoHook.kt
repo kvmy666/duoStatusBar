@@ -297,6 +297,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             if (iosLive && !keepIosOnUnreachable(next.owner, action)) {
                 iosTeardown(next)
             }
+            // BUG-4: the renderer the live element was created with, before either commit below moves
+            // the cached feature set to the newly read stage.
+            val liveRenderer = features.renderer
             commitFeatures(stage, snapshot, override, next)
             if (!next.duoRuntime) {
                 settingsRereadAttempt = 0
@@ -331,6 +334,37 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 enable(ctx, attempt = 0)
                 reporter.report(ctx, stage, settings, features.owner)
                 return@guard
+            }
+            // BUG-4: a live stage change (2 -> 1 or 1 -> 2) resolves a different renderer. Rebuild the
+            // element with the same safe teardown + fresh attach path; the fresh attach reads the
+            // current stage, so it creates the right renderer without a System UI restart. Stage 0
+            // already returned above on its existing teardown path.
+            val duoHost = host
+            if (refreshed.owner == BarOwner.DUO && duoHost != null &&
+                LiveApply.needsRendererRebuild(liveRenderer, refreshed.renderer, duoHost.duo != null)
+            ) {
+                val root = liveStatusBarRoot()
+                if (root == null) {
+                    L.w("renderer change with no attached status-bar window - will retry")
+                    scheduleAttach(attempt = 0)
+                    reporter.report(ctx, stage, settings, features.owner)
+                    return@guard
+                }
+                L.i("renderer change: stage=$stage ${liveRenderer.tag} -> ${refreshed.renderer.tag}")
+                if (!duoHost.rebuildForLiveSettings(root, LiveRebuild.ENGINE)) {
+                    L.w("renderer rebuild failed - retrying the attach (no restart)")
+                    scheduleAttach(attempt = 0)
+                    reporter.report(ctx, stage, settings, features.owner)
+                    return@guard
+                }
+                // The rebuild dropped every extra bar with the old element; rebuild them exactly as the
+                // existing settings-rebuild branch does.
+                lastDuoExtraAttachAt = 0L
+                shadeRoot?.let { attachExtraBars(it) }
+                host?.setMainBarVisible(!shadedOrQsExpanded)
+                if (qsExpanded || notificationExpanded) {
+                    host?.setPanelOwner(if (qsExpanded) "qs header" else "shade header")
+                }
             }
             when (action) {
                 // B: a teardown must diff the stopped set, not the DUO set that triggered it, or it

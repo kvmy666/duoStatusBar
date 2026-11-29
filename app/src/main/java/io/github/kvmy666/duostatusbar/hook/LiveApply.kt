@@ -19,6 +19,19 @@ internal enum class LiveRebuild { NONE, DESIGN, ENGINE, SIZE }
  */
 internal object LiveApply {
 
+    /**
+     * BUG-4: a live stage change that resolves a different renderer must rebuild the element. Only a
+     * live element can be rebuilt, and only a renderer-to-renderer switch counts: NONE is the stage-0
+     * teardown path, and no element means the next attach already reads the current stage.
+     */
+    fun needsRendererRebuild(
+        previous: DuoRenderer?,
+        next: DuoRenderer?,
+        hasElement: Boolean
+    ): Boolean =
+        hasElement && previous != null && next != null &&
+            previous != DuoRenderer.NONE && next != DuoRenderer.NONE && previous != next
+
     fun plan(
         previousDesign: String?,
         freshDesign: String?,
