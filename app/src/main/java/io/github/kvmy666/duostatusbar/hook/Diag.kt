@@ -264,6 +264,8 @@ internal object Diag {
             appendLine("  renderer=${element?.rendererName ?: "none"} ready=${element?.isReady ?: false}")
             // B3: one line, absent while Rive bound. The reason code names the failed stage.
             RiveBindReport.last()?.let { appendLine("  " + riveBindDiagLine(it)) }
+            // R22 rule 4: only a failed visibility proof writes here, so a healthy dump is unchanged.
+            BoxProofReport.dumpLines().forEach { appendLine(it) }
             // Additive: the iOS Rive breaker is gone, so `iosAttempts` stays 0 for dump compatibility.
             // Read the mode from the dump's settings when present, otherwise the last cached read;
             // never an extra provider read.

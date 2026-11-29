@@ -306,8 +306,13 @@ internal class DuoIconHost(private val context: Context) {
                     // container: the ROM can add an icon before Rive binds or while the slot is being
                     // rebuilt, and hiding then leaves a blank status bar.
                     val drawing = if (extra != null) extra.element else element
-                    val ready = drawing?.isReady == true &&
-                        drawing.ui.parent === container && drawing.ui.isAttachedToWindow
+                    // Hide only behind a proven box; a pending (not-shown) bar keeps its stock icon.
+                    val ready = drawing != null && drawing.isReady &&
+                        BoxProofCollector.prove(
+                            drawing.ui,
+                            drawing.ui.parent === container,
+                            extra?.name ?: "main"
+                        ).ok
                     if (!ready) {
                         logOnce.once("not-ready:${view.javaClass.simpleName}:${container.javaClass.simpleName}") {
                             L.i("keeping a status icon until Duo draws: ${view.javaClass.simpleName} in " +
@@ -1117,7 +1122,9 @@ internal class DuoIconHost(private val context: Context) {
      * initial reveal still uses the ROM's own motion (320 ms, `Interpolators.ALPHA_IN`, 50 ms delay).
      */
     fun setMainBarVisible(visible: Boolean, immediateReveal: Boolean = false) {
-        if (!visible && mainViews().none { hasBox(it) } && mainViews().isNotEmpty()) {
+        if (!visible && mainViews().isNotEmpty() && mainViews().none { proofKeepsStock(it) }) {
+            // Safe restore only: this path never records a position failure (the surface may simply be
+            // hidden behind the panel). Hiding the stock icons is what needs the proof, not showing them.
             L.w("setMainBarVisible: main not drawable - restoring stock icons")
             restoreStockGuarded("main bar not drawable")
             return
@@ -1870,18 +1877,32 @@ internal class DuoIconHost(private val context: Context) {
                 candidate.ui.post {
                     val width = candidate.ui.width
                     val height = candidate.ui.height
-                    // R9: a detached or 0x0 element must never stay in the tree. It blocks a later
-                    // attach and leaks a view, so remove it unconditionally; the stock icons are
-                    // restored only while this candidate still owns the slot.
-                    if (!candidate.ui.isAttachedToWindow || width <= 0 || height <= 0) {
-                        runCatching { (candidate.ui.parent as? ViewGroup)?.removeView(candidate.ui) }
-                        runCatching { candidate.teardown() }
-                        if (slot.element === candidate) {
-                            L.w("$name element measured 0x0 - removed; stock kept")
-                            slot.stock.restore()
-                            extras.remove(slot)
+                    when (judgeBox(
+                        candidate.ui,
+                        candidate.ui.parent === target,
+                        name,
+                        {
+                            applyExtraLayout(slot)
+                            syncExtraIndicators(slot)
+                        },
+                        { slot.stock.restore() }
+                    )) {
+                        is BoxOutcome.Ready -> Unit
+                        // The bar is not shown yet: keep the element and leave its stock header alone.
+                        is BoxOutcome.Pending, is BoxOutcome.Position -> return@post
+                        is BoxOutcome.Failed -> {
+                            // R9: a shown detached/0x0 element must never stay in the tree. It blocks a
+                            // later attach and leaks a view, so remove it unconditionally; the stock
+                            // icons are restored only while this candidate still owns the slot.
+                            runCatching { (candidate.ui.parent as? ViewGroup)?.removeView(candidate.ui) }
+                            runCatching { candidate.teardown() }
+                            if (slot.element === candidate) {
+                                L.w("$name element measured 0x0 - removed; stock kept")
+                                slot.stock.restore()
+                                extras.remove(slot)
+                            }
+                            return@post
                         }
-                        return@post
                     }
                     if (slot.element !== candidate) return@post
                     L.i(
@@ -3359,10 +3380,17 @@ internal class DuoIconHost(private val context: Context) {
             candidate.onReady {
                 Breadcrumb.step("attach:ready")
                 if (candidate is DuoRiveView) Breadcrumb.step("rive:bind")
-                if (boxAcceptable(candidate, target, container)) {
-                    onElementReady(candidate, target)
-                } else {
-                    verifyAttachedBox(candidate, target, 0)
+                when (judgeBox(
+                    candidate.ui,
+                    candidate.ui.parent === container || candidate.ui.parent === target ||
+                        mainParentOk(candidate.ui),
+                    "main",
+                    { applyLayout() },
+                    { restoreStockGuarded("Duo main position proof failed") }
+                )) {
+                    is BoxOutcome.Ready -> onElementReady(candidate, target)
+                    is BoxOutcome.Pending, is BoxOutcome.Position -> Unit
+                    is BoxOutcome.Failed -> verifyAttachedBox(candidate, target, 0)
                 }
             }
             candidate.onFailed { onElementFailed(candidate, target) }
@@ -3451,13 +3479,23 @@ internal class DuoIconHost(private val context: Context) {
             rebuiltAwaitingHideReset = false
             L.i("live rebuild: hide state reset before the fresh element hides")
         }
-        if (!boxAcceptable(candidate, target)) {
-            L.w("Duo box: ${candidate.ui.width}x${candidate.ui.height} parent=${candidate.ui.parent?.javaClass?.simpleName ?: "none"} - not ready; falling back to Canvas")
-            L.w("Duo box detail: target=${target.javaClass.simpleName} host=${host?.javaClass?.simpleName ?: "none"} " +
-                    "shown=${candidate.ui.isShown} vis=${candidate.ui.visibility} " +
-                    "attached=${candidate.ui.isAttachedToWindow} ready=${candidate.isReady}")
-            onElementFailed(candidate, target, boxFailure = true)
-            return
+        when (judgeBox(
+            candidate.ui,
+            mainParentOk(candidate.ui),
+            "main",
+            { applyLayout() },
+            { restoreStockGuarded("Duo main position proof failed") }
+        )) {
+            is BoxOutcome.Ready -> Unit
+            is BoxOutcome.Pending, is BoxOutcome.Position -> return
+            is BoxOutcome.Failed -> {
+                L.w("Duo box: ${candidate.ui.width}x${candidate.ui.height} parent=${candidate.ui.parent?.javaClass?.simpleName ?: "none"} - not ready; falling back to Canvas")
+                L.w("Duo box detail: target=${target.javaClass.simpleName} host=${host?.javaClass?.simpleName ?: "none"} " +
+                        "shown=${candidate.ui.isShown} vis=${candidate.ui.visibility} " +
+                        "attached=${candidate.ui.isAttachedToWindow} ready=${candidate.isReady}")
+                onElementFailed(candidate, target, boxFailure = true)
+                return
+            }
         }
         try {
             // Capture the anchor before hideStock/hideOverlayAnchor can make it INVISIBLE.
@@ -3559,35 +3597,79 @@ internal class DuoIconHost(private val context: Context) {
     }
 
     /**
-     * Whether this candidate's current box is good enough to keep. Unlike [hasBox] it does not reject a
-     * not-shown bar: the main bar behind QS/keyguard has no box, but Rive still binds independently of
-     * layout, so the candidate is kept until the bar actually appears (see [attachBoxAcceptable]).
+     * What the proof says about a view right now. [Pending] and [Position] both mean "keep the
+     * element, do not swap the renderer"; [Position] has already restored the stock icons and written
+     * the one proof line after a failed re-seat.
      */
-    private fun boxAcceptable(
-        candidate: DuoElement,
-        target: ViewGroup,
-        container: ViewGroup? = host
-    ): Boolean =
-        attachBoxAcceptable(
-            parentOk = candidate.ui.parent === container || candidate.ui.parent === target,
-            hasBox = hasBox(candidate.ui),
-            shown = candidate.ui.isShown,
-            attached = candidate.ui.isAttachedToWindow,
-            deferHidden = candidate is DuoRiveView
-        )
+    private sealed class BoxOutcome {
+        abstract val proof: BoxProofResult
+
+        class Ready(override val proof: BoxProofResult) : BoxOutcome()
+        class Pending(override val proof: BoxProofResult) : BoxOutcome()
+        class Position(override val proof: BoxProofResult) : BoxOutcome()
+        class Failed(override val proof: BoxProofResult) : BoxOutcome()
+    }
+
+    /** The main element may live in the strip, the overlay parent, or the bar root. */
+    private fun mainParentOk(view: View): Boolean =
+        view.parent === host || view.parent === hideStrip || view.parent === root
+
+    /**
+     * Rule 2: one proof decides readiness, deferral and failure. A not-shown but attached bar is
+     * pending for every renderer (BUG-3). A position fault is re-seated once and then restored and
+     * named; the renderer is never swapped for it.
+     */
+    private fun judgeBox(
+        view: View,
+        parentOk: Boolean,
+        surface: String,
+        reseat: () -> Unit,
+        onBadPosition: () -> Unit
+    ): BoxOutcome {
+        var result = BoxProofCollector.prove(view, parentOk, surface)
+        if (result.ok) return BoxOutcome.Ready(result)
+        // A zero-alpha copy is intentionally hidden (panel hand-off): keep it, never hide stock over it.
+        if (result.pending || result.failure == BoxFailure.ALPHA0) return BoxOutcome.Pending(result)
+        if (result.failure.isPositionFault) {
+            reseat()
+            result = BoxProofCollector.prove(view, parentOk, surface)
+            if (result.ok) return BoxOutcome.Ready(result)
+            if (result.pending || result.failure == BoxFailure.ALPHA0) return BoxOutcome.Pending(result)
+            if (result.failure.isPositionFault) {
+                BoxProofReport.record(result)
+                onBadPosition()
+                return BoxOutcome.Position(result)
+            }
+        }
+        return BoxOutcome.Failed(result)
+    }
+
+    /** True only when the view is proven, or safely deferred/positionally named. Used for visibility. */
+    private fun proofKeepsStock(view: View): Boolean = try {
+        val result = BoxProofCollector.prove(view, mainParentOk(view), "main")
+        result.ok || result.pending || result.failure == BoxFailure.ALPHA0
+    } catch (_: Throwable) {
+        false
+    }
 
     /** Bounded post-layout validation for an attached element. Falls back to Canvas on a 0x0 box. */
     private fun verifyAttachedBox(candidate: DuoElement, target: ViewGroup, frame: Int) {
         if (element !== candidate) return
-        val parentOk = candidate.ui.parent === host || candidate.ui.parent === target
-        if (attachBoxAcceptable(
-                parentOk,
-                hasBox(candidate.ui),
-                candidate.ui.isShown,
-                candidate.ui.isAttachedToWindow,
-                candidate is DuoRiveView
-            )
-        ) return
+        when (val outcome = judgeBox(
+            candidate.ui,
+            candidate.ui.parent === host || candidate.ui.parent === target ||
+                mainParentOk(candidate.ui),
+            "main",
+            { applyLayout() },
+            { restoreStockGuarded("Duo main position proof failed") }
+        )) {
+            is BoxOutcome.Ready -> {
+                if (candidate.isReady) onElementReady(candidate, target)
+                return
+            }
+            is BoxOutcome.Pending, is BoxOutcome.Position -> return
+            is BoxOutcome.Failed -> Unit
+        }
         if (frame < 6) {
             (host ?: target).requestLayout()
             candidate.ui.requestLayout()
@@ -3604,10 +3686,22 @@ internal class DuoIconHost(private val context: Context) {
     /** Bounded validation for the Canvas fallback; restores stock icons if it never gets a box. */
     private fun ensureCanvasBox(canvas: DuoElement, target: ViewGroup, frame: Int) {
         if (element !== canvas) return
-        val parentOk = canvas.ui.parent === host || canvas.ui.parent === target
-        if (parentOk && hasBox(canvas.ui)) {
-            onElementReady(canvas, target)
-            return
+        val outcome = judgeBox(
+            canvas.ui,
+            canvas.ui.parent === host || canvas.ui.parent === target ||
+                mainParentOk(canvas.ui),
+            "main",
+            { applyLayout() },
+            { restoreStockGuarded("Duo main position proof failed") }
+        )
+        when (outcome) {
+            is BoxOutcome.Ready -> {
+                onElementReady(canvas, target)
+                return
+            }
+            // BUG-3: attached but not shown is pending, exactly like Rive; keep the Canvas and stock.
+            is BoxOutcome.Pending, is BoxOutcome.Position -> return
+            is BoxOutcome.Failed -> Unit
         }
         if (frame < 6) {
             (host ?: target).requestLayout()
@@ -3787,14 +3881,23 @@ internal class DuoIconHost(private val context: Context) {
         // Never hide the stock icons over an element that is not drawing yet: a layout pass can arrive
         // before Rive has bound its view model, and hiding then would leave a blank stretch of status bar.
         if (!(element?.isReady ?: false)) return
-        // A ready Rive on a not-shown bar (main bar behind QS/keyguard) has no box, but that is not a
-        // failure: keep the element and let it draw when the bar appears. Only a shown 0x0 is restored.
-        val live = element
-        if (live is DuoRiveView && live.ui.isAttachedToWindow && !hasBox(live.ui) && !live.ui.isShown) return
-        if (element?.ui?.let { !hasBox(it) } == true) {
-            if (!thrashTripped) L.w("Duo box: 0x0 on reapply - restoring stock icons")
-            restoreStockGuarded("Duo box stayed 0x0 on reapply")
-            return
+        // A ready copy on a not-shown bar (main bar behind QS/keyguard) has no box, but that is not a
+        // failure: keep the element and let it draw when the bar appears. Only a shown bad box restores.
+        val live = element?.ui ?: return
+        when (judgeBox(
+            live,
+            mainParentOk(live),
+            "main",
+            { applyLayout() },
+            { restoreStockGuarded("Duo main position proof failed") }
+        )) {
+            is BoxOutcome.Ready -> Unit
+            is BoxOutcome.Pending, is BoxOutcome.Position -> return
+            is BoxOutcome.Failed -> {
+                if (!thrashTripped) L.w("Duo box: 0x0 on reapply - restoring stock icons")
+                restoreStockGuarded("Duo box stayed 0x0 on reapply")
+                return
+            }
         }
         if (!ensureElementAttached()) {
             // Never leave a hole: if the element cannot live in the rebuilt strip, the stock icons come back
@@ -4096,6 +4199,24 @@ internal class DuoIconHost(private val context: Context) {
                 }
                 slot.stock.restore()
                 continue
+            }
+            when (judgeBox(
+                keep,
+                keep.parent === target,
+                slot.name,
+                {
+                    applyExtraLayout(slot)
+                    syncExtraIndicators(slot)
+                },
+                { slot.stock.restore() }
+            )) {
+                is BoxOutcome.Ready -> Unit
+                is BoxOutcome.Pending, is BoxOutcome.Position -> continue
+                is BoxOutcome.Failed -> {
+                    // Never hide this surface's stock icons behind a view that is not proven.
+                    slot.stock.restore()
+                    continue
+                }
             }
             try {
                 hideSlotStock(slot, target, keep)
@@ -4440,19 +4561,19 @@ internal class DuoIconHost(private val context: Context) {
         ): Boolean = !isReady && (!attached || (width <= 0 && height <= 0))
 
         /**
-         * Whether the current box is good enough to keep. Only a bound Rive attached to its window may
-         * defer the box judgement on a not-shown bar (main bar behind the keyguard/QS, a keyguard bar
-         * not laid out yet): the view model binds independently of layout, so keep the candidate and
-         * let it draw when the bar appears. Canvas (which reports ready before layout) and detached
-         * views keep the strict [hasBox] rule, and a shown-bar 0x0 still falls back.
+         * Whether the current box is good enough to keep. A not-shown but attached element is pending
+         * for every renderer (BUG-3): Canvas reports ready before layout, and a GONE/INVISIBLE/occluded
+         * bar leaves it 0x0, which used to expire the bounded check and restore stock. A shown-bar 0x0
+         * still fails. [deferHidden] is kept for source compatibility; the rule no longer varies by
+         * renderer.
          */
         internal fun attachBoxAcceptable(
             parentOk: Boolean,
             hasBox: Boolean,
             shown: Boolean,
             attached: Boolean,
-            deferHidden: Boolean
-        ): Boolean = parentOk && (hasBox || (deferHidden && attached && !shown))
+            @Suppress("UNUSED_PARAMETER") deferHidden: Boolean
+        ): Boolean = parentOk && (hasBox || (attached && !shown))
 
         /** True only when the view is attached, shown, visible and laid out (structural validity, no alpha). */
         internal fun hasBox(view: View): Boolean = try {
