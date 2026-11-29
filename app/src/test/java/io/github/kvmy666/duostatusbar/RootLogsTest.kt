@@ -674,32 +674,40 @@ class RootLogsTest {
     @Test
     fun `a background capture never re-prompts after a measured failure`() {
         assertTrue(
-            "a granted module may use root in the background",
-            RootLogs.backgroundRootAttempt(allowed = true, outcome = "granted")
+            "a granted module with a real su path may use root in the background",
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "granted", suExists = true)
         )
         assertTrue(
             "a never-asked module may be attempted once",
-            RootLogs.backgroundRootAttempt(allowed = true, outcome = "")
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "", suExists = true)
         )
         assertTrue(
             "prompt-needed is not a measured failure",
-            RootLogs.backgroundRootAttempt(allowed = true, outcome = "prompt-needed")
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "prompt-needed", suExists = true)
         )
         assertFalse(
             "a denied grant is never prompted again in the background",
-            RootLogs.backgroundRootAttempt(allowed = true, outcome = "denied")
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "denied", suExists = true)
         )
         assertFalse(
             "a timed-out grant is never prompted again in the background",
-            RootLogs.backgroundRootAttempt(allowed = true, outcome = "timeout")
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "timeout", suExists = true)
         )
         assertFalse(
             "an errored grant is never prompted again in the background",
-            RootLogs.backgroundRootAttempt(allowed = true, outcome = "error")
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "error", suExists = true)
+        )
+        assertFalse(
+            "a stored no-su outcome is a dead end even when su exists now",
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "no-su", suExists = true)
+        )
+        assertFalse(
+            "without a real su path the background must not launch su",
+            RootLogs.backgroundRootAttempt(allowed = true, outcome = "granted", suExists = false)
         )
         assertFalse(
             "root must still be allowed",
-            RootLogs.backgroundRootAttempt(allowed = false, outcome = "granted")
+            RootLogs.backgroundRootAttempt(allowed = false, outcome = "granted", suExists = true)
         )
     }
 

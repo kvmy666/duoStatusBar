@@ -241,6 +241,19 @@ internal class AutoReportPulse(
             collected.baselineFreshness,
             onByDefault
         )
+        // R24 finding 3: an owed baseline whose evidence is not current defers the whole pulse. It must
+        // not build a ZIP, send a pending problem against stale evidence, or stamp the baseline.
+        if (disposition == BaselineDisposition.DEFER) {
+            return finish(
+                state,
+                PulseAction.DEFERRED,
+                start,
+                problems = problems.size,
+                sections = collected.sections,
+                detail = "baseline-not-current",
+                baselineDeferred = false
+            )
+        }
         val sendBaseline = disposition == BaselineDisposition.SEND
         val baselineNote = if (sendBaseline) baselineReason() else null
 

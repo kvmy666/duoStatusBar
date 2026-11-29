@@ -14,14 +14,13 @@ internal object AutoReportEligibility {
     /** The states that prove the module is loaded and reporting for some configured mode. */
     private val reportingStates = setOf(
         ModuleState.OK,
-        ModuleState.DISABLED,
         ModuleState.IOS_ACTIVE,
         ModuleState.IOS_UNSUPPORTED
     )
 
     /**
      * R24 finding 1: a loaded, reporting module is asked for a fresh snapshot before its evidence is
-     * classified. The three non-reporting states and an unreadable health cannot answer, so asking
+     * classified. The four non-reporting states and an unreadable health cannot answer, so asking
      * would only make the pulse wait for a process that cannot write.
      */
     fun shouldRefresh(health: ModuleHealth?): Boolean =
@@ -77,14 +76,19 @@ internal object AutoReportEligibility {
     fun deferDetail(
         freshness: BaselineFreshness,
         evidenceComplete: Boolean,
-        failure: String?
+        failure: String?,
+        cause: String = ""
     ): String {
         if (evidenceComplete) return ""
         val base = when (freshness) {
             BaselineFreshness.NOT_LOADED -> "evidence-thin:not-loaded"
             BaselineFreshness.STALE -> "evidence-thin:stale"
             BaselineFreshness.UNKNOWN -> "evidence-thin:unknown"
-            BaselineFreshness.FRESH -> "evidence-thin:fresh-no-dump"
+            BaselineFreshness.FRESH -> {
+                val specific = cause.trim()
+                if (specific.isEmpty()) "evidence-thin:fresh-no-dump"
+                else "evidence-thin:fresh-$specific"
+            }
         }
         val errorClass = failure?.trim()?.takeIf { it.isNotEmpty() }
         return if (errorClass == null) base else "$base:$errorClass"

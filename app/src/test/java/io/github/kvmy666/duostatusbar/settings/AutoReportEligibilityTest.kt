@@ -57,8 +57,9 @@ class AutoReportEligibilityTest {
     }
 
     @Test
-    fun `a loaded but disabled module is still fresh`() {
-        assertEquals(BaselineFreshness.FRESH, freshness(ModuleState.DISABLED))
+    fun `a loaded but disabled module is unknown not fresh`() {
+        // A module with both Duo and iOS off may have a blank status; it is not proof of this build.
+        assertEquals(BaselineFreshness.UNKNOWN, freshness(ModuleState.DISABLED))
     }
 
     @Test
@@ -124,7 +125,10 @@ class AutoReportEligibilityTest {
         assertFalse(AutoReportEligibility.shouldRefresh(health(ModuleState.NEEDS_RESTART)))
         assertFalse(AutoReportEligibility.shouldRefresh(health(ModuleState.NOT_REPORTING)))
         assertTrue(AutoReportEligibility.shouldRefresh(health(ModuleState.OK)))
-        assertTrue(AutoReportEligibility.shouldRefresh(health(ModuleState.DISABLED)))
+        assertFalse(
+            "a disabled module must not be asked for a snapshot as if it were fresh",
+            AutoReportEligibility.shouldRefresh(health(ModuleState.DISABLED))
+        )
         assertTrue(AutoReportEligibility.shouldRefresh(health(ModuleState.IOS_ACTIVE)))
         assertTrue(AutoReportEligibility.shouldRefresh(health(ModuleState.IOS_UNSUPPORTED)))
     }
@@ -151,6 +155,35 @@ class AutoReportEligibilityTest {
             "a complete collection is not thin",
             "",
             AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, true, null)
+        )
+    }
+
+    @Test
+    fun `a fresh thin detail names the specific cause`() {
+        assertEquals(
+            "evidence-thin:fresh-dead-evidence",
+            AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, null, "dead-evidence")
+        )
+        assertEquals(
+            "evidence-thin:fresh-status-blank",
+            AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, null, "status-blank")
+        )
+        assertEquals(
+            "evidence-thin:fresh-dump-blank",
+            AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, null, "dump-blank")
+        )
+        assertEquals(
+            "evidence-thin:fresh-dump-previous-build",
+            AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, null, "dump-previous-build")
+        )
+        assertEquals(
+            "evidence-thin:fresh-update-pending",
+            AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, null, "update-pending")
+        )
+        assertEquals(
+            "an empty cause keeps the legacy token",
+            "evidence-thin:fresh-no-dump",
+            AutoReportEligibility.deferDetail(BaselineFreshness.FRESH, false, null, "")
         )
     }
 

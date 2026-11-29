@@ -329,7 +329,18 @@ internal object AutoReportManager {
             updatePending = updatePending
         )
         if (!evidenceComplete) {
-            return thinCollected(baselineFreshness, failures, status, dump, evidenceLive)
+            // R24 finding 4: name the specific reason a FRESH snapshot is thin, in the order the
+            // evidence checks fail. A dead run's leftovers outrank a blank field, and a pending update
+            // is the last cause because it also makes the OTHER stored values previous-build evidence.
+            val deferCause = when {
+                !evidenceLive -> "dead-evidence"
+                status.isBlank() -> "status-blank"
+                dump.isBlank() -> "dump-blank"
+                dumpBuild != null && dumpBuild != BuildConfig.VERSION_NAME -> "dump-previous-build"
+                updatePending -> "update-pending"
+                else -> ""
+            }
+            return thinCollected(baselineFreshness, failures, status, dump, evidenceLive, deferCause)
         }
         val captureAttempt = runCatching { RootLogs.collectSections(context, background = true) }
         val capture = captureAttempt.getOrNull()
@@ -416,7 +427,8 @@ internal object AutoReportManager {
         failures: List<String>,
         status: String = "",
         dump: String = "",
-        evidenceLive: Boolean = false
+        evidenceLive: Boolean = false,
+        cause: String = ""
     ): AutoReportCollected = AutoReportCollected(
         report = "",
         logs = "",
@@ -427,7 +439,7 @@ internal object AutoReportManager {
         evidenceLive = evidenceLive,
         baselineFreshness = freshness,
         evidenceComplete = false,
-        deferDetail = AutoReportEligibility.deferDetail(freshness, false, failureClass(failures))
+        deferDetail = AutoReportEligibility.deferDetail(freshness, false, failureClass(failures), cause)
     )
 
     private fun zip(context: Context, collected: AutoReportCollected): ZipArtifact {
