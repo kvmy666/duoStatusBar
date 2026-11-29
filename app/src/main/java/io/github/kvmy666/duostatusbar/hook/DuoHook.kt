@@ -24,6 +24,7 @@ import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.Breadcrumb
 import io.github.kvmy666.duostatusbar.hook.events.flashlightStateFromDispatch
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
 import io.github.kvmy666.duostatusbar.hook.rom.OplusMarker
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.rom.RomDetection
@@ -1047,6 +1048,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // not visible) must not downgrade the family the one-shot iOS hooks were installed for; the
         // resolver merges that install record, so every context caller sees the same family.
         rom = RomResolver.resolve(ctx)
+        if (rom.id != "oxygenos") L.guard("capability shadow") { CapabilityLog.record(ctx, rom) }
         // R6/D13/D14: the family is known now, so the iOS owner decision can stop trusting a saved ON.
         // A new process has not attempted a route yet, so it starts from "not failed".
         IosAvailability.routeFailed = false

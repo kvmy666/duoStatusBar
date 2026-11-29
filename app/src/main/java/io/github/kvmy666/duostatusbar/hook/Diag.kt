@@ -11,6 +11,7 @@ import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.DeviceFacts
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.ProcessIdentity
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
@@ -164,6 +165,7 @@ internal object Diag {
                     "panelExpansionKind=${rom.panelExpansionKind} panelHookMeasured=${rom.panelHookMeasured} " +
                     "panelOwnerAvailable=${rom.panelOwnerAvailable}")
             appendLine("  source=${if (fromAsset) "asset-profile" else "code-default"}")
+            CapabilityLog.romFamilyLine(rom.id, CapabilityLog.selectionFor(context, rom))?.let { appendLine("  $it") }
 
             appendLine("systemui:")
             appendLine(
