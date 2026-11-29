@@ -4,9 +4,11 @@ import io.github.kvmy666.duostatusbar.diagnostics.CaptureSection
 import io.github.kvmy666.duostatusbar.diagnostics.RootCapture
 import io.github.kvmy666.duostatusbar.diagnostics.SectionState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * A collector read that throws must become a recorded failure, never a silent `null` that reads as
@@ -64,5 +66,25 @@ class AutoReportCollectorTest {
             "failure class missing from detail: ${collector!!.detail}",
             collector.detail.contains("health:IllegalStateException")
         )
+    }
+
+    /**
+     * R24: both report paths are one builder. The automatic collector must call [buildFullReport], so
+     * `diagnostics.txt` carries the rendered capture instead of losing it; a second, capture-less
+     * builder call is exactly the regression this guards.
+     */
+    @Test
+    fun `the automatic collector uses the one full report builder`() {
+        val src = sourceOf("settings/AutoReportManager.kt")
+        assertTrue("the automatic collector must call buildFullReport", src.contains("buildFullReport("))
+        assertFalse("the automatic collector must not use the capture-less builder", src.contains("buildDiagnostics("))
+    }
+
+    private fun sourceOf(relative: String): String {
+        val rel = "src/main/java/io/github/kvmy666/duostatusbar/$relative"
+        val file = listOf(File(rel), File("app/$rel"), File("../$rel"))
+            .firstOrNull { it.isFile }
+            ?: throw AssertionError("$relative not found from ${File(".").absolutePath}")
+        return file.readText()
     }
 }

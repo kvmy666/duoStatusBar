@@ -622,8 +622,8 @@ class RootLogsTest {
     fun `missing routes say exactly why and an unreadable death count is not zero`() {
         assertTrue(RootLogs.rootUnavailableReason(false, true).contains("no root"))
         assertTrue(RootLogs.rootUnavailableReason(true, false).contains("no root shell"))
-        assertTrue(RootLogs.shizukuUnavailableReason(false, true).contains("not running"))
-        assertTrue(RootLogs.shizukuUnavailableReason(true, false).contains("not granted"))
+        assertTrue(RootLogs.shizukuUnavailableReason(false, true).contains("not-running"))
+        assertTrue(RootLogs.shizukuUnavailableReason(true, false).contains("denied"))
         assertEquals("deaths=3", RootLogs.deathSummary(3, null))
         assertEquals("deaths=0", RootLogs.deathSummary(0, null))
         assertEquals("deaths=unknown", RootLogs.deathSummary(null, null))
@@ -632,6 +632,55 @@ class RootLogsTest {
             "an unreadable capture must not report zero deaths",
             RootLogs.deathSummary(null, "root shell timed out").startsWith("deaths=unreadable:")
         )
+    }
+
+    @Test
+    fun `root and shizuku skip reasons use exact stable tokens`() {
+        assertEquals(
+            "no root: prompt-needed (root was not granted to this uid)",
+            RootLogs.rootUnavailableReason(false, true)
+        )
+        assertEquals(
+            "no root: no-su (no root shell at a known path)",
+            RootLogs.rootUnavailableReason(true, false)
+        )
+        assertEquals("Shizuku: not-running", RootLogs.shizukuUnavailableReason(false, true))
+        assertEquals(
+            "Shizuku: denied (permission not granted)",
+            RootLogs.shizukuUnavailableReason(true, false)
+        )
+    }
+
+    @Test
+    fun `root outcome tokens map granted denied timeout and absent`() {
+        assertEquals("granted", RootLogs.rootOutcome(true, true, "uid=0(root) gid=0(root)"))
+        assertEquals("denied", RootLogs.rootOutcome(false, true, "su: Permission denied"))
+        assertEquals(
+            "timeout",
+            RootLogs.rootOutcome(false, true, "root log collection failed: root shell (su) timed out after 8s")
+        )
+        assertEquals("no-su", RootLogs.rootOutcome(false, false, null))
+        assertEquals("no-su", RootLogs.rootOutcome(false, true, "su: not found"))
+        assertEquals("error", RootLogs.rootOutcome(false, true, "unexpected failure"))
+    }
+
+    @Test
+    fun `root skip tokens map prompt-needed granted and absent`() {
+        assertEquals("prompt-needed", RootLogs.rootSkipOutcome(allowed = false, suAbsolute = true))
+        assertEquals("no-su", RootLogs.rootSkipOutcome(allowed = false, suAbsolute = false))
+        assertEquals("granted", RootLogs.rootSkipOutcome(allowed = true, suAbsolute = true))
+    }
+
+    @Test
+    fun `shizuku outcome tokens map granted denied not-running and timeout`() {
+        assertEquals("granted", RootLogs.shizukuOutcome(true, true, "uid=0(root)"))
+        assertEquals("denied", RootLogs.shizukuOutcome(true, false, null))
+        assertEquals("not-running", RootLogs.shizukuOutcome(false, true, null))
+        assertEquals(
+            "timeout",
+            RootLogs.shizukuOutcome(true, true, "(shizuku timed out after 20s)")
+        )
+        assertEquals("error", RootLogs.shizukuOutcome(true, true, "(shizuku exec failed: boom)"))
     }
 
     @Test

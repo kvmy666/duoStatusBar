@@ -552,6 +552,76 @@ class AutoReportPulseTest {
     }
 
     @Test
+    fun `a successful pulse records its result and time`() {
+        val store = FakeStore()
+        val now = 10L * AutoReportLedger.DAY_MS
+        val result = pulse(
+            store,
+            FakeCollector(problems = listOf(attach)),
+            sender = FakeSender(),
+            now = now
+        ).run()
+        assertEquals(PulseAction.ZIP_SENT, result.action)
+        assertEquals(now, store.state.lastPulseAt)
+        assertEquals("zip_sent", store.state.lastPulseResult)
+        assertTrue(store.state.lastFailure.isEmpty())
+    }
+
+    @Test
+    fun `a failure is recorded and a later success keeps the failure`() {
+        val store = FakeStore()
+        val sender = FakeSender(zipOutcome = SendOutcome.Failed("IOException"))
+        val firstNow = 10L * AutoReportLedger.DAY_MS
+        pulse(store, FakeCollector(problems = listOf(attach)), sender = sender, now = firstNow).run()
+        assertEquals("failed", store.state.lastPulseResult)
+        assertEquals("upload:IOException", store.state.lastFailure)
+        assertEquals(firstNow, store.state.lastPulseAt)
+
+        sender.zipOutcome = SendOutcome.Sent
+        val secondNow = 11L * AutoReportLedger.DAY_MS
+        val retry = pulse(
+            store,
+            FakeCollector(problems = emptyList()),
+            sender = sender,
+            now = secondNow
+        ).run()
+        assertEquals(PulseAction.ZIP_SENT, retry.action)
+        assertEquals("zip_sent", store.state.lastPulseResult)
+        assertEquals(secondNow, store.state.lastPulseAt)
+        assertEquals("a success must not erase the previous failure", "upload:IOException", store.state.lastFailure)
+    }
+
+    @Test
+    fun `a deferred baseline records its detail as the last failure`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES))
+        val now = 10L * AutoReportLedger.DAY_MS
+        val deferred = AutoReportPulse(
+            store = store,
+            clock = { now },
+            elapsedClock = { 0L },
+            identity = identity,
+            collector = {
+                AutoReportCollected(
+                    report = "diag",
+                    logs = "logs",
+                    status = "status",
+                    dump = "dump",
+                    sections = 0,
+                    problems = emptyList(),
+                    baselineFreshness = BaselineFreshness.STALE
+                )
+            },
+            zipper = { ZipArtifact(null, 0) },
+            sender = FakeSender(),
+            baseline = BaselineTarget(117, 0L)
+        ).run()
+        assertEquals(PulseAction.DEFERRED, deferred.action)
+        assertEquals("deferred", store.state.lastPulseResult)
+        assertEquals("baseline-stale", store.state.lastFailure)
+        assertEquals(now, store.state.lastPulseAt)
+    }
+
+    @Test
     fun `planted private values never reach the automatic zip`() {
         // The automatic path writes through the same DuoReport writer (and C2's redaction choke point).
         val destination = File(tmp.root, "auto.zip")

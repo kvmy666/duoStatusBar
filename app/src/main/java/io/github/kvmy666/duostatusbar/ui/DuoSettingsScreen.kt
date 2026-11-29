@@ -529,16 +529,16 @@ fun DuoSettingsScreen(
                             )
                             sendLogOnTelegram(
                                 context,
-                                buildDiagnostics(
-                                    context, settings,
+                                buildFullReport(
+                                    context, "", settings,
                                     evidence.status,
                                     if (evidence.status.isNotBlank()) history else emptyList(),
                                     evidence.dump,
                                     moduleLoadAt,
+                                    logs,
                                     dumpAt = evidence.dumpAt,
                                     evidenceLive = evidenceLive
-                                ) +
-                                    "\n\n===== device capture =====\n" + logs
+                                )
                             )
                         }
                     }

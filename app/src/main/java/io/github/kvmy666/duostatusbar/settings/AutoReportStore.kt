@@ -19,7 +19,10 @@ internal data class AutoReportState(
     val overflow: Int = 0,
     val baselineSentVersion: Int = 0,
     val baselineDeferSince: Long = 0L,
-    val baselineDeferVersion: Int = 0
+    val baselineDeferVersion: Int = 0,
+    val lastPulseAt: Long = 0L,
+    val lastPulseResult: String = "",
+    val lastFailure: String = ""
 )
 
 /** Persistence boundary: the real store is a dedicated prefs file; tests use an in-memory one. */
@@ -144,6 +147,9 @@ internal object AutoReportStore {
     private const val KEY_BASELINE = "baseline_sent_version"
     private const val KEY_BASELINE_DEFER_SINCE = "baseline_defer_since"
     private const val KEY_BASELINE_DEFER_VERSION = "baseline_defer_version"
+    private const val KEY_LAST_PULSE_AT = "last_pulse_at"
+    private const val KEY_LAST_PULSE_RESULT = "last_pulse_result"
+    private const val KEY_LAST_FAILURE = "last_failure"
     private const val KEY_REASKED = "reasked_version"
 
     fun open(context: Context): AutoReportStateStore = PrefsStore(context.applicationContext)
@@ -214,7 +220,10 @@ internal object AutoReportStore {
                 overflow = p.getInt(KEY_OVERFLOW, 0).coerceAtLeast(0),
                 baselineSentVersion = p.getInt(KEY_BASELINE, 0).coerceAtLeast(0),
                 baselineDeferSince = p.getLong(KEY_BASELINE_DEFER_SINCE, 0L).coerceAtLeast(0L),
-                baselineDeferVersion = p.getInt(KEY_BASELINE_DEFER_VERSION, 0).coerceAtLeast(0)
+                baselineDeferVersion = p.getInt(KEY_BASELINE_DEFER_VERSION, 0).coerceAtLeast(0),
+                lastPulseAt = p.getLong(KEY_LAST_PULSE_AT, 0L).coerceAtLeast(0L),
+                lastPulseResult = p.getString(KEY_LAST_PULSE_RESULT, "").orEmpty(),
+                lastFailure = p.getString(KEY_LAST_FAILURE, "").orEmpty()
             )
         }
 
@@ -239,6 +248,9 @@ internal object AutoReportStore {
                 .putInt(KEY_BASELINE, state.baselineSentVersion)
                 .putLong(KEY_BASELINE_DEFER_SINCE, state.baselineDeferSince)
                 .putInt(KEY_BASELINE_DEFER_VERSION, state.baselineDeferVersion)
+                .putLong(KEY_LAST_PULSE_AT, state.lastPulseAt)
+                .putString(KEY_LAST_PULSE_RESULT, state.lastPulseResult)
+                .putString(KEY_LAST_FAILURE, state.lastFailure)
             if (includeConsent) {
                 when (state.consent) {
                     ConsentState.YES -> editor.putString(KEY_CONSENT, "yes")

@@ -30,6 +30,21 @@ internal data class CaptureInfo(
 )
 
 /**
+ * The automatic reporter's own ledger, as printed in every report. It is never personal data: consent
+ * state, schedule facts and the last pulse result only.
+ */
+internal data class AutoReportFacts(
+    val consent: String,
+    val onByDefault: Boolean,
+    val baselineSentVersion: Int,
+    val lastPulseAt: Long,
+    val lastPulseResult: String,
+    val lastFailure: String,
+    val sendsToday: Int,
+    val day: Long
+)
+
+/**
  * The one report schema shared by the manual and (later) automatic reports. Every section has a state
  * and a reason; nothing is silently absent. Capture sections keep the state/reason that
  * `RootLogs.collectSections()` produced; app-side inputs are judged here with an explicit reason.
@@ -54,7 +69,8 @@ internal object ReportCompleteness {
         "crash buffer",
         "breadcrumb",
         "systemui deaths/uptime",
-        "per-piece status"
+        "per-piece status",
+        "auto report"
     )
 
     private const val MODULE_LOG_MARKER =
@@ -74,7 +90,8 @@ internal object ReportCompleteness {
         capture: RootCapture? = null,
         captureText: String = "",
         captureFailure: String? = null,
-        settingsPresent: Boolean = true
+        settingsPresent: Boolean = true,
+        autoReport: AutoReportFacts? = null
     ): List<ReportSection> {
         val failure = captureFailure?.takeIf { it.isNotBlank() }
         val infos = captureInfos(capture, captureText).associateBy { it.title }
@@ -322,9 +339,39 @@ internal object ReportCompleteness {
             captureSection("crash buffer", "logcat crash buffer"),
             breadcrumbSection(),
             captureSection("systemui deaths/uptime", "systemui deaths"),
-            perPiece
+            perPiece,
+            if (autoReport == null) {
+                ReportSection(
+                    "auto report",
+                    ReportSectionState.MISSING,
+                    "auto report state unavailable"
+                )
+            } else {
+                ReportSection(
+                    "auto report",
+                    ReportSectionState.PRESENT,
+                    "automatic reporter ledger readable"
+                )
+            }
         )
     }
+
+    /** The `=== auto report ===` body block; [facts] null means the store could not be read. */
+    fun autoReportBlock(facts: AutoReportFacts?): String = buildString {
+        appendLine("=== auto report ===")
+        if (facts == null) {
+            appendLine("state=unavailable")
+            return@buildString
+        }
+        appendLine("consent=${facts.consent}")
+        appendLine("onByDefault=${facts.onByDefault}")
+        appendLine("baselineSentVersion=${facts.baselineSentVersion}")
+        appendLine("lastPulseAt=${facts.lastPulseAt}")
+        appendLine("lastPulseResult=${facts.lastPulseResult.ifBlank { "none" }}")
+        appendLine("lastFailure=${facts.lastFailure.ifBlank { "none" }}")
+        appendLine("sendsToday=${facts.sendsToday}")
+        appendLine("day=${facts.day}")
+    }.trimEnd()
 
     fun render(sections: List<ReportSection>): String = buildString {
         appendLine(HEADER)

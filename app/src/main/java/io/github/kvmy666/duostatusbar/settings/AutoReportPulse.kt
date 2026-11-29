@@ -193,7 +193,7 @@ internal class AutoReportPulse(
             collector()
         } catch (t: Throwable) {
             if (!ConsentGate.enabled(store.load().consent, onByDefault)) {
-                return finish(initial, PulseAction.SKIPPED_CONSENT, start, detail = "consent-revoked")
+                return finish(initial, PulseAction.SKIPPED_CONSENT, start, detail = "consent-revoked", persist = false)
             }
             state = queueFailure(state, "collect", t.javaClass.simpleName)
             store.saveProgress(state)
@@ -214,7 +214,8 @@ internal class AutoReportPulse(
                 start,
                 problems = problems.size,
                 sections = collected.sections,
-                detail = "consent-revoked"
+                detail = "consent-revoked",
+                persist = false
             )
         }
 
@@ -306,7 +307,8 @@ internal class AutoReportPulse(
                             start,
                             problems = problems.size,
                             sections = collected.sections,
-                            detail = "consent-revoked"
+                            detail = "consent-revoked",
+                            persist = false
                         )
                     }
                     val outcome = try {
@@ -359,7 +361,8 @@ internal class AutoReportPulse(
                         start,
                         problems = problems.size,
                         sections = collected.sections,
-                        detail = "consent-revoked"
+                        detail = "consent-revoked",
+                        persist = false
                     )
                 }
                 val outcome = try {
@@ -425,16 +428,33 @@ internal class AutoReportPulse(
         zipBytes: Long = 0L,
         sections: Int = 0,
         detail: String = "",
-        baselineDeferred: Boolean = false
-    ): PulseResult = PulseResult(
-        action = action,
-        problems = problems,
-        sends = sends,
-        zipBytes = zipBytes,
-        elapsedMs = (elapsedClock() - start).coerceAtLeast(0L),
-        pending = state.pending.size,
-        sections = sections,
-        detail = detail,
-        baselineDeferred = baselineDeferred
-    )
+        baselineDeferred: Boolean = false,
+        persist: Boolean = true
+    ): PulseResult {
+        // Every pulse stamps its result and time, including a skipped/failed one, so the next report can
+        // say what the automatic path last did. Only a failure/deferral updates the failure detail; a
+        // later success keeps the previous failure visible instead of erasing it.
+        val recorded = state.copy(
+            lastPulseAt = clock(),
+            lastPulseResult = action.name.lowercase(),
+            lastFailure = when (action) {
+                PulseAction.FAILED, PulseAction.DEFERRED -> detail.ifBlank { state.lastFailure }
+                else -> state.lastFailure
+            }
+        )
+        // A pulse that races a consent revocation writes nothing: the user's "no" must not be
+        // followed by a progress write. Every other pulse records its result/time.
+        if (persist) store.saveProgress(recorded)
+        return PulseResult(
+            action = action,
+            problems = problems,
+            sends = sends,
+            zipBytes = zipBytes,
+            elapsedMs = (elapsedClock() - start).coerceAtLeast(0L),
+            pending = recorded.pending.size,
+            sections = sections,
+            detail = detail,
+            baselineDeferred = baselineDeferred
+        )
+    }
 }

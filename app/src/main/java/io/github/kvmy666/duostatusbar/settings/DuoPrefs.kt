@@ -551,6 +551,7 @@ object DuoPrefs {
     private const val KEY_UPDATE_CHECK_AT = "update_check_at"
     private const val KEY_LOG_SENT_AT = "log_sent_at"
     private const val KEY_ROOT_ALLOWED = "root_allowed"
+    private const val KEY_ROOT_OUTCOME = "root_outcome"
     /** Set the first time landscape is saved. Until then landscape reads as a copy of portrait. */
     private const val KEY_LANDSCAPE_SET = "landscape_set"
     private const val HISTORY_LIMIT = 20
@@ -879,6 +880,20 @@ object DuoPrefs {
         prefs(context)
             .edit()
             .putBoolean(KEY_ROOT_ALLOWED, value)
+            .apply()
+    }
+
+    /**
+     * The last root outcome token (`granted`, `prompt-needed`, `no-su`, `denied`, `timeout`, `error`),
+     * so a report can say what the last explicit ask actually returned instead of a generic reason.
+     */
+    fun rootOutcome(context: Context): String =
+        prefs(context).getString(KEY_ROOT_OUTCOME, "") ?: ""
+
+    fun writeRootOutcome(context: Context, value: String) {
+        prefs(context)
+            .edit()
+            .putString(KEY_ROOT_OUTCOME, value)
             .apply()
     }
 

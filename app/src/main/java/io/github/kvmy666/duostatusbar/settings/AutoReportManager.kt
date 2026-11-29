@@ -14,7 +14,7 @@ import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.RootLogs
 import io.github.kvmy666.duostatusbar.hook.rom.RomMarkerSource
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
-import io.github.kvmy666.duostatusbar.ui.buildDiagnostics
+import io.github.kvmy666.duostatusbar.ui.buildFullReport
 import io.github.kvmy666.duostatusbar.ui.dumpVersion
 import io.github.kvmy666.duostatusbar.ui.moduleLogFromDump
 import io.github.kvmy666.duostatusbar.ui.reportEvidence
@@ -367,17 +367,18 @@ internal object AutoReportManager {
             )
         )
         val logs = capture?.render().orEmpty()
-        val report = buildDiagnostics(
+        val report = buildFullReport(
             context = context,
+            problem = "",
             settings = current,
             status = evidence.status,
             history = DuoPrefs.statusHistory(context),
             dump = evidence.dump,
             moduleLoadAt = 0L,
-            dumpAt = evidence.dumpAt,
+            logs = logs,
             capture = capture,
-            captureText = logs,
             captureFailure = captureFailure,
+            dumpAt = evidence.dumpAt,
             evidenceLive = evidenceLive
         )
         return AutoReportCollected(

@@ -126,18 +126,33 @@ internal object RootLogs {
      * log.
      */
     fun requestRoot(context: Context, timeoutSeconds: Long = ROOT_REQUEST_TIMEOUT_SECONDS): Boolean {
+        var outcome = rootOutcome(
+            granted = false,
+            suExists = findSuBinary() != "su",
+            output = null
+        )
         for (candidate in suCandidates()) {
             val output = runRoot(candidate, "id", timeoutSeconds)
             if (looksRooted(output)) {
                 DuoPrefs.writeRootAllowed(context, true)
+                DuoPrefs.writeRootOutcome(context, "granted")
                 L.i("root access granted via $candidate")
                 return true
             }
+            outcome = rootOutcome(
+                granted = false,
+                suExists = findSuBinary() != "su",
+                output = output
+            )
             // A timeout means the root manager is prompting; do not fire a second prompt behind it.
-            if (output.contains("timed out")) break
+            if (outcome == "timeout") break
         }
-        DuoPrefs.writeRootAllowed(context, false)
-        L.w("root access not granted (tried ${suCandidates().joinToString(",")})")
+        DuoPrefs.writeRootOutcome(context, outcome)
+        // A slow re-check must not lose an existing grant; only a real denial/no-su clears it.
+        if (outcome != "timeout") {
+            DuoPrefs.writeRootAllowed(context, false)
+        }
+        L.w("root access not granted (tried ${suCandidates().joinToString(",")}), outcome=$outcome")
         return false
     }
 
@@ -212,6 +227,14 @@ internal object RootLogs {
         } else {
             ""
         }
+        // The exact last root outcome, so a report never reduces it to the generic "not granted".
+        val rootToken = when {
+            rootOutput == null -> DuoPrefs.rootOutcome(context).ifBlank {
+                rootSkipOutcome(allowed, suAbsolute)
+            }
+            usableRoot != null -> "granted"
+            else -> rootOutcome(false, suAbsolute, rootOutput)
+        }
 
         // Markers/modules come from whichever elevated capture succeeded; empty otherwise.
         val facts = RootProbe.Facts(
@@ -242,7 +265,7 @@ internal object RootLogs {
             "capture route",
             SectionState.PRESENT,
             "",
-            routeText(probe, rootOutput, shizukuOutput, skipReason, failureReason)
+            routeText(probe, rootOutput, shizukuOutput, skipReason, failureReason, rootToken)
         )
         var historyAdded = false
         for (captured in scoped.sections) {
@@ -307,10 +330,12 @@ internal object RootLogs {
         rootOutput: String?,
         shizukuOutput: String?,
         skipReason: String,
-        failureReason: String?
+        failureReason: String?,
+        rootOutcome: String
     ): String = buildString {
         appendLine(probe.detail)
         appendLine("rootAttempted=${rootOutput != null} shizukuAttempted=${shizukuOutput != null}")
+        appendLine("rootOutcome=$rootOutcome")
         when {
             failureReason != null -> append("captureFailure=$failureReason")
             skipReason.isNotBlank() -> append("captureSkipped=$skipReason")
@@ -1134,15 +1159,69 @@ internal object RootLogs {
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
             .format(Instant.ofEpochMilli(epochMillis).atZone(zone))
 
-    internal fun rootUnavailableReason(allowed: Boolean, suAbsolute: Boolean): String = when {
-        !allowed -> "no root: root access was not granted"
-        !suAbsolute -> "no root: no root shell at a known path"
-        else -> "root capture skipped"
+    /**
+     * The stable root token for a measured outcome. `granted` requires a real uid-0 proof; `no-su`
+     * means no shell exists at a known path; the rest map the shell's own output. Never guesses.
+     */
+    internal fun rootOutcome(granted: Boolean, suExists: Boolean, output: String?): String = when {
+        granted -> "granted"
+        !output.isNullOrBlank() -> when {
+            output.contains("timed out", ignoreCase = true) -> "timeout"
+            output.contains("Permission denied", ignoreCase = true) ||
+                output.contains("denied", ignoreCase = true) -> "denied"
+            output.contains("No such file", ignoreCase = true) ||
+                output.contains("not found", ignoreCase = true) -> "no-su"
+            else -> "error"
+        }
+        !suExists -> "no-su"
+        else -> "denied"
     }
 
+    /** The stable Shizuku token for a measured outcome. */
+    internal fun shizukuOutcome(running: Boolean, granted: Boolean, output: String?): String = when {
+        !running -> "not-running"
+        !granted -> "denied"
+        output.isNullOrBlank() -> "error"
+        output.contains("timed out", ignoreCase = true) -> "timeout"
+        output.contains("failed", ignoreCase = true) -> "error"
+        else -> "granted"
+    }
+
+    /** The token for a capture that was never attempted: allowed, unasked, or absent. */
+    internal fun rootSkipOutcome(allowed: Boolean, suAbsolute: Boolean): String = when {
+        !suAbsolute -> "no-su"
+        !allowed -> "prompt-needed"
+        else -> "granted"
+    }
+
+    /** The one wording for a root token, so every report section agrees. */
+    internal fun rootStateReason(state: String): String = when (state) {
+        "no-su" -> "no root: no-su (no root shell at a known path)"
+        "denied" -> "no root: denied (root was not granted to this uid)"
+        "timeout" -> "no root: timeout (the root prompt did not answer)"
+        "error" -> "no root: error (the root shell could not be started)"
+        "granted" -> "root granted"
+        else -> "no root: prompt-needed (root was not granted to this uid)"
+    }
+
+    /** The one wording for a Shizuku token, so every report section agrees. */
+    internal fun shizukuStateReason(state: String): String = when (state) {
+        "not-running" -> "Shizuku: not-running"
+        "denied" -> "Shizuku: denied (permission not granted)"
+        "timeout" -> "Shizuku: timeout (the shell call did not answer)"
+        "error" -> "Shizuku: error (the shell call failed)"
+        else -> "Shizuku: granted"
+    }
+
+    internal fun rootUnavailableReason(allowed: Boolean, suAbsolute: Boolean): String =
+        when (val state = rootSkipOutcome(allowed, suAbsolute)) {
+            "granted" -> "root capture skipped"
+            else -> rootStateReason(state)
+        }
+
     internal fun shizukuUnavailableReason(running: Boolean, granted: Boolean): String = when {
-        !running -> "Shizuku is not running"
-        !granted -> "Shizuku is running but access is not granted"
+        !running -> shizukuStateReason("not-running")
+        !granted -> shizukuStateReason("denied")
         else -> "Shizuku capture skipped"
     }
 

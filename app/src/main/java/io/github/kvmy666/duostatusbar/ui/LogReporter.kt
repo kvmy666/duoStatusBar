@@ -7,6 +7,7 @@ import androidx.core.content.FileProvider
 import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.R
+import io.github.kvmy666.duostatusbar.diagnostics.AutoReportFacts
 import io.github.kvmy666.duostatusbar.diagnostics.Redact
 import io.github.kvmy666.duostatusbar.diagnostics.ReportCompleteness
 import io.github.kvmy666.duostatusbar.diagnostics.ReportFacts
@@ -16,11 +17,14 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomMarkerSource
 import io.github.kvmy666.duostatusbar.hook.rom.RomMarkers
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
+import io.github.kvmy666.duostatusbar.settings.AutoReportLedger
+import io.github.kvmy666.duostatusbar.settings.AutoReportStore
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import io.github.kvmy666.duostatusbar.settings.ModuleHealthCheck
 import io.github.kvmy666.duostatusbar.settings.ModuleLoadDiagnosis
 import io.github.kvmy666.duostatusbar.settings.ModuleState
+import io.github.kvmy666.duostatusbar.settings.ReportDefaults
 import io.github.kvmy666.duostatusbar.settings.SettingsHistory
 import io.github.kvmy666.duostatusbar.settings.TelegramLog
 import java.io.File
@@ -272,6 +276,7 @@ internal fun buildDiagnostics(
             liveContact = liveContact
         )
     }
+    val autoFacts = autoReportFacts(context, now)
     val sections = ReportCompleteness.build(
         status = evidenceStatus,
         history = evidenceHistory,
@@ -279,7 +284,8 @@ internal fun buildDiagnostics(
         moduleLoad = loadLine,
         capture = capture,
         captureText = captureText,
-        captureFailure = captureFailure
+        captureFailure = captureFailure,
+        autoReport = autoFacts
     )
     val lastChange = runCatching { SettingsHistory.read(context) }.getOrNull()
     val revision = runCatching { DuoPrefs.revision(context) }.getOrDefault(0L)
@@ -332,6 +338,8 @@ internal fun buildDiagnostics(
         // Always present, so even a report with no module log says exactly which build, device and
         // module state it came from - the facts that fix a "nothing happens" report.
         append(appEnvironment(context))
+        appendLine()
+        append(ReportCompleteness.autoReportBlock(autoFacts))
         // The full dump (build identity, id probes, view tree, readers). Empty in release.
         if (evidenceDump.isNotEmpty()) {
             appendLine()
@@ -348,6 +356,28 @@ internal fun buildDiagnostics(
     // Defense in depth: the builders return redacted text, and the ZIP/document writers redact again.
     return Redact.text(raw)
 }
+
+/**
+ * The automatic reporter facts printed in every report. The store read is guarded; an unreadable or
+ * missing store prints `unavailable` instead of failing the report. `sendsToday` is day-rolled: a
+ * stored count from another day reads as 0, exactly as the pulse would treat it.
+ */
+internal fun autoReportFacts(
+    context: Context,
+    now: Long = System.currentTimeMillis()
+): AutoReportFacts? = runCatching {
+    val state = AutoReportStore.open(context).load()
+    AutoReportFacts(
+        consent = state.consent.name.lowercase(),
+        onByDefault = ReportDefaults.ON_BY_DEFAULT,
+        baselineSentVersion = state.baselineSentVersion,
+        lastPulseAt = state.lastPulseAt,
+        lastPulseResult = state.lastPulseResult,
+        lastFailure = state.lastFailure,
+        sendsToday = if (state.day == AutoReportLedger.dayOf(now)) state.sendsToday else 0,
+        day = state.day
+    )
+}.getOrNull()
 
 /**
  * The ROM adapter for this device, with the SDK gate applied. Both the app environment and the report
