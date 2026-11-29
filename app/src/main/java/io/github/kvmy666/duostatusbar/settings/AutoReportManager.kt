@@ -193,20 +193,21 @@ internal object AutoReportManager {
     }
 
     /** Persists a failure of the reporter itself so the next pulse retries it. */
-    fun recordReporterFailure(context: Context, stage: String, error: Throwable) {
-        val app = context.applicationContext
-        val identity = identity(app)
-        val store = AutoReportStore.open(app)
-        store.save(
-            AutoReportLedger.queueReporterFailure(
-                store.load(),
-                stage,
-                error.javaClass.simpleName,
-                identity.version,
-                identity.model
+    fun recordReporterFailure(context: Context, stage: String, error: Throwable): Unit =
+        synchronized(pulseLock) {
+            val app = context.applicationContext
+            val identity = identity(app)
+            val store = AutoReportStore.open(app)
+            store.saveProgress(
+                AutoReportLedger.queueReporterFailure(
+                    store.load(),
+                    stage,
+                    error.javaClass.simpleName,
+                    identity.version,
+                    identity.model
+                )
             )
-        )
-    }
+        }
 
     private fun constraints(): Constraints = Constraints.Builder()
         .setRequiresBatteryNotLow(true)
@@ -294,6 +295,7 @@ internal object AutoReportManager {
         val baselineFreshness = when {
             health?.state == ModuleState.NEVER_LOADED -> BaselineFreshness.NOT_LOADED
             runsPreviousBuild -> BaselineFreshness.STALE
+            health == null -> BaselineFreshness.UNKNOWN
             else -> BaselineFreshness.FRESH
         }
         val evidenceLive = SnapshotRefresh.evidenceUsable(snapshot, health?.state)

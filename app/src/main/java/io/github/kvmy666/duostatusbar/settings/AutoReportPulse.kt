@@ -192,7 +192,7 @@ internal class AutoReportPulse(
             collector()
         } catch (t: Throwable) {
             state = queueFailure(state, "collect", t.javaClass.simpleName)
-            store.save(state)
+            store.saveProgress(state)
             return finish(state, PulseAction.FAILED, start, detail = "collect:${t.javaClass.simpleName}")
         }
 
@@ -201,13 +201,38 @@ internal class AutoReportPulse(
             state = AutoReportLedger.sight(state, it, identity.version, identity.model)
         }
 
+        // Consent is a separate key the pulse never writes; re-read it before deciding or sending so a
+        // revocation during collection wins over the copy loaded at the start.
+        if (!ConsentGate.enabled(store.load().consent)) {
+            return finish(
+                initial,
+                PulseAction.SKIPPED_CONSENT,
+                start,
+                problems = problems.size,
+                sections = collected.sections,
+                detail = "consent-revoked"
+            )
+        }
+
         val disposition = BaselineGate.decide(
             state.consent,
             state.baselineSentVersion,
             baseline,
             collected.baselineFreshness,
-            now
+            now,
+            state.baselineDeferSince,
+            state.baselineDeferVersion
         )
+        // Bound every deferral: remember when this build first waited, so an unknown or future
+        // lastUpdateTime still ends after 48 h instead of deferring forever.
+        if (disposition == BaselineDisposition.DEFER && baseline != null &&
+            (state.baselineDeferVersion != baseline.versionCode || state.baselineDeferSince <= 0L)
+        ) {
+            state = state.copy(
+                baselineDeferSince = now,
+                baselineDeferVersion = baseline.versionCode
+            )
+        }
         val baselineDeferred = disposition == BaselineDisposition.DEFER
         val sendBaseline = disposition == BaselineDisposition.SEND
         val baselineNote = if (sendBaseline) baselineReason(collected.baselineFreshness, now) else null
@@ -218,7 +243,7 @@ internal class AutoReportPulse(
         // still flow to the summary branch below while baselineDeferred keeps the 2 h re-check and
         // leaves the baseline unstamped.
         if (baselineDeferred && state.pending.isEmpty() && state.counts.isEmpty()) {
-            store.save(state)
+            store.saveProgress(state)
             return finish(
                 state,
                 PulseAction.DEFERRED,
@@ -264,6 +289,17 @@ internal class AutoReportPulse(
                         state.overflow,
                         baselineNote
                     )
+                    if (!ConsentGate.enabled(store.load().consent)) {
+                        artifact.file?.delete()
+                        return finish(
+                            state,
+                            PulseAction.SKIPPED_CONSENT,
+                            start,
+                            problems = problems.size,
+                            sections = collected.sections,
+                            detail = "consent-revoked"
+                        )
+                    }
                     val outcome = try {
                         sender.sendZip(artifact, caption)
                     } catch (t: Throwable) {
@@ -307,6 +343,16 @@ internal class AutoReportPulse(
                     state.overflow
                 )
                 val text = AutoReportCaption.summary(identity, state.counts, state.overflow)
+                if (!ConsentGate.enabled(store.load().consent)) {
+                    return finish(
+                        state,
+                        PulseAction.SKIPPED_CONSENT,
+                        start,
+                        problems = problems.size,
+                        sections = collected.sections,
+                        detail = "consent-revoked"
+                    )
+                }
                 val outcome = try {
                     sender.sendSummary(text, caption)
                 } catch (t: Throwable) {
@@ -330,7 +376,7 @@ internal class AutoReportPulse(
             }
         }
 
-        store.save(state)
+        store.saveProgress(state)
         return finish(state, action, start, problems = problems.size, sends = sends,
             zipBytes = zipBytes, sections = collected.sections, detail = detail,
             baselineDeferred = baselineDeferred)

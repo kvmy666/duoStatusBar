@@ -34,6 +34,23 @@ class AutoReportBaselineTest {
         }
     }
 
+    /** Consent is revoked while the pulse collects; the second read must win and nothing is saved. */
+    private class RevokingStore : AutoReportStateStore {
+        var state = AutoReportState(consent = ConsentState.YES)
+        var loads = 0
+        var saves = 0
+
+        override fun load(): AutoReportState {
+            loads++
+            return state.copy(consent = if (loads >= 2) ConsentState.NO else ConsentState.YES)
+        }
+
+        override fun save(state: AutoReportState) {
+            saves++
+            this.state = state
+        }
+    }
+
     private class FakeCollector(
         var problems: List<DetectedProblem> = emptyList(),
         var freshness: BaselineFreshness = BaselineFreshness.FRESH
@@ -81,7 +98,7 @@ class AutoReportBaselineTest {
     }
 
     private fun pulse(
-        store: FakeStore,
+        store: AutoReportStateStore,
         collector: FakeCollector = FakeCollector(),
         zipper: FakeZipper = FakeZipper(),
         sender: FakeSender = FakeSender(),
@@ -368,6 +385,127 @@ class AutoReportBaselineTest {
     fun `a deferred baseline is not a failed pulse`() {
         assertEquals(PulseAttempt.SUCCESS, pulseOutcome(PulseResult(action = PulseAction.DEFERRED)))
         assertEquals(PulseAttempt.SUCCESS, pulseOutcome(PulseResult(action = PulseAction.BASELINE_SENT)))
+    }
+
+    @Test
+    fun `a consent revocation during collection sends nothing`() {
+        val store = RevokingStore()
+        val zipper = FakeZipper()
+        val sender = FakeSender()
+
+        val result = pulse(store, FakeCollector(problems = listOf(attach)), zipper, sender).run()
+
+        assertEquals(PulseAction.SKIPPED_CONSENT, result.action)
+        assertEquals("the revoked consent must win over the collector", 0, sender.zipCalls)
+        assertEquals(0, sender.summaryCalls)
+        assertEquals(0, zipper.calls)
+        assertEquals(0, store.state.baselineSentVersion)
+        assertEquals("a revoked consent must not persist progress", 0, store.saves)
+    }
+
+    @Test
+    fun `saving pulse progress never rewrites a revoked consent`() {
+        val store = AutoReportStore.open(context)
+        AutoReportStore.writeConsent(context, ConsentState.YES)
+        val state = store.load()
+
+        AutoReportStore.writeConsent(context, ConsentState.NO)
+        store.saveProgress(state.copy(baselineSentVersion = 117))
+
+        assertEquals(ConsentState.NO, store.load().consent)
+        assertEquals(117, store.load().baselineSentVersion)
+    }
+
+    @Test
+    fun `a stale module with an unknown update time defers instead of sending stale evidence`() {
+        val store = FakeStore()
+        val zipper = FakeZipper()
+        val sender = FakeSender()
+        val now = BASE + HOUR
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.STALE),
+            zipper,
+            sender,
+            appUpdatedAt = 0L,
+            now = now
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertTrue(result.baselineDeferred)
+        assertEquals(now, store.state.baselineDeferSince)
+        assertEquals(117, store.state.baselineDeferVersion)
+        assertEquals(0, store.state.baselineSentVersion)
+        assertEquals(0, zipper.calls)
+        assertEquals(0, sender.zipCalls)
+    }
+
+    @Test
+    fun `a future update time is bounded by the deferral clock`() {
+        val store = FakeStore()
+        val sender = FakeSender()
+        val updatedAt = BASE + 10L * AutoReportLedger.DAY_MS
+
+        val first = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.STALE),
+            sender = sender,
+            appUpdatedAt = updatedAt,
+            now = BASE + HOUR
+        ).run()
+        assertEquals(PulseAction.DEFERRED, first.action)
+        assertEquals(0, store.state.baselineSentVersion)
+
+        val after = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.STALE),
+            sender = sender,
+            appUpdatedAt = updatedAt,
+            now = BASE + 49L * HOUR
+        ).run()
+        assertEquals(PulseAction.BASELINE_SENT, after.action)
+        assertEquals(117, store.state.baselineSentVersion)
+    }
+
+    @Test
+    fun `an unreadable health freshness defers the baseline`() {
+        val store = FakeStore()
+        val sender = FakeSender()
+
+        val first = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.UNKNOWN),
+            sender = sender,
+            appUpdatedAt = BASE,
+            now = BASE + HOUR
+        ).run()
+        assertEquals(PulseAction.DEFERRED, first.action)
+        assertEquals(0, store.state.baselineSentVersion)
+
+        val after = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.UNKNOWN),
+            sender = sender,
+            appUpdatedAt = BASE,
+            now = BASE + 49L * HOUR
+        ).run()
+        assertEquals(PulseAction.BASELINE_SENT, after.action)
+        assertEquals(117, store.state.baselineSentVersion)
+    }
+
+    @Test
+    fun `the baseline deferral marker survives a store reopen`() {
+        AutoReportStore.open(context).save(
+            AutoReportState(
+                consent = ConsentState.YES,
+                baselineDeferSince = 123L,
+                baselineDeferVersion = 117
+            )
+        )
+        val loaded = AutoReportStore.open(context).load()
+        assertEquals(123L, loaded.baselineDeferSince)
+        assertEquals(117, loaded.baselineDeferVersion)
     }
 
     private companion object {
