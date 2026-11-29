@@ -1,6 +1,5 @@
 package io.github.kvmy666.duostatusbar.hook.rom
 
-import io.github.kvmy666.duostatusbar.hook.IosV2Profile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -8,56 +7,62 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * R20 Lane A: the capability table's default gates must reproduce the legacy `IosV2Profile`
- * booleans exactly, for every canonical family id.
+ * R20 Lane A/B1: the capability table's default gates are frozen data.
  *
- * This is deliberately a pure table test. It never probes a classloader or an id, so a failing
- * assertion means a default changed, not that this host lacks a ROM.
+ * Lane B1 replaced the old cross-check against `IosV2Profile` with these hardcoded sets before the
+ * profile booleans became delegates, so the expected answer cannot follow the implementation it is
+ * supposed to guard. This is deliberately a pure table test: a failing assertion means a default
+ * changed, not that this host lacks a ROM.
  */
 class CapabilityDefaultsTest {
 
-    private data class RoutePiece(val id: String, val legacy: (String) -> Boolean)
-
-    private val routePieces = listOf(
-        RoutePiece("engine") { IosV2Profile.engineFamily(it) },
-        RoutePiece("battery") { IosV2Profile.batteryFamily(it) },
-        RoutePiece("stacked") { IosV2Profile.stackedFamily(it) },
-        RoutePiece("extras") { IosV2Profile.extrasFamily(it) },
-        RoutePiece("type") { IosV2Profile.typePlacementFamily(it) },
-        RoutePiece("order") { IosV2Profile.orderFamily(it) }
+    /**
+     * The exact frozen legacy answer per piece: the families whose old `IosV2Profile` boolean was
+     * true. `clock` is never gated (no family draws the iOS clock), and `type` is OxygenOS-only.
+     */
+    private val expectedFamilies: Map<String, Set<String>> = mapOf(
+        "engine" to setOf("oxygenos", "coloros", "samsung"),
+        "battery" to setOf("oxygenos", "coloros", "samsung"),
+        "wifi" to setOf("oxygenos", "coloros", "samsung"),
+        "cell" to setOf("oxygenos", "coloros", "samsung"),
+        "label" to setOf("oxygenos", "coloros", "samsung"),
+        "stacked" to setOf("oxygenos", "coloros"),
+        "extras" to setOf("oxygenos", "coloros"),
+        "type" to setOf("oxygenos"),
+        "order" to setOf("oxygenos"),
+        "clock" to emptySet()
     )
 
     @Test
-    fun `legacy gates match IosV2Profile for every canonical id and route piece`() {
-        // Lane B: replace this cross-check against IosV2Profile with hardcoded expectations before
-        // delegating. Lane A keeps it as the source-parity check until the route cutover.
+    fun `legacy gates match the frozen expected set for every canonical id and piece`() {
+        assertEquals("the nine canonical ids are the whole default surface", 9, RomFamilies.CANONICAL_IDS.size)
+
         RomFamilies.CANONICAL_IDS.forEach { id ->
-            routePieces.forEach { piece ->
+            expectedFamilies.forEach { (piece, expected) ->
                 assertEquals(
-                    "legacyGate($id, ${piece.id}) must equal the old IosV2Profile boolean",
-                    piece.legacy.invoke(id),
-                    CapabilityTable.legacyGate(id, piece.id)
+                    "legacyGate($id, $piece) must match the frozen legacy answer",
+                    id in expected,
+                    CapabilityTable.legacyGate(id, piece)
                 )
             }
         }
     }
 
     @Test
-    fun `wifi cell and label follow the engine gate and clock is never gated`() {
-        RomFamilies.CANONICAL_IDS.forEach { id ->
-            val engine = IosV2Profile.engineFamily(id)
-            listOf("wifi", "cell", "label").forEach { piece ->
-                assertEquals(
-                    "legacyGate($id, $piece) must follow the engine gate",
-                    engine,
-                    CapabilityTable.legacyGate(id, piece)
-                )
-            }
-            assertFalse(
-                "legacyGate($id, clock) must stay off: only OxygenOS has a measured clock path",
-                CapabilityTable.legacyGate(id, "clock")
-            )
-        }
+    fun `aliases resolve through the same table and legacy gate`() {
+        assertEquals("samsung", CapabilityTable.forFamily("oneui").family)
+        assertEquals("coloros", CapabilityTable.forFamily("realme").family)
+        assertEquals("oxygenos", CapabilityTable.forFamily("oneplus").family)
+
+        assertTrue(CapabilityTable.legacyGate("oneui", "engine"))
+        assertFalse(CapabilityTable.legacyGate("oneui", "stacked"))
+        assertTrue(CapabilityTable.legacyGate("realme", "engine"))
+        assertFalse(CapabilityTable.legacyGate("realme", "order"))
+        assertTrue(CapabilityTable.legacyGate("oneplus", "order"))
+
+        assertTrue(CapabilityTable.isFastPath("oneplus"))
+        assertTrue(CapabilityTable.isFastPath("oxygen"))
+        assertFalse(CapabilityTable.isFastPath("realme"))
     }
 
     @Test
@@ -71,23 +76,11 @@ class CapabilityDefaultsTest {
     }
 
     @Test
-    fun `unknown family falls back to aosp`() {
+    fun `unknown family falls back to aosp and unknown legacy gate stays false`() {
         val unknown = CapabilityTable.forFamily("not-a-real-family")
 
         assertEquals("aosp", unknown.family)
         assertFalse(CapabilityTable.isFastPath("not-a-real-family"))
-    }
-
-    @Test
-    fun `aliases resolve through the same table and unknown legacy gate stays false`() {
-        assertEquals("samsung", CapabilityTable.forFamily("oneui").family)
-        assertEquals("coloros", CapabilityTable.forFamily("realme").family)
-        assertEquals("oxygenos", CapabilityTable.forFamily("oneplus").family)
-
-        assertTrue(CapabilityTable.isFastPath("oneplus"))
-        assertTrue(CapabilityTable.isFastPath("oxygen"))
-        assertFalse(CapabilityTable.isFastPath("realme"))
-
         assertFalse(CapabilityTable.legacyGate("not-a-real-family", "engine"))
         assertFalse(CapabilityTable.legacyGate("not-a-real-family", "clock"))
     }

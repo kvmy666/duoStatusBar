@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Process
 import android.provider.Settings
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.settings.IosCapability
 
 /**
@@ -36,7 +37,8 @@ internal object IosCapabilityReporter {
         revision: Long,
         supported: Boolean = IosAvailability.effective(),
         pid: Int = Process.myPid(),
-        at: Long = System.currentTimeMillis()
+        at: Long = System.currentTimeMillis(),
+        pieces: Map<String, String> = emptyMap()
     ): IosCapability = IosCapability(
         owner = features.owner.tag,
         family = family,
@@ -44,7 +46,8 @@ internal object IosCapabilityReporter {
         route = route.name.lowercase(),
         revision = revision,
         pid = pid,
-        at = at
+        at = at,
+        pieces = pieces
     )
 
     /** The de-dupe identity: every reported field except the wall-clock `at`. */
@@ -54,12 +57,24 @@ internal object IosCapabilityReporter {
         append(capability.supported).append('|')
         append(capability.route).append('|')
         append(capability.revision).append('|')
-        append(capability.pid)
+        append(capability.pid).append('|')
+        append(
+            capability.pieces.entries.sortedBy { it.key }
+                .joinToString(",") { "${it.key}:${it.value}" }
+        )
     }
 
     /** The pure write decision: write only when the state (ignoring `at`) changed. */
     internal fun shouldWrite(previous: String?, capability: IosCapability): Boolean =
         previous != stateKey(capability)
+
+    /**
+     * The per-piece statuses to publish. The frozen OxygenOS family (and its aliases) publishes none,
+     * so its `Settings.Global` value stays byte-identical to the pre-table format; every other family
+     * carries the table's per-piece statuses so the app can name the pieces that fall back.
+     */
+    internal fun piecesFor(family: String): Map<String, String> =
+        if (CapabilityTable.isFastPath(family)) emptyMap() else CapabilityTable.uiPieces(family)
 
     /**
      * Writes the live report, de-duplicated on [stateKey]. Success is silent (the OxygenOS log stays
@@ -72,7 +87,9 @@ internal object IosCapabilityReporter {
         route: IosRoute,
         revision: Long
     ) {
-        val capability = capabilityFor(features, family, route, revision)
+        val capability = capabilityFor(
+            features, family, route, revision, pieces = piecesFor(family)
+        )
         val key = stateKey(capability)
         if (!shouldWrite(lastState, capability)) return
         try {

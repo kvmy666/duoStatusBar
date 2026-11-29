@@ -25,6 +25,7 @@ import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.Breadcrumb
 import io.github.kvmy666.duostatusbar.hook.events.flashlightStateFromDispatch
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.OplusMarker
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.rom.RomDetection
@@ -485,14 +486,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // R4: the battery owner and the Oplus placement binder are per-family pieces. A skipped
             // family logs one `unsupported` line (never on OxygenOS, whose log is frozen) and keeps
             // the stock piece; the resource engine stays process-wide as before.
-            if (IosV2Profile.batteryFamily(rom.id)) {
+            if (CapabilityTable.legacyGate(rom.id, "battery")) {
                 IosBatteryV2.install(lp.classLoader, rom.id)
                 Breadcrumb.step("install:ios-battery-ok")
             } else {
                 logIosPieceUnsupported("battery")
                 Breadcrumb.step("install:ios-battery-skip")
             }
-            if (IosV2Profile.typePlacementFamily(rom.id)) {
+            if (CapabilityTable.legacyGate(rom.id, "type")) {
                 IosMobileTypePlacement.install(lp.classLoader)
                 Breadcrumb.step("install:ios-placement-ok")
             } else {
@@ -654,7 +655,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      * Uses the family's own battery owner ([IosBatteryV2.installedFor]); a foreign hook never counts.
      */
     private fun iosDeliverable(): Boolean =
-        IosV2Profile.engineFamily(rom.id) &&
+        CapabilityTable.legacyGate(rom.id, "engine") &&
             IosResourceEngine.installed &&
             IosBatteryV2.installedFor(rom.id)
 
@@ -721,7 +722,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 settings
             )
             IosMobileTypePlacement.activate(
-                if (IosV2Profile.typePlacementFamily(rom.id)) rom.id else null,
+                if (CapabilityTable.legacyGate(rom.id, "type")) rom.id else null,
                 rom.systemUiPackage
             )
             // R8 owners are installed only on the iOS path; a Duo user pays nothing for them. The boot
@@ -729,15 +730,15 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // first bind; a late V2 switch installs them here and the next bind reconciles.
             // R4: the stacked-SIM and hide-extras binder hooks are measured Oplus classes only, so they
             // are installed only on a family that owns them (never on Samsung).
-            val stackedSupported = IosV2Profile.stackedFamily(rom.id)
-            val extrasSupported = IosV2Profile.extrasFamily(rom.id)
+            val stackedSupported = CapabilityTable.legacyGate(rom.id, "stacked")
+            val extrasSupported = CapabilityTable.legacyGate(rom.id, "extras")
             if (stackedSupported) IosStackedSim.install(lp.classLoader)
             if (extrasSupported) IosExtras.install(lp.classLoader, rom.systemUiPackage)
             // R8: the order path is enabled only on OxygenOS, where the swap is measured. Samsung
             // exposes the same class names but the permutation is UNVERIFIED there; enabling it could
             // desynchronise slot/view indices, so every other family keeps stock order (restore is a
             // no-op when inactive).
-            if (IosV2Profile.orderFamily(rom.id)) {
+            if (CapabilityTable.legacyGate(rom.id, "order")) {
                 // Repeat the idempotent install in case a previous teardown released the hooks.
                 IosIconOrder.install(lp.classLoader)
                 IosIconOrder.activate()
@@ -842,7 +843,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private fun logIosV2Unavailable(next: FeatureSet) {
         if (!features.iosRuntime && !next.iosRuntime) return
         when {
-            !IosV2Profile.engineFamily(rom.id) ->
+            !CapabilityTable.legacyGate(rom.id, "engine") ->
                 IosV2Log.branchOnce("ios.route", "v2 missing family=${rom.id} - stock bar kept")
             !IosResourceEngine.installed ->
                 IosV2Log.branchOnce("ios.route", "v2 missing class=IosResourceEngine - stock bar kept")

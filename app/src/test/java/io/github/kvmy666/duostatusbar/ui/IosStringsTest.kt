@@ -31,6 +31,29 @@ class IosStringsTest {
         R.string.home_status_ios_unsupported
     )
 
+    private val pieceIds = listOf(
+        R.string.settings_ios_piece_engine,
+        R.string.settings_ios_piece_battery,
+        R.string.settings_ios_piece_wifi,
+        R.string.settings_ios_piece_cell,
+        R.string.settings_ios_piece_label,
+        R.string.settings_ios_piece_stacked,
+        R.string.settings_ios_piece_extras,
+        R.string.settings_ios_piece_order,
+        R.string.settings_ios_piece_clock
+    )
+
+    @Test
+    fun `english piece labels and the unsupported format resolve`() {
+        pieceIds.forEach { id ->
+            assertTrue("string resource $id is blank", context.getString(id).isNotBlank())
+        }
+        assertEquals(
+            "Not available on this UI: Stacked signals",
+            context.getString(R.string.settings_ios_piece_unsupported, "Stacked signals")
+        )
+    }
+
     @Test
     fun `english capability strings resolve and format the family`() {
         ids.forEach { id ->

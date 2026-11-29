@@ -2,6 +2,7 @@ package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
 import android.view.View
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 
 /**
@@ -123,6 +124,9 @@ internal object IosV2Report {
         out.add("ios v2 timing: " + IosResourceEngine.timingForDiagnostics)
 
         val family = familyId(context)
+        // R20 M1: one additive per-piece line, non-OxygenOS only. OxygenOS keeps its frozen dump and a
+        // blank family proves nothing, so neither writes a line.
+        capabilityLine(family)?.let { out.add(it) }
         val coverage = IosResourceEngine.coverageForDiagnostics
         val misses = IosResourceEngine.runtimeMissesForDiagnostics()
         out.addAll(IosResourceEngine.coverageReport(coverage, family, misses))
@@ -152,6 +156,22 @@ internal object IosV2Report {
             0L
         }
         out.add(deliveryLine(hookCalls, Diag.iconInventory(home)))
+    }
+
+    /**
+     * R20 M1: the table's per-piece answer, or null when it must not write a line. A blank family is
+     * unknown and the measured frozen OxygenOS family (plus its aliases) stays byte-identical to the
+     * old dump, so neither writes a line. An unrecognised id falls back to the AOSP row; that proves
+     * nothing about this ROM, so only a genuine `aosp` keeps a line. The line always names the row's
+     * canonical id, so a resolved alias never prints a mismatched family.
+     */
+    internal fun capabilityLine(family: String): String? {
+        if (family.isBlank() || CapabilityTable.isFastPath(family)) return null
+        val capability = CapabilityTable.forFamily(family)
+        if (capability.family == "aosp" && family != "aosp") return null
+        val body = capability.ios.entries.sortedBy { it.key }
+            .joinToString(" ") { "${it.key}=${it.value.status.name}" }
+        return "ios v2 capability: family=${capability.family} $body"
     }
 
     /** The real family id: the activated engine's family, else the same resolver the dump uses. */

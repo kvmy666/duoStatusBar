@@ -44,16 +44,19 @@ class ModuleHealthOfTest {
             IosCapability.ROUTE_V2
         } else {
             IosCapability.ROUTE_NONE
-        }
+        },
+        family: String = "oxygenos",
+        pieces: Map<String, String> = emptyMap()
     ) {
         val value = IosCapability(
             owner = owner,
-            family = "oxygenos",
+            family = family,
             supported = supported,
             route = route,
             revision = 1L,
             pid = 7,
-            at = at
+            at = at,
+            pieces = pieces
         )
         Settings.Global.putString(context.contentResolver, IosCapability.KEY, value.format())
     }
@@ -228,6 +231,48 @@ class ModuleHealthOfTest {
         )
 
         assertNotEquals(ModuleState.DISABLED, ModuleHealthCheck.of(context).state)
+    }
+
+    // R20: per-piece status is surfaced for the app, but an unsupported piece does not disable iOS or
+    // turn a healthy supported report into IOS_UNSUPPORTED.
+    @Test
+    fun `a supported samsung report keeps state OK and lists its unsupported pieces`() {
+        val now = System.currentTimeMillis()
+        stampFresh(now)
+        DuoPrefs.write(context, DuoSettings(enabled = true), DuoOrientation.PORTRAIT)
+        report(
+            IosCapability.OWNER_DUO,
+            supported = true,
+            at = now,
+            family = "samsung",
+            pieces = mapOf(
+                "engine" to "PARTIAL",
+                "stacked" to "UNSUPPORTED",
+                "extras" to "UNSUPPORTED",
+                "order" to "UNSUPPORTED"
+            )
+        )
+
+        val health = ModuleHealthCheck.of(context)
+
+        assertEquals(listOf("extras", "order", "stacked"), health.unsupportedPieces)
+        assertEquals(ModuleState.OK, health.state)
+    }
+
+    @Test
+    fun `an oxygenos report has no unsupported pieces`() {
+        val now = System.currentTimeMillis()
+        stampFresh(now)
+        DuoPrefs.write(context, DuoSettings(enabled = true), DuoOrientation.PORTRAIT)
+        report(
+            IosCapability.OWNER_DUO,
+            supported = true,
+            at = now,
+            family = "oxygenos",
+            pieces = mapOf("engine" to "MEASURED", "stacked" to "PARTIAL")
+        )
+
+        assertEquals(emptyList<String>(), ModuleHealthCheck.of(context).unsupportedPieces)
     }
 
     // R16-A2: a module loaded after this APK was installed *is* this APK. A stale dump written by the

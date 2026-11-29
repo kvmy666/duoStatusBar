@@ -11,6 +11,7 @@ import io.github.kvmy666.duostatusbar.L
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -287,6 +288,64 @@ class IosV2DiagTest {
     }
 
     // ------------------------------------------------------------------ R18 miss gating
+
+    @Test
+    fun `a non oxygenos family reports one per piece capability line and oxygenos omits it`() {
+        ShadowBuild.setManufacturer("samsung")
+        ShadowBuild.setBrand("samsung")
+        ShadowBuild.setProduct("SM-S928B")
+        // Force the resolver to answer from the build identity, not a stale active engine.
+        IosResourceEngine.deactivate()
+        try {
+            val samsung = IosV2Report.lines(
+                context,
+                iosSettings(),
+                FrameLayout(context),
+                emptyList()
+            )
+            val lines = samsung.filter { it.startsWith("ios v2 capability:") }
+            assertEquals("exactly one capability line: $samsung", 1, lines.size)
+            val line = lines.single()
+            assertTrue("capability line: $line", line.contains("family=samsung"))
+            assertTrue("capability line: $line", line.contains("stacked=UNSUPPORTED"))
+            assertTrue("capability line: $line", line.contains("engine=PARTIAL"))
+
+            ShadowBuild.setManufacturer("OnePlus")
+            ShadowBuild.setBrand("OnePlus")
+            ShadowBuild.setProduct("CPH2747")
+            val oxygenos = IosV2Report.lines(
+                context,
+                iosSettings(),
+                FrameLayout(context),
+                emptyList()
+            )
+            assertFalse(
+                "oxygenos must keep its frozen dump: $oxygenos",
+                oxygenos.any { it.startsWith("ios v2 capability:") }
+            )
+        } finally {
+            ShadowBuild.reset()
+        }
+    }
+
+    @Test
+    fun `capability line drops fast path aliases and unknown rows and names the canonical family`() {
+        // Blank, the frozen OxygenOS family and every alias of it stay silent.
+        for (silent in listOf("", "oxygenos", "oneplus", "oxygen", "bogus_family")) {
+            assertNull(
+                "family '$silent' must not write a capability line",
+                IosV2Report.capabilityLine(silent)
+            )
+        }
+        // A genuine AOSP row keeps its line; a non-AOSP alias resolves to its canonical id.
+        val aosp = IosV2Report.capabilityLine("aosp")
+        assertTrue("aosp keeps its own line: $aosp", aosp != null && aosp.contains("family=aosp"))
+        val samsung = IosV2Report.capabilityLine("oneui")
+        assertTrue(
+            "an alias must print the canonical family: $samsung",
+            samsung != null && samsung.startsWith("ios v2 capability: family=samsung ")
+        )
+    }
 
     @Test
     fun `an installed battery owner never prints a battery miss but a real absence does`() {

@@ -342,6 +342,16 @@
     <string name="settings_ios_percent_inside_detail">Puts the battery number inside the icon.</string>
     <string name="settings_ios_hide_extras">Hide extra icons</string>
     <string name="settings_ios_hide_extras_detail">Hides Wi-Fi 6 badge and data arrows</string>
+    <string name="settings_ios_piece_unsupported">Not available on this UI: %1$s</string>
+    <string name="settings_ios_piece_engine">Engine</string>
+    <string name="settings_ios_piece_battery">Battery</string>
+    <string name="settings_ios_piece_wifi">Wi-Fi</string>
+    <string name="settings_ios_piece_cell">Cellular</string>
+    <string name="settings_ios_piece_label">Carrier label</string>
+    <string name="settings_ios_piece_stacked">Stacked signals</string>
+    <string name="settings_ios_piece_extras">Extra icons</string>
+    <string name="settings_ios_piece_order">Icon order</string>
+    <string name="settings_ios_piece_clock">Clock</string>
 
     <!-- Automatic problem reports (opt-in) -->
     <string name="consent_title">Help fix bugs</string>

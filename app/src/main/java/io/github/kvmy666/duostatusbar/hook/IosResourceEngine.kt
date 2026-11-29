@@ -8,6 +8,7 @@ import android.util.TypedValue
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedHelpers
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import java.util.Arrays
 import java.util.concurrent.atomic.AtomicLong
@@ -290,7 +291,7 @@ internal object IosResourceEngine : IosDiagnosticSource {
         var gen = 0L
         var previousLive = false
         synchronized(stateLock) {
-            if (!installedFlag || !IosV2Profile.engineFamily(rom.id)) {
+            if (!installedFlag || !CapabilityTable.legacyGate(rom.id, "engine")) {
                 IosV2Log.branchOnce(
                     "engine.activate",
                     "installed=$installedFlag family=${rom.id} - HOST kept"
