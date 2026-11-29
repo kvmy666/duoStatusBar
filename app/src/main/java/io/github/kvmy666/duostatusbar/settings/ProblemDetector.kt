@@ -237,9 +237,13 @@ internal object ProblemDetector {
         return if (requiredFailure) listOf(DetectedProblem("hook", LOCATION_HOOK)) else emptyList()
     }
 
-    private fun barIsDrawn(status: String): Boolean =
-        containsAny(status, "attached=true") ||
-            (containsAny(status, "stage=2") && containsAny(status, "renderer=Rive"))
+    private fun barIsDrawn(status: String): Boolean {
+        // Only the current status line is a current fact. A status block may carry a historical line,
+        // so an old attached=true must not make a bar that is not drawing look drawn.
+        val current = status.lineSequence().firstOrNull().orEmpty()
+        return containsAny(current, "attached=true") ||
+            (containsAny(current, "stage=2") && containsAny(current, "renderer=Rive"))
+    }
 
     private fun optionalShadeLine(line: String): Boolean =
         line.contains("onShadeOrQsExpanded", ignoreCase = true) ||

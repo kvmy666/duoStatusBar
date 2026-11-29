@@ -46,22 +46,24 @@ internal object TelegramLog {
         val deliveryUnknown: Boolean = false
     )
 
-    internal enum class UploadFailure { RETRY, DELIVERY_UNKNOWN }
+    internal enum class UploadFailure { RETRY, DELIVERY_UNKNOWN, DELIVERED }
 
     /**
-     * Classify an upload throw. A timeout after the whole body was written but before any response code
-     * was read means the relay may have accepted the report, so re-sending would duplicate it.
+     * Classify an upload throw. A timeout while reading the response body after a known 2xx is a
+     * delivered report, not a retry: the relay already accepted it. A timeout after the whole body was
+     * written but before any response code was read is delivery-unknown (the relay may have accepted
+     * it), so re-sending would duplicate the report. Anything else is a safe retry.
      */
     internal fun classifyUploadFailure(
         bodyWritten: Boolean,
-        responseCodeRead: Boolean,
+        httpCode: Int?,
         error: Throwable
-    ): UploadFailure =
-        if (bodyWritten && !responseCodeRead && error is SocketTimeoutException) {
-            UploadFailure.DELIVERY_UNKNOWN
-        } else {
-            UploadFailure.RETRY
-        }
+    ): UploadFailure = when {
+        !bodyWritten || error !is SocketTimeoutException -> UploadFailure.RETRY
+        httpCode == null -> UploadFailure.DELIVERY_UNKNOWN
+        httpCode in 200..299 -> UploadFailure.DELIVERED
+        else -> UploadFailure.RETRY
+    }
 
     /** Map an automatic-path upload outcome to the reporter's stable result. */
     internal fun relayResult(outcome: UploadOutcome): RelaySendResult =
@@ -182,6 +184,9 @@ internal object TelegramLog {
     /**
      * POSTs the log as `multipart/form-data`. [extraFields] are added as form fields (the direct bot path
      * sends `chat_id`; the relay needs none). Returns whether the endpoint accepted it.
+     *
+     * Only [sendRelayOnly] maps delivery-unknown and 2xx-response-body-timeout outcomes to delivered;
+     * the manual path needs a body/ticket, so it returns FAILED for those outcomes.
      */
     private fun postMultipart(
         url: String,
@@ -196,7 +201,8 @@ internal object TelegramLog {
      * an exception class) that the automatic reporter stores in its fingerprint.
      *
      * A throw after the body was written but before a response code was read is delivery-unknown: the
-     * relay may have accepted the report, so the automatic path must stamp it rather than re-send it.
+     * relay may have accepted the report, so the automatic path must stamp it rather than re-send it. A
+     * timeout while reading the response body after a known 2xx is delivered for the same reason.
      * [connectionFactory] is injectable so that rule is pinned by a unit test.
      */
     internal fun postMultipartOutcome(
@@ -210,7 +216,7 @@ internal object TelegramLog {
         }
     ): UploadOutcome {
         var bodyWritten = false
-        var responseCodeRead = false
+        var httpCode: Int? = null
         return try {
             val boundary = "----duo" + UUID.randomUUID().toString().replace("-", "")
             val conn = connectionFactory(url).apply {
@@ -230,7 +236,7 @@ internal object TelegramLog {
             // Only after the whole block completes is the body fully handed to the socket.
             bodyWritten = true
             val code = conn.responseCode
-            responseCodeRead = true
+            httpCode = code
             val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()?.use { it.readText() }
             if (code !in 200..299) {
@@ -245,14 +251,19 @@ internal object TelegramLog {
                 UploadOutcome(null, false, "http-$code")
             }
         } catch (t: Throwable) {
-            if (classifyUploadFailure(bodyWritten, responseCodeRead, t) ==
-                UploadFailure.DELIVERY_UNKNOWN
-            ) {
-                L.w("log upload response timed out after the body was written; delivery unknown, treated as delivered")
-                UploadOutcome(null, true, "", deliveryUnknown = true)
-            } else {
-                L.w("telegram send: ${t.javaClass.simpleName}: ${t.message}")
-                UploadOutcome(null, false, t.javaClass.simpleName)
+            when (classifyUploadFailure(bodyWritten, httpCode, t)) {
+                UploadFailure.DELIVERY_UNKNOWN -> {
+                    L.w("log upload response timed out after the body was written; delivery unknown, treated as delivered")
+                    UploadOutcome(null, true, "", deliveryUnknown = true)
+                }
+                UploadFailure.DELIVERED -> {
+                    L.w("log upload response body timed out after HTTP $httpCode; treated as delivered")
+                    UploadOutcome(null, true, "", deliveryUnknown = false)
+                }
+                UploadFailure.RETRY -> {
+                    L.w("telegram send: ${t.javaClass.simpleName}: ${t.message}")
+                    UploadOutcome(null, false, t.javaClass.simpleName)
+                }
             }
         }
     }

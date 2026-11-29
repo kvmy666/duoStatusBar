@@ -88,15 +88,45 @@ class TelegramLogUploadTest {
     }
 
     @Test
-    fun `a timeout after a known response code is a retry`() {
+    fun `a known HTTP 500 response body timeout is a retry`() {
         assertEquals(
             TelegramLog.UploadFailure.RETRY,
             TelegramLog.classifyUploadFailure(
                 bodyWritten = true,
-                responseCodeRead = true,
+                httpCode = 500,
                 error = SocketTimeoutException("body")
             )
         )
+    }
+
+    @Test
+    fun `a known HTTP 200 response body timeout is delivered`() {
+        assertEquals(
+            TelegramLog.UploadFailure.DELIVERED,
+            TelegramLog.classifyUploadFailure(
+                bodyWritten = true,
+                httpCode = 200,
+                error = SocketTimeoutException("body")
+            )
+        )
+    }
+
+    @Test
+    fun `a response-body timeout after HTTP 200 is delivered`() {
+        val outcome = upload(FakeConnection(code = 200, bodyFailure = SocketTimeoutException("body")))
+        assertTrue(outcome.delivered)
+        assertFalse(outcome.deliveryUnknown)
+        assertTrue(
+            "a 2xx body timeout is already delivered for the automatic path",
+            TelegramLog.relayResult(outcome).sent
+        )
+    }
+
+    @Test
+    fun `a response-body timeout after HTTP 500 stays a retry`() {
+        val outcome = upload(FakeConnection(code = 500, errorFailure = SocketTimeoutException("body")))
+        assertFalse(outcome.delivered)
+        assertFalse(TelegramLog.relayResult(outcome).sent)
     }
 
     @Test
@@ -107,7 +137,9 @@ class TelegramLogUploadTest {
     private class FakeConnection(
         private val code: Int = 200,
         private val responseFailure: Throwable? = null,
-        private val writeFailure: Throwable? = null
+        private val writeFailure: Throwable? = null,
+        private val bodyFailure: Throwable? = null,
+        private val errorFailure: Throwable? = null
     ) : HttpURLConnection(URL("http://127.0.0.1/upload")) {
         override fun connect() {}
         override fun disconnect() {}
@@ -120,7 +152,13 @@ class TelegramLogUploadTest {
             responseFailure?.let { throw it }
             return code
         }
-        override fun getInputStream(): InputStream = ByteArrayInputStream("ok".toByteArray())
-        override fun getErrorStream(): InputStream = ByteArrayInputStream("error".toByteArray())
+        override fun getInputStream(): InputStream {
+            bodyFailure?.let { throw it }
+            return ByteArrayInputStream("ok".toByteArray())
+        }
+        override fun getErrorStream(): InputStream {
+            errorFailure?.let { throw it }
+            return ByteArrayInputStream("error".toByteArray())
+        }
     }
 }

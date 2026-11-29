@@ -102,4 +102,11 @@ class ProblemDetectorAddendumTest {
         assertFalse("null state inside the grace: $before", "module|report" in before)
         assertTrue("null state after the grace: $after", "module|report" in after)
     }
+
+    @Test
+    fun `a historical attached line does not make the current bar drawn`() {
+        val status = notDrawing + "\n" + "1795849134483 stage=2 · renderer=Rive · attached=true"
+        val found = triggers(inputs(status = status, moduleLog = cover, iosActive = false))
+        assertTrue("only the current status line counts: $found", "hook|hook" in found)
+    }
 }

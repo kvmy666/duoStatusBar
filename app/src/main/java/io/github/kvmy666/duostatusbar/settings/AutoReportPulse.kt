@@ -212,8 +212,12 @@ internal class AutoReportPulse(
         val sendBaseline = disposition == BaselineDisposition.SEND
         val baselineNote = if (sendBaseline) baselineReason(collected.baselineFreshness, now) else null
 
-        // A stale module with nothing queued waits: the counts stay queued for the baseline ZIP.
-        if (baselineDeferred && state.pending.isEmpty()) {
+        // A stale module with nothing queued and no counts waits: the evidence is not current yet.
+        // A deferred baseline must not suppress the existing counts-only summary (2.1.6 behaviour);
+        // the baseline ZIP sent once the module is current carries the full evidence, so the counts
+        // still flow to the summary branch below while baselineDeferred keeps the 2 h re-check and
+        // leaves the baseline unstamped.
+        if (baselineDeferred && state.pending.isEmpty() && state.counts.isEmpty()) {
             store.save(state)
             return finish(
                 state,

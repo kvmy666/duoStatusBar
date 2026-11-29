@@ -218,6 +218,32 @@ class AutoReportBaselineTest {
     }
 
     @Test
+    fun `a deferred baseline still sends the counter summary`() {
+        val store = FakeStore(
+            AutoReportState(
+                consent = ConsentState.YES,
+                counts = mapOf("attach|attach|2.1.7|CPH2747" to 2)
+            )
+        )
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.STALE),
+            sender = sender,
+            appUpdatedAt = BASE,
+            now = BASE + HOUR
+        ).run()
+
+        assertEquals(PulseAction.SUMMARY_SENT, result.action)
+        assertEquals(1, sender.summaryCalls)
+        assertEquals(0, sender.zipCalls)
+        assertEquals("a deferred baseline must not stamp the version", 0, store.state.baselineSentVersion)
+        assertTrue(result.baselineDeferred)
+        assertTrue(store.state.counts.isEmpty())
+    }
+
+    @Test
     fun `a pending update defers the baseline and sends after 48 hours`() {
         val store = FakeStore()
         val sender = FakeSender()
