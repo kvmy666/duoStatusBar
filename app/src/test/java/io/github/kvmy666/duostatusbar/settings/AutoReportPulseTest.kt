@@ -97,7 +97,8 @@ class AutoReportPulseTest {
         zipper: FakeZipper = FakeZipper(),
         sender: FakeSender = FakeSender(),
         maxPerDay: Int = AutoReportLedger.MAX_SENDS_PER_DAY,
-        now: Long = 10L * AutoReportLedger.DAY_MS
+        now: Long = 10L * AutoReportLedger.DAY_MS,
+        onByDefault: Boolean = ReportDefaults.ON_BY_DEFAULT
     ) = AutoReportPulse(
         store = store,
         clock = { now },
@@ -106,8 +107,32 @@ class AutoReportPulseTest {
         collector = collector::collect,
         zipper = { zipper.zip(it) },
         sender = sender,
-        maxPerDay = maxPerDay
+        maxPerDay = maxPerDay,
+        onByDefault = onByDefault
     )
+
+    @Test
+    fun `unanswered sends one zip by default`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.UNANSWERED))
+        val collector = FakeCollector(problems = listOf(attach))
+        val sender = FakeSender()
+        val result = pulse(store, collector, sender = sender).run()
+        assertEquals(PulseAction.ZIP_SENT, result.action)
+        assertEquals(1, collector.calls)
+        assertEquals(1, sender.zipCalls)
+    }
+
+    @Test
+    fun `unanswered collects nothing in the opt-in fallback`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.UNANSWERED))
+        val collector = FakeCollector(problems = listOf(attach))
+        val sender = FakeSender()
+        val result = pulse(store, collector, sender = sender, onByDefault = false).run()
+        assertEquals(PulseAction.SKIPPED_CONSENT, result.action)
+        assertEquals(0, collector.calls)
+        assertEquals(0, sender.zipCalls)
+        assertEquals(0, sender.summaryCalls)
+    }
 
     @Test
     fun `consent off collects nothing and sends nothing`() {
@@ -120,6 +145,24 @@ class AutoReportPulseTest {
         assertEquals(0, sender.zipCalls)
         assertEquals(0, sender.summaryCalls)
         assertEquals(ConsentState.NO, store.state.consent)
+    }
+
+    @Test
+    fun `a stored no sends nothing until the re-ask is answered yes`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.NO))
+        val collector = FakeCollector(problems = listOf(attach))
+        val sender = FakeSender()
+
+        val before = pulse(store, collector, sender = sender).run()
+        assertEquals(PulseAction.SKIPPED_CONSENT, before.action)
+        assertEquals(0, collector.calls)
+        assertEquals(0, sender.zipCalls)
+
+        // The one re-ask was answered Yes.
+        store.state = store.state.copy(consent = ConsentState.YES)
+        val after = pulse(store, collector, sender = sender).run()
+        assertEquals(PulseAction.ZIP_SENT, after.action)
+        assertEquals(1, sender.zipCalls)
     }
 
     @Test

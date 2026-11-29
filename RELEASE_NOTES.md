@@ -1,14 +1,14 @@
 # Duo Status Bar 2.1.7
 
-Version 2.1.7 (117) sends one diagnostic report after each update for users who allowed automatic reports, so a healthy-looking device is also visible in the field.
+Automatic diagnostic reports are on by default and can be turned off in Settings. Version 2.1.7 (117) sends one diagnostic report after each update, so a healthy-looking device is also visible in the field.
 
 ## Changes
 
-- If you allowed automatic reports, the app now sends one diagnostic report after each update: once per version, even when no problem is detected.
+- Automatic reports send one diagnostic report after each update: once per version, even when no problem is detected.
 - Reports are still sent when a problem is detected, at most 3 reports a day, through the relay with no bot token in the app.
 - The report caption starts with BASELINE when no problem was detected and PROBLEM when problems are listed, and the report states why it was sent.
 - If System UI still runs the previous build, the baseline waits and is checked about every two hours; after the update has been pending for 48 hours it is sent with a note saying so.
-- Nothing is sent if you chose No. Manual reports are unchanged.
+- Nothing is sent after you turn automatic reports off. If you chose No before this version, the app asks once more; choosing No keeps reports off. Manual reports are unchanged.
 - A report whose upload response timed out after the phone finished sending it is recorded as delivered, so the same report is not sent again.
 - Devices without the optional shade/QS coverage hook use the attach-order fallback without raising a problem report; the hook is also found when the ROM declares it with a primitive boolean.
 - A module that has just loaded has three minutes to write its first status before the app reports its state as unreadable.

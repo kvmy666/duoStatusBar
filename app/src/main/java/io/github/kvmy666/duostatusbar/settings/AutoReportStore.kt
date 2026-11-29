@@ -144,6 +144,7 @@ internal object AutoReportStore {
     private const val KEY_BASELINE = "baseline_sent_version"
     private const val KEY_BASELINE_DEFER_SINCE = "baseline_defer_since"
     private const val KEY_BASELINE_DEFER_VERSION = "baseline_defer_version"
+    private const val KEY_REASKED = "reasked_version"
 
     fun open(context: Context): AutoReportStateStore = PrefsStore(context.applicationContext)
 
@@ -169,6 +170,18 @@ internal object AutoReportStore {
     /** Consent (or a fresh toggle-on) asks for the one immediate pulse again. */
     fun markFirstPulsePending(context: Context) {
         prefs(context).edit().putBoolean(KEY_FIRST_PULSE_DONE, false).apply()
+    }
+
+    /**
+     * The version whose no was already re-asked, or 0 when it never was. Kept outside
+     * [AutoReportState] so a pulse writing progress can never reset the marker.
+     */
+    fun reaskedVersion(context: Context): Int =
+        prefs(context).getInt(KEY_REASKED, 0).coerceAtLeast(0)
+
+    /** Records that the no-re-ask was shown; any non-zero value satisfies [ConsentGate.shouldReask]. */
+    fun markReasked(context: Context, versionCode: Int) {
+        prefs(context).edit().putInt(KEY_REASKED, versionCode).apply()
     }
 
     private fun prefs(context: Context) =

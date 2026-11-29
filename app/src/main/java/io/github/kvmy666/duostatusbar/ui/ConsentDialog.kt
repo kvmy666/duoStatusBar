@@ -24,10 +24,12 @@ import io.github.kvmy666.duostatusbar.settings.ConsentGate
 import kotlinx.coroutines.delay
 
 /**
- * The first-launch consent question for automatic problem reports.
+ * The consent question for automatic problem reports.
  *
- * Default is off and nothing is stored until the user answers. Both buttons stay disabled for a visible
- * five-second countdown, because a dialog that can be dismissed in one tap is not consent.
+ * It is shown for the opt-in fallback (UNANSWERED with `ON_BY_DEFAULT=false`) and once for a stored NO
+ * after reports became on by default. The answer is stored only when the user answers. Both buttons stay
+ * disabled for a visible five-second countdown, because a dialog that can be dismissed in one tap is not
+ * consent.
  */
 @Composable
 internal fun ConsentDialog(onAnswer: (Boolean) -> Unit) {

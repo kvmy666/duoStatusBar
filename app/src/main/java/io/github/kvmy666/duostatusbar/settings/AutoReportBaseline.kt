@@ -28,9 +28,10 @@ internal object BaselineGate {
         freshness: BaselineFreshness,
         now: Long,
         deferSince: Long = 0L,
-        deferVersion: Int = 0
+        deferVersion: Int = 0,
+        onByDefault: Boolean = ReportDefaults.ON_BY_DEFAULT
     ): BaselineDisposition {
-        if (!ConsentGate.enabled(consent)) return BaselineDisposition.NONE
+        if (!ConsentGate.enabled(consent, onByDefault)) return BaselineDisposition.NONE
         if (target == null || baselineSentVersion == target.versionCode) return BaselineDisposition.NONE
         if (freshness == BaselineFreshness.FRESH || freshness == BaselineFreshness.NOT_LOADED) {
             return BaselineDisposition.SEND
@@ -58,8 +59,9 @@ internal object BaselineSchedule {
         consent: ConsentState,
         baselineSentVersion: Int,
         currentVersionCode: Int,
-        firstPulseDone: Boolean
-    ): Boolean = ConsentGate.enabled(consent) &&
+        firstPulseDone: Boolean,
+        onByDefault: Boolean = ReportDefaults.ON_BY_DEFAULT
+    ): Boolean = ConsentGate.enabled(consent, onByDefault) &&
         firstPulseDone &&
         baselineSentVersion != currentVersionCode
 }

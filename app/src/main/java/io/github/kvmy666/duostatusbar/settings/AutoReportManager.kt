@@ -45,7 +45,7 @@ internal object AutoReportManager {
         try {
             val workManager = WorkManager.getInstance(app)
             val state = AutoReportStore.open(app).load()
-            if (!ConsentGate.enabled(state.consent)) {
+            if (!ConsentGate.enabled(state.consent, ReportDefaults.ON_BY_DEFAULT)) {
                 cancel(workManager)
                 return
             }
@@ -65,7 +65,8 @@ internal object AutoReportManager {
                     state.consent,
                     state.baselineSentVersion,
                     BuildConfig.VERSION_CODE,
-                    firstDone
+                    firstDone,
+                    ReportDefaults.ON_BY_DEFAULT
                 )
             ) {
                 // KEEP: one baseline per version; an app start must not replace a waiting one.
@@ -101,7 +102,7 @@ internal object AutoReportManager {
     fun scheduleBaselineRecheck(context: Context) {
         val app = context.applicationContext
         try {
-            if (!ConsentGate.enabled(AutoReportStore.consent(app))) return
+            if (!ConsentGate.enabled(AutoReportStore.consent(app), ReportDefaults.ON_BY_DEFAULT)) return
             WorkManager.getInstance(app).enqueueUniqueWork(
                 BASELINE_PULSE,
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
@@ -121,6 +122,8 @@ internal object AutoReportManager {
         val app = context.applicationContext
         AutoReportStore.writeConsent(app, if (allow) ConsentState.YES else ConsentState.NO)
         if (!allow) {
+            // A user who just turned it off must never see the no-re-ask for this build.
+            AutoReportStore.markReasked(app, BuildConfig.VERSION_CODE)
             try {
                 cancel(WorkManager.getInstance(app))
             } catch (t: Throwable) {

@@ -6,30 +6,64 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Consent is off until answered, is never asked again after an answer, and cannot be given in one tap:
- * both buttons are disabled for five visible seconds.
+ * R23: automatic reports are on for an unanswered state, an explicit yes/no is final, a stored no is
+ * re-asked once, and the five-second disabled window cannot be skipped.
  */
 class ConsentGateTest {
 
     @Test
-    fun `default is off and the dialog is shown`() {
+    fun `unanswered is enabled and needs no dialog by default`() {
         val state = AutoReportState()
         assertEquals(ConsentState.UNANSWERED, state.consent)
-        assertTrue(ConsentGate.shouldShow(state.consent))
-        assertFalse(ConsentGate.enabled(state.consent))
+        assertTrue(ConsentGate.enabled(state.consent))
+        assertFalse(ConsentGate.shouldShow(state.consent))
+    }
+
+    @Test
+    fun `opt-in fallback disables unanswered and shows the dialog`() {
+        assertFalse(ConsentGate.enabled(ConsentState.UNANSWERED, onByDefault = false))
+        assertTrue(ConsentGate.shouldShow(ConsentState.UNANSWERED, onByDefault = false))
     }
 
     @Test
     fun `an answered yes or no is never asked again`() {
         assertFalse(ConsentGate.shouldShow(ConsentState.YES))
         assertFalse(ConsentGate.shouldShow(ConsentState.NO))
+        assertFalse(ConsentGate.shouldShow(ConsentState.YES, onByDefault = false))
+        assertFalse(ConsentGate.shouldShow(ConsentState.NO, onByDefault = false))
     }
 
     @Test
-    fun `only an explicit yes enables automatic reports`() {
+    fun `yes stays on and no stays off in both modes`() {
         assertTrue(ConsentGate.enabled(ConsentState.YES))
         assertFalse(ConsentGate.enabled(ConsentState.NO))
-        assertFalse(ConsentGate.enabled(ConsentState.UNANSWERED))
+        assertTrue(ConsentGate.enabled(ConsentState.YES, onByDefault = false))
+        assertFalse(ConsentGate.enabled(ConsentState.NO, onByDefault = false))
+    }
+
+    @Test
+    fun `a stored no is re-asked once only while the default is on`() {
+        assertTrue(ConsentGate.shouldReask(ConsentState.NO, reaskedVersion = 0))
+        assertFalse(
+            "the marker records that the re-ask was shown",
+            ConsentGate.shouldReask(ConsentState.NO, reaskedVersion = 42)
+        )
+        assertFalse(ConsentGate.shouldReask(ConsentState.YES, reaskedVersion = 0))
+        assertFalse(ConsentGate.shouldReask(ConsentState.UNANSWERED, reaskedVersion = 0))
+        assertFalse(
+            "the opt-in fallback has no no-re-ask",
+            ConsentGate.shouldReask(ConsentState.NO, reaskedVersion = 0, onByDefault = false)
+        )
+    }
+
+    @Test
+    fun `the dialog is due for a first answer or the one re-ask`() {
+        assertFalse(ConsentGate.shouldShowDialog(ConsentState.UNANSWERED, 0))
+        assertTrue(ConsentGate.shouldShowDialog(ConsentState.UNANSWERED, 0, onByDefault = false))
+        assertTrue(ConsentGate.shouldShowDialog(ConsentState.NO, 0))
+        assertFalse(ConsentGate.shouldShowDialog(ConsentState.NO, 0, onByDefault = false))
+        assertFalse(ConsentGate.shouldShowDialog(ConsentState.NO, 42))
+        assertFalse(ConsentGate.shouldShowDialog(ConsentState.YES, 0))
     }
 
     @Test

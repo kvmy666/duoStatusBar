@@ -122,7 +122,8 @@ class AutoReportBaselineTest {
         versionCode: Int = 117,
         appUpdatedAt: Long = BASE,
         now: Long = BASE + HOUR,
-        maxPerDay: Int = AutoReportLedger.MAX_SENDS_PER_DAY
+        maxPerDay: Int = AutoReportLedger.MAX_SENDS_PER_DAY,
+        onByDefault: Boolean = ReportDefaults.ON_BY_DEFAULT
     ) = AutoReportPulse(
         store = store,
         clock = { now },
@@ -132,7 +133,8 @@ class AutoReportBaselineTest {
         zipper = { zipper.zip(it) },
         sender = sender,
         maxPerDay = maxPerDay,
-        baseline = BaselineTarget(versionCode, appUpdatedAt)
+        baseline = BaselineTarget(versionCode, appUpdatedAt),
+        onByDefault = onByDefault
     )
 
     @Test
@@ -339,6 +341,32 @@ class AutoReportBaselineTest {
     }
 
     @Test
+    fun `an unanswered install sends the baseline by default`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.UNANSWERED))
+        val sender = FakeSender()
+
+        val result = pulse(store, sender = sender).run()
+
+        assertEquals(PulseAction.BASELINE_SENT, result.action)
+        assertEquals(1, sender.zipCalls)
+        assertEquals(117, store.state.baselineSentVersion)
+    }
+
+    @Test
+    fun `an unanswered install sends no baseline in the opt-in fallback`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.UNANSWERED))
+        val collector = FakeCollector()
+        val sender = FakeSender()
+
+        val result = pulse(store, collector, sender = sender, onByDefault = false).run()
+
+        assertEquals(PulseAction.SKIPPED_CONSENT, result.action)
+        assertEquals(0, collector.calls)
+        assertEquals(0, sender.zipCalls)
+        assertEquals(0, store.state.baselineSentVersion)
+    }
+
+    @Test
     fun `consent no never sends a baseline`() {
         val store = FakeStore(AutoReportState(consent = ConsentState.NO))
         val collector = FakeCollector()
@@ -375,14 +403,24 @@ class AutoReportBaselineTest {
     }
 
     @Test
-    fun `baseline work is scheduled only for a consented new version after the first pulse`() {
+    fun `baseline work is scheduled for an enabled new version after the first pulse`() {
         assertTrue(BaselineSchedule.shouldEnqueue(ConsentState.YES, 0, 117, firstPulseDone = true))
         assertFalse(
             "the same version must not schedule another baseline",
             BaselineSchedule.shouldEnqueue(ConsentState.YES, 117, 117, firstPulseDone = true)
         )
         assertFalse(BaselineSchedule.shouldEnqueue(ConsentState.NO, 0, 117, firstPulseDone = true))
-        assertFalse(BaselineSchedule.shouldEnqueue(ConsentState.UNANSWERED, 0, 117, firstPulseDone = true))
+        assertTrue(BaselineSchedule.shouldEnqueue(ConsentState.UNANSWERED, 0, 117, firstPulseDone = true))
+        assertFalse(
+            "the opt-in fallback does not schedule an unanswered baseline",
+            BaselineSchedule.shouldEnqueue(
+                ConsentState.UNANSWERED,
+                0,
+                117,
+                firstPulseDone = true,
+                onByDefault = false
+            )
+        )
         assertFalse(
             "the first pulse already carries the baseline",
             BaselineSchedule.shouldEnqueue(ConsentState.YES, 0, 117, firstPulseDone = false)

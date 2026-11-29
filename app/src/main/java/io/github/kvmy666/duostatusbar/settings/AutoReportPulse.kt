@@ -176,13 +176,14 @@ internal class AutoReportPulse(
     private val zipper: (AutoReportCollected) -> ZipArtifact,
     private val sender: AutoReportSender,
     private val maxPerDay: Int = AutoReportLedger.MAX_SENDS_PER_DAY,
-    private val baseline: BaselineTarget? = null
+    private val baseline: BaselineTarget? = null,
+    private val onByDefault: Boolean = ReportDefaults.ON_BY_DEFAULT
 ) {
 
     fun run(): PulseResult {
         val start = elapsedClock()
         val initial = store.load()
-        if (!ConsentGate.enabled(initial.consent)) {
+        if (!ConsentGate.enabled(initial.consent, onByDefault)) {
             return finish(initial, PulseAction.SKIPPED_CONSENT, start)
         }
         val now = clock()
@@ -191,7 +192,7 @@ internal class AutoReportPulse(
         val collected = try {
             collector()
         } catch (t: Throwable) {
-            if (!ConsentGate.enabled(store.load().consent)) {
+            if (!ConsentGate.enabled(store.load().consent, onByDefault)) {
                 return finish(initial, PulseAction.SKIPPED_CONSENT, start, detail = "consent-revoked")
             }
             state = queueFailure(state, "collect", t.javaClass.simpleName)
@@ -206,7 +207,7 @@ internal class AutoReportPulse(
 
         // Consent is a separate key the pulse never writes; re-read it before deciding or sending so a
         // revocation during collection wins over the copy loaded at the start.
-        if (!ConsentGate.enabled(store.load().consent)) {
+        if (!ConsentGate.enabled(store.load().consent, onByDefault)) {
             return finish(
                 initial,
                 PulseAction.SKIPPED_CONSENT,
@@ -224,7 +225,8 @@ internal class AutoReportPulse(
             collected.baselineFreshness,
             now,
             state.baselineDeferSince,
-            state.baselineDeferVersion
+            state.baselineDeferVersion,
+            onByDefault
         )
         // Bound every deferral: remember when this build first waited, so an unknown or future
         // lastUpdateTime still ends after 48 h instead of deferring forever.
@@ -296,7 +298,7 @@ internal class AutoReportPulse(
                         state.overflow,
                         baselineNote
                     )
-                    if (!ConsentGate.enabled(store.load().consent)) {
+                    if (!ConsentGate.enabled(store.load().consent, onByDefault)) {
                         artifact.file?.delete()
                         return finish(
                             state,
@@ -350,7 +352,7 @@ internal class AutoReportPulse(
                     state.overflow
                 )
                 val text = AutoReportCaption.summary(identity, state.counts, state.overflow)
-                if (!ConsentGate.enabled(store.load().consent)) {
+                if (!ConsentGate.enabled(store.load().consent, onByDefault)) {
                     return finish(
                         state,
                         PulseAction.SKIPPED_CONSENT,

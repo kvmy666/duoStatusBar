@@ -52,7 +52,9 @@ class AutoReportWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
     override suspend fun doWork(): Result {
         val context = applicationContext
-        if (!ConsentGate.enabled(AutoReportStore.consent(context))) return Result.success()
+        if (!ConsentGate.enabled(AutoReportStore.consent(context), ReportDefaults.ON_BY_DEFAULT)) {
+            return Result.success()
+        }
         return try {
             val result = withContext(Dispatchers.IO) { AutoReportManager.runPulse(context) }
             L.i(result.logLine())
