@@ -9,6 +9,9 @@ Version 2.1.7 (117) sends one diagnostic report after each update for users who 
 - The report caption starts with BASELINE when no problem was detected and PROBLEM when problems are listed, and the report states why it was sent.
 - If System UI still runs the previous build, the baseline waits and is checked about every two hours; after the update has been pending for 48 hours it is sent with a note saying so.
 - Nothing is sent if you chose No. Manual reports are unchanged.
+- A report whose upload response timed out after the phone finished sending it is recorded as delivered, so the same report is not sent again.
+- Devices without the optional shade/QS coverage hook use the attach-order fallback without raising a problem report; the hook is also found when the ROM declares it with a primitive boolean.
+- A module that has just loaded has three minutes to write its first status before the app reports its state as unreadable.
 - Restart the phone once after updating so System UI loads the new version.
 
 # Duo Status Bar 2.1.6
