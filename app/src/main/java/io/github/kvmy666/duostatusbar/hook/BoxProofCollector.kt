@@ -10,8 +10,9 @@ import android.widget.LinearLayout
  * pure. Nothing is vendor/class/device specific: the chain is whatever the host's tree is.
  *
  * Coordinates are screen coordinates throughout: the view rect, every chain node and the window rect
- * all come from `getLocationOnScreen`, so they can be compared with `getGlobalVisibleRect` even when
- * the host's status-bar window origin is not (0, 0).
+ * all come from `getLocationOnScreen`. The proof's clipping test walks those chain bounds (and padding
+ * content bounds); `getGlobalVisibleRect` is retained only for the diagnostic line because it is
+ * fragile and can differ on a perfectly visible view.
  */
 internal object BoxProofCollector {
 
@@ -60,6 +61,7 @@ internal object BoxProofCollector {
         } catch (_: Throwable) {
             false
         }
+        val clipped = BoxProof.clipCulprit(chain, viewRect) != null
         val facts = BoxFacts(
             attached = try {
                 view.isAttachedToWindow
@@ -78,7 +80,8 @@ internal object BoxProofCollector {
             windowSized = windowSized,
             viewRect = viewRect,
             windowRect = windowRect,
-            globalVisibleRect = globalRect
+            globalVisibleRect = globalRect,
+            clipped = clipped
         )
         val failure = BoxProof.evaluate(facts)
         return BoxProofResult(
@@ -126,8 +129,29 @@ internal object BoxProofCollector {
             measuredHeight = view.measuredHeight,
             lpWidth = view.layoutParams?.width ?: 0,
             lpHeight = view.layoutParams?.height ?: 0,
-            weight = (view.layoutParams as? LinearLayout.LayoutParams)?.weight ?: 0f
+            weight = (view.layoutParams as? LinearLayout.LayoutParams)?.weight ?: 0f,
+            clipToPadding = (view as? ViewGroup)?.clipToPadding ?: false,
+            paddingLeft = (view as? ViewGroup)?.paddingLeft ?: 0,
+            paddingRight = (view as? ViewGroup)?.paddingRight ?: 0,
+            paddingTop = (view as? ViewGroup)?.paddingTop ?: 0,
+            paddingBottom = (view as? ViewGroup)?.paddingBottom ?: 0,
+            contentBounds = contentBounds(view, location[0], location[1])
         )
+    }
+
+    /** Screen bounds inset by padding, clamped to an empty rect when padding exceeds the size. */
+    private fun contentBounds(view: View, screenLeft: Int, screenTop: Int): Bounds {
+        val group = view as? ViewGroup ?: return Bounds(
+            screenLeft,
+            screenTop,
+            screenLeft + view.width,
+            screenTop + view.height
+        )
+        val left = (screenLeft + group.paddingLeft).coerceAtMost(screenLeft + view.width)
+        val top = (screenTop + group.paddingTop).coerceAtMost(screenTop + view.height)
+        val right = (screenLeft + view.width - group.paddingRight).coerceAtLeast(left)
+        val bottom = (screenTop + view.height - group.paddingBottom).coerceAtLeast(top)
+        return Bounds(left, top, right, bottom)
     }
 
     private fun locationOnScreen(view: View): IntArray {

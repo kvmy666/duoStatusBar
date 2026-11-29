@@ -60,7 +60,8 @@ internal data class BoxFacts(
     val windowSized: Boolean,
     val viewRect: Bounds,
     val windowRect: Bounds,
-    val globalVisibleRect: Bounds
+    val globalVisibleRect: Bounds,
+    val clipped: Boolean
 ) {
     /** The same question `View.isShown` answers, plus the window itself. */
     val shown: Boolean get() = attached && selfVisible && ancestorVisible && windowVisible
@@ -80,7 +81,13 @@ internal data class BoxNode(
     val measuredHeight: Int,
     val lpWidth: Int,
     val lpHeight: Int,
-    val weight: Float
+    val weight: Float,
+    val clipToPadding: Boolean,
+    val paddingLeft: Int,
+    val paddingRight: Int,
+    val paddingTop: Int,
+    val paddingBottom: Int,
+    val contentBounds: Bounds
 )
 
 /** The first view responsible for a failed proof, in the report's exact shape. */
@@ -115,7 +122,15 @@ internal data class BoxProofResult(
     val pending: Boolean get() = !ok && BoxProof.isPending(facts)
 
     val line: String
-        get() = BoxProof.line(surface, failure, viewRect, windowWidth, windowHeight, culprit)
+        get() = BoxProof.line(
+            surface,
+            failure,
+            viewRect,
+            windowWidth,
+            windowHeight,
+            facts.globalVisibleRect,
+            culprit
+        )
 
     val chainLines: List<String> get() = chain.map { BoxProof.nodeLine(it) }
 }
@@ -134,13 +149,39 @@ internal object BoxProof {
         !facts.windowSized -> BoxFailure.WINDOW_UNSIZED
         !facts.windowVisible -> BoxFailure.WINDOW_HIDDEN
         !facts.windowRect.contains(facts.viewRect) -> BoxFailure.OFFSCREEN
-        facts.globalVisibleRect != facts.viewRect -> BoxFailure.CLIPPED
+        facts.clipped -> BoxFailure.CLIPPED
         else -> BoxFailure.OK
     }
 
     /** See [BoxProofResult.pending]: attached, in the right parent, but not shown. */
     fun isPending(facts: BoxFacts): Boolean =
         facts.attached && facts.parentOk && (!facts.shown || !facts.windowSized)
+
+    /**
+     * The nearest ancestor whose clipping actually shrinks the accumulated visible rect. A parent
+     * bounds clip and a clip-to-padding content clip are both detected; a merely differing
+     * `getGlobalVisibleRect` is not enough.
+     */
+    fun clipCulprit(chain: List<BoxNode>, viewRect: Bounds): BoxNode? {
+        var visible = viewRect
+        for (node in chain.drop(1)) {
+            var next = visible
+            if (node.clipChildren) next = intersect(next, node.bounds)
+            if (node.clipToPadding) next = intersect(next, node.contentBounds)
+            if (next != visible) return node
+            visible = next
+        }
+        return null
+    }
+
+    /** Intersection clamped to a valid (possibly empty) rectangle. */
+    private fun intersect(a: Bounds, b: Bounds): Bounds {
+        val left = maxOf(a.left, b.left)
+        val top = maxOf(a.top, b.top)
+        val right = maxOf(left, minOf(a.right, b.right))
+        val bottom = maxOf(top, minOf(a.bottom, b.bottom))
+        return Bounds(left, top, right, bottom)
+    }
 
     /**
      * Self first, then the first ancestor responsible for a visibility failure. Every other reason is
@@ -157,9 +198,7 @@ internal object BoxProof {
                     it.measuredWidth <= 0 || it.measuredHeight <= 0 ||
                         it.bounds.width <= 0 || it.bounds.height <= 0
                 } ?: chain.first()
-            BoxFailure.CLIPPED ->
-                ancestors.firstOrNull { it.clipChildren && !it.bounds.contains(viewRect) }
-                    ?: chain.first()
+            BoxFailure.CLIPPED -> clipCulprit(chain, viewRect) ?: chain.first()
             BoxFailure.ANCESTOR_GONE ->
                 ancestors.firstOrNull { it.visibility == BOX_GONE } ?: chain.first()
             BoxFailure.ANCESTOR_INVISIBLE ->
@@ -169,18 +208,21 @@ internal object BoxProof {
         return Culprit(node.className, node.idName, node.left, node.translationX, node.clipChildren)
     }
 
-    /** `visibility proof failed surface=<s> reason=<wire> rect=[l,t,r,b] window=WxH culprit=...` */
+    /** `visibility proof failed surface=<s> reason=<wire> rect=[l,t,r,b] window=WxH visible=[l,t,r,b] culprit=...` */
     fun line(
         surface: String,
         failure: BoxFailure,
         rect: Bounds,
         windowWidth: Int,
         windowHeight: Int,
+        visible: Bounds,
         culprit: Culprit?
     ): String =
         "visibility proof failed surface=$surface reason=${failure.wire} " +
             "rect=[${rect.left},${rect.top},${rect.right},${rect.bottom}] " +
-            "window=${windowWidth}x${windowHeight} culprit=${culprit?.render() ?: "none"}"
+            "window=${windowWidth}x${windowHeight} " +
+            "visible=[${visible.left},${visible.top},${visible.right},${visible.bottom}] " +
+            "culprit=${culprit?.render() ?: "none"}"
 
     /** One ancestor-chain line for the dump. */
     fun nodeLine(node: BoxNode): String =
@@ -189,7 +231,11 @@ internal object BoxProof {
             "vis=${node.visibility} alpha=${boxNumber(node.alpha)} " +
             "translationX=${boxNumber(node.translationX)} clip=${node.clipChildren} " +
             "measured=${node.measuredWidth}x${node.measuredHeight} " +
-            "lp=${lpSize(node.lpWidth)}x${lpSize(node.lpHeight)} weight=${boxNumber(node.weight)}"
+            "lp=${lpSize(node.lpWidth)}x${lpSize(node.lpHeight)} weight=${boxNumber(node.weight)} " +
+            "clipToPadding=${node.clipToPadding} " +
+            "padding=[${node.paddingLeft},${node.paddingTop},${node.paddingRight},${node.paddingBottom}] " +
+            "content=[${node.contentBounds.left},${node.contentBounds.top}," +
+            "${node.contentBounds.right},${node.contentBounds.bottom}]"
 
     /** The one structured line a removal emits so `attached=false` always has a named cause. */
     fun detachLine(

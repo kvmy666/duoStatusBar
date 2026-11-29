@@ -232,11 +232,33 @@ internal fun normalSeatTranslationX(
  * stock icons are hidden and before the strip has laid the element out, so both values change on the
  * next layout; the recorded pair is what lets [seatIsStale] detect that and re-derive the translation.
  */
-internal data class SeatStamp(val parentWidth: Int, val childLeft: Int)
+internal data class SeatStamp(
+    val parentWidth: Int,
+    val childLeft: Int,
+    val clipRight: Int = Int.MAX_VALUE
+)
 
-/** True when a layout changed either number the right-seat translation depends on. */
-internal fun seatIsStale(stamp: SeatStamp?, parentWidth: Int, childLeft: Int): Boolean =
-    stamp != null && (stamp.parentWidth != parentWidth || stamp.childLeft != childLeft)
+/** True when a layout changed a number the right-seat translation depends on. */
+internal fun seatIsStale(
+    stamp: SeatStamp?,
+    parentWidth: Int,
+    childLeft: Int,
+    clipRight: Int = Int.MAX_VALUE
+): Boolean =
+    stamp != null &&
+        (stamp.parentWidth != parentWidth || stamp.childLeft != childLeft || stamp.clipRight != clipRight)
+
+/**
+ * Moves [translation] left only as far as needed for a [viewWidth] view at [viewScreenLeft] to end at
+ * the nearest clipping ancestor's screen right. Clipping is a hard bound, so a positive result may
+ * become negative when the view is wider than the space left.
+ */
+internal fun fitTranslationToClip(
+    translation: Int,
+    viewScreenLeft: Int,
+    viewWidth: Int,
+    clipRight: Int
+): Int = minOf(translation, clipRight - viewScreenLeft - viewWidth)
 
 /** What a seat-owner layout pass should do while another animation may own `translationX`. */
 internal enum class SeatDecision {

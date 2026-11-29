@@ -26,7 +26,8 @@ class BoxProofTest {
         windowSized: Boolean = true,
         viewRect: Bounds = Bounds(0, 0, 53, 60),
         windowRect: Bounds = Bounds(0, 0, 1080, 2400),
-        globalVisibleRect: Bounds = viewRect
+        globalVisibleRect: Bounds = viewRect,
+        clipped: Boolean = false
     ): BoxFacts = BoxFacts(
         attached = attached,
         parentOk = parentOk,
@@ -41,7 +42,8 @@ class BoxProofTest {
         windowSized = windowSized,
         viewRect = viewRect,
         windowRect = windowRect,
-        globalVisibleRect = globalVisibleRect
+        globalVisibleRect = globalVisibleRect,
+        clipped = clipped
     )
 
     private fun node(
@@ -57,7 +59,13 @@ class BoxProofTest {
         measuredHeight: Int = 60,
         lpWidth: Int = -1,
         lpHeight: Int = -1,
-        weight: Float = 0f
+        weight: Float = 0f,
+        clipToPadding: Boolean = false,
+        paddingLeft: Int = 0,
+        paddingRight: Int = 0,
+        paddingTop: Int = 0,
+        paddingBottom: Int = 0,
+        contentBounds: Bounds = bounds
     ): BoxNode = BoxNode(
         className = className,
         idName = idName,
@@ -71,7 +79,13 @@ class BoxProofTest {
         measuredHeight = measuredHeight,
         lpWidth = lpWidth,
         lpHeight = lpHeight,
-        weight = weight
+        weight = weight,
+        clipToPadding = clipToPadding,
+        paddingLeft = paddingLeft,
+        paddingRight = paddingRight,
+        paddingTop = paddingTop,
+        paddingBottom = paddingBottom,
+        contentBounds = contentBounds
     )
 
     @Test
@@ -244,7 +258,30 @@ class BoxProofTest {
         val view = Bounds(900, 34, 953, 94)
         assertEquals(
             BoxFailure.CLIPPED,
-            BoxProof.evaluate(facts(viewRect = view, globalVisibleRect = Bounds(900, 34, 930, 94)))
+            BoxProof.evaluate(
+                facts(
+                    viewRect = view,
+                    globalVisibleRect = Bounds(900, 34, 930, 94),
+                    clipped = true
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `a differing global rect without an ancestor clip is still ok`() {
+        // getGlobalVisibleRect is fragile (padding, transient surface state); only a real chain clip
+        // makes CLIPPED. The diagnostic rect may differ while the proof stays OK.
+        val view = Bounds(963, 34, 1016, 94)
+        assertEquals(
+            BoxFailure.OK,
+            BoxProof.evaluate(
+                facts(
+                    viewRect = view,
+                    globalVisibleRect = Bounds(963, 34, 1016, 90),
+                    clipped = false
+                )
+            )
         )
     }
 
@@ -350,6 +387,59 @@ class BoxProofTest {
     }
 
     @Test
+    fun `clipCulprit names a parent bounds clip`() {
+        val self = node(bounds = Bounds(963, 34, 1016, 94))
+        val parent = node(
+            className = "LinearLayout",
+            idName = "system_icons",
+            clipChildren = true,
+            bounds = Bounds(866, 0, 1000, 136),
+            measuredWidth = 213,
+            measuredHeight = 136
+        )
+        val culprit = BoxProof.clipCulprit(listOf(self, parent), self.bounds)
+        assertEquals("LinearLayout", culprit?.className)
+        assertEquals("system_icons", culprit?.idName)
+    }
+
+    @Test
+    fun `clipCulprit names a parent padding clip`() {
+        val self = node(bounds = Bounds(990, 34, 1043, 94))
+        val parent = node(
+            className = "FrameLayout",
+            idName = "padded_bar",
+            clipToPadding = true,
+            paddingLeft = 0,
+            paddingRight = 50,
+            paddingTop = 0,
+            paddingBottom = 0,
+            bounds = Bounds(0, 0, 1080, 136),
+            contentBounds = Bounds(0, 0, 1030, 136),
+            measuredWidth = 1080,
+            measuredHeight = 136
+        )
+        val culprit = BoxProof.clipCulprit(listOf(self, parent), self.bounds)
+        assertEquals("FrameLayout", culprit?.className)
+        assertEquals("padded_bar", culprit?.idName)
+    }
+
+    @Test
+    fun `clipCulprit is null when no ancestor clips the view`() {
+        val self = node(bounds = Bounds(963, 34, 1016, 94))
+        val parent = node(
+            className = "FrameLayout",
+            idName = "unclipped_bar",
+            clipChildren = false,
+            clipToPadding = false,
+            bounds = Bounds(866, 0, 1000, 136),
+            contentBounds = Bounds(866, 0, 1000, 136),
+            measuredWidth = 213,
+            measuredHeight = 136
+        )
+        assertNull(BoxProof.clipCulprit(listOf(self, parent), self.bounds))
+    }
+
+    @Test
     fun `offscreen and detached name the element itself`() {
         val self = node()
         val parent = node(className = "FrameLayout", idName = "bar")
@@ -377,6 +467,7 @@ class BoxProofTest {
             )
         )
         assertTrue(line, line.contains("measured=0x0 lp=matchxwrap weight=1.5"))
+        assertTrue(line, line.contains("clipToPadding=false padding=[0,0,0,0] content=["))
     }
 
     @Test
@@ -384,7 +475,7 @@ class BoxProofTest {
         val culprit = Culprit("DuoRiveView", "duo_view", 1112, 160f, false)
         assertEquals(
             "visibility proof failed surface=main reason=offscreen " +
-                "rect=[1112,34,1165,94] window=1080x2400 " +
+                "rect=[1112,34,1165,94] window=1080x2400 visible=[1112,34,1080,94] " +
                 "culprit=DuoRiveView#duo_view (left=1112, translationX=160, clip=false)",
             BoxProof.line(
                 surface = "main",
@@ -392,6 +483,7 @@ class BoxProofTest {
                 rect = Bounds(1112, 34, 1165, 94),
                 windowWidth = 1080,
                 windowHeight = 2400,
+                visible = Bounds(1112, 34, 1080, 94),
                 culprit = culprit
             )
         )

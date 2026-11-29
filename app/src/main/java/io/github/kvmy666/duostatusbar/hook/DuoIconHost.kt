@@ -545,6 +545,7 @@ internal class DuoIconHost(private val context: Context) {
         var center: Boolean,
         var burnIn: Boolean,
         var holdPx: Int,
+        var clipRight: Int,
         var stamp: SeatStamp
     ) {
         val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -2779,7 +2780,8 @@ internal class DuoIconHost(private val context: Context) {
         offsetDp: Int,
         center: Boolean,
         burnIn: Boolean,
-        holdPx: Int
+        holdPx: Int,
+        clipRight: Int
     ) {
         val existing = seats[view]
         if (existing != null && existing.container === container) {
@@ -2789,7 +2791,8 @@ internal class DuoIconHost(private val context: Context) {
             existing.center = center
             existing.burnIn = burnIn
             existing.holdPx = holdPx
-            existing.stamp = SeatStamp(container.width, view.left)
+            existing.clipRight = clipRight
+            existing.stamp = SeatStamp(container.width, view.left, clipRight)
             return
         }
         if (existing != null) {
@@ -2797,7 +2800,7 @@ internal class DuoIconHost(private val context: Context) {
             seats.remove(view)
         }
         val target = SeatTarget(view, container, windowRoot, side, offsetDp, center, burnIn, holdPx,
-            SeatStamp(container.width, view.left))
+            clipRight, SeatStamp(container.width, view.left, clipRight))
         seats[view] = target
         container.addOnLayoutChangeListener(target.listener)
     }
@@ -2825,7 +2828,12 @@ internal class DuoIconHost(private val context: Context) {
      */
     private fun onSeatLayout(target: SeatTarget) {
         if (seats[target.view] !== target) return
-        val stale = seatIsStale(target.stamp, target.container.width, target.view.left)
+        val stale = seatIsStale(
+            target.stamp,
+            target.container.width,
+            target.view.left,
+            nearestClipRight(target.view) ?: Int.MAX_VALUE
+        )
         when (seatDecision(holding, shakes[target.view]?.isRunning == true, stale)) {
             SeatDecision.NONE -> seatDirty.remove(target.view)
             SeatDecision.DEFER -> seatDirty.add(target.view)
@@ -2855,7 +2863,12 @@ internal class DuoIconHost(private val context: Context) {
                 seatDirty.remove(view)
                 continue
             }
-            val stale = seatIsStale(target.stamp, target.container.width, view.left)
+            val stale = seatIsStale(
+                target.stamp,
+                target.container.width,
+                view.left,
+                nearestClipRight(view) ?: Int.MAX_VALUE
+            )
             when (seatDecision(holding, shakes[view]?.isRunning == true, stale)) {
                 SeatDecision.NONE -> seatDirty.remove(view)
                 // Still owned by an animation/hold: keep it for the next flush; never write now.
@@ -2876,6 +2889,32 @@ internal class DuoIconHost(private val context: Context) {
                 }
             }
         }
+    }
+
+    /**
+     * Screen right edge of the nearest clipping ancestor, or null. A clipping ancestor that clips to
+     * padding bounds its children by [ViewGroup.getPaddingRight] too; take the tightest edge.
+     */
+    private fun nearestClipRight(view: View): Int? {
+        var clipRight: Int? = null
+        var parent = view.parent
+        while (parent is ViewGroup) {
+            if (parent.clipChildren) {
+                val location = IntArray(2)
+                try {
+                    parent.getLocationOnScreen(location)
+                } catch (_: Throwable) {
+                    location[0] = parent.left
+                    location[1] = parent.top
+                }
+                var right = location[0] + parent.width
+                if (parent.clipToPadding) right -= parent.paddingRight
+                val current = clipRight
+                clipRight = if (current == null) right else minOf(current, right)
+            }
+            parent = parent.parent
+        }
+        return clipRight
     }
 
     /**
@@ -2921,7 +2960,7 @@ internal class DuoIconHost(private val context: Context) {
         // The right seam (parent-width based seat) applies only when explicitly requested.
         // Indicators, and QS/shade extras that are battery-anchored, keep their flow nudge and never
         // recompute against the parent width.
-        val seat: Int = if (rightSeat && parentWidth > 0) {
+        var seat: Int = if (rightSeat && parentWidth > 0) {
             rightSeatTranslationX(parentWidth, side, endPadding, offsetPx, view.left, rtl)
         } else {
             // Keep the unmeasured-parent fallback for the main view, and the old flow nudge for
@@ -2929,8 +2968,33 @@ internal class DuoIconHost(private val context: Context) {
             // and re-derived by the layout listener once the container has a real width.
             offsetPx + (if (container is LinearLayout) 0 else edgeInsetPx(side, settings.edgePadding))
         }
+        // Clipping is a hard bound: fit the translated view inside the nearest ancestor that clips it.
+        // getLocationOnScreen includes the current translation, so subtract it to recover the view's
+        // untranslated screen left. Translation only; nothing here resizes or reparents (C2).
+        val clipRight = nearestClipRight(view)
+        if (clipRight != null && view.width > 0) {
+            val location = IntArray(2)
+            try {
+                view.getLocationOnScreen(location)
+            } catch (_: Throwable) {
+                location[0] = view.left
+                location[1] = view.top
+            }
+            val viewScreenLeft = location[0] - view.translationX.toInt()
+            seat = fitTranslationToClip(seat, viewScreenLeft, view.width, clipRight)
+        }
         if (rightSeat) {
-            rememberSeat(view, container, windowRoot, side, offsetDp, center, burnIn, holdPx)
+            rememberSeat(
+                view,
+                container,
+                windowRoot,
+                side,
+                offsetDp,
+                center,
+                burnIn,
+                holdPx,
+                clipRight ?: Int.MAX_VALUE
+            )
         } else {
             forgetSeat(view)
         }

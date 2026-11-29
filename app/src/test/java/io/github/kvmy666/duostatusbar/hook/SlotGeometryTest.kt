@@ -60,6 +60,7 @@ class SlotGeometryTest {
     fun `an identical box is not stale`() {
         val stamp = SeatStamp(150, 86)
         assertFalse(seatIsStale(stamp, 150, 86))
+        assertFalse(seatIsStale(SeatStamp(150, 86, 1027), 150, 86, 1027))
     }
 
     @Test
@@ -76,6 +77,25 @@ class SlotGeometryTest {
         // position is added by the host and does not change the translation.
         val stamp = SeatStamp(150, 86)
         assertFalse(seatIsStale(stamp, 150, 86))
+    }
+
+    @Test
+    fun `a changed clip right makes the seat stale`() {
+        val stamp = SeatStamp(150, 86, 1027)
+        assertTrue(seatIsStale(stamp, 150, 86, 1020))
+        assertTrue("the default stamp has no clip to compare", seatIsStale(SeatStamp(150, 86), 150, 86, 1027))
+    }
+
+    @Test
+    fun `fitTranslationToClip only moves the view left to fit`() {
+        // No clip: the existing translation stands.
+        assertEquals(11, fitTranslationToClip(11, 963, 53, 1080))
+        // An 11 px right clip keeps the measured main-bar seat exactly on the edge.
+        assertEquals(11, fitTranslationToClip(22, 963, 53, 1027))
+        // A larger clip moves the whole 53 px view inside.
+        assertEquals(-16, fitTranslationToClip(11, 963, 53, 1000))
+        // A translation already further left is not moved right.
+        assertEquals(-30, fitTranslationToClip(-30, 963, 53, 1027))
     }
 
     @Test
