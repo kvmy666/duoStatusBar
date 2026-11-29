@@ -191,6 +191,9 @@ internal class AutoReportPulse(
         val collected = try {
             collector()
         } catch (t: Throwable) {
+            if (!ConsentGate.enabled(store.load().consent)) {
+                return finish(initial, PulseAction.SKIPPED_CONSENT, start, detail = "consent-revoked")
+            }
             state = queueFailure(state, "collect", t.javaClass.simpleName)
             store.saveProgress(state)
             return finish(state, PulseAction.FAILED, start, detail = "collect:${t.javaClass.simpleName}")
@@ -235,7 +238,11 @@ internal class AutoReportPulse(
         }
         val baselineDeferred = disposition == BaselineDisposition.DEFER
         val sendBaseline = disposition == BaselineDisposition.SEND
-        val baselineNote = if (sendBaseline) baselineReason(collected.baselineFreshness, now) else null
+        val baselineNote = if (sendBaseline) {
+            baselineReason(collected.baselineFreshness, now, state.baselineDeferSince)
+        } else {
+            null
+        }
 
         // A stale module with nothing queued and no counts waits: the evidence is not current yet.
         // A deferred baseline must not suppress the existing counts-only summary (2.1.6 behaviour);
@@ -391,16 +398,19 @@ internal class AutoReportPulse(
             identity.model
         )
 
-    private fun baselineReason(freshness: BaselineFreshness, now: Long): String {
+    private fun baselineReason(freshness: BaselineFreshness, now: Long, deferSince: Long): String {
         val target = baseline ?: return ""
         val reason = "baseline for ${identity.version} (${target.versionCode})"
-        return if (freshness == BaselineFreshness.STALE &&
-            target.appUpdatedAt > 0L &&
+        val staleExpired = target.appUpdatedAt > 0L && now >= target.appUpdatedAt &&
             now - target.appUpdatedAt >= BaselineGate.MAX_STALE_MS
-        ) {
-            "$reason; update still pending after 48 h"
-        } else {
-            reason
+        val deferExpired = deferSince > 0L && now >= deferSince &&
+            now - deferSince >= BaselineGate.MAX_STALE_MS
+        return when {
+            freshness == BaselineFreshness.STALE && (staleExpired || deferExpired) ->
+                "$reason; update still pending after 48 h"
+            freshness == BaselineFreshness.UNKNOWN && (staleExpired || deferExpired) ->
+                "$reason; module state still unreadable after 48 h"
+            else -> reason
         }
     }
 

@@ -51,13 +51,29 @@ class AutoReportBaselineTest {
         }
     }
 
+    private class RevokingAtStore(private val revokeAt: Int) : AutoReportStateStore {
+        var state = AutoReportState(consent = ConsentState.YES)
+        var loads = 0
+        var saves = 0
+        override fun load(): AutoReportState {
+            loads++
+            return state.copy(consent = if (loads >= revokeAt) ConsentState.NO else ConsentState.YES)
+        }
+        override fun save(state: AutoReportState) {
+            saves++
+            this.state = state
+        }
+    }
+
     private class FakeCollector(
         var problems: List<DetectedProblem> = emptyList(),
-        var freshness: BaselineFreshness = BaselineFreshness.FRESH
+        var freshness: BaselineFreshness = BaselineFreshness.FRESH,
+        var failure: Throwable? = null
     ) {
         var calls = 0
         fun collect(): AutoReportCollected {
             calls++
+            failure?.let { throw it }
             return AutoReportCollected(
                 report = "diagnostics body",
                 logs = "capture body",
@@ -404,6 +420,35 @@ class AutoReportBaselineTest {
     }
 
     @Test
+    fun `a revoked consent during a failing collection is not persisted`() {
+        val store = RevokingAtStore(2)
+        val collector = FakeCollector(failure = IllegalStateException("boom"))
+        val sender = FakeSender()
+
+        val result = pulse(store, collector, sender = sender).run()
+
+        assertEquals(PulseAction.SKIPPED_CONSENT, result.action)
+        assertEquals(0, store.saves)
+        assertEquals(0, sender.zipCalls)
+        assertEquals(0, store.state.baselineSentVersion)
+    }
+
+    @Test
+    fun `a revocation just before the send skips the upload`() {
+        val store = RevokingAtStore(3)
+        val zipper = FakeZipper()
+        val sender = FakeSender()
+
+        val result = pulse(store, FakeCollector(problems = listOf(attach)), zipper, sender).run()
+
+        assertEquals(PulseAction.SKIPPED_CONSENT, result.action)
+        assertEquals(1, zipper.calls)
+        assertEquals(0, sender.zipCalls)
+        assertEquals(0, store.saves)
+        assertEquals(0, store.state.baselineSentVersion)
+    }
+
+    @Test
     fun `saving pulse progress never rewrites a revoked consent`() {
         val store = AutoReportStore.open(context)
         AutoReportStore.writeConsent(context, ConsentState.YES)
@@ -483,15 +528,21 @@ class AutoReportBaselineTest {
         assertEquals(PulseAction.DEFERRED, first.action)
         assertEquals(0, store.state.baselineSentVersion)
 
+        val zipper = FakeZipper()
         val after = pulse(
             store,
             FakeCollector(freshness = BaselineFreshness.UNKNOWN),
-            sender = sender,
+            zipper,
+            sender,
             appUpdatedAt = BASE,
             now = BASE + 49L * HOUR
         ).run()
         assertEquals(PulseAction.BASELINE_SENT, after.action)
         assertEquals(117, store.state.baselineSentVersion)
+        assertTrue(
+            "the report must explain why an unreadable-health baseline was sent",
+            zipper.collected.single().report.contains("module state still unreadable after 48 h")
+        )
     }
 
     @Test

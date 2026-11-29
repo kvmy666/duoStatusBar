@@ -22,6 +22,7 @@ import io.github.kvmy666.duostatusbar.ui.reportRom
 import io.github.kvmy666.duostatusbar.ui.writeReportZip
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.withLock
 
 /**
  * Owns the schedule and the real collector/zipper/sender for automatic reports.
@@ -147,10 +148,15 @@ internal object AutoReportManager {
 
     /** WorkManager can run the periodic and baseline workers together; one pulse at a time means the
      *  second loads the first's stamp, so one version can never send two baselines. */
-    private val pulseLock = Any()
+    private val pulseLock = java.util.concurrent.locks.ReentrantLock()
+
+    /** Schedule failures can arrive on the main thread; never let them wait for a mid-upload pulse. */
+    private val failureWriter = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "duo-report-failure").apply { isDaemon = true }
+    }
 
     /** Runs one pulse synchronously; the worker calls this on its IO dispatcher. */
-    fun runPulse(context: Context): PulseResult = synchronized(pulseLock) {
+    fun runPulse(context: Context): PulseResult = pulseLock.withLock {
         val app = context.applicationContext
         val identity = identity(app)
         val now = System.currentTimeMillis()
@@ -186,28 +192,47 @@ internal object AutoReportManager {
      * retries it. Recording is itself guarded — reporting must never be the reason a schedule dies.
      */
     internal fun recordScheduleFailure(context: Context, error: Throwable) {
-        runCatching { recordReporterFailure(context, "schedule", error) }
-            .onFailure {
-                L.w("auto report schedule failure not recorded: ${it.javaClass.simpleName}: ${it.message}")
+        val app = context.applicationContext
+        if (pulseLock.tryLock()) {
+            try {
+                recordFailureLocked(app, "schedule", error)
+            } catch (t: Throwable) {
+                L.w("auto report schedule failure not recorded: ${t.javaClass.simpleName}: ${t.message}")
+            } finally {
+                pulseLock.unlock()
             }
+        } else {
+            // A pulse is uploading; a boot/package broadcast must not block on it.
+            runCatching {
+                failureWriter.execute {
+                    runCatching { recordReporterFailure(app, "schedule", error) }
+                        .onFailure {
+                            L.w("auto report schedule failure not recorded: ${it.javaClass.simpleName}: ${it.message}")
+                        }
+                }
+            }.onFailure {
+                L.w("auto report schedule failure queue: ${it.javaClass.simpleName}: ${it.message}")
+            }
+        }
+    }
+
+    private fun recordFailureLocked(app: Context, stage: String, error: Throwable) {
+        val identity = identity(app)
+        val store = AutoReportStore.open(app)
+        store.saveProgress(
+            AutoReportLedger.queueReporterFailure(
+                store.load(),
+                stage,
+                error.javaClass.simpleName,
+                identity.version,
+                identity.model
+            )
+        )
     }
 
     /** Persists a failure of the reporter itself so the next pulse retries it. */
     fun recordReporterFailure(context: Context, stage: String, error: Throwable): Unit =
-        synchronized(pulseLock) {
-            val app = context.applicationContext
-            val identity = identity(app)
-            val store = AutoReportStore.open(app)
-            store.saveProgress(
-                AutoReportLedger.queueReporterFailure(
-                    store.load(),
-                    stage,
-                    error.javaClass.simpleName,
-                    identity.version,
-                    identity.model
-                )
-            )
-        }
+        pulseLock.withLock { recordFailureLocked(context.applicationContext, stage, error) }
 
     private fun constraints(): Constraints = Constraints.Builder()
         .setRequiresBatteryNotLow(true)
