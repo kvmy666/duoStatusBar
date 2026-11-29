@@ -673,7 +673,10 @@ class RootLogsTest {
 
     @Test
     fun `shizuku outcome tokens map granted denied not-running and timeout`() {
-        assertEquals("granted", RootLogs.shizukuOutcome(true, true, "uid=0(root)"))
+        assertEquals(
+            "granted",
+            RootLogs.shizukuOutcome(true, true, "=== logcat (DuoSB) ===\nDuoSB | hello")
+        )
         assertEquals("denied", RootLogs.shizukuOutcome(true, false, null))
         assertEquals("not-running", RootLogs.shizukuOutcome(false, true, null))
         assertEquals(
@@ -681,6 +684,96 @@ class RootLogsTest {
             RootLogs.shizukuOutcome(true, true, "(shizuku timed out after 20s)")
         )
         assertEquals("error", RootLogs.shizukuOutcome(true, true, "(shizuku exec failed: boom)"))
+    }
+
+    @Test
+    fun `a non-empty root output without the capture marker is not usable evidence`() {
+        assertFalse("a denial is not evidence", RootLogs.usableRootOutput("Permission denied"))
+        assertFalse("no output is not evidence", RootLogs.usableRootOutput(null))
+        assertFalse("an empty output is not evidence", RootLogs.usableRootOutput(""))
+        assertTrue(
+            "the script marker is the proof the capture ran",
+            RootLogs.usableRootOutput("=== logcat (DuoSB) ===\nDuoSB | hello")
+        )
+    }
+
+    @Test
+    fun `a denied root capture names the exact reason and its shell line`() {
+        assertEquals("denied", RootLogs.rootOutcome(false, suExists = true, "Permission denied"))
+        val reason = RootLogs.rootStateReason("denied")
+        assertTrue("must name denied: $reason", reason.contains("denied"))
+        assertFalse("must not claim root was granted: $reason", reason.contains("granted"))
+        val failure = RootLogs.rootCaptureFailureReason(true, "Permission denied")
+        assertTrue("must carry the denied token: $failure", failure.contains("no root: denied"))
+        assertTrue("must quote the shell line: $failure", failure.contains("Permission denied"))
+    }
+
+    @Test
+    fun `a failed root capture still maps to timeout error and no-su`() {
+        assertEquals(
+            "timeout",
+            RootLogs.rootOutcome(
+                false,
+                true,
+                "root log collection failed: root shell (su) timed out after 8s"
+            )
+        )
+        assertEquals("error", RootLogs.rootOutcome(false, true, "unexpected failure"))
+        assertEquals("no-su", RootLogs.rootOutcome(false, true, "su: not found"))
+    }
+
+    @Test
+    fun `a never-attempted root token never prints a stale granted`() {
+        assertEquals("prompt-needed", RootLogs.rootNeverAttemptedToken("granted", false, true))
+        assertEquals("no-su", RootLogs.rootNeverAttemptedToken("granted", false, false))
+        assertEquals("denied", RootLogs.rootNeverAttemptedToken("denied", false, true))
+        assertEquals("timeout", RootLogs.rootNeverAttemptedToken("timeout", false, true))
+        assertEquals("no-su", RootLogs.rootNeverAttemptedToken("no-su", false, true))
+        assertEquals("error", RootLogs.rootNeverAttemptedToken("error", false, true))
+    }
+
+    @Test
+    fun `an unusable root capture makes every privileged section name the reason`() {
+        val failure = RootLogs.rootCaptureFailureReason(true, "Permission denied")
+        val sections = RootLogs.privilegedSections("", "", failure)
+        assertTrue("no privileged section may be dropped", sections.isNotEmpty())
+        sections.forEach {
+            assertEquals("${it.title} must not pretend to be empty", SectionState.UNREADABLE, it.state)
+            assertTrue(
+                "${it.title} must carry the denied token: ${it.reason}",
+                it.reason.contains("no root: denied")
+            )
+        }
+    }
+
+    @Test
+    fun `a non-marker shizuku capture maps permission denied to denied`() {
+        assertEquals("denied", RootLogs.shizukuOutcome(true, true, "Permission denied"))
+        assertEquals(
+            "timeout",
+            RootLogs.shizukuOutcome(true, true, "(shizuku timed out after 20s)")
+        )
+        assertEquals("error", RootLogs.shizukuOutcome(true, true, "unexpected binder result"))
+        assertTrue(
+            "a scripted capture is granted",
+            RootLogs.shizukuOutcome(true, true, "=== logcat (DuoSB) ===\nDuoSB | hello") == "granted"
+        )
+    }
+
+    @Test
+    fun `an unusable shizuku capture makes every privileged section name the reason`() {
+        val failure = RootLogs.shizukuCaptureFailureReason(true, true, "Permission denied")
+        assertTrue("must carry the Shizuku token: $failure", failure.contains("Shizuku: denied"))
+        assertTrue("must quote the binder line: $failure", failure.contains("Permission denied"))
+        val sections = RootLogs.privilegedSections("", "", failure)
+        assertTrue("no privileged section may be dropped", sections.isNotEmpty())
+        sections.forEach {
+            assertEquals("${it.title} must not pretend to be empty", SectionState.UNREADABLE, it.state)
+            assertTrue(
+                "${it.title} must name Shizuku denied: ${it.reason}",
+                it.reason.contains("Shizuku: denied")
+            )
+        }
     }
 
     @Test

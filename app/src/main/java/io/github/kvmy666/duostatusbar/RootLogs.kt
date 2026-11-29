@@ -215,8 +215,10 @@ internal object RootLogs {
         val evidence = usableRoot ?: usableShizuku ?: ""
         val failureReason = when {
             evidence.isNotBlank() -> null
-            rootOutput != null && usableRoot == null -> firstLine(rootOutput)
-            shizukuOutput != null && usableShizuku == null -> firstLine(shizukuOutput)
+            rootOutput != null && usableRoot == null ->
+                rootCaptureFailureReason(suAbsolute, rootOutput)
+            shizukuOutput != null && usableShizuku == null ->
+                shizukuCaptureFailureReason(shizukuRunning, shizukuGranted, shizukuOutput)
             else -> null
         }
         val skipReason = if (evidence.isBlank() && failureReason == null) {
@@ -229,9 +231,8 @@ internal object RootLogs {
         }
         // The exact last root outcome, so a report never reduces it to the generic "not granted".
         val rootToken = when {
-            rootOutput == null -> DuoPrefs.rootOutcome(context).ifBlank {
-                rootSkipOutcome(allowed, suAbsolute)
-            }
+            rootOutput == null ->
+                rootNeverAttemptedToken(DuoPrefs.rootOutcome(context), allowed, suAbsolute)
             usableRoot != null -> "granted"
             else -> rootOutcome(false, suAbsolute, rootOutput)
         }
@@ -1177,14 +1178,20 @@ internal object RootLogs {
         else -> "denied"
     }
 
-    /** The stable Shizuku token for a measured outcome. */
+    /**
+     * The stable Shizuku token for a measured outcome. Only a capture that echoes the script marker
+     * proves the shell ran; a non-marker binder result such as `Permission denied` is a denial, not a
+     * grant.
+     */
     internal fun shizukuOutcome(running: Boolean, granted: Boolean, output: String?): String = when {
         !running -> "not-running"
         !granted -> "denied"
         output.isNullOrBlank() -> "error"
         output.contains("timed out", ignoreCase = true) -> "timeout"
-        output.contains("failed", ignoreCase = true) -> "error"
-        else -> "granted"
+        usableRootOutput(output) -> "granted"
+        output.contains("denied", ignoreCase = true) ||
+            output.contains("permission", ignoreCase = true) -> "denied"
+        else -> "error"
     }
 
     /** The token for a capture that was never attempted: allowed, unasked, or absent. */
@@ -1197,7 +1204,7 @@ internal object RootLogs {
     /** The one wording for a root token, so every report section agrees. */
     internal fun rootStateReason(state: String): String = when (state) {
         "no-su" -> "no root: no-su (no root shell at a known path)"
-        "denied" -> "no root: denied (root was not granted to this uid)"
+        "denied" -> "no root: denied (the root manager refused this uid)"
         "timeout" -> "no root: timeout (the root prompt did not answer)"
         "error" -> "no root: error (the root shell could not be started)"
         "granted" -> "root granted"
@@ -1281,10 +1288,53 @@ internal object RootLogs {
 
     private fun frameworkConfigDbs(): String = FRAMEWORK_CONFIG_DBS.joinToString(" ")
 
-    private fun isRootCaptureFailure(text: String): Boolean = text.startsWith(FAILURE_PREFIX)
+    /** The marker the merged capture script always prints before any other line. */
+    internal const val CAPTURE_MARKER = "=== logcat (DuoSB) ==="
+
+    /**
+     * Whether an elevated capture ran the script at all: the script echoes [CAPTURE_MARKER] before any
+     * other line. A short non-empty text such as a root manager's `Permission denied` therefore did not
+     * run the capture, and must never be treated as evidence.
+     */
+    internal fun usableRootOutput(output: String?): Boolean =
+        output != null && output.contains(CAPTURE_MARKER)
+
+    /** The failure text for a root capture that did not produce evidence. */
+    internal fun rootCaptureFailureReason(suExists: Boolean, output: String): String =
+        "${rootStateReason(rootOutcome(false, suExists, output))} — ${firstLine(output)}"
+
+    /** The failure text for a Shizuku capture that did not produce evidence. */
+    internal fun shizukuCaptureFailureReason(
+        running: Boolean,
+        granted: Boolean,
+        output: String
+    ): String =
+        "${shizukuStateReason(shizukuOutcome(running, granted, output))} — ${firstLine(output)}"
+
+    /** The measured failures a stored root outcome may contribute to a report. */
+    private val HONEST_ROOT_OUTCOMES = setOf("denied", "timeout", "no-su", "error")
+
+    /**
+     * The token for a root capture that was never attempted. The route's own skip token is the base;
+     * a stored outcome is used only when it is a measured failure, so a stale `granted` can never be
+     * printed for a capture that did not run.
+     */
+    internal fun rootNeverAttemptedToken(
+        stored: String,
+        allowed: Boolean,
+        suAbsolute: Boolean
+    ): String {
+        val skip = rootSkipOutcome(allowed, suAbsolute)
+        return if (stored in HONEST_ROOT_OUTCOMES) stored else skip
+    }
+
+    private fun isRootCaptureFailure(text: String): Boolean =
+        text.startsWith(FAILURE_PREFIX) || !usableRootOutput(text)
 
     private fun isShizukuCaptureFailure(text: String): Boolean =
-        text.startsWith("(shizuku timed out") || text.startsWith("(shizuku exec failed")
+        text.startsWith("(shizuku timed out") ||
+            text.startsWith("(shizuku exec failed") ||
+            (text.isNotBlank() && !usableRootOutput(text))
 
     private fun firstLine(text: String): String =
         text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(300) ?: "unreadable"
