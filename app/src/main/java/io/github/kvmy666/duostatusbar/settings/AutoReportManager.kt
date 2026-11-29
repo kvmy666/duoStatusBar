@@ -95,9 +95,10 @@ internal object AutoReportManager {
     }
 
     /**
-     * Re-check a deferred baseline in ~2 h. It appends to the single [BASELINE_PULSE] chain: a
+     * Re-check a FRESH-but-thin baseline in ~2 h. It appends to the single [BASELINE_PULSE] chain: a
      * running/pending baseline chain is appended to, so there never is a second baseline work racing
-     * the first; the 48 h rule ends the chain.
+     * the first. A module that is not current is not re-checked here; it waits for a boot, an app
+     * open, a package replace or the periodic pulse.
      */
     fun scheduleBaselineRecheck(context: Context) {
         val app = context.applicationContext
@@ -290,50 +291,81 @@ internal object AutoReportManager {
      * builder. The automatic path adds no module work and no continuous collection.
      */
     private fun collect(context: Context): AutoReportCollected {
-        // Every read that can fail is recorded here. A health/log read failure becomes
-        // `health:<class>` / `module-log:<class>` and reaches both the detector and the report builder as
-        // a `collector|capture` problem, instead of a silent null/"" that reads as "no problems".
+        // R24 addendum A: no report before activation. Health is read before every other input (and
+        // before root capture or SnapshotRefresh) because it is the live fact that decides whether the
+        // module has really run this build. A never-loaded, restart-pending, unreadable or
+        // not-reporting module returns a thin result the pulse defers without building a ZIP.
         val failures = ArrayList<String>()
-        val captureAttempt = runCatching { RootLogs.collectSections(context) }
-        val capture = captureAttempt.getOrNull()
-        captureAttempt.exceptionOrNull()?.let {
-            failures += "${it.javaClass.simpleName}: ${it.message}"
+        val health = collectorRead("health", failures) { ModuleHealthCheck.of(context) }
+        val storedDumpBuild = runCatching { DuoPrefs.dump(context) }
+            .getOrDefault("")
+            .let { dumpVersion(it)?.trim()?.takeIf { build -> build.isNotEmpty() } }
+        val baselineFreshness = AutoReportEligibility.freshnessFor(
+            health,
+            storedDumpBuild,
+            BuildConfig.VERSION_NAME
+        )
+        if (baselineFreshness != BaselineFreshness.FRESH) {
+            return AutoReportCollected(
+                report = "",
+                logs = "",
+                status = "",
+                dump = "",
+                sections = 0,
+                problems = emptyList(),
+                evidenceLive = false,
+                baselineFreshness = baselineFreshness,
+                evidenceComplete = false
+            )
         }
-        // One bounded ask per pulse, before the status/dump reads: the stored pair can be the previous
-        // build's (field case). A module that never loaded is not asked, so the pulse cannot hang.
+        // One bounded ask per pulse, after the freshness gate: a module that is not current is never
+        // asked, so the pulse cannot hang on a process that cannot answer.
         val snapshot = collectorRead("snapshot", failures) {
             SnapshotRefresh.refresh(context)
         } ?: SnapshotRefresh.stored(context)
         val status = snapshot.status
         val dump = snapshot.dump
+        val dumpBuild = dumpVersion(snapshot.dump)?.trim()?.takeIf { it.isNotEmpty() }
+        val updatePending = health?.state == ModuleState.NEEDS_RESTART
+        val evidenceLive = SnapshotRefresh.evidenceUsable(snapshot, health?.state)
+        // R24 addendum B: the report must carry this build's status and full dump. A FRESH module with
+        // a missing/blank/previous-build dump is thin, so the pulse defers it and asks again next pulse.
+        val evidenceComplete = AutoReportEligibility.evidenceComplete(
+            evidenceLive = evidenceLive,
+            status = status,
+            dump = dump,
+            dumpBuild = dumpBuild,
+            currentVersion = BuildConfig.VERSION_NAME,
+            updatePending = updatePending
+        )
+        if (!evidenceComplete) {
+            return AutoReportCollected(
+                report = "",
+                logs = "",
+                status = status,
+                dump = dump,
+                sections = 0,
+                problems = emptyList(),
+                evidenceLive = evidenceLive,
+                baselineFreshness = baselineFreshness,
+                evidenceComplete = false
+            )
+        }
+        val captureAttempt = runCatching { RootLogs.collectSections(context) }
+        val capture = captureAttempt.getOrNull()
+        captureAttempt.exceptionOrNull()?.let {
+            failures += "${it.javaClass.simpleName}: ${it.message}"
+        }
         val fallback = DuoPrefs.fallback(context)
-        // Health is read before the evidence decision: it is the live fact that says whether a
-        // timed-out snapshot is a dead run's leftovers (NEVER_LOADED) or still this module's evidence.
-        val health = collectorRead("health", failures) { ModuleHealthCheck.of(context) }
         val moduleLoadAt = health?.loadedAt
             ?: runCatching { DuoPrefs.moduleLoadTime(context) }.getOrDefault(0L)
         val detectedAt = System.currentTimeMillis()
-        // NEVER_LOADED wins (a module that is not loaded is not a wait reason); a pending restart, or a
-        // running/dump version that is not this APK, means the evidence describes the previous build.
-        val dumpBuild = dumpVersion(snapshot.dump)?.trim()?.takeIf { it.isNotEmpty() }
-        val runningBuild = health?.runningVersion?.trim()?.takeIf { it.isNotEmpty() }
-        val runsPreviousBuild = health?.state == ModuleState.NEEDS_RESTART ||
-            (runningBuild != null && runningBuild != BuildConfig.VERSION_NAME) ||
-            (dumpBuild != null && dumpBuild != BuildConfig.VERSION_NAME)
-        val baselineFreshness = when {
-            health?.state == ModuleState.NEVER_LOADED -> BaselineFreshness.NOT_LOADED
-            runsPreviousBuild -> BaselineFreshness.STALE
-            health == null -> BaselineFreshness.UNKNOWN
-            else -> BaselineFreshness.FRESH
-        }
-        val evidenceLive = SnapshotRefresh.evidenceUsable(snapshot, health?.state)
         val evidence = reportEvidence(status, dump, snapshot.dumpAt, evidenceLive)
         val current = DuoPrefs.read(context)
         val portrait = DuoPrefs.read(context, DuoOrientation.PORTRAIT)
         val landscape = DuoPrefs.read(context, DuoOrientation.LANDSCAPE)
         val duoEnabled = portrait.enabled || landscape.enabled
         val moduleEnabled = duoEnabled || portrait.iosMode || landscape.iosMode
-        val updatePending = health?.state == ModuleState.NEEDS_RESTART
         // While an update is pending the stored dump/status belong to the previous build; after a
         // timeout on a dead run they belong to a process that is gone. iOS cannot be judged from either,
         // so no ios_miss report is raised from stale evidence.

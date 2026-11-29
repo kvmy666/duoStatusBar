@@ -18,6 +18,7 @@ internal data class AutoReportState(
     val sendsToday: Int = 0,
     val overflow: Int = 0,
     val baselineSentVersion: Int = 0,
+    /** Legacy 48 h send clock, kept only so an existing install's stored value round-trips; unused. */
     val baselineDeferSince: Long = 0L,
     val baselineDeferVersion: Int = 0,
     val lastPulseAt: Long = 0L,

@@ -42,6 +42,8 @@ class AutoReportPulseTest {
 
     private class FakeCollector(
         var problems: List<DetectedProblem> = emptyList(),
+        var freshness: BaselineFreshness = BaselineFreshness.FRESH,
+        var evidenceComplete: Boolean = true,
         var failure: Throwable? = null
     ) {
         var calls = 0
@@ -54,7 +56,9 @@ class AutoReportPulseTest {
                 status = "status body",
                 dump = "dump body",
                 sections = 3,
-                problems = problems
+                problems = problems,
+                baselineFreshness = freshness,
+                evidenceComplete = evidenceComplete
             )
         }
     }
@@ -551,6 +555,103 @@ class AutoReportPulseTest {
         assertEquals(0L, collected.evidenceDumpAt)
     }
 
+    /** R24 addendum B: thin evidence must never be zipped, and the queue must survive. */
+    @Test
+    fun `thin evidence with a pending problem sends nothing and keeps the queue`() {
+        val queued = PendingProblem("attach|attach|2.1.2|CPH2747", 2)
+        val counts = mapOf("fallback|rive|2.1.2|CPH2747" to 3)
+        val store = FakeStore(
+            AutoReportState(consent = ConsentState.YES, pending = listOf(queued), counts = counts)
+        )
+        val zipper = FakeZipper()
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.FRESH, evidenceComplete = false),
+            zipper,
+            sender
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals("evidence-thin", result.detail)
+        assertTrue("a FRESH-thin snapshot asks for the 2 h re-check", result.baselineDeferred)
+        assertEquals(0, result.sends)
+        assertEquals(0, zipper.calls)
+        assertEquals(0, sender.zipCalls)
+        assertEquals(0, sender.summaryCalls)
+        assertEquals("the queue must be kept", listOf(queued), store.state.pending)
+        assertEquals("the counts must be kept", counts, store.state.counts)
+        assertEquals(0, store.state.baselineSentVersion)
+    }
+
+    @Test
+    fun `the queued problem is sent once the evidence is complete`() {
+        val queued = PendingProblem("attach|attach|2.1.2|CPH2747", 2)
+        val store = FakeStore(
+            AutoReportState(consent = ConsentState.YES, pending = listOf(queued))
+        )
+        val sender = FakeSender()
+
+        pulse(
+            store,
+            FakeCollector(evidenceComplete = false),
+            sender = sender
+        ).run()
+        assertEquals(0, sender.zipCalls)
+
+        val sent = pulse(
+            store,
+            FakeCollector(evidenceComplete = true, problems = emptyList()),
+            sender = sender
+        ).run()
+        assertEquals(PulseAction.ZIP_SENT, sent.action)
+        assertEquals(1, sender.zipCalls)
+        assertTrue(store.state.pending.isEmpty())
+
+        val quiet = pulse(store, FakeCollector(), sender = sender).run()
+        assertEquals(PulseAction.NOTHING, quiet.action)
+        assertEquals("the queue is never sent twice", 1, sender.zipCalls)
+    }
+
+    @Test
+    fun `a never-loaded thin collection returns no zip and keeps counts`() {
+        val counts = mapOf("attach|attach|2.1.2|CPH2747" to 2)
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES, counts = counts))
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.NOT_LOADED, evidenceComplete = false),
+            sender = sender
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertFalse("a never-loaded module waits for boot/app-open", result.baselineDeferred)
+        assertEquals(0, sender.zipCalls)
+        assertEquals(0, sender.summaryCalls)
+        assertEquals(counts, store.state.counts)
+    }
+
+    @Test
+    fun `a stale thin collection returns no zip and keeps counts`() {
+        val counts = mapOf("attach|attach|2.1.2|CPH2747" to 2)
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES, counts = counts))
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.STALE, evidenceComplete = false),
+            sender = sender
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertFalse("a stale module waits for boot/app-open", result.baselineDeferred)
+        assertEquals(0, sender.zipCalls)
+        assertEquals(0, sender.summaryCalls)
+        assertEquals(counts, store.state.counts)
+    }
+
     @Test
     fun `a successful pulse records its result and time`() {
         val store = FakeStore()
@@ -592,7 +693,7 @@ class AutoReportPulseTest {
     }
 
     @Test
-    fun `a deferred baseline records its detail as the last failure`() {
+    fun `a thin collection records evidence-thin and stamps nothing`() {
         val store = FakeStore(AutoReportState(consent = ConsentState.YES))
         val now = 10L * AutoReportLedger.DAY_MS
         val deferred = AutoReportPulse(
@@ -608,7 +709,8 @@ class AutoReportPulseTest {
                     dump = "dump",
                     sections = 0,
                     problems = emptyList(),
-                    baselineFreshness = BaselineFreshness.STALE
+                    baselineFreshness = BaselineFreshness.STALE,
+                    evidenceComplete = false
                 )
             },
             zipper = { ZipArtifact(null, 0) },
@@ -617,8 +719,9 @@ class AutoReportPulseTest {
         ).run()
         assertEquals(PulseAction.DEFERRED, deferred.action)
         assertEquals("deferred", store.state.lastPulseResult)
-        assertEquals("baseline-stale", store.state.lastFailure)
+        assertEquals("evidence-thin", store.state.lastFailure)
         assertEquals(now, store.state.lastPulseAt)
+        assertFalse("a stale module waits for boot/app-open", deferred.baselineDeferred)
     }
 
     @Test

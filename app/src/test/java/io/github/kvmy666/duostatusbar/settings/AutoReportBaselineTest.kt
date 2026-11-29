@@ -68,6 +68,7 @@ class AutoReportBaselineTest {
     private class FakeCollector(
         var problems: List<DetectedProblem> = emptyList(),
         var freshness: BaselineFreshness = BaselineFreshness.FRESH,
+        var evidenceComplete: Boolean = true,
         var failure: Throwable? = null
     ) {
         var calls = 0
@@ -81,7 +82,8 @@ class AutoReportBaselineTest {
                 dump = "dump body",
                 sections = 3,
                 problems = problems,
-                baselineFreshness = freshness
+                baselineFreshness = freshness,
+                evidenceComplete = evidenceComplete
             )
         }
     }
@@ -252,14 +254,77 @@ class AutoReportBaselineTest {
         assertEquals(117, store.state.baselineSentVersion)
     }
 
+    /** R24 addendum A: a module that is not current sends no report, not even a counter summary. */
     @Test
-    fun `a deferred baseline still sends the counter summary`() {
+    fun `a thin deferred baseline sends no summary and keeps the counts`() {
+        val counts = mapOf("attach|attach|2.1.7|CPH2747" to 2)
         val store = FakeStore(
-            AutoReportState(
-                consent = ConsentState.YES,
-                counts = mapOf("attach|attach|2.1.7|CPH2747" to 2)
-            )
+            AutoReportState(consent = ConsentState.YES, counts = counts)
         )
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.STALE, evidenceComplete = false),
+            sender = sender,
+            appUpdatedAt = BASE,
+            now = BASE + HOUR
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals("evidence-thin", result.detail)
+        assertEquals(0, sender.summaryCalls)
+        assertEquals(0, sender.zipCalls)
+        assertEquals("a deferred baseline must not stamp the version", 0, store.state.baselineSentVersion)
+        assertFalse("a not-current module waits for boot/app-open", result.baselineDeferred)
+        assertEquals("the counts must survive the deferral", counts, store.state.counts)
+    }
+
+    /** R24 addendum A/B: a FRESH module with a thin snapshot asks for the 2 h re-check. */
+    @Test
+    fun `a fresh thin snapshot defers with a recheck request`() {
+        val store = FakeStore()
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.FRESH, evidenceComplete = false),
+            sender = sender
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals("evidence-thin", result.detail)
+        assertTrue("only a FRESH-thin snapshot gets the 2 h re-check", result.baselineDeferred)
+        assertEquals(0, sender.zipCalls)
+        assertEquals(0, store.state.baselineSentVersion)
+    }
+
+    /** R24 addendum A: a pending restart waits forever; there is no 48 h send fallback. */
+    @Test
+    fun `a pending update never sends a baseline, however long it waits`() {
+        val store = FakeStore()
+        val sender = FakeSender()
+
+        listOf(HOUR, 47L * HOUR, 49L * HOUR, 30L * 24L * HOUR).forEachIndexed { index, waited ->
+            val result = pulse(
+                store,
+                FakeCollector(freshness = BaselineFreshness.STALE, evidenceComplete = false),
+                sender = sender,
+                appUpdatedAt = BASE,
+                now = BASE + waited
+            ).run()
+            assertEquals("pulse $index must defer", PulseAction.DEFERRED, result.action)
+            assertFalse("a pending restart waits for a boot/app-open", result.baselineDeferred)
+        }
+        assertEquals(0, sender.zipCalls)
+        assertEquals(0, sender.summaryCalls)
+        assertEquals(0, store.state.baselineSentVersion)
+    }
+
+    /** R24 addendum A: no report before activation — a stale module waits, however long it waits. */
+    @Test
+    fun `a stale module never sends a baseline after any wait`() {
+        val store = FakeStore()
         val sender = FakeSender()
 
         val result = pulse(
@@ -267,64 +332,17 @@ class AutoReportBaselineTest {
             FakeCollector(freshness = BaselineFreshness.STALE),
             sender = sender,
             appUpdatedAt = BASE,
-            now = BASE + HOUR
-        ).run()
-
-        assertEquals(PulseAction.SUMMARY_SENT, result.action)
-        assertEquals(1, sender.summaryCalls)
-        assertEquals(0, sender.zipCalls)
-        assertEquals("a deferred baseline must not stamp the version", 0, store.state.baselineSentVersion)
-        assertTrue(result.baselineDeferred)
-        assertTrue(store.state.counts.isEmpty())
-    }
-
-    @Test
-    fun `a pending update defers the baseline and sends after 48 hours`() {
-        val store = FakeStore()
-        val sender = FakeSender()
-
-        val first = pulse(
-            store,
-            FakeCollector(freshness = BaselineFreshness.STALE),
-            sender = sender,
-            appUpdatedAt = BASE,
-            now = BASE + HOUR
-        ).run()
-        assertEquals(PulseAction.DEFERRED, first.action)
-        assertTrue(first.baselineDeferred)
-        assertEquals(0, sender.zipCalls)
-        assertEquals(0, store.state.baselineSentVersion)
-
-        val mid = pulse(
-            store,
-            FakeCollector(freshness = BaselineFreshness.STALE),
-            sender = sender,
-            appUpdatedAt = BASE,
-            now = BASE + 47L * HOUR
-        ).run()
-        assertEquals(PulseAction.DEFERRED, mid.action)
-        assertEquals(0, sender.zipCalls)
-        assertEquals(0, store.state.baselineSentVersion)
-
-        val zipper = FakeZipper()
-        val after = pulse(
-            store,
-            FakeCollector(freshness = BaselineFreshness.STALE),
-            zipper,
-            sender,
-            appUpdatedAt = BASE,
             now = BASE + 49L * HOUR
         ).run()
-        assertEquals(PulseAction.BASELINE_SENT, after.action)
-        assertEquals(117, store.state.baselineSentVersion)
-        assertTrue(
-            "the report must say why a stale build was sent",
-            zipper.collected.single().report.contains("update still pending after 48 h")
-        )
+
+        assertEquals("no baseline before the current build loads", 0, sender.zipCalls)
+        assertEquals(0, store.state.baselineSentVersion)
+        assertFalse("a stale module waits for boot/app-open, not a 2 h timer", result.baselineDeferred)
     }
 
+    /** R24 addendum A: a module that never loaded sends nothing at all. */
     @Test
-    fun `a module that never loaded sends the baseline immediately`() {
+    fun `a never-loaded module never sends a baseline after any wait`() {
         val store = FakeStore()
         val sender = FakeSender()
 
@@ -333,11 +351,56 @@ class AutoReportBaselineTest {
             FakeCollector(freshness = BaselineFreshness.NOT_LOADED),
             sender = sender,
             appUpdatedAt = BASE,
+            now = BASE + 49L * HOUR
+        ).run()
+
+        assertEquals("no baseline from a module that never ran", 0, sender.zipCalls)
+        assertEquals(0, store.state.baselineSentVersion)
+        assertFalse(result.baselineDeferred)
+    }
+
+    /** R24 addendum A: unreadable health is not evidence, so it sends nothing. */
+    @Test
+    fun `an unknown-health module never sends a baseline after any wait`() {
+        val store = FakeStore()
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.UNKNOWN),
+            sender = sender,
+            appUpdatedAt = BASE,
+            now = BASE + 49L * HOUR
+        ).run()
+
+        assertEquals("no baseline from unreadable health", 0, sender.zipCalls)
+        assertEquals(0, store.state.baselineSentVersion)
+        assertFalse(result.baselineDeferred)
+    }
+
+    /** R24 addendum A: a never-loaded module sends nothing and keeps the queue for later. */
+    @Test
+    fun `a never-loaded module keeps the queue and sends nothing`() {
+        val queued = PendingProblem("attach|attach|2.1.7|CPH2747")
+        val store = FakeStore(
+            AutoReportState(consent = ConsentState.YES, pending = listOf(queued))
+        )
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.NOT_LOADED, evidenceComplete = false),
+            sender = sender,
+            appUpdatedAt = BASE,
             now = BASE + HOUR
         ).run()
 
-        assertEquals(PulseAction.BASELINE_SENT, result.action)
-        assertEquals(117, store.state.baselineSentVersion)
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals("evidence-thin", result.detail)
+        assertEquals(0, sender.zipCalls)
+        assertEquals(0, sender.summaryCalls)
+        assertEquals("the queued problem must survive", listOf(queued), store.state.pending)
+        assertEquals(0, store.state.baselineSentVersion)
     }
 
     @Test
@@ -499,88 +562,75 @@ class AutoReportBaselineTest {
         assertEquals(117, store.load().baselineSentVersion)
     }
 
+    /** R24 addendum A: an unknown update time no longer starts a 48 h send clock. */
     @Test
-    fun `a stale module with an unknown update time defers instead of sending stale evidence`() {
+    fun `a stale module with an unknown update time keeps waiting`() {
         val store = FakeStore()
         val zipper = FakeZipper()
         val sender = FakeSender()
-        val now = BASE + HOUR
 
         val result = pulse(
             store,
-            FakeCollector(freshness = BaselineFreshness.STALE),
+            FakeCollector(freshness = BaselineFreshness.STALE, evidenceComplete = false),
             zipper,
             sender,
             appUpdatedAt = 0L,
-            now = now
+            now = BASE + HOUR
         ).run()
 
         assertEquals(PulseAction.DEFERRED, result.action)
-        assertTrue(result.baselineDeferred)
-        assertEquals(now, store.state.baselineDeferSince)
-        assertEquals(117, store.state.baselineDeferVersion)
+        assertFalse("a stale module waits for boot/app-open", result.baselineDeferred)
+        assertEquals("no send clock is recorded", 0L, store.state.baselineDeferSince)
+        assertEquals(0, store.state.baselineDeferVersion)
         assertEquals(0, store.state.baselineSentVersion)
         assertEquals(0, zipper.calls)
         assertEquals(0, sender.zipCalls)
     }
 
+    /** R24 addendum A: a future update time does not bound anything; stale evidence never ships. */
     @Test
-    fun `a future update time is bounded by the deferral clock`() {
+    fun `a future update time never forces stale evidence`() {
         val store = FakeStore()
         val sender = FakeSender()
         val updatedAt = BASE + 10L * AutoReportLedger.DAY_MS
 
-        val first = pulse(
-            store,
-            FakeCollector(freshness = BaselineFreshness.STALE),
-            sender = sender,
-            appUpdatedAt = updatedAt,
-            now = BASE + HOUR
-        ).run()
-        assertEquals(PulseAction.DEFERRED, first.action)
+        listOf(HOUR, 49L * HOUR).forEach { waited ->
+            val result = pulse(
+                store,
+                FakeCollector(freshness = BaselineFreshness.STALE, evidenceComplete = false),
+                sender = sender,
+                appUpdatedAt = updatedAt,
+                now = BASE + waited
+            ).run()
+            assertEquals(PulseAction.DEFERRED, result.action)
+            assertFalse(result.baselineDeferred)
+        }
+        assertEquals(0, sender.zipCalls)
         assertEquals(0, store.state.baselineSentVersion)
-
-        val after = pulse(
-            store,
-            FakeCollector(freshness = BaselineFreshness.STALE),
-            sender = sender,
-            appUpdatedAt = updatedAt,
-            now = BASE + 49L * HOUR
-        ).run()
-        assertEquals(PulseAction.BASELINE_SENT, after.action)
-        assertEquals(117, store.state.baselineSentVersion)
     }
 
+    /** R24 addendum A: unreadable health is not evidence, so it waits instead of sending. */
     @Test
-    fun `an unreadable health freshness defers the baseline`() {
+    fun `an unreadable health never sends a baseline`() {
         val store = FakeStore()
         val sender = FakeSender()
-
-        val first = pulse(
-            store,
-            FakeCollector(freshness = BaselineFreshness.UNKNOWN),
-            sender = sender,
-            appUpdatedAt = BASE,
-            now = BASE + HOUR
-        ).run()
-        assertEquals(PulseAction.DEFERRED, first.action)
-        assertEquals(0, store.state.baselineSentVersion)
-
         val zipper = FakeZipper()
-        val after = pulse(
-            store,
-            FakeCollector(freshness = BaselineFreshness.UNKNOWN),
-            zipper,
-            sender,
-            appUpdatedAt = BASE,
-            now = BASE + 49L * HOUR
-        ).run()
-        assertEquals(PulseAction.BASELINE_SENT, after.action)
-        assertEquals(117, store.state.baselineSentVersion)
-        assertTrue(
-            "the report must explain why an unreadable-health baseline was sent",
-            zipper.collected.single().report.contains("module state still unreadable after 48 h")
-        )
+
+        listOf(HOUR, 49L * HOUR).forEach { waited ->
+            val result = pulse(
+                store,
+                FakeCollector(freshness = BaselineFreshness.UNKNOWN, evidenceComplete = false),
+                zipper,
+                sender,
+                appUpdatedAt = BASE,
+                now = BASE + waited
+            ).run()
+            assertEquals(PulseAction.DEFERRED, result.action)
+            assertFalse(result.baselineDeferred)
+        }
+        assertEquals(0, zipper.calls)
+        assertEquals(0, sender.zipCalls)
+        assertEquals(0, store.state.baselineSentVersion)
     }
 
     @Test
@@ -595,6 +645,96 @@ class AutoReportBaselineTest {
         val loaded = AutoReportStore.open(context).load()
         assertEquals(123L, loaded.baselineDeferSince)
         assertEquals(117, loaded.baselineDeferVersion)
+    }
+
+    /** R24 addendum A: only FRESH evidence may send; no elapsed time or consent shortcut exists. */
+    @Test
+    fun `the gate sends only fresh evidence`() {
+        val target = BaselineTarget(117, BASE)
+        assertEquals(
+            BaselineDisposition.SEND,
+            BaselineGate.decide(ConsentState.YES, 0, target, BaselineFreshness.FRESH)
+        )
+        listOf(
+            BaselineFreshness.STALE,
+            BaselineFreshness.NOT_LOADED,
+            BaselineFreshness.UNKNOWN
+        ).forEach { freshness ->
+            assertEquals(
+                freshness.name,
+                BaselineDisposition.DEFER,
+                BaselineGate.decide(ConsentState.YES, 0, target, freshness)
+            )
+        }
+        assertEquals(
+            BaselineDisposition.NONE,
+            BaselineGate.decide(ConsentState.NO, 0, target, BaselineFreshness.FRESH)
+        )
+        assertEquals(
+            BaselineDisposition.NONE,
+            BaselineGate.decide(ConsentState.YES, 117, target, BaselineFreshness.FRESH)
+        )
+        assertEquals(
+            BaselineDisposition.NONE,
+            BaselineGate.decide(ConsentState.YES, 0, null, BaselineFreshness.FRESH)
+        )
+        assertEquals(
+            BaselineDisposition.NONE,
+            BaselineGate.decide(
+                ConsentState.UNANSWERED, 0, target, BaselineFreshness.FRESH, onByDefault = false
+            )
+        )
+    }
+
+    /** R24 addendum C: a baseline and a problem in one ZIP stamp both, so neither is sent again. */
+    @Test
+    fun `a baseline and a problem in one zip are not sent again by the same build`() {
+        val store = FakeStore()
+        val sender = FakeSender()
+
+        val first = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
+        assertEquals(PulseAction.ZIP_SENT, first.action)
+        assertEquals(117, store.state.baselineSentVersion)
+        assertTrue(store.state.sent.any { it.startsWith("attach|attach|") })
+
+        val second = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
+        assertEquals("the repeat is only counted, never zipped again", 1, sender.zipCalls)
+        assertEquals(117, store.state.baselineSentVersion)
+        assertTrue(store.state.pending.isEmpty())
+        assertEquals(1, second.sends)
+        assertEquals(PulseAction.SUMMARY_SENT, second.action)
+    }
+
+    /**
+     * R24 addendum C: a delivery-unknown upload is a delivered report, so the baseline and the
+     * fingerprints are stamped and the next pulse does not re-send them.
+     */
+    @Test
+    fun `a delivery-unknown upload is stamped and not resent`() {
+        assertTrue(
+            "delivery-unknown must map to sent for the automatic path",
+            TelegramLog.relayResult(
+                TelegramLog.UploadOutcome(
+                    body = null,
+                    delivered = true,
+                    error = "",
+                    deliveryUnknown = true
+                )
+            ).sent
+        )
+        val store = FakeStore()
+        val sender = FakeSender(zipOutcome = SendOutcome.Sent)
+
+        val first = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
+        assertEquals(PulseAction.ZIP_SENT, first.action)
+        assertEquals(117, store.state.baselineSentVersion)
+        assertTrue(store.state.sent.any { it.startsWith("attach|attach|") })
+
+        val second = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
+        assertEquals("a delivery-unknown report is never re-sent", 1, sender.zipCalls)
+        assertEquals(117, store.state.baselineSentVersion)
+        assertTrue(store.state.pending.isEmpty())
+        assertEquals(PulseAction.SUMMARY_SENT, second.action)
     }
 
     private companion object {

@@ -24,7 +24,7 @@ internal data class PulseResult(
     /** How many capture sections the pulse read; measured by the cost test. */
     val sections: Int = 0,
     val detail: String = "",
-    /** True when a stale module deferred its baseline and the worker must schedule a re-check. */
+    /** True when a FRESH-but-thin snapshot deferred its baseline and needs a 2 h re-check. */
     val baselineDeferred: Boolean = false
 ) {
     /** The one line the worker logs, so a device run can report the real pulse cost. */
@@ -52,7 +52,12 @@ internal data class AutoReportCollected(
     /** False when the snapshot is a dead run's leftovers; the ZIP must not embed them. */
     val evidenceLive: Boolean = true,
     /** How current the module evidence is; a baseline decides whether to wait for a restart. */
-    val baselineFreshness: BaselineFreshness = BaselineFreshness.FRESH
+    val baselineFreshness: BaselineFreshness = BaselineFreshness.FRESH,
+    /**
+     * R24 addendum B: whether the result carries this build's status and full diagnostic dump.
+     * A thin result is never zipped; the pulse keeps the queue and waits for the next pulse.
+     */
+    val evidenceComplete: Boolean = true
 ) {
     /** The status the ZIP may ship: none when the snapshot is a dead run's leftovers. */
     val evidenceStatus: String get() = if (evidenceLive) status else ""
@@ -158,10 +163,11 @@ internal fun whySentSection(
  * One automatic-report pulse: consent gate, detection ledger, one ZIP for new problems, one compact
  * summary for counter-only pulses, the daily cap and reporter-failure retry.
  *
- * A consented install now sends one baseline per app version — one full diagnostic ZIP even when no
- * problem is detected — plus one ZIP per new problem. A stale module defers the baseline until its
- * evidence describes the running build (or 48 h have passed and the pending restart is the evidence).
- * Nothing else is sent.
+ * A consented install sends one baseline per app version — one full diagnostic ZIP even when no
+ * problem is detected — plus one ZIP per new problem. R24 addendum A/B: nothing is sent before the
+ * module has really run this build in System UI with a complete snapshot; a stale, never-loaded or
+ * unreadable module keeps its queue and waits (no elapsed-time fallback). A FRESH-but-thin snapshot
+ * asks for a 2 h re-check. Nothing else is sent.
  *
  * Nothing is collected when consent is off, and nothing is sent when there is no problem and no
  * baseline is owed. Every failure of the reporter itself is persisted as a `reporter` fingerprint, so
@@ -219,51 +225,31 @@ internal class AutoReportPulse(
             )
         }
 
+        // R24 addendum A/B: nothing leaves the device until the module has really run this build and
+        // the snapshot carries its status and full dump. Keep the queue/counts and ask again on the
+        // next pulse; only a FRESH-but-thin snapshot gets the 2 h re-check, because a module that is
+        // not current waits for a boot, an app open, a package replace or the periodic pulse.
+        if (!collected.evidenceComplete) {
+            return finish(
+                state,
+                PulseAction.DEFERRED,
+                start,
+                problems = 0,
+                sections = collected.sections,
+                detail = "evidence-thin",
+                baselineDeferred = collected.baselineFreshness == BaselineFreshness.FRESH
+            )
+        }
+
         val disposition = BaselineGate.decide(
             state.consent,
             state.baselineSentVersion,
             baseline,
             collected.baselineFreshness,
-            now,
-            state.baselineDeferSince,
-            state.baselineDeferVersion,
             onByDefault
         )
-        // Bound every deferral: remember when this build first waited, so an unknown or future
-        // lastUpdateTime still ends after 48 h instead of deferring forever.
-        if (disposition == BaselineDisposition.DEFER && baseline != null &&
-            (state.baselineDeferVersion != baseline.versionCode || state.baselineDeferSince <= 0L)
-        ) {
-            state = state.copy(
-                baselineDeferSince = now,
-                baselineDeferVersion = baseline.versionCode
-            )
-        }
-        val baselineDeferred = disposition == BaselineDisposition.DEFER
         val sendBaseline = disposition == BaselineDisposition.SEND
-        val baselineNote = if (sendBaseline) {
-            baselineReason(collected.baselineFreshness, now, state.baselineDeferSince)
-        } else {
-            null
-        }
-
-        // A stale module with nothing queued and no counts waits: the evidence is not current yet.
-        // A deferred baseline must not suppress the existing counts-only summary (2.1.6 behaviour);
-        // the baseline ZIP sent once the module is current carries the full evidence, so the counts
-        // still flow to the summary branch below while baselineDeferred keeps the 2 h re-check and
-        // leaves the baseline unstamped.
-        if (baselineDeferred && state.pending.isEmpty() && state.counts.isEmpty()) {
-            store.saveProgress(state)
-            return finish(
-                state,
-                PulseAction.DEFERRED,
-                start,
-                problems = collected.problems.size,
-                sections = collected.sections,
-                detail = "baseline-stale",
-                baselineDeferred = true
-            )
-        }
+        val baselineNote = if (sendBaseline) baselineReason() else null
 
         var sends = 0
         var zipBytes = 0L
@@ -390,8 +376,7 @@ internal class AutoReportPulse(
 
         store.saveProgress(state)
         return finish(state, action, start, problems = problems.size, sends = sends,
-            zipBytes = zipBytes, sections = collected.sections, detail = detail,
-            baselineDeferred = baselineDeferred)
+            zipBytes = zipBytes, sections = collected.sections, detail = detail)
     }
 
     private fun queueFailure(state: AutoReportState, stage: String, errorClass: String): AutoReportState =
@@ -403,20 +388,9 @@ internal class AutoReportPulse(
             identity.model
         )
 
-    private fun baselineReason(freshness: BaselineFreshness, now: Long, deferSince: Long): String {
+    private fun baselineReason(): String {
         val target = baseline ?: return ""
-        val reason = "baseline for ${identity.version} (${target.versionCode})"
-        val staleExpired = target.appUpdatedAt > 0L && now >= target.appUpdatedAt &&
-            now - target.appUpdatedAt >= BaselineGate.MAX_STALE_MS
-        val deferExpired = deferSince > 0L && now >= deferSince &&
-            now - deferSince >= BaselineGate.MAX_STALE_MS
-        return when {
-            freshness == BaselineFreshness.STALE && (staleExpired || deferExpired) ->
-                "$reason; update still pending after 48 h"
-            freshness == BaselineFreshness.UNKNOWN && (staleExpired || deferExpired) ->
-                "$reason; module state still unreadable after 48 h"
-            else -> reason
-        }
+        return "baseline for ${identity.version} (${target.versionCode})"
     }
 
     private fun finish(

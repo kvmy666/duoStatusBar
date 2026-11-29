@@ -65,7 +65,7 @@ class AutoReportWorker(context: Context, params: WorkerParameters) : CoroutineWo
             }
             if (result.baselineDeferred) {
                 L.i("auto report baseline deferred: ${result.detail}")
-                // A problem ZIP may still have been sent this pulse; the baseline keeps waiting.
+                // A FRESH-but-thin snapshot sent nothing; the queue is kept for the 2 h re-check.
                 AutoReportManager.scheduleBaselineRecheck(context)
             }
             finishPulse(
