@@ -7,6 +7,7 @@ import io.github.kvmy666.duostatusbar.settings.ModuleState
 import io.github.kvmy666.duostatusbar.settings.SettingsHistory
 import io.github.kvmy666.duostatusbar.ui.dumpVersion
 import io.github.kvmy666.duostatusbar.ui.dumpWrittenAt
+import io.github.kvmy666.duostatusbar.ui.formatTimestamp
 
 /** How one report section ended. [MISSING] is for app-side inputs the report could not find. */
 internal enum class ReportSectionState { PRESENT, EMPTY, UNREADABLE, SKIPPED, MISSING }
@@ -27,6 +28,23 @@ internal data class CaptureInfo(
     val state: SectionState,
     val reason: String,
     val text: String
+)
+
+/**
+ * The automatic reporter's own ledger, as printed in every report. It is never personal data: consent
+ * state, schedule facts and the last pulse result only.
+ */
+internal data class AutoReportFacts(
+    val consent: String,
+    /** Whether consent is effective right now (an unanswered state follows the default policy). */
+    val consentEffective: Boolean,
+    val onByDefault: Boolean,
+    val baselineSentVersion: Int,
+    val lastPulseAt: Long,
+    val lastPulseResult: String,
+    val lastFailure: String,
+    val sendsToday: Int,
+    val day: Long
 )
 
 /**
@@ -54,7 +72,8 @@ internal object ReportCompleteness {
         "crash buffer",
         "breadcrumb",
         "systemui deaths/uptime",
-        "per-piece status"
+        "per-piece status",
+        "auto report"
     )
 
     private const val MODULE_LOG_MARKER =
@@ -74,7 +93,8 @@ internal object ReportCompleteness {
         capture: RootCapture? = null,
         captureText: String = "",
         captureFailure: String? = null,
-        settingsPresent: Boolean = true
+        settingsPresent: Boolean = true,
+        autoReport: AutoReportFacts? = null
     ): List<ReportSection> {
         val failure = captureFailure?.takeIf { it.isNotBlank() }
         val infos = captureInfos(capture, captureText).associateBy { it.title }
@@ -322,9 +342,45 @@ internal object ReportCompleteness {
             captureSection("crash buffer", "logcat crash buffer"),
             breadcrumbSection(),
             captureSection("systemui deaths/uptime", "systemui deaths"),
-            perPiece
+            perPiece,
+            if (autoReport == null) {
+                ReportSection(
+                    "auto report",
+                    ReportSectionState.MISSING,
+                    "auto report state unavailable"
+                )
+            } else {
+                ReportSection(
+                    "auto report",
+                    ReportSectionState.PRESENT,
+                    "automatic reporter ledger readable"
+                )
+            }
         )
     }
+
+    /** The `=== auto report ===` body block; [facts] null means the store could not be read. */
+    fun autoReportBlock(facts: AutoReportFacts?): String = buildString {
+        appendLine("=== auto report ===")
+        if (facts == null) {
+            appendLine("state=unavailable")
+            return@buildString
+        }
+        appendLine("consent=${facts.consent}")
+        appendLine("consentEffective=${facts.consentEffective}")
+        appendLine("onByDefault=${facts.onByDefault}")
+        appendLine("baselineSentVersion=${facts.baselineSentVersion}")
+        appendLine("lastPulseAt=${facts.lastPulseAt}")
+        appendLine("lastPulseAtText=${pulseAtText(facts.lastPulseAt)}")
+        appendLine("lastPulseResult=${facts.lastPulseResult.ifBlank { "none" }}")
+        appendLine("lastFailure=${facts.lastFailure.ifBlank { "none" }}")
+        appendLine("sendsToday=${facts.sendsToday}")
+        appendLine("day=${facts.day}")
+    }.trimEnd()
+
+    /** R24 finding 6: a readable timestamp next to the raw epoch; 0 means no pulse yet. */
+    private fun pulseAtText(epochMs: Long): String =
+        if (epochMs <= 0L) "none" else formatTimestamp(epochMs)
 
     fun render(sections: List<ReportSection>): String = buildString {
         appendLine(HEADER)

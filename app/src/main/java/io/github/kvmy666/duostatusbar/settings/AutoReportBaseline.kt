@@ -10,41 +10,29 @@ internal enum class BaselineDisposition { NONE, SEND, DEFER }
 
 /**
  * Decides whether this pulse owes a baseline and whether its evidence describes the running build.
- * A FRESH or NOT_LOADED module sends immediately: a module that never loaded is exactly the evidence
- * we lack. A STALE or UNKNOWN module waits until its evidence describes the running build. The wait is
- * always bounded by 48 h: a known lastUpdateTime bounds it directly, and an unknown or future
- * lastUpdateTime falls back to the persisted first-deferral time [deferSince], so the report is sent
- * after 48 h with the pending restart as its evidence. No target (tests) and an already-stamped
- * version mean no baseline.
+ *
+ * R24 addendum A: nothing is sent before the module has run this build in System UI. Only FRESH
+ * evidence (the current build loaded and reporting) sends; STALE, NOT_LOADED and UNKNOWN all wait for
+ * a boot, an app open, a package replace or the periodic pulse. There is no elapsed-time fallback: a
+ * stale build is never sent with a pending restart as its evidence. No target (tests) and an
+ * already-stamped version mean no baseline.
  */
 internal object BaselineGate {
-    const val RECHECK_MS = 2L * 60L * 60L * 1000L
-    const val MAX_STALE_MS = 48L * 60L * 60L * 1000L
 
     fun decide(
         consent: ConsentState,
         baselineSentVersion: Int,
         target: BaselineTarget?,
         freshness: BaselineFreshness,
-        now: Long,
-        deferSince: Long = 0L,
-        deferVersion: Int = 0,
         onByDefault: Boolean = ReportDefaults.ON_BY_DEFAULT
     ): BaselineDisposition {
         if (!ConsentGate.enabled(consent, onByDefault)) return BaselineDisposition.NONE
         if (target == null || baselineSentVersion == target.versionCode) return BaselineDisposition.NONE
-        if (freshness == BaselineFreshness.FRESH || freshness == BaselineFreshness.NOT_LOADED) {
-            return BaselineDisposition.SEND
-        }
-        val sameDefer = deferVersion == target.versionCode && deferSince > 0L
-        val since = when {
-            target.appUpdatedAt > 0L && now >= target.appUpdatedAt -> target.appUpdatedAt
-            sameDefer && now >= deferSince -> deferSince
-            else -> null
-        }
-        return if (since != null && now - since >= MAX_STALE_MS) {
+        return if (freshness == BaselineFreshness.FRESH) {
             BaselineDisposition.SEND
         } else {
+            // A pure decision result: the pulse cannot reach DEFER because non-FRESH evidence is
+            // rejected earlier by the `evidenceComplete` gate, before the baseline is decided.
             BaselineDisposition.DEFER
         }
     }

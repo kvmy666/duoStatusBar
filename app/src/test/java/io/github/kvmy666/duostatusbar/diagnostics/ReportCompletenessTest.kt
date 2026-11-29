@@ -45,7 +45,8 @@ class ReportCompletenessTest {
         moduleLoad: String = "2026-01-01 00:00:00",
         capture: RootCapture? = capture(),
         captureText: String = "",
-        captureFailure: String? = null
+        captureFailure: String? = null,
+        autoReport: AutoReportFacts? = null
     ) = ReportCompleteness.build(
         status = status,
         history = history,
@@ -53,7 +54,8 @@ class ReportCompletenessTest {
         moduleLoad = moduleLoad,
         capture = capture,
         captureText = captureText,
-        captureFailure = captureFailure
+        captureFailure = captureFailure,
+        autoReport = autoReport
     )
 
     @Test
@@ -198,5 +200,68 @@ class ReportCompletenessTest {
         val byName = sections(history = emptyList()).associateBy { it.name }
         assertEquals(ReportSectionState.EMPTY, byName.getValue("history").state)
         assertFalse(byName.getValue("history").reason.isBlank())
+    }
+
+    @Test
+    fun `auto report is a required section`() {
+        assertTrue("auto report" in ReportCompleteness.REQUIRED)
+        val byName = sections().associateBy { it.name }
+        assertTrue("auto report section missing", byName.containsKey("auto report"))
+    }
+
+    @Test
+    fun `auto report facts render a present section and a body block`() {
+        val facts = AutoReportFacts(
+            consent = "yes",
+            consentEffective = true,
+            onByDefault = true,
+            baselineSentVersion = 117,
+            lastPulseAt = 1_700_000_000_000L,
+            lastPulseResult = "zip_sent",
+            lastFailure = "upload:IOException",
+            sendsToday = 2,
+            day = 19_675L
+        )
+        val byName = sections(autoReport = facts).associateBy { it.name }
+        assertEquals(ReportSectionState.PRESENT, byName.getValue("auto report").state)
+        assertTrue(byName.getValue("auto report").reason.isNotBlank())
+
+        val body = ReportCompleteness.autoReportBlock(facts)
+        assertTrue(body.startsWith("=== auto report ==="))
+        assertTrue(body.contains("consent=yes"))
+        assertTrue(body.contains("consentEffective=true"))
+        assertTrue(body.contains("onByDefault=true"))
+        assertTrue(body.contains("baselineSentVersion=117"))
+        assertTrue(body.contains("lastPulseAt=1700000000000"))
+        assertTrue(body.contains("lastPulseAtText=2023-11"))
+        assertTrue(body.contains("lastPulseResult=zip_sent"))
+        assertTrue(body.contains("lastFailure=upload:IOException"))
+        assertTrue(body.contains("sendsToday=2"))
+        assertFalse("no device or personal data", body.contains("model="))
+    }
+
+    @Test
+    fun `a zero pulse time renders none and keeps the raw epoch`() {
+        val facts = AutoReportFacts(
+            consent = "unknown",
+            consentEffective = true,
+            onByDefault = true,
+            baselineSentVersion = 0,
+            lastPulseAt = 0L,
+            lastPulseResult = "",
+            lastFailure = "",
+            sendsToday = 0,
+            day = 0L
+        )
+        val body = ReportCompleteness.autoReportBlock(facts)
+        assertTrue(body.contains("lastPulseAt=0"))
+        assertTrue(body.contains("lastPulseAtText=none"))
+        assertTrue("an unknown consent still states the effective default", body.contains("consentEffective=true"))
+    }
+
+    @Test
+    fun `an unreadable auto report store renders unavailable`() {
+        val body = ReportCompleteness.autoReportBlock(null)
+        assertEquals("=== auto report ===\nstate=unavailable", body)
     }
 }

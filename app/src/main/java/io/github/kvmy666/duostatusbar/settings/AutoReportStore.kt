@@ -18,8 +18,12 @@ internal data class AutoReportState(
     val sendsToday: Int = 0,
     val overflow: Int = 0,
     val baselineSentVersion: Int = 0,
+    /** Legacy 48 h send clock, kept only so an existing install's stored value round-trips; unused. */
     val baselineDeferSince: Long = 0L,
-    val baselineDeferVersion: Int = 0
+    val baselineDeferVersion: Int = 0,
+    val lastPulseAt: Long = 0L,
+    val lastPulseResult: String = "",
+    val lastFailure: String = ""
 )
 
 /** Persistence boundary: the real store is a dedicated prefs file; tests use an in-memory one. */
@@ -56,7 +60,7 @@ internal object AutoReportLedger {
     ): AutoReportState {
         val fingerprint = ProblemDetector.fingerprint(problem, version, model)
         if (state.sent.contains(fingerprint)) {
-            // Already delivered once: only bump the counter carried in the next summary.
+            // Already delivered once: only bump the counter carried in the next report.
             val next = (state.counts[fingerprint] ?: 0) + 1
             val counts = LinkedHashMap(state.counts)
             counts[fingerprint] = next
@@ -97,10 +101,6 @@ internal object AutoReportLedger {
             overflow = 0
         )
     }
-
-    /** A delivered summary carries every known count and the overflow marker. */
-    fun summaryDelivered(state: AutoReportState): AutoReportState =
-        state.copy(counts = emptyMap(), overflow = 0)
 
     /** Only a delivered baseline stamps the version; a failed upload is retried. */
     fun baselineDelivered(state: AutoReportState, versionCode: Int): AutoReportState =
@@ -144,6 +144,9 @@ internal object AutoReportStore {
     private const val KEY_BASELINE = "baseline_sent_version"
     private const val KEY_BASELINE_DEFER_SINCE = "baseline_defer_since"
     private const val KEY_BASELINE_DEFER_VERSION = "baseline_defer_version"
+    private const val KEY_LAST_PULSE_AT = "last_pulse_at"
+    private const val KEY_LAST_PULSE_RESULT = "last_pulse_result"
+    private const val KEY_LAST_FAILURE = "last_failure"
     private const val KEY_REASKED = "reasked_version"
 
     fun open(context: Context): AutoReportStateStore = PrefsStore(context.applicationContext)
@@ -214,7 +217,10 @@ internal object AutoReportStore {
                 overflow = p.getInt(KEY_OVERFLOW, 0).coerceAtLeast(0),
                 baselineSentVersion = p.getInt(KEY_BASELINE, 0).coerceAtLeast(0),
                 baselineDeferSince = p.getLong(KEY_BASELINE_DEFER_SINCE, 0L).coerceAtLeast(0L),
-                baselineDeferVersion = p.getInt(KEY_BASELINE_DEFER_VERSION, 0).coerceAtLeast(0)
+                baselineDeferVersion = p.getInt(KEY_BASELINE_DEFER_VERSION, 0).coerceAtLeast(0),
+                lastPulseAt = p.getLong(KEY_LAST_PULSE_AT, 0L).coerceAtLeast(0L),
+                lastPulseResult = p.getString(KEY_LAST_PULSE_RESULT, "").orEmpty(),
+                lastFailure = p.getString(KEY_LAST_FAILURE, "").orEmpty()
             )
         }
 
@@ -239,6 +245,9 @@ internal object AutoReportStore {
                 .putInt(KEY_BASELINE, state.baselineSentVersion)
                 .putLong(KEY_BASELINE_DEFER_SINCE, state.baselineDeferSince)
                 .putInt(KEY_BASELINE_DEFER_VERSION, state.baselineDeferVersion)
+                .putLong(KEY_LAST_PULSE_AT, state.lastPulseAt)
+                .putString(KEY_LAST_PULSE_RESULT, state.lastPulseResult)
+                .putString(KEY_LAST_FAILURE, state.lastFailure)
             if (includeConsent) {
                 when (state.consent) {
                     ConsentState.YES -> editor.putString(KEY_CONSENT, "yes")

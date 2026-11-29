@@ -4,12 +4,15 @@ Automatic diagnostic reports are on by default and can be turned off in Settings
 
 ## Changes
 
-- Automatic reports send one diagnostic report after each update: once per version, even when no problem is detected.
+- Automatic reports send one diagnostic report after each update: once per version, after the new module has loaded and is running in System UI. A module that is not loaded yet, or that still runs the previous build, waits and is never reported from that state.
 - Reports are still sent when a problem is detected, at most 3 reports a day, through the relay with no bot token in the app.
 - The report caption starts with BASELINE when no problem was detected and PROBLEM when problems are listed, and the report states why it was sent.
-- If System UI still runs the previous build, the baseline waits and is checked about every two hours; after the update has been pending for 48 hours it is sent with a note saying so.
-- Nothing is sent after you turn automatic reports off. If you chose No before this version, the app asks once more; choosing No keeps reports off. Manual reports are unchanged.
+- If System UI still runs the previous build, the baseline waits until the new module is loaded and reporting; a loaded current build with a missing diagnostic dump is refreshed on the next pulse, and a module that still runs the previous build waits for a System UI restart or reboot.
+- Manual and automatic reports carry the same diagnostic sections; the only differences are your message and why the automatic report was sent. Every report includes an automatic-report section (consent, last pulse, last failure, reports sent today).
+- When root or Shizuku is unavailable, the report names the exact reason (not granted, denied, timed out, or no root shell) instead of a generic message.
+- Nothing is sent after you turn automatic reports off. If you chose No before this version, the app asks once more; choosing No keeps reports off. Manual reports remain available and now include the same diagnostic sections plus the automatic-report state and your message.
 - A report whose upload response timed out after the phone finished sending it is recorded as delivered, so the same report is not sent again.
+- Repeated occurrences of the same problem are counted, but the app does not upload the same report again.
 - Devices without the optional shade/QS coverage hook use the attach-order fallback without raising a problem report; the hook is also found when the ROM declares it with a primitive boolean.
 - A module that has just loaded has three minutes to write its first status before the app reports its state as unreadable.
 - Duo stays in place on the first attach after a restart: the position is recomputed when the status bar lays out instead of leaving the element off-screen.

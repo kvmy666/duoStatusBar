@@ -81,8 +81,24 @@ class AutoReportStoreTest {
     }
 
     @Test
-    fun `first pulse completion survives a store reopen`() {
-        AutoReportStore.markFirstPulsePending(context)
+    fun `last pulse result and failure round trip through the store`() {
+        val store = AutoReportStore.open(context)
+        val state = AutoReportState(
+            consent = ConsentState.YES,
+            lastPulseAt = 1_700_000_000_000L,
+            lastPulseResult = "failed",
+            lastFailure = "upload:IOException"
+        )
+        store.save(state)
+        val loaded = store.load()
+        assertEquals(1_700_000_000_000L, loaded.lastPulseAt)
+        assertEquals("failed", loaded.lastPulseResult)
+        assertEquals("upload:IOException", loaded.lastFailure)
+        assertEquals(state, loaded)
+    }
+
+    @Test
+    fun `first pulse completion survives a store reopen`() {        AutoReportStore.markFirstPulsePending(context)
         assertFalse(AutoReportStore.firstPulseDone(context))
         AutoReportStore.markFirstPulseDone(context)
         assertTrue(AutoReportStore.firstPulseDone(context))

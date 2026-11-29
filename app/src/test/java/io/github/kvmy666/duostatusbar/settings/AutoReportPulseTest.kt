@@ -18,8 +18,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * One pulse: consent gate, one ZIP for new problems, one summary for counter bumps, the daily cap, and
- * reporter failures that become retryable fingerprints. All collection/sending is faked; the cost and
+ * One pulse: consent gate, one ZIP for new problems, the daily cap, and reporter failures that become
+ * retryable fingerprints. All collection/sending is faked; the cost and
  * the privacy of the real ZIP writer are measured here.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -42,7 +42,10 @@ class AutoReportPulseTest {
 
     private class FakeCollector(
         var problems: List<DetectedProblem> = emptyList(),
-        var failure: Throwable? = null
+        var freshness: BaselineFreshness = BaselineFreshness.FRESH,
+        var evidenceComplete: Boolean = true,
+        var failure: Throwable? = null,
+        var deferDetail: String = ""
     ) {
         var calls = 0
         fun collect(): AutoReportCollected {
@@ -54,7 +57,10 @@ class AutoReportPulseTest {
                 status = "status body",
                 dump = "dump body",
                 sections = 3,
-                problems = problems
+                problems = problems,
+                baselineFreshness = freshness,
+                evidenceComplete = evidenceComplete,
+                deferDetail = deferDetail
             )
         }
     }
@@ -70,24 +76,13 @@ class AutoReportPulseTest {
         }
     }
 
-    private class FakeSender(
-        var zipOutcome: SendOutcome = SendOutcome.Sent,
-        var summaryOutcome: SendOutcome = SendOutcome.Sent
-    ) : AutoReportSender {
+    private class FakeSender(var zipOutcome: SendOutcome = SendOutcome.Sent) : AutoReportSender {
         var zipCalls = 0
-        var summaryCalls = 0
         val zipCaptions = mutableListOf<String>()
-        val summaries = mutableListOf<String>()
         override fun sendZip(artifact: ZipArtifact, caption: String): SendOutcome {
             zipCalls++
             zipCaptions += caption
             return zipOutcome
-        }
-
-        override fun sendSummary(text: String, caption: String): SendOutcome {
-            summaryCalls++
-            summaries += text
-            return summaryOutcome
         }
     }
 
@@ -131,7 +126,6 @@ class AutoReportPulseTest {
         assertEquals(PulseAction.SKIPPED_CONSENT, result.action)
         assertEquals(0, collector.calls)
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
     }
 
     @Test
@@ -143,7 +137,6 @@ class AutoReportPulseTest {
         assertEquals(PulseAction.SKIPPED_CONSENT, result.action)
         assertEquals(0, collector.calls)
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(ConsentState.NO, store.state.consent)
     }
 
@@ -172,7 +165,6 @@ class AutoReportPulseTest {
         val result = pulse(store, sender = sender).run()
         assertEquals(PulseAction.NOTHING, result.action)
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(0, result.sends)
     }
 
@@ -183,7 +175,6 @@ class AutoReportPulseTest {
         val result = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
         assertEquals(PulseAction.ZIP_SENT, result.action)
         assertEquals(1, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(1, result.sends)
         assertTrue(store.state.sent.any { it.startsWith("attach|attach|") })
         assertTrue(store.state.pending.isEmpty())
@@ -206,19 +197,44 @@ class AutoReportPulseTest {
     }
 
     @Test
-    fun `a repeat summary carries no why-sent trigger`() {
+    fun `a repeat of a sent fingerprint is counted but not uploaded`() {
+        val store = FakeStore()
+        val zipper = FakeZipper()
+        val sender = FakeSender()
+        val first = pulse(store, FakeCollector(problems = listOf(attach)), zipper, sender).run()
+        assertEquals(PulseAction.ZIP_SENT, first.action)
+        assertEquals(1, sender.zipCalls)
+        val repeat = pulse(store, FakeCollector(problems = listOf(attach)), zipper, sender).run()
+        assertEquals(PulseAction.NOTHING, repeat.action)
+        assertEquals(1, zipper.calls)
+        assertEquals("no second zip", 1, sender.zipCalls)
+        assertEquals(0, repeat.sends)
+        assertEquals("the repeat is counted", 1, store.state.counts["attach|attach|2.1.2|CPH2747"])
+        assertEquals("the daily cap is not consumed", 1, store.state.sendsToday)
+        assertTrue(store.state.pending.isEmpty())
+    }
+
+    @Test
+    fun `a later new problem zip still carries the known repeat count`() {
         val store = FakeStore()
         val zipper = FakeZipper()
         val sender = FakeSender()
         pulse(store, FakeCollector(problems = listOf(attach)), zipper, sender).run()
-        val repeat = pulse(store, FakeCollector(problems = listOf(attach)), zipper, sender).run()
-        assertEquals(PulseAction.SUMMARY_SENT, repeat.action)
-        assertEquals(1, zipper.calls)
-        assertEquals("no second zip", 1, sender.zipCalls)
-        assertEquals(1, sender.summaryCalls)
-        val summary = sender.summaries.single()
-        assertFalse(summary.contains("=== why sent ==="))
-        assertFalse(summary.contains("fingerprints that triggered"))
+        pulse(store, FakeCollector(problems = listOf(attach)), zipper, sender).run()
+
+        val next = pulse(
+            store,
+            FakeCollector(problems = listOf(DetectedProblem("fallback", "rive"))),
+            zipper,
+            sender
+        ).run()
+
+        assertEquals(PulseAction.ZIP_SENT, next.action)
+        assertEquals(2, sender.zipCalls)
+        val caption = sender.zipCaptions.last()
+        assertTrue(caption.contains("new: fallback|rive|2.1.2|CPH2747"))
+        assertTrue("the known count rides in the new zip", caption.contains("known:"))
+        assertTrue(caption.contains("attach|attach|2.1.2|CPH2747=1"))
     }
 
     @Test
@@ -233,7 +249,6 @@ class AutoReportPulseTest {
         }
         assertEquals(0, zipper.calls)
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertTrue(store.state.pending.isEmpty())
         assertTrue(store.state.sent.isEmpty())
     }
@@ -294,18 +309,20 @@ class AutoReportPulseTest {
     }
 
     @Test
-    fun `a repeat sends one summary then a quiet pulse sends nothing`() {
+    fun `a repeat is counted and a quiet pulse sends nothing`() {
         val store = FakeStore()
         val sender = FakeSender()
         pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
         val repeat = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
-        assertEquals(PulseAction.SUMMARY_SENT, repeat.action)
+        assertEquals(PulseAction.NOTHING, repeat.action)
         assertEquals(1, sender.zipCalls)
-        assertEquals(1, sender.summaryCalls)
-        assertTrue(sender.summaries.first().contains("attach|attach"))
+        assertEquals(0, repeat.sends)
+        assertEquals(1, store.state.counts["attach|attach|2.1.2|CPH2747"])
+        assertEquals(1, store.state.sendsToday)
         val quiet = pulse(store, FakeCollector(problems = emptyList()), sender = sender).run()
         assertEquals(PulseAction.NOTHING, quiet.action)
-        assertEquals(1, sender.summaryCalls)
+        assertEquals(1, sender.zipCalls)
+        assertEquals(0, quiet.sends)
     }
 
     @Test
@@ -350,20 +367,6 @@ class AutoReportPulseTest {
     }
 
     @Test
-    fun `a summary send failure is retried`() {
-        val store = FakeStore()
-        val sender = FakeSender()
-        pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
-        sender.summaryOutcome = SendOutcome.Failed("SocketTimeoutException")
-        val failed = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
-        assertEquals(PulseAction.FAILED, failed.action)
-        sender.summaryOutcome = SendOutcome.Sent
-        val retried = pulse(store, FakeCollector(problems = emptyList()), sender = sender).run()
-        assertEquals(PulseAction.ZIP_SENT, retried.action)
-        assertTrue(sender.zipCaptions.last().contains("reporter|upload:SocketTimeoutException"))
-    }
-
-    @Test
     fun `a failed upload does not consume the daily cap`() {
         val store = FakeStore()
         val sender = FakeSender(zipOutcome = SendOutcome.Failed("IOException"))
@@ -387,39 +390,6 @@ class AutoReportPulseTest {
         assertEquals(PulseAction.ZIP_SENT, retried.action)
         assertEquals(1, retried.sends)
         assertEquals(1, store.state.sendsToday)
-    }
-
-    @Test
-    fun `a failed summary does not consume the daily cap`() {
-        val store = FakeStore()
-        val sender = FakeSender()
-        pulse(store, FakeCollector(problems = listOf(attach)), sender = sender, maxPerDay = 2).run()
-        assertEquals(1, store.state.sendsToday)
-
-        sender.summaryOutcome = SendOutcome.Failed("SocketTimeoutException")
-        val failed = pulse(
-            store,
-            FakeCollector(problems = listOf(attach)),
-            sender = sender,
-            maxPerDay = 2
-        ).run()
-        assertEquals(PulseAction.FAILED, failed.action)
-        assertEquals(0, failed.sends)
-        assertEquals("a failed summary must not use the daily cap", 1, store.state.sendsToday)
-
-        sender.summaryOutcome = SendOutcome.Sent
-        val retried = pulse(
-            store,
-            FakeCollector(problems = emptyList()),
-            sender = sender,
-            maxPerDay = 2
-        ).run()
-        // The failed summary queued a reporter fingerprint, so the retry ships a ZIP, not a summary;
-        // the point is that the cap still allowed it.
-        assertEquals(PulseAction.ZIP_SENT, retried.action)
-        assertEquals(1, retried.sends)
-        assertEquals(2, store.state.sendsToday)
-        assertTrue(sender.zipCaptions.last().contains("reporter|upload:SocketTimeoutException"))
     }
 
     @Test
@@ -549,6 +519,256 @@ class AutoReportPulseTest {
         assertEquals("", collected.evidenceStatus)
         assertEquals("", collected.evidenceDump)
         assertEquals(0L, collected.evidenceDumpAt)
+    }
+
+    /** R24 addendum B: thin evidence must never be zipped, and the queue must survive. */
+    @Test
+    fun `thin evidence with a pending problem sends nothing and keeps the queue`() {
+        val queued = PendingProblem("attach|attach|2.1.2|CPH2747", 2)
+        val counts = mapOf("fallback|rive|2.1.2|CPH2747" to 3)
+        val store = FakeStore(
+            AutoReportState(consent = ConsentState.YES, pending = listOf(queued), counts = counts)
+        )
+        val zipper = FakeZipper()
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.FRESH, evidenceComplete = false),
+            zipper,
+            sender
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals("evidence-thin", result.detail)
+        assertEquals(0, result.sends)
+        assertEquals(0, zipper.calls)
+        assertEquals(0, sender.zipCalls)
+        assertEquals("the queue must be kept", listOf(queued), store.state.pending)
+        assertEquals("the counts must be kept", counts, store.state.counts)
+        assertEquals(0, store.state.baselineSentVersion)
+    }
+
+    @Test
+    fun `the queued problem is sent once the evidence is complete`() {
+        val queued = PendingProblem("attach|attach|2.1.2|CPH2747", 2)
+        val store = FakeStore(
+            AutoReportState(consent = ConsentState.YES, pending = listOf(queued))
+        )
+        val sender = FakeSender()
+
+        pulse(
+            store,
+            FakeCollector(evidenceComplete = false),
+            sender = sender
+        ).run()
+        assertEquals(0, sender.zipCalls)
+
+        val sent = pulse(
+            store,
+            FakeCollector(evidenceComplete = true, problems = emptyList()),
+            sender = sender
+        ).run()
+        assertEquals(PulseAction.ZIP_SENT, sent.action)
+        assertEquals(1, sender.zipCalls)
+        assertTrue(store.state.pending.isEmpty())
+
+        val quiet = pulse(store, FakeCollector(), sender = sender).run()
+        assertEquals(PulseAction.NOTHING, quiet.action)
+        assertEquals("the queue is never sent twice", 1, sender.zipCalls)
+    }
+
+    @Test
+    fun `a never-loaded thin collection returns no zip and keeps counts`() {
+        val counts = mapOf("attach|attach|2.1.2|CPH2747" to 2)
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES, counts = counts))
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.NOT_LOADED, evidenceComplete = false),
+            sender = sender
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals(0, sender.zipCalls)
+        assertEquals(counts, store.state.counts)
+    }
+
+    @Test
+    fun `a stale thin collection returns no zip and keeps counts`() {
+        val counts = mapOf("attach|attach|2.1.2|CPH2747" to 2)
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES, counts = counts))
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.STALE, evidenceComplete = false),
+            sender = sender
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals(0, sender.zipCalls)
+        assertEquals(counts, store.state.counts)
+    }
+
+    @Test
+    fun `a fresh thin pulse with nothing owed defers without a re-check`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES))
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(
+                freshness = BaselineFreshness.FRESH,
+                evidenceComplete = false,
+                deferDetail = "evidence-thin:fresh-no-dump"
+            ),
+            sender = sender
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals("evidence-thin:fresh-no-dump", result.detail)
+        assertEquals(0, sender.zipCalls)
+    }
+
+    @Test
+    fun `a fresh thin pulse with an unpaid baseline defers without sending or re-checking`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES))
+        val sender = FakeSender()
+
+        val result = AutoReportPulse(
+            store = store,
+            clock = { 10L * AutoReportLedger.DAY_MS },
+            elapsedClock = { 0L },
+            identity = identity,
+            collector = {
+                AutoReportCollected(
+                    report = "diag",
+                    logs = "logs",
+                    status = "status",
+                    dump = "dump",
+                    sections = 0,
+                    problems = emptyList(),
+                    baselineFreshness = BaselineFreshness.FRESH,
+                    evidenceComplete = false,
+                    deferDetail = "evidence-thin:fresh-no-dump"
+                )
+            },
+            zipper = { ZipArtifact(null, 0) },
+            sender = sender,
+            baseline = BaselineTarget(117, 0L)
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals(0, sender.zipCalls)
+    }
+
+    @Test
+    fun `a fresh thin pulse with a queued problem defers without sending or re-checking`() {
+        val queued = PendingProblem("attach|attach|2.1.2|CPH2747", 2)
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES, pending = listOf(queued)))
+        val sender = FakeSender()
+
+        val result = pulse(
+            store,
+            FakeCollector(freshness = BaselineFreshness.FRESH, evidenceComplete = false),
+            sender = sender
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals(0, sender.zipCalls)
+    }
+
+    @Test
+    fun `a thin collection records the specific defer detail as the last failure`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES))
+        val now = 10L * AutoReportLedger.DAY_MS
+        val result = pulse(
+            store,
+            FakeCollector(
+                freshness = BaselineFreshness.STALE,
+                evidenceComplete = false,
+                deferDetail = "evidence-thin:stale"
+            ),
+            sender = FakeSender(),
+            now = now
+        ).run()
+
+        assertEquals(PulseAction.DEFERRED, result.action)
+        assertEquals("evidence-thin:stale", result.detail)
+        assertEquals("evidence-thin:stale", store.state.lastFailure)
+    }
+
+    @Test
+    fun `a successful pulse records its result and time`() {
+        val store = FakeStore()
+        val now = 10L * AutoReportLedger.DAY_MS
+        val result = pulse(
+            store,
+            FakeCollector(problems = listOf(attach)),
+            sender = FakeSender(),
+            now = now
+        ).run()
+        assertEquals(PulseAction.ZIP_SENT, result.action)
+        assertEquals(now, store.state.lastPulseAt)
+        assertEquals("zip_sent", store.state.lastPulseResult)
+        assertTrue(store.state.lastFailure.isEmpty())
+    }
+
+    @Test
+    fun `a failure is recorded and a later success keeps the failure`() {
+        val store = FakeStore()
+        val sender = FakeSender(zipOutcome = SendOutcome.Failed("IOException"))
+        val firstNow = 10L * AutoReportLedger.DAY_MS
+        pulse(store, FakeCollector(problems = listOf(attach)), sender = sender, now = firstNow).run()
+        assertEquals("failed", store.state.lastPulseResult)
+        assertEquals("upload:IOException", store.state.lastFailure)
+        assertEquals(firstNow, store.state.lastPulseAt)
+
+        sender.zipOutcome = SendOutcome.Sent
+        val secondNow = 11L * AutoReportLedger.DAY_MS
+        val retry = pulse(
+            store,
+            FakeCollector(problems = emptyList()),
+            sender = sender,
+            now = secondNow
+        ).run()
+        assertEquals(PulseAction.ZIP_SENT, retry.action)
+        assertEquals("zip_sent", store.state.lastPulseResult)
+        assertEquals(secondNow, store.state.lastPulseAt)
+        assertEquals("a success must not erase the previous failure", "upload:IOException", store.state.lastFailure)
+    }
+
+    @Test
+    fun `a thin collection records evidence-thin and stamps nothing`() {
+        val store = FakeStore(AutoReportState(consent = ConsentState.YES))
+        val now = 10L * AutoReportLedger.DAY_MS
+        val deferred = AutoReportPulse(
+            store = store,
+            clock = { now },
+            elapsedClock = { 0L },
+            identity = identity,
+            collector = {
+                AutoReportCollected(
+                    report = "diag",
+                    logs = "logs",
+                    status = "status",
+                    dump = "dump",
+                    sections = 0,
+                    problems = emptyList(),
+                    baselineFreshness = BaselineFreshness.STALE,
+                    evidenceComplete = false
+                )
+            },
+            zipper = { ZipArtifact(null, 0) },
+            sender = FakeSender(),
+            baseline = BaselineTarget(117, 0L)
+        ).run()
+        assertEquals(PulseAction.DEFERRED, deferred.action)
+        assertEquals("deferred", store.state.lastPulseResult)
+        assertEquals("evidence-thin", store.state.lastFailure)
+        assertEquals(now, store.state.lastPulseAt)
     }
 
     @Test

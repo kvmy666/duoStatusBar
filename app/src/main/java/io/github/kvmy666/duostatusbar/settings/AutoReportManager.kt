@@ -14,22 +14,22 @@ import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.RootLogs
 import io.github.kvmy666.duostatusbar.hook.rom.RomMarkerSource
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
-import io.github.kvmy666.duostatusbar.ui.buildDiagnostics
+import io.github.kvmy666.duostatusbar.ui.buildFullReport
 import io.github.kvmy666.duostatusbar.ui.dumpVersion
 import io.github.kvmy666.duostatusbar.ui.moduleLogFromDump
 import io.github.kvmy666.duostatusbar.ui.reportEvidence
 import io.github.kvmy666.duostatusbar.ui.reportRom
 import io.github.kvmy666.duostatusbar.ui.writeReportZip
-import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.withLock
 
 /**
  * Owns the schedule and the real collector/zipper/sender for automatic reports.
  *
- * The schedule follows consent: one immediate/first pulse, one baseline per version (with a 2 h
- * re-check chain), and the 24 h periodic pulse, or nothing at all. Turning consent off cancels every
- * unique work name immediately. The collector reads only what the module already wrote; it never adds
+ * The schedule follows consent: one immediate/first pulse, one baseline per version, and the 24 h
+ * periodic pulse, or nothing at all. Turning consent off cancels every unique work name immediately.
+ * The baseline re-check triggers are boot, app open, package replace and the periodic pulse; there is
+ * no private re-check chain. The collector reads only what the module already wrote; it never adds
  * work to the module's hot path.
  */
 internal object AutoReportManager {
@@ -94,29 +94,6 @@ internal object AutoReportManager {
         }
     }
 
-    /**
-     * Re-check a deferred baseline in ~2 h. It appends to the single [BASELINE_PULSE] chain: a
-     * running/pending baseline chain is appended to, so there never is a second baseline work racing
-     * the first; the 48 h rule ends the chain.
-     */
-    fun scheduleBaselineRecheck(context: Context) {
-        val app = context.applicationContext
-        try {
-            if (!ConsentGate.enabled(AutoReportStore.consent(app), ReportDefaults.ON_BY_DEFAULT)) return
-            WorkManager.getInstance(app).enqueueUniqueWork(
-                BASELINE_PULSE,
-                ExistingWorkPolicy.APPEND_OR_REPLACE,
-                OneTimeWorkRequestBuilder<AutoReportWorker>()
-                    .setInitialDelay(BaselineGate.RECHECK_MS, TimeUnit.MILLISECONDS)
-                    .setConstraints(constraints())
-                    .build()
-            )
-        } catch (t: Throwable) {
-            L.w("auto report baseline recheck: ${t.javaClass.simpleName}: ${t.message}")
-            recordScheduleFailure(app, t)
-        }
-    }
-
     /** Stores the dialog/toggle answer and immediately starts or cancels the schedule. */
     fun answerConsent(context: Context, allow: Boolean) {
         val app = context.applicationContext
@@ -170,7 +147,7 @@ internal object AutoReportManager {
             identity = identity,
             collector = { collect(app) },
             zipper = { zip(app, it) },
-            sender = RelaySender(app),
+            sender = RelaySender(),
             baseline = baselineTarget(app)
         ).run()
     }
@@ -290,50 +267,72 @@ internal object AutoReportManager {
      * builder. The automatic path adds no module work and no continuous collection.
      */
     private fun collect(context: Context): AutoReportCollected {
-        // Every read that can fail is recorded here. A health/log read failure becomes
-        // `health:<class>` / `module-log:<class>` and reaches both the detector and the report builder as
-        // a `collector|capture` problem, instead of a silent null/"" that reads as "no problems".
+        // R24 addendum A: no report before activation. Health is read before every other input because
+        // it decides whether the module has really run this build. A never-loaded, restart-pending,
+        // unreadable or not-reporting module returns a thin result the pulse defers without building a
+        // ZIP and without asking a process that cannot answer.
         val failures = ArrayList<String>()
-        val captureAttempt = runCatching { RootLogs.collectSections(context) }
+        val healthBefore = collectorRead("health", failures) { ModuleHealthCheck.of(context) }
+        if (!AutoReportEligibility.shouldRefresh(healthBefore)) {
+            val freshness = AutoReportEligibility.freshnessFor(healthBefore, null, BuildConfig.VERSION_NAME)
+            return thinCollected(freshness, failures)
+        }
+        // R24 finding 1: a loaded module is refreshed FIRST. A stored dump that still names the previous
+        // build must not be classified STALE and returned thin before the refresh can replace it.
+        val snapshot = collectorRead("snapshot", failures) {
+            SnapshotRefresh.refresh(context)
+        } ?: SnapshotRefresh.stored(context)
+        // Re-read health after the refresh, so the classification and every downstream fact use the
+        // state that actually answered the request (manual reports already read health after refresh).
+        val health = collectorRead("health", failures) { ModuleHealthCheck.of(context) } ?: healthBefore
+        val status = snapshot.status
+        val dump = snapshot.dump
+        val dumpBuild = dumpVersion(snapshot.dump)?.trim()?.takeIf { it.isNotEmpty() }
+        val baselineFreshness = AutoReportEligibility.freshnessFor(
+            health,
+            dumpBuild,
+            BuildConfig.VERSION_NAME
+        )
+        val updatePending = health?.state == ModuleState.NEEDS_RESTART
+        val evidenceLive = SnapshotRefresh.evidenceUsable(snapshot, health?.state)
+        // R24 addendum B: the report must carry this build's status and full dump. A FRESH module with
+        // a missing/blank/previous-build dump is thin, so the pulse defers it and asks again next pulse.
+        val evidenceComplete = AutoReportEligibility.evidenceComplete(
+            evidenceLive = evidenceLive,
+            status = status,
+            dump = dump,
+            dumpBuild = dumpBuild,
+            currentVersion = BuildConfig.VERSION_NAME,
+            updatePending = updatePending
+        )
+        if (!evidenceComplete) {
+            // R24 finding 4: name the specific reason a FRESH snapshot is thin, in the order the
+            // evidence checks fail. Only these causes are reachable: a differing dump is classified
+            // STALE and a pending update never passes `shouldRefresh`, so both are rejected before
+            // this FRESH-only cause list.
+            val deferCause = when {
+                !evidenceLive -> "dead-evidence"
+                status.isBlank() -> "status-blank"
+                dump.isBlank() -> "dump-blank"
+                else -> ""
+            }
+            return thinCollected(baselineFreshness, failures, status, dump, evidenceLive, deferCause)
+        }
+        val captureAttempt = runCatching { RootLogs.collectSections(context, background = true) }
         val capture = captureAttempt.getOrNull()
         captureAttempt.exceptionOrNull()?.let {
             failures += "${it.javaClass.simpleName}: ${it.message}"
         }
-        // One bounded ask per pulse, before the status/dump reads: the stored pair can be the previous
-        // build's (field case). A module that never loaded is not asked, so the pulse cannot hang.
-        val snapshot = collectorRead("snapshot", failures) {
-            SnapshotRefresh.refresh(context)
-        } ?: SnapshotRefresh.stored(context)
-        val status = snapshot.status
-        val dump = snapshot.dump
         val fallback = DuoPrefs.fallback(context)
-        // Health is read before the evidence decision: it is the live fact that says whether a
-        // timed-out snapshot is a dead run's leftovers (NEVER_LOADED) or still this module's evidence.
-        val health = collectorRead("health", failures) { ModuleHealthCheck.of(context) }
         val moduleLoadAt = health?.loadedAt
             ?: runCatching { DuoPrefs.moduleLoadTime(context) }.getOrDefault(0L)
         val detectedAt = System.currentTimeMillis()
-        // NEVER_LOADED wins (a module that is not loaded is not a wait reason); a pending restart, or a
-        // running/dump version that is not this APK, means the evidence describes the previous build.
-        val dumpBuild = dumpVersion(snapshot.dump)?.trim()?.takeIf { it.isNotEmpty() }
-        val runningBuild = health?.runningVersion?.trim()?.takeIf { it.isNotEmpty() }
-        val runsPreviousBuild = health?.state == ModuleState.NEEDS_RESTART ||
-            (runningBuild != null && runningBuild != BuildConfig.VERSION_NAME) ||
-            (dumpBuild != null && dumpBuild != BuildConfig.VERSION_NAME)
-        val baselineFreshness = when {
-            health?.state == ModuleState.NEVER_LOADED -> BaselineFreshness.NOT_LOADED
-            runsPreviousBuild -> BaselineFreshness.STALE
-            health == null -> BaselineFreshness.UNKNOWN
-            else -> BaselineFreshness.FRESH
-        }
-        val evidenceLive = SnapshotRefresh.evidenceUsable(snapshot, health?.state)
         val evidence = reportEvidence(status, dump, snapshot.dumpAt, evidenceLive)
         val current = DuoPrefs.read(context)
         val portrait = DuoPrefs.read(context, DuoOrientation.PORTRAIT)
         val landscape = DuoPrefs.read(context, DuoOrientation.LANDSCAPE)
         val duoEnabled = portrait.enabled || landscape.enabled
         val moduleEnabled = duoEnabled || portrait.iosMode || landscape.iosMode
-        val updatePending = health?.state == ModuleState.NEEDS_RESTART
         // While an update is pending the stored dump/status belong to the previous build; after a
         // timeout on a dead run they belong to a process that is gone. iOS cannot be judged from either,
         // so no ios_miss report is raised from stale evidence.
@@ -367,17 +366,18 @@ internal object AutoReportManager {
             )
         )
         val logs = capture?.render().orEmpty()
-        val report = buildDiagnostics(
+        val report = buildFullReport(
             context = context,
+            problem = "",
             settings = current,
             status = evidence.status,
             history = DuoPrefs.statusHistory(context),
             dump = evidence.dump,
             moduleLoadAt = 0L,
-            dumpAt = evidence.dumpAt,
+            logs = logs,
             capture = capture,
-            captureText = logs,
             captureFailure = captureFailure,
+            dumpAt = evidence.dumpAt,
             evidenceLive = evidenceLive
         )
         return AutoReportCollected(
@@ -393,6 +393,31 @@ internal object AutoReportManager {
         )
     }
 
+    /** The class of the first guarded read that failed, so a thin detail names the real cause. */
+    private fun failureClass(failures: List<String>): String? =
+        failures.firstOrNull()?.substringAfter(':', "")?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** A thin collection: no report, no ZIP, the exact reason the pulse keeps waiting. */
+    private fun thinCollected(
+        freshness: BaselineFreshness,
+        failures: List<String>,
+        status: String = "",
+        dump: String = "",
+        evidenceLive: Boolean = false,
+        cause: String = ""
+    ): AutoReportCollected = AutoReportCollected(
+        report = "",
+        logs = "",
+        status = status,
+        dump = dump,
+        sections = 0,
+        problems = emptyList(),
+        evidenceLive = evidenceLive,
+        baselineFreshness = freshness,
+        evidenceComplete = false,
+        deferDetail = AutoReportEligibility.deferDetail(freshness, false, failureClass(failures), cause)
+    )
+
     private fun zip(context: Context, collected: AutoReportCollected): ZipArtifact {
         val file = writeReportZip(
             context,
@@ -407,23 +432,11 @@ internal object AutoReportManager {
     }
 
     /** Relay-only sender: never the direct bot-token route, never a notification. */
-    private class RelaySender(private val context: Context) : AutoReportSender {
+    private class RelaySender : AutoReportSender {
 
         override fun sendZip(artifact: ZipArtifact, caption: String): SendOutcome {
             val file = artifact.file ?: return SendOutcome.Failed("no-file")
             return toOutcome(TelegramLog.sendRelayOnly(file, caption))
-        }
-
-        override fun sendSummary(text: String, caption: String): SendOutcome {
-            val file = File(context.cacheDir, "duo-auto-summary-${System.currentTimeMillis()}.txt")
-            return try {
-                file.writeText(text)
-                toOutcome(TelegramLog.sendRelayOnly(file, caption))
-            } catch (t: Throwable) {
-                SendOutcome.Failed(t.javaClass.simpleName)
-            } finally {
-                runCatching { file.delete() }
-            }
         }
 
         private fun toOutcome(result: TelegramLog.RelaySendResult): SendOutcome =
