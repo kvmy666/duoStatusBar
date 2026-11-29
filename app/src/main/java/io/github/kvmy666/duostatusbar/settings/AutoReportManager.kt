@@ -26,16 +26,16 @@ import java.util.concurrent.TimeUnit
 /**
  * Owns the schedule and the real collector/zipper/sender for automatic reports.
  *
- * The schedule follows consent: one immediate unique pulse, then a unique 24-hour periodic pulse, or
- * nothing at all. Turning consent off cancels both unique work names immediately. The collector reads
- * only what the module already wrote; it never adds work to the module's hot path.
+ * The schedule follows consent: one immediate/first pulse, one baseline per version (with a 2 h
+ * re-check chain), and the 24 h periodic pulse, or nothing at all. Turning consent off cancels every
+ * unique work name immediately. The collector reads only what the module already wrote; it never adds
+ * work to the module's hot path.
  */
 internal object AutoReportManager {
 
     const val FIRST_PULSE = "duo-auto-report-first"
     const val PERIODIC_PULSE = "duo-auto-report-24h"
     const val BASELINE_PULSE = "duo-auto-report-baseline"
-    const val BASELINE_RECHECK = "duo-auto-report-baseline-recheck"
     const val PERIOD_HOURS = 24L
 
     /** Schedules or cancels work to match the stored consent. Idempotent; never throws. */
@@ -92,14 +92,18 @@ internal object AutoReportManager {
         }
     }
 
-    /** Re-check a deferred baseline in ~2 h; REPLACE keeps one pending re-check and the 48 h rule ends the wait. */
+    /**
+     * Re-check a deferred baseline in ~2 h. It appends to the single [BASELINE_PULSE] chain: a
+     * running/pending baseline chain is appended to, so there never is a second baseline work racing
+     * the first; the 48 h rule ends the chain.
+     */
     fun scheduleBaselineRecheck(context: Context) {
         val app = context.applicationContext
         try {
             if (!ConsentGate.enabled(AutoReportStore.consent(app))) return
             WorkManager.getInstance(app).enqueueUniqueWork(
-                BASELINE_RECHECK,
-                ExistingWorkPolicy.REPLACE,
+                BASELINE_PULSE,
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
                 OneTimeWorkRequestBuilder<AutoReportWorker>()
                     .setInitialDelay(BaselineGate.RECHECK_MS, TimeUnit.MILLISECONDS)
                     .setConstraints(constraints())
@@ -141,12 +145,16 @@ internal object AutoReportManager {
         apply(app)
     }
 
+    /** WorkManager can run the periodic and baseline workers together; one pulse at a time means the
+     *  second loads the first's stamp, so one version can never send two baselines. */
+    private val pulseLock = Any()
+
     /** Runs one pulse synchronously; the worker calls this on its IO dispatcher. */
-    fun runPulse(context: Context): PulseResult {
+    fun runPulse(context: Context): PulseResult = synchronized(pulseLock) {
         val app = context.applicationContext
         val identity = identity(app)
         val now = System.currentTimeMillis()
-        return AutoReportPulse(
+        AutoReportPulse(
             store = AutoReportStore.open(app),
             clock = { now },
             elapsedClock = { System.nanoTime() / 1_000_000L },
@@ -209,7 +217,6 @@ internal object AutoReportManager {
         workManager.cancelUniqueWork(FIRST_PULSE)
         workManager.cancelUniqueWork(PERIODIC_PULSE)
         workManager.cancelUniqueWork(BASELINE_PULSE)
-        workManager.cancelUniqueWork(BASELINE_RECHECK)
     }
 
     private fun baselineTarget(context: Context): BaselineTarget {
