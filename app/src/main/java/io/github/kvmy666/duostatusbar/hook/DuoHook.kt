@@ -1599,36 +1599,33 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     "com.android.systemui.shade.NotificationShadeWindowControllerImpl",
                     lp.classLoader
                 )
-                try {
-                    handles += XposedHelpers.findAndHookMethod(
-                        cls, "onShadeOrQsExpanded", java.lang.Boolean::class.java,
-                        coverageCallback
-                    )
-                    DuoLog.event(
-                        ui = rom.id, surface = "shade", stage = "hook",
-                        clazz = "NotificationShadeWindowControllerImpl",
-                        hook = "onShadeOrQsExpanded", result = "ok"
-                    )
-                    L.i("shade/QS coverage hook installed")
-                } catch (t: Throwable) {
-                    DuoLog.event(
-                        ui = rom.id, surface = "shade", stage = "hook",
-                        clazz = "NotificationShadeWindowControllerImpl",
-                        hook = "onShadeOrQsExpanded", result = "fail",
-                        reason = DuoLog.HOOK_INSTALL_FAILED,
-                        detail = "${t.javaClass.simpleName}: ${t.message}"
-                    )
-                    L.w("shade/QS coverage hook install failed: ${t.javaClass.simpleName}: ${t.message}")
+                val cover = ShadeCoverLookup.find(cls)
+                if (cover == null) {
+                    logCoverFallback("method absent")
+                } else {
+                    try {
+                        handles += XposedBridge.hookMethod(cover, coverageCallback)
+                        DuoLog.event(
+                            ui = rom.id, surface = "shade", stage = "hook",
+                            clazz = "NotificationShadeWindowControllerImpl",
+                            hook = "onShadeOrQsExpanded", result = "ok"
+                        )
+                        L.i("shade/QS coverage hook installed")
+                    } catch (t: Throwable) {
+                        DuoLog.event(
+                            ui = rom.id, surface = "shade", stage = "hook",
+                            clazz = "NotificationShadeWindowControllerImpl",
+                            hook = "onShadeOrQsExpanded", result = "fail",
+                            reason = DuoLog.HOOK_INSTALL_FAILED,
+                            detail = "${t.javaClass.simpleName}: ${t.message}"
+                        )
+                        logOnce.once("shade-cover-error") {
+                            L.w("shade/QS coverage hook error (onShadeOrQsExpanded): ${t.javaClass.simpleName}: ${t.message}")
+                        }
+                    }
                 }
             } catch (t: Throwable) {
-                DuoLog.event(
-                    ui = rom.id, surface = "shade", stage = "hook",
-                    clazz = "NotificationShadeWindowControllerImpl",
-                    hook = "onShadeOrQsExpanded", result = "fail",
-                    reason = DuoLog.HOOK_ABSENT,
-                    detail = "${t.javaClass.simpleName}: ${t.message}"
-                )
-                L.w("shade/QS coverage hook absent: ${t.javaClass.simpleName}: ${t.message}")
+                logCoverFallback("${t.javaClass.simpleName}: ${t.message}")
             }
 
             var phase = "manager"
@@ -1730,7 +1727,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 DuoLog.event(
                     ui = rom.id, surface = "shade", stage = "hook",
                     clazz = "ShadeExpansionStateManager",
-                    hook = "onPanelExpansionChanged", result = "fail",
+                    hook = "onPanelExpansionChanged", result = "fallback",
                     reason = DuoLog.PANEL_HOOK_ABSENT,
                     detail = "${t.javaClass.simpleName}: ${t.message}"
                 )
@@ -1751,6 +1748,23 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             qsExpanded = false
             notificationExpanded = false
             shadedOrQsExpanded = false
+        }
+    }
+
+    /**
+     * The shade/QS coverage hook is optional: without it the panel owner uses the attach-order fallback.
+     * Log once and record a per-piece fallback event, never the required-hook failure wording.
+     */
+    private fun logCoverFallback(detail: String) {
+        DuoLog.event(
+            ui = rom.id, surface = "shade", stage = "hook",
+            clazz = "NotificationShadeWindowControllerImpl",
+            hook = "onShadeOrQsExpanded", result = "fallback",
+            reason = DuoLog.HOOK_ABSENT,
+            detail = detail
+        )
+        logOnce.once("shade-cover-fallback") {
+            L.i("shade/QS coverage hook unavailable ($detail) - panel owner uses attach order")
         }
     }
 

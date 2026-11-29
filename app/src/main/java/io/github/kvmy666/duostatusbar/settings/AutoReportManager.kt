@@ -274,6 +274,9 @@ internal object AutoReportManager {
         // Health is read before the evidence decision: it is the live fact that says whether a
         // timed-out snapshot is a dead run's leftovers (NEVER_LOADED) or still this module's evidence.
         val health = collectorRead("health", failures) { ModuleHealthCheck.of(context) }
+        val moduleLoadAt = health?.loadedAt
+            ?: runCatching { DuoPrefs.moduleLoadTime(context) }.getOrDefault(0L)
+        val detectedAt = System.currentTimeMillis()
         // NEVER_LOADED wins (a module that is not loaded is not a wait reason); a pending restart, or a
         // running/dump version that is not this APK, means the evidence describes the previous build.
         val dumpBuild = dumpVersion(snapshot.dump)?.trim()?.takeIf { it.isNotEmpty() }
@@ -321,7 +324,9 @@ internal object AutoReportManager {
                 iosActive = iosActive,
                 updatePending = updatePending,
                 capture = capture,
-                captureFailure = captureFailure
+                captureFailure = captureFailure,
+                moduleLoadAt = moduleLoadAt,
+                now = detectedAt
             )
         )
         val logs = capture?.render().orEmpty()

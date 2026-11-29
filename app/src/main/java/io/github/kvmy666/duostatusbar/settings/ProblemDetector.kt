@@ -32,7 +32,11 @@ internal data class ProblemInputs(
      */
     val updatePending: Boolean = false,
     val capture: RootCapture? = null,
-    val captureFailure: String? = null
+    val captureFailure: String? = null,
+    /** When the running module wrote its load stamp, or 0 when unknown. Bounds the load grace. */
+    val moduleLoadAt: Long = 0L,
+    /** The moment this detection runs, or 0 when unknown. Bounds the load grace. */
+    val now: Long = 0L
 )
 
 /**
@@ -57,6 +61,9 @@ internal object ProblemDetector {
     const val LOCATION_ZIP = "zip"
     const val LOCATION_SAFE_MODE = "safe-mode"
     const val LOCATION_SYSTEMUI = "systemui"
+
+    /** How long a just-loaded module may take to write its first status before state is unreadable. */
+    const val MODULE_REPORT_GRACE_MS = 3L * 60L * 1000L
 
     private val ATTACH_EXHAUSTED = Regex("""(?i)attach failed after \d+ attempts""")
     private val OWNER_DUO = Regex("""(?i)owner=duo\b""")
@@ -94,7 +101,7 @@ internal object ProblemDetector {
         ) {
             found += DetectedProblem("fallback", LOCATION_RIVE)
         }
-        if (!inputs.updatePending) found += hookProblems(records)
+        if (!inputs.updatePending) found += hookProblems(inputs, records)
         collectorProblem(inputs)?.let(found::add)
 
         // One problem per stable type|location; the first detail is kept.
@@ -152,8 +159,11 @@ internal object ProblemDetector {
     private fun moduleProblems(inputs: ProblemInputs): DetectedProblem? {
         if (!inputs.moduleEnabled) return null
         // An enabled module whose state the app could not read is a reporting failure, not "healthy".
+        // A module that just loaded gets a short grace to write its first status, so a fresh process is
+        // not reported as unreadable before it had a chance to publish.
         if (inputs.moduleState == null) {
-            return DetectedProblem("module", LOCATION_REPORT, "state unreadable")
+            return if (inModuleGrace(inputs)) null
+            else DetectedProblem("module", LOCATION_REPORT, "state unreadable")
         }
         return when (inputs.moduleState) {
             // A pending update is a normal, loaded module: the app is just newer than System UI.
@@ -165,14 +175,26 @@ internal object ProblemDetector {
             } else {
                 null
             }
-            // Loaded but the settings channel is rejected: a real failure, not a turned-off module.
-            ModuleState.NOT_REPORTING -> DetectedProblem(
-                "module",
-                LOCATION_REPORT,
-                "state=${inputs.moduleState}"
-            )
+            // Loaded but the settings channel is rejected: a real failure, not a turned-off module. The
+            // same grace applies so a freshly loaded module is not called unreadable on its first read.
+            ModuleState.NOT_REPORTING -> if (inModuleGrace(inputs)) {
+                null
+            } else {
+                DetectedProblem(
+                    "module",
+                    LOCATION_REPORT,
+                    "state=${inputs.moduleState}"
+                )
+            }
             else -> null
         }
+    }
+
+    /** True while a module that loaded [moduleLoadAt] has not yet had [MODULE_REPORT_GRACE_MS]. */
+    private fun inModuleGrace(inputs: ProblemInputs): Boolean {
+        if (inputs.moduleLoadAt <= 0L || inputs.now <= 0L) return false
+        val since = inputs.now - inputs.moduleLoadAt
+        return since >= 0L && since < MODULE_REPORT_GRACE_MS
     }
 
     private fun crashProblems(inputs: ProblemInputs): DetectedProblem? {
@@ -202,15 +224,29 @@ internal object ProblemDetector {
             parsed.scope?.contains("com.android.systemui", ignoreCase = true) == true
     }
 
-    private fun hookProblems(records: String): List<DetectedProblem> {
-        val found = ArrayList<DetectedProblem>()
-        // Only a genuine install failure is a hook problem. A missing optional panel hook is recorded
-        // in the report (panelFallback=attach-order); the panel simply falls back to attach order.
-        if (containsAny(records, "hook failed", "install failed")) {
-            found += DetectedProblem("hook", LOCATION_HOOK)
+    private fun hookProblems(inputs: ProblemInputs, records: String): List<DetectedProblem> {
+        // Optional shade/panel lines are expected when Duo demonstrably draws or iOS owns the bar: the
+        // panel simply falls back to attach order, and a duplicate attach does not matter. When nothing
+        // draws those same lines stay evidence that the bar may not attach, so they still trigger. A
+        // genuine required-hook failure is never filtered, even while Duo draws.
+        val optionalIsFallback = barIsDrawn(inputs.status) || inputs.iosActive
+        val requiredFailure = records.lineSequence().any { line ->
+            containsAny(line, "hook failed", "install failed") &&
+                !(optionalIsFallback && optionalShadeLine(line))
         }
-        return found
+        return if (requiredFailure) listOf(DetectedProblem("hook", LOCATION_HOOK)) else emptyList()
     }
+
+    private fun barIsDrawn(status: String): Boolean =
+        containsAny(status, "attached=true") ||
+            (containsAny(status, "stage=2") && containsAny(status, "renderer=Rive"))
+
+    private fun optionalShadeLine(line: String): Boolean =
+        line.contains("onShadeOrQsExpanded", ignoreCase = true) ||
+            line.contains("panelFallback=attach-order", ignoreCase = true) ||
+            line.contains("PANEL_HOOK_ABSENT", ignoreCase = true) ||
+            (line.contains("PanelType", ignoreCase = true) &&
+                containsAny(line, "ClassNotFound", "panel owner falls back"))
 
     private fun collectorProblem(inputs: ProblemInputs): DetectedProblem? {
         val failure = inputs.captureFailure
