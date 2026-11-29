@@ -12,6 +12,11 @@ Version 2.1.7 (117) sends one diagnostic report after each update for users who 
 - A report whose upload response timed out after the phone finished sending it is recorded as delivered, so the same report is not sent again.
 - Devices without the optional shade/QS coverage hook use the attach-order fallback without raising a problem report; the hook is also found when the ROM declares it with a primitive boolean.
 - A module that has just loaded has three minutes to write its first status before the app reports its state as unreadable.
+- Duo stays in place on the first attach after a restart: the position is recomputed when the status bar lays out instead of leaving the element off-screen.
+- The simple drawing (used when Rive cannot start) gets the same box and is drawn instead of disappearing and falling back to the stock icons.
+- Setting the developer stage to 1 switches the live element to the simple drawing with no System UI restart.
+- The app previews use the simple drawing instead of crashing when the Rive runtime is missing or too many previews would run at once.
+- A failed visibility check now writes one line naming the reason and the responsible view, and a removed simple-drawing element names who detached it.
 - Restart the phone once after updating so System UI loads the new version.
 
 # Duo Status Bar 2.1.6

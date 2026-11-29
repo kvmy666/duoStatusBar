@@ -1,4 +1,4 @@
-# source: /home/abdulkarim/duoStatusBar/.pm/evidence/u1129/duo-report-20261127-201948/diagnostics-dump.txt lines 9-10, 2014-2016, 2069, 2079, 2095 (CPH2747 2.1.4); real lines, not synthesized
+# source: .pm/evidence/u1129/duo-report-20261127-201948/diagnostics-dump.txt lines 9-10, 2014-2016, 2069, 2079, 2095 (CPH2747 2.1.4); real lines, not synthesized
 rom adapter:
   id=oxygenos label=OxygenOS / OnePlus
   ios v2 diag:

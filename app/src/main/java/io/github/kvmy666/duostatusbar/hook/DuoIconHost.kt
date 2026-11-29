@@ -527,7 +527,7 @@ internal class DuoIconHost(private val context: Context) {
      *
      * A right-seat translation is only valid for the (container width, child left) pair it was computed
      * from. The first attach sees the pre-hide/pre-layout pair, so hiding the stock icons moves both
-     * numbers and the old translation points past the window (measured x=1112 on a 1080 px screen).
+     * numbers and the old translation points past the window.
      * Ownership is the view, not the container: two views may live in one container, and each needs its
      * own stale check/listener. It never resizes or reparents the view (C2).
      */
@@ -1883,7 +1883,7 @@ internal class DuoIconHost(private val context: Context) {
             candidate.onReady {
                 candidate.ui.post {
                     // Re-seat before the proof: the container width or the child left may have changed
-                    // while the element was binding (BUG-2: 53x60 at x=1094 used to pass and hide stock).
+                    // while the element was binding (BUG-2: an off-window box used to pass and hide stock).
                     applyExtraLayout(slot)
                     when (val outcome = judgeBox(
                         candidate.ui,
