@@ -100,18 +100,12 @@ class AutoReportBaselineTest {
 
     private class FakeSender(var zipOutcome: SendOutcome = SendOutcome.Sent) : AutoReportSender {
         var zipCalls = 0
-        var summaryCalls = 0
         val zipCaptions = mutableListOf<String>()
 
         override fun sendZip(artifact: ZipArtifact, caption: String): SendOutcome {
             zipCalls++
             zipCaptions += caption
             return zipOutcome
-        }
-
-        override fun sendSummary(text: String, caption: String): SendOutcome {
-            summaryCalls++
-            return SendOutcome.Sent
         }
     }
 
@@ -150,7 +144,6 @@ class AutoReportBaselineTest {
         assertEquals(PulseAction.BASELINE_SENT, result.action)
         assertEquals(1, result.sends)
         assertEquals(1, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(1, zipper.calls)
         assertEquals(117, store.state.baselineSentVersion)
         assertTrue(store.state.pending.isEmpty())
@@ -222,7 +215,6 @@ class AutoReportBaselineTest {
 
         assertEquals(PulseAction.ZIP_SENT, result.action)
         assertEquals("one send only", 1, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(1, zipper.calls)
         assertEquals(117, store.state.baselineSentVersion)
         assertTrue(store.state.sent.any { it.startsWith("attach|attach|") })
@@ -248,7 +240,6 @@ class AutoReportBaselineTest {
 
         assertEquals(PulseAction.BASELINE_SENT, result.action)
         assertEquals(1, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertTrue(sender.zipCaptions.single().contains("known:"))
         assertTrue(store.state.counts.isEmpty())
         assertEquals(117, store.state.baselineSentVersion)
@@ -273,7 +264,6 @@ class AutoReportBaselineTest {
 
         assertEquals(PulseAction.DEFERRED, result.action)
         assertEquals("evidence-thin", result.detail)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(0, sender.zipCalls)
         assertEquals("a deferred baseline must not stamp the version", 0, store.state.baselineSentVersion)
         assertFalse("a not-current module waits for boot/app-open", result.baselineDeferred)
@@ -317,7 +307,6 @@ class AutoReportBaselineTest {
             assertFalse("a pending restart waits for a boot/app-open", result.baselineDeferred)
         }
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(0, store.state.baselineSentVersion)
     }
 
@@ -398,7 +387,6 @@ class AutoReportBaselineTest {
         assertEquals(PulseAction.DEFERRED, result.action)
         assertEquals("evidence-thin", result.detail)
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals("the queued problem must survive", listOf(queued), store.state.pending)
         assertEquals(0, store.state.baselineSentVersion)
     }
@@ -514,7 +502,6 @@ class AutoReportBaselineTest {
 
         assertEquals(PulseAction.SKIPPED_CONSENT, result.action)
         assertEquals("the revoked consent must win over the collector", 0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(0, zipper.calls)
         assertEquals(0, store.state.baselineSentVersion)
         assertEquals("a revoked consent must not persist progress", 0, store.saves)
@@ -698,11 +685,13 @@ class AutoReportBaselineTest {
         assertTrue(store.state.sent.any { it.startsWith("attach|attach|") })
 
         val second = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
+        assertEquals(PulseAction.NOTHING, second.action)
         assertEquals("the repeat is only counted, never zipped again", 1, sender.zipCalls)
+        assertEquals(0, second.sends)
+        assertEquals(1, store.state.sendsToday)
         assertEquals(117, store.state.baselineSentVersion)
         assertTrue(store.state.pending.isEmpty())
-        assertEquals(1, second.sends)
-        assertEquals(PulseAction.SUMMARY_SENT, second.action)
+        assertEquals("the repeat is counted", 1, store.state.counts["attach|attach|2.1.7|CPH2747"])
     }
 
     /**
@@ -731,10 +720,13 @@ class AutoReportBaselineTest {
         assertTrue(store.state.sent.any { it.startsWith("attach|attach|") })
 
         val second = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
+        assertEquals(PulseAction.NOTHING, second.action)
         assertEquals("a delivery-unknown report is never re-sent", 1, sender.zipCalls)
+        assertEquals(0, second.sends)
+        assertEquals(1, store.state.sendsToday)
         assertEquals(117, store.state.baselineSentVersion)
         assertTrue(store.state.pending.isEmpty())
-        assertEquals(PulseAction.SUMMARY_SENT, second.action)
+        assertEquals("the repeat is counted", 1, store.state.counts["attach|attach|2.1.7|CPH2747"])
     }
 
     private companion object {

@@ -69,7 +69,6 @@ class AutoReportWorkerTest {
             PulseAction.FAILED to PulseAttempt.RETRY,
             PulseAction.NOTHING to PulseAttempt.SUCCESS,
             PulseAction.ZIP_SENT to PulseAttempt.SUCCESS,
-            PulseAction.SUMMARY_SENT to PulseAttempt.SUCCESS,
             PulseAction.CAPPED to PulseAttempt.SUCCESS,
             PulseAction.SKIPPED_CONSENT to PulseAttempt.SUCCESS
         )

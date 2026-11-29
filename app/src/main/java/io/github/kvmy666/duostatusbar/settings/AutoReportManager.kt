@@ -20,7 +20,6 @@ import io.github.kvmy666.duostatusbar.ui.moduleLogFromDump
 import io.github.kvmy666.duostatusbar.ui.reportEvidence
 import io.github.kvmy666.duostatusbar.ui.reportRom
 import io.github.kvmy666.duostatusbar.ui.writeReportZip
-import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.withLock
 
@@ -171,7 +170,7 @@ internal object AutoReportManager {
             identity = identity,
             collector = { collect(app) },
             zipper = { zip(app, it) },
-            sender = RelaySender(app),
+            sender = RelaySender(),
             baseline = baselineTarget(app)
         ).run()
     }
@@ -440,23 +439,11 @@ internal object AutoReportManager {
     }
 
     /** Relay-only sender: never the direct bot-token route, never a notification. */
-    private class RelaySender(private val context: Context) : AutoReportSender {
+    private class RelaySender : AutoReportSender {
 
         override fun sendZip(artifact: ZipArtifact, caption: String): SendOutcome {
             val file = artifact.file ?: return SendOutcome.Failed("no-file")
             return toOutcome(TelegramLog.sendRelayOnly(file, caption))
-        }
-
-        override fun sendSummary(text: String, caption: String): SendOutcome {
-            val file = File(context.cacheDir, "duo-auto-summary-${System.currentTimeMillis()}.txt")
-            return try {
-                file.writeText(text)
-                toOutcome(TelegramLog.sendRelayOnly(file, caption))
-            } catch (t: Throwable) {
-                SendOutcome.Failed(t.javaClass.simpleName)
-            } finally {
-                runCatching { file.delete() }
-            }
         }
 
         private fun toOutcome(result: TelegramLog.RelaySendResult): SendOutcome =

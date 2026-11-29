@@ -60,7 +60,7 @@ internal object AutoReportLedger {
     ): AutoReportState {
         val fingerprint = ProblemDetector.fingerprint(problem, version, model)
         if (state.sent.contains(fingerprint)) {
-            // Already delivered once: only bump the counter carried in the next summary.
+            // Already delivered once: only bump the counter carried in the next report.
             val next = (state.counts[fingerprint] ?: 0) + 1
             val counts = LinkedHashMap(state.counts)
             counts[fingerprint] = next
@@ -101,10 +101,6 @@ internal object AutoReportLedger {
             overflow = 0
         )
     }
-
-    /** A delivered summary carries every known count and the overflow marker. */
-    fun summaryDelivered(state: AutoReportState): AutoReportState =
-        state.copy(counts = emptyMap(), overflow = 0)
 
     /** Only a delivered baseline stamps the version; a failed upload is retried. */
     fun baselineDelivered(state: AutoReportState, versionCode: Int): AutoReportState =

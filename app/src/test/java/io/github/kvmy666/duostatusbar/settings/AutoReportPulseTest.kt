@@ -18,8 +18,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * One pulse: consent gate, one ZIP for new problems, one summary for counter bumps, the daily cap, and
- * reporter failures that become retryable fingerprints. All collection/sending is faked; the cost and
+ * One pulse: consent gate, one ZIP for new problems, the daily cap, and reporter failures that become
+ * retryable fingerprints. All collection/sending is faked; the cost and
  * the privacy of the real ZIP writer are measured here.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -74,24 +74,13 @@ class AutoReportPulseTest {
         }
     }
 
-    private class FakeSender(
-        var zipOutcome: SendOutcome = SendOutcome.Sent,
-        var summaryOutcome: SendOutcome = SendOutcome.Sent
-    ) : AutoReportSender {
+    private class FakeSender(var zipOutcome: SendOutcome = SendOutcome.Sent) : AutoReportSender {
         var zipCalls = 0
-        var summaryCalls = 0
         val zipCaptions = mutableListOf<String>()
-        val summaries = mutableListOf<String>()
         override fun sendZip(artifact: ZipArtifact, caption: String): SendOutcome {
             zipCalls++
             zipCaptions += caption
             return zipOutcome
-        }
-
-        override fun sendSummary(text: String, caption: String): SendOutcome {
-            summaryCalls++
-            summaries += text
-            return summaryOutcome
         }
     }
 
@@ -135,7 +124,6 @@ class AutoReportPulseTest {
         assertEquals(PulseAction.SKIPPED_CONSENT, result.action)
         assertEquals(0, collector.calls)
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
     }
 
     @Test
@@ -147,7 +135,6 @@ class AutoReportPulseTest {
         assertEquals(PulseAction.SKIPPED_CONSENT, result.action)
         assertEquals(0, collector.calls)
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(ConsentState.NO, store.state.consent)
     }
 
@@ -176,7 +163,6 @@ class AutoReportPulseTest {
         val result = pulse(store, sender = sender).run()
         assertEquals(PulseAction.NOTHING, result.action)
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(0, result.sends)
     }
 
@@ -187,7 +173,6 @@ class AutoReportPulseTest {
         val result = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
         assertEquals(PulseAction.ZIP_SENT, result.action)
         assertEquals(1, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(1, result.sends)
         assertTrue(store.state.sent.any { it.startsWith("attach|attach|") })
         assertTrue(store.state.pending.isEmpty())
@@ -210,19 +195,44 @@ class AutoReportPulseTest {
     }
 
     @Test
-    fun `a repeat summary carries no why-sent trigger`() {
+    fun `a repeat of a sent fingerprint is counted but not uploaded`() {
+        val store = FakeStore()
+        val zipper = FakeZipper()
+        val sender = FakeSender()
+        val first = pulse(store, FakeCollector(problems = listOf(attach)), zipper, sender).run()
+        assertEquals(PulseAction.ZIP_SENT, first.action)
+        assertEquals(1, sender.zipCalls)
+        val repeat = pulse(store, FakeCollector(problems = listOf(attach)), zipper, sender).run()
+        assertEquals(PulseAction.NOTHING, repeat.action)
+        assertEquals(1, zipper.calls)
+        assertEquals("no second zip", 1, sender.zipCalls)
+        assertEquals(0, repeat.sends)
+        assertEquals("the repeat is counted", 1, store.state.counts["attach|attach|2.1.2|CPH2747"])
+        assertEquals("the daily cap is not consumed", 1, store.state.sendsToday)
+        assertTrue(store.state.pending.isEmpty())
+    }
+
+    @Test
+    fun `a later new problem zip still carries the known repeat count`() {
         val store = FakeStore()
         val zipper = FakeZipper()
         val sender = FakeSender()
         pulse(store, FakeCollector(problems = listOf(attach)), zipper, sender).run()
-        val repeat = pulse(store, FakeCollector(problems = listOf(attach)), zipper, sender).run()
-        assertEquals(PulseAction.SUMMARY_SENT, repeat.action)
-        assertEquals(1, zipper.calls)
-        assertEquals("no second zip", 1, sender.zipCalls)
-        assertEquals(1, sender.summaryCalls)
-        val summary = sender.summaries.single()
-        assertFalse(summary.contains("=== why sent ==="))
-        assertFalse(summary.contains("fingerprints that triggered"))
+        pulse(store, FakeCollector(problems = listOf(attach)), zipper, sender).run()
+
+        val next = pulse(
+            store,
+            FakeCollector(problems = listOf(DetectedProblem("fallback", "rive"))),
+            zipper,
+            sender
+        ).run()
+
+        assertEquals(PulseAction.ZIP_SENT, next.action)
+        assertEquals(2, sender.zipCalls)
+        val caption = sender.zipCaptions.last()
+        assertTrue(caption.contains("new: fallback|rive|2.1.2|CPH2747"))
+        assertTrue("the known count rides in the new zip", caption.contains("known:"))
+        assertTrue(caption.contains("attach|attach|2.1.2|CPH2747=1"))
     }
 
     @Test
@@ -237,7 +247,6 @@ class AutoReportPulseTest {
         }
         assertEquals(0, zipper.calls)
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertTrue(store.state.pending.isEmpty())
         assertTrue(store.state.sent.isEmpty())
     }
@@ -298,18 +307,20 @@ class AutoReportPulseTest {
     }
 
     @Test
-    fun `a repeat sends one summary then a quiet pulse sends nothing`() {
+    fun `a repeat is counted and a quiet pulse sends nothing`() {
         val store = FakeStore()
         val sender = FakeSender()
         pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
         val repeat = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
-        assertEquals(PulseAction.SUMMARY_SENT, repeat.action)
+        assertEquals(PulseAction.NOTHING, repeat.action)
         assertEquals(1, sender.zipCalls)
-        assertEquals(1, sender.summaryCalls)
-        assertTrue(sender.summaries.first().contains("attach|attach"))
+        assertEquals(0, repeat.sends)
+        assertEquals(1, store.state.counts["attach|attach|2.1.2|CPH2747"])
+        assertEquals(1, store.state.sendsToday)
         val quiet = pulse(store, FakeCollector(problems = emptyList()), sender = sender).run()
         assertEquals(PulseAction.NOTHING, quiet.action)
-        assertEquals(1, sender.summaryCalls)
+        assertEquals(1, sender.zipCalls)
+        assertEquals(0, quiet.sends)
     }
 
     @Test
@@ -354,20 +365,6 @@ class AutoReportPulseTest {
     }
 
     @Test
-    fun `a summary send failure is retried`() {
-        val store = FakeStore()
-        val sender = FakeSender()
-        pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
-        sender.summaryOutcome = SendOutcome.Failed("SocketTimeoutException")
-        val failed = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
-        assertEquals(PulseAction.FAILED, failed.action)
-        sender.summaryOutcome = SendOutcome.Sent
-        val retried = pulse(store, FakeCollector(problems = emptyList()), sender = sender).run()
-        assertEquals(PulseAction.ZIP_SENT, retried.action)
-        assertTrue(sender.zipCaptions.last().contains("reporter|upload:SocketTimeoutException"))
-    }
-
-    @Test
     fun `a failed upload does not consume the daily cap`() {
         val store = FakeStore()
         val sender = FakeSender(zipOutcome = SendOutcome.Failed("IOException"))
@@ -391,39 +388,6 @@ class AutoReportPulseTest {
         assertEquals(PulseAction.ZIP_SENT, retried.action)
         assertEquals(1, retried.sends)
         assertEquals(1, store.state.sendsToday)
-    }
-
-    @Test
-    fun `a failed summary does not consume the daily cap`() {
-        val store = FakeStore()
-        val sender = FakeSender()
-        pulse(store, FakeCollector(problems = listOf(attach)), sender = sender, maxPerDay = 2).run()
-        assertEquals(1, store.state.sendsToday)
-
-        sender.summaryOutcome = SendOutcome.Failed("SocketTimeoutException")
-        val failed = pulse(
-            store,
-            FakeCollector(problems = listOf(attach)),
-            sender = sender,
-            maxPerDay = 2
-        ).run()
-        assertEquals(PulseAction.FAILED, failed.action)
-        assertEquals(0, failed.sends)
-        assertEquals("a failed summary must not use the daily cap", 1, store.state.sendsToday)
-
-        sender.summaryOutcome = SendOutcome.Sent
-        val retried = pulse(
-            store,
-            FakeCollector(problems = emptyList()),
-            sender = sender,
-            maxPerDay = 2
-        ).run()
-        // The failed summary queued a reporter fingerprint, so the retry ships a ZIP, not a summary;
-        // the point is that the cap still allowed it.
-        assertEquals(PulseAction.ZIP_SENT, retried.action)
-        assertEquals(1, retried.sends)
-        assertEquals(2, store.state.sendsToday)
-        assertTrue(sender.zipCaptions.last().contains("reporter|upload:SocketTimeoutException"))
     }
 
     @Test
@@ -579,7 +543,6 @@ class AutoReportPulseTest {
         assertEquals(0, result.sends)
         assertEquals(0, zipper.calls)
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals("the queue must be kept", listOf(queued), store.state.pending)
         assertEquals("the counts must be kept", counts, store.state.counts)
         assertEquals(0, store.state.baselineSentVersion)
@@ -629,7 +592,6 @@ class AutoReportPulseTest {
         assertEquals(PulseAction.DEFERRED, result.action)
         assertFalse("a never-loaded module waits for boot/app-open", result.baselineDeferred)
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(counts, store.state.counts)
     }
 
@@ -648,7 +610,6 @@ class AutoReportPulseTest {
         assertEquals(PulseAction.DEFERRED, result.action)
         assertFalse("a stale module waits for boot/app-open", result.baselineDeferred)
         assertEquals(0, sender.zipCalls)
-        assertEquals(0, sender.summaryCalls)
         assertEquals(counts, store.state.counts)
     }
 

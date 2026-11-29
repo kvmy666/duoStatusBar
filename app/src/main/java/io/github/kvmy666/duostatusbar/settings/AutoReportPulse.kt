@@ -8,7 +8,6 @@ internal enum class PulseAction {
     NOTHING,
     ZIP_SENT,
     BASELINE_SENT,
-    SUMMARY_SENT,
     CAPPED,
     FAILED,
     DEFERRED
@@ -78,13 +77,11 @@ internal sealed interface SendOutcome {
 
 internal interface AutoReportSender {
     fun sendZip(artifact: ZipArtifact, caption: String): SendOutcome
-    fun sendSummary(text: String, caption: String): SendOutcome
 }
 
 /**
- * Builds the caption/summary with only version, device model, ROM id, fingerprints and counts. A
- * fingerprint is `type|location|version|model`; no serial, IMEI, SSID, carrier, phone or account can
- * appear here.
+ * Builds the caption with only version, device model, ROM id, fingerprints and counts. A fingerprint
+ * is `type|location|version|model`; no serial, IMEI, SSID, carrier, phone or account can appear here.
  */
 internal object AutoReportCaption {
 
@@ -113,17 +110,6 @@ internal object AutoReportCaption {
         }
         if (overflow > 0) append("\nqueue_overflow=").append(overflow)
     }
-
-    fun summary(identity: AutoReportIdentity, counts: Map<String, Int>, overflow: Int): String = buildString {
-        appendLine("Duo Status Bar automatic problem summary")
-        appendLine(identityText(identity))
-        if (counts.isNotEmpty()) {
-            appendLine("known counts:")
-            counts.entries.take(MAX_ITEMS).forEach { appendLine("  ${it.key}=${it.value}") }
-            if (counts.size > MAX_ITEMS) appendLine("  (+${counts.size - MAX_ITEMS} more)")
-        }
-        if (overflow > 0) appendLine("queue_overflow=$overflow")
-    }.trimEnd()
 
     private fun identityText(identity: AutoReportIdentity): String = buildString {
         append("Duo Status Bar ").append(identity.version)
@@ -160,8 +146,8 @@ internal fun whySentSection(
 }.trimEnd()
 
 /**
- * One automatic-report pulse: consent gate, detection ledger, one ZIP for new problems, one compact
- * summary for counter-only pulses, the daily cap and reporter-failure retry.
+ * One automatic-report pulse: consent gate, detection ledger, one ZIP for new problems, the daily cap
+ * and reporter-failure retry.
  *
  * A consented install sends one baseline per app version — one full diagnostic ZIP even when no
  * problem is detected — plus one ZIP per new problem. R24 addendum A/B: nothing is sent before the
@@ -325,50 +311,6 @@ internal class AutoReportPulse(
                             action = PulseAction.FAILED
                             detail = "upload:${outcome.errorClass}"
                         }
-                    }
-                }
-            }
-        } else if (state.counts.isNotEmpty()) {
-            if (!AutoReportLedger.canSend(state, maxPerDay)) {
-                action = PulseAction.CAPPED
-                detail = "cap=$maxPerDay"
-            } else {
-                val caption = AutoReportCaption.zipCaption(
-                    identity,
-                    emptyList(),
-                    state.counts,
-                    state.overflow
-                )
-                val text = AutoReportCaption.summary(identity, state.counts, state.overflow)
-                if (!ConsentGate.enabled(store.load().consent, onByDefault)) {
-                    return finish(
-                        state,
-                        PulseAction.SKIPPED_CONSENT,
-                        start,
-                        problems = problems.size,
-                        sections = collected.sections,
-                        detail = "consent-revoked",
-                        persist = false
-                    )
-                }
-                val outcome = try {
-                    sender.sendSummary(text, caption)
-                } catch (t: Throwable) {
-                    SendOutcome.Failed(t.javaClass.simpleName)
-                }
-                when (outcome) {
-                    SendOutcome.Sent -> {
-                        // Only a delivered summary uses the daily cap; a failed one can retry.
-                        state = AutoReportLedger.noteAttempt(
-                            AutoReportLedger.summaryDelivered(state)
-                        )
-                        sends = 1
-                        action = PulseAction.SUMMARY_SENT
-                    }
-                    is SendOutcome.Failed -> {
-                        state = queueFailure(state, "upload", outcome.errorClass)
-                        action = PulseAction.FAILED
-                        detail = "upload:${outcome.errorClass}"
                     }
                 }
             }

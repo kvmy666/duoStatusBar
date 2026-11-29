@@ -10,6 +10,7 @@ Automatic diagnostic reports are on by default and can be turned off in Settings
 - If System UI still runs the previous build, the baseline waits and is checked about every two hours; after the update has been pending for 48 hours it is sent with a note saying so.
 - Nothing is sent after you turn automatic reports off. If you chose No before this version, the app asks once more; choosing No keeps reports off. Manual reports are unchanged.
 - A report whose upload response timed out after the phone finished sending it is recorded as delivered, so the same report is not sent again.
+- Repeated occurrences of the same problem are counted, but the app does not upload the same report again.
 - Devices without the optional shade/QS coverage hook use the attach-order fallback without raising a problem report; the hook is also found when the ROM declares it with a primitive boolean.
 - A module that has just loaded has three minutes to write its first status before the app reports its state as unreadable.
 - Duo stays in place on the first attach after a restart: the position is recomputed when the status bar lays out instead of leaving the element off-screen.
