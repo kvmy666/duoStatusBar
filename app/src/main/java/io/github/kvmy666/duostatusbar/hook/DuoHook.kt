@@ -16,6 +16,7 @@ import android.view.Display
 import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
@@ -36,6 +37,73 @@ import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.SettingsBridge
 import io.github.kvmy666.duostatusbar.ui.RestartPolicy
 import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Fires [onReady] once, as soon as [view] is attached, shown and laid out with a real box.
+ *
+ * The shade header is built before the shade opens, and its icon area is 0x0/GONE until the panel
+ * expands (measured A/B: `split_shade_status_bar vis=4`, `shade_header_system_icons 136x63 vis=0`).
+ * A `post` at capture time therefore attached too early and the bounded retry expired long before the
+ * first open. This waits for the header itself to become usable; the host retry stays as the fallback.
+ */
+internal class ShadeHeaderTrigger(
+    private val view: View,
+    private val onReady: (View) -> Unit
+) {
+    private var armed = false
+    private var fired = false
+
+    private val preDraw = ViewTreeObserver.OnPreDrawListener {
+        if (isReady()) fire()
+        true
+    }
+
+    private val layoutChange = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        if (isReady()) fire()
+    }
+
+    fun arm() {
+        if (armed) return
+        armed = true
+        try {
+            view.viewTreeObserver.addOnPreDrawListener(preDraw)
+            view.addOnLayoutChangeListener(layoutChange)
+        } catch (t: Throwable) {
+            L.w("shade header trigger arm: ${t.javaClass.simpleName}: ${t.message}")
+            detach()
+        }
+    }
+
+    fun detach() {
+        armed = false
+        try {
+            view.viewTreeObserver.removeOnPreDrawListener(preDraw)
+        } catch (_: Throwable) {
+        }
+        try {
+            view.removeOnLayoutChangeListener(layoutChange)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun isReady(): Boolean = try {
+        view.isAttachedToWindow && view.isShown && view.width > 0 && view.height > 0
+    } catch (_: Throwable) {
+        false
+    }
+
+    private fun fire() {
+        if (fired) return
+        fired = true
+        detach()
+        L.i("shade header trigger: ready (${view.width}x${view.height})")
+        try {
+            onReady(view)
+        } catch (t: Throwable) {
+            L.w("shade header trigger: ${t.javaClass.simpleName}: ${t.message}")
+        }
+    }
+}
 
 /**
  * Phase 3 entry point for the SystemUI process.
@@ -172,6 +240,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
 
     /** The pulled-down shade's header, handed over by [hookShadeHeader]. */
     private var shadeHeader: View? = null
+
+    /** Waits for a captured header to be shown and laid out before the first attach. */
+    private var shadeHeaderTrigger: ShadeHeaderTrigger? = null
 
     /**
      * The keyguard bar's own icon strip inside the shade window (FR-03b). Resolved from the adapter's
@@ -709,6 +780,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         applyDuoRegistrations()
         host?.teardown()
         host = null
+        shadeHeaderTrigger?.detach()
+        shadeHeaderTrigger = null
         attaching.set(false)
         // No attach callback may still describe the runtime that is being torn down.
         attachPending = false
@@ -1887,8 +1960,20 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 if (!features.duoRuntime) return@onMain
                                 try {
                                     if (covered != wasCovered) {
-                                        if (covered) host?.setMainBarVisible(false)
-                                        else host?.onPanelCollapsed()
+                                        if (covered) {
+                                            host?.setMainBarVisible(false)
+                                            // The header is not shown until the panel expands, so the
+                                            // retry started at boot can be expired already. Treat the
+                                            // expansion as a fresh attach event.
+                                            shadeRoot?.let { root ->
+                                                attachExtraBars(root)
+                                                shadeHeader?.let { header ->
+                                                    host?.rearmShadeAttach(header, root)
+                                                }
+                                            }
+                                        } else {
+                                            host?.onPanelCollapsed()
+                                        }
                                     }
                                     val owner = when {
                                         // In full shade QS_PANEL can stay expanded; the
@@ -2331,6 +2416,22 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     }
 
     /**
+     * Arms the header-ready trigger for [view], replacing any trigger from an earlier capture.
+     *
+     * The header is typically built while the shade is collapsed, so a plain `post` ran against a
+     * 0x0/GONE view. The trigger calls the same attach exactly once when the header is laid out; the
+     * host's bounded retry and the panel-expansion re-arm remain the fallbacks.
+     */
+    private fun armShadeHeaderTrigger(view: View) {
+        shadeHeaderTrigger?.detach()
+        val trigger = ShadeHeaderTrigger(view) { header ->
+            host?.attachShadeHeader(header, shadeRoot)
+        }
+        shadeHeaderTrigger = trigger
+        trigger.arm()
+    }
+
+    /**
      * FR-03b: the pulled-down shade's header.
      *
      * Decompiled from the device's SystemUI rather than guessed:
@@ -2368,11 +2469,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             L.i("shade header view: ${view.javaClass.name}")
                             shadeHeader = view
                             requestIconRefreshIfLive()
-                            if (features.duoRuntime) {
-                                view.post {
-                                    shadeHeader?.let { host?.attachShadeHeader(it, shadeRoot) }
-                                }
-                            }
+                            if (features.duoRuntime) armShadeHeaderTrigger(view)
                         }
                     }
                 })
@@ -2402,11 +2499,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 L.i("shade header inflated from a stub: ${view.javaClass.name}")
                                 shadeHeader = view
                                 requestIconRefreshIfLive()
-                                if (features.duoRuntime) {
-                                    view.post {
-                                        shadeHeader?.let { host?.attachShadeHeader(it, shadeRoot) }
-                                    }
-                                }
+                                if (features.duoRuntime) armShadeHeaderTrigger(view)
                             }
                         }
                     }

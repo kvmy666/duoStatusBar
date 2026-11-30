@@ -918,6 +918,18 @@ internal class DuoIconHost(private val context: Context) {
     }
 
     /**
+     * A panel expansion is a new attach event: reset the bounded retry and schedule it again.
+     *
+     * The shade header is not shown until the panel expands, so a retry started at boot is already
+     * expired by the first open. Re-arming here gives that first open the same 3 s window a later
+     * settings apply used to get by accident.
+     */
+    fun rearmShadeAttach(header: View, window: View?) {
+        clearShadeRetry()
+        scheduleShadeRetry(header, window)
+    }
+
+    /**
      * Window-only route: resolves the laid-out QS cluster from the shade window when the vendor header
      * controller has not produced a header yet (the live enable-from-off path runs after the vendor
      * `onInit`, so the cluster is already in the window). Never falls back to the header search here.
