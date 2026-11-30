@@ -1,3 +1,19 @@
+# Duo Status Bar 2.1.8
+
+Version 2.1.8 (118) fixes the problems reported in the field diagnostics and makes the module behave the same across interfaces.
+
+## Changes
+
+- The replaced icons are hidden only after the drawn ring is confirmed to be inside the status bar, so the transparent margin no longer defeats the check, and only one element is attached per bar.
+- Duo attaches without a System UI restart: a late settings change or a slow settings provider installs and attaches the element in the running System UI, and the status reads pending while the attach is queued instead of showing a failed state.
+- On Android 17, a battery drawn by the new Compose status bar, including the lock screen and Quick Settings, is resolved by its structure and hidden, so the stock battery no longer shows over the element.
+- On Samsung, iOS Wi-Fi, cellular and data-type icons refresh by their slot after the icon map loads, including icons the bar loaded before the map; turning iOS off restores the stock icons.
+- Every element follows the icon colour of its own bar rather than one colour for the whole process, and a light/dark transition is committed once after a short quiet window instead of flapping.
+- The 4G/5G label is read from the active data subscription, so using SIM 2 for data shows SIM 2's generation.
+- The Rive view is built with the module's own package context, fixing the invalid Fit index crash on some interfaces; a failure report names the actual step and the latest detail, and a stale failure is no longer shown after the runtime stops.
+- Reports no longer list the root module directory and only state whether known framework names are present; they also recover when external storage is unavailable and do not resend an upload that may have completed.
+- Restart the phone once after updating so System UI loads the new version.
+
 # Duo Status Bar 2.1.7
 
 Automatic diagnostic reports are on by default and can be turned off in Settings. Version 2.1.7 (117) sends one diagnostic report after each update, so a healthy-looking device is also visible in the field.
