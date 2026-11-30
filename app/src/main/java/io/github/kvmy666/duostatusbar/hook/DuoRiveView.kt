@@ -605,36 +605,84 @@ internal object RiveBindReport {
 
     private val lock = Any()
 
-    @Volatile
+    /**
+     * Which Rive attempt the current failure belongs to.
+     *
+     * The report is process-wide (the dump and the app status read it after the view is torn down), but
+     * a failure is only meaningful for the attempt that produced it. DNY-NX9 20261130-171124 printed a
+     * stage=2 `box` failure in a stage=0/stopped process because the old report never expired: the
+     * generation makes an attempt's failure unreachable as soon as a newer attempt begins, and
+     * [DuoIconHost.teardown] drops it entirely.
+     */
+    private var generation: Long = 0L
+    private var failureGeneration: Long = -1L
     private var failure: RiveBindFailure? = null
 
-    /** Records the newest failure; the one-shot log is emitted by the view, not here. */
+    /**
+     * Starts a new attempt generation and clears the older failure. Called only when Rive is actually
+     * attempted, never on a Canvas-only pass, so the fallback cannot erase a real Rive failure that
+     * still describes the current runtime.
+     */
+    fun beginAttempt(): Long = synchronized(lock) {
+        generation += 1
+        failure = null
+        failureGeneration = -1L
+        generation
+    }
+
+    /** Records the newest failure for the current generation; the one-shot log is emitted by the view. */
     fun record(reason: String, detail: String) {
         synchronized(lock) {
             failure = RiveBindFailure(token(reason, 40), detail)
+            failureGeneration = generation
         }
     }
 
     /** Records only when nothing failed yet (the host's generic fallback must not mask a real reason). */
     fun recordIfAbsent(reason: String, detail: String) {
         synchronized(lock) {
-            if (failure == null) failure = RiveBindFailure(token(reason, 40), detail)
+            if (currentLocked() == null) {
+                failure = RiveBindFailure(token(reason, 40), detail)
+                failureGeneration = generation
+            }
         }
     }
 
-    fun last(): RiveBindFailure? = failure
+    /** The current generation's failure; an older attempt's failure is invisible. */
+    fun last(): RiveBindFailure? = synchronized(lock) { currentLocked() }
 
-    /** Drops an older failure once a later bind/state-machine start succeeded. */
+    /** Drops an older failure once a later bind/state-machine start succeeded or the runtime stopped. */
     fun clear() {
         synchronized(lock) {
             failure = null
+            failureGeneration = -1L
         }
     }
 
-    fun reason(): String? = failure?.reason
+    /** Alias for [clear]: the failure no longer describes the current runtime. */
+    fun invalidate() = clear()
+
+    fun reason(): String? = last()?.reason
+
+    /**
+     * The failure only while the runtime is at Rive stage. A stage 0/1 (off / icons-only) dump must not
+     * print a Rive failure at all; stage 2 keeps it, so a failed attempt that fell back to Canvas still
+     * shows the reason it did.
+     */
+    fun lastForStage(stage: Int): RiveBindFailure? =
+        if (stage < DuoGuard.RIVE) null else last()
+
+    fun reasonForStage(stage: Int): String? = lastForStage(stage)?.reason
+
+    private fun currentLocked(): RiveBindFailure? =
+        if (failureGeneration == generation) failure else null
 
     internal fun resetForTest() {
-        clear()
+        synchronized(lock) {
+            generation = 0L
+            failure = null
+            failureGeneration = -1L
+        }
     }
 
     /** One line token: no newlines and a bounded length, so a report stays parseable. */

@@ -53,7 +53,8 @@ internal class HookReporter(
                 attached = element != null,
                 settings = settings,
                 riveAttempts = DuoGuard(ctx).attempts(),
-                riveBind = RiveBindReport.reason(),
+                // Only a Rive-stage runtime may claim a bind failure; stage 0/1 is not attempting Rive.
+                riveBind = RiveBindReport.reasonForStage(stage),
                 attachPending = pending
             )
             // L already prefixes process/pid; drop the status's own copy so the log line has one

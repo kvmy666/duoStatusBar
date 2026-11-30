@@ -130,6 +130,38 @@ internal fun ensureInjectedViewId(view: View, parent: ViewGroup?) {
     }
 }
 
+/**
+ * The snapshot one element draws: the shared state, with its own foreground colour when the caller
+ * supplies a per-surface provider. Measured on 20261130-122727: the main bar and the keyguard bar want
+ * different foregrounds (main black, keyguard white), so one snapshot cannot be reused verbatim.
+ *
+ * Pure and internal so it is tested without a host: a null provider returns the input unchanged.
+ */
+internal fun visualForElement(
+    v: DuoVisual,
+    target: DuoElement,
+    fgFor: ((DuoElement) -> Int)?
+): DuoVisual = if (fgFor == null) v else v.copy(fgColor = fgFor(target))
+
+/**
+ * The app-facing fallback line. It carries the latest bind reason *and* detail (moto g04s
+ * 20261130-011500 lost the `start` detail when the report named only the reason), tokenised to one
+ * bounded line. A null failure keeps the historical wording for a precheck that never attempted a
+ * bind.
+ */
+internal fun fallbackReportText(
+    boxFailure: Boolean,
+    model: String,
+    failure: RiveBindFailure?
+): String {
+    val verb = if (boxFailure) "draw" else "bind"
+    val fallbackReason = if (boxFailure) "box" else "bind"
+    val reason = failure?.let { RiveBindReport.token(it.reason, 40) } ?: fallbackReason
+    val detail = failure?.let { RiveBindReport.token(it.detail, 120) }
+    val parenthesised = if (detail == null) "reason=$reason" else "reason=$reason detail=$detail"
+    return "Rive did not $verb on $model ($parenthesised); using the simple drawing"
+}
+
 internal class DuoIconHost(private val context: Context) {
 
     /** Where the element view is actually added. Usually the strip; the lock frame when the ring is pinned. */
@@ -593,7 +625,7 @@ internal class DuoIconHost(private val context: Context) {
     }
 
     /** Pushes a snapshot at every element that is drawing, in every bar. */
-    fun render(v: DuoVisual) {
+    fun render(v: DuoVisual, fgFor: ((DuoElement) -> Int)? = null) {
         if (v.middleMode != laidOutMiddle) {
             laidOutMiddle = v.middleMode
             // Margins only. A full relayout here would re-seat a centered ring, and resizing the Rive
@@ -604,7 +636,7 @@ internal class DuoIconHost(private val context: Context) {
         }
         for (target in allElements()) {
             try {
-                target.render(v)
+                target.render(visualForElement(v, target, fgFor))
             } catch (t: Throwable) {
                 L.w("render: ${t.javaClass.simpleName}: ${t.message}")
             }
@@ -3860,19 +3892,18 @@ internal class DuoIconHost(private val context: Context) {
         } else {
             RiveBindReport.recordIfAbsent("bind", "element not bound")
         }
-        val reason = RiveBindReport.reason() ?: (if (boxFailure) "box" else "bind")
+        val failure = RiveBindReport.last()
+        val reason = failure?.reason ?: (if (boxFailure) "box" else "bind")
         if (boxFailure) {
             L.w("Rive element not drawable - falling back to Canvas (reason=$reason)")
         } else {
             L.w("Rive element did not bind - falling back to Canvas (reason=$reason)")
         }
         // Tell the app so it can ask the user to send the log; this is the failure we most need evidence for.
-        val report = if (boxFailure) {
-            "Rive did not draw on ${android.os.Build.MODEL} (reason=$reason); using the simple drawing"
-        } else {
-            "Rive did not bind on ${android.os.Build.MODEL} (reason=$reason); using the simple drawing"
-        }
-        DuoSettingsClient.reportFallback(context, report)
+        DuoSettingsClient.reportFallback(
+            context,
+            fallbackReportText(boxFailure, android.os.Build.MODEL, failure)
+        )
         val canvas = try {
             DuoCanvasView(context, ringPart(), appliedDesignStyle).also { it.start() }
         } catch (t: Throwable) {
@@ -4123,6 +4154,9 @@ internal class DuoIconHost(private val context: Context) {
         }
         guard.noteRiveAttempt()
         Breadcrumb.step("rive:start")
+        // Only a real Rive attempt starts a generation: a Canvas-only pass must not erase a failure
+        // that still describes this runtime (see RiveBindReport).
+        RiveBindReport.beginAttempt()
         val rive = DuoRiveView(context, part, appliedDesignStyle)
         if (!rive.start()) {
             // A clean failure, not a death: hand the attempt back so the breaker only counts crashes.
@@ -4434,6 +4468,8 @@ internal class DuoIconHost(private val context: Context) {
      */
     fun teardown(restoreStock: Boolean = true, resetGeometry: Boolean = true) {
         L.i("teardown: removing Duo element and restoring stock icons (element=${element != null}, extras=${extras.size}, restoreStock=$restoreStock)")
+        // A stopped/off runtime must not keep printing a stale Rive failure in the status or the dump.
+        RiveBindReport.clear()
         // A pending re-hide and the "hidden for AOD" latch belong to the element that is going away.
         // The caller saved the rebuild plan before this call (see [rebuildForLiveSettings]), so clearing
         // it here cannot swallow a live change; it only stops stale state from leaking into the next
