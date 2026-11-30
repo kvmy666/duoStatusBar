@@ -145,12 +145,12 @@ class IosV2DiagTest {
         iosPercentInside = true
     )
 
-    private fun blockLines(tree: Tree, settings: ModuleSettings): List<String> {
+    private fun blockLines(tree: Tree, settings: ModuleSettings, stage: Int = 0): List<String> {
         val shade = FrameLayout(context)
         val dump = Diag.collect(
             context,
             tree.root,
-            0,
+            stage,
             settings,
             null,
             extraRoots = listOf("shade window" to shade)
@@ -256,9 +256,17 @@ class IosV2DiagTest {
     fun `timing delivery inventory and a structured rive bind line are reported`() {
         val tree = Tree(context)
         registerAll(tree)
+        RiveBindReport.beginAttempt()
         RiveBindReport.record("poll", "no view model instance after 25 polls")
 
-        val lines = blockLines(tree, iosSettings())
+        // A failure is only current at Rive stage; a stage 0 dump must not print it.
+        val stage0 = blockLines(tree, iosSettings(), stage = 0)
+        assertFalse(
+            "stage 0 must not print a rive bind line: $stage0",
+            stage0.any { it.trim().startsWith("rive bind:") }
+        )
+
+        val lines = blockLines(tree, iosSettings(), stage = 2)
 
         val timing = lineAfter(lines, "ios v2 timing:")
         assertTrue("timing: $timing", timing.contains("activatedAt="))
