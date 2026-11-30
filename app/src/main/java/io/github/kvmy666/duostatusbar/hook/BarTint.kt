@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import io.github.kvmy666.duostatusbar.L
 import java.util.Collections
 import java.util.WeakHashMap
@@ -25,6 +26,9 @@ internal object BarTint {
 
     const val BLACK = DuoMapping.BLACK
     const val WHITE = DuoMapping.WHITE
+
+    /** Bound on any view-tree walk, so a broken parent chain can never spin the main thread. */
+    private const val MAX_TREE_DEPTH = 512
 
     /**
      * The owner-less path. It keeps the pre-L2-2 two-reading rule exactly (no pairing gap, no quiet
@@ -133,13 +137,22 @@ internal object BarTint {
     }
 
     /**
-     * Black or white to draw the element in. [owner]'s captured colour first, then the global capture,
-     * then the system day/night setting.
+     * Black or white to draw the element in. [owner]'s captured colour first, then the nearest
+     * recorded surface in the same bar (see [resolveSurfaceColor]), then the global capture, then the
+     * system day/night setting.
+     *
+     * A view owner usually has no capture of its own: the hook records the `StatusBarIconView` that
+     * delivered the callback, while the element asks from its own view. The tree walk bridges the two
+     * without ever guessing a colour across bars.
      */
     fun fgColor(context: Context, owner: Any? = null): Int {
         if (owner != null) {
             val surface = synchronized(surfaces) { surfaces[owner]?.currentColor() } ?: 0
             if (surface != 0) return surface
+        }
+        if (owner is View) {
+            val resolved = resolveSurfaceColor(owner)
+            if (resolved != 0) return resolved
         }
         val captured = global.currentColor()
         if (captured != 0) return captured
@@ -151,6 +164,109 @@ internal object BarTint {
             L.w("bar colour fallback: ${t.javaClass.simpleName}: ${t.message}")
             WHITE
         }
+    }
+
+    /**
+     * The colour of the nearest recorded surface in [probe]'s own bar, or 0 when it is ambiguous.
+     *
+     * Report 20261130-122727 measured three independent bars in one process (main, keyguard, shade
+     * header); the element's view lives in one of them while the callbacks name the strip's
+     * `StatusBarIconView`s. For every recorded View in the same window, the nearest common ancestor
+     * with [probe] is ranked: the deepest one is the surface closest to the element. When the only
+     * common ancestor is the window root, the answer is accepted only if every recorded surface under
+     * that root agrees - otherwise there is no safe colour and the caller falls back to day/night.
+     *
+     * View trees are only walked on the main looper; an off-main caller gets the exact match only.
+     * Every view access is guarded, so a malformed tree yields 0 instead of a crash.
+     */
+    private fun resolveSurfaceColor(probe: View): Int {
+        if (Looper.myLooper() != Looper.getMainLooper()) return 0
+        // Snapshot under the lock: the weak map can drop a collected key while we walk the tree.
+        val recorded = try {
+            synchronized(surfaces) {
+                surfaces.entries.mapNotNull { (key, stabilizer) ->
+                    val view = key as? View ?: return@mapNotNull null
+                    val color = stabilizer.currentColor()
+                    if (color == 0) null else view to color
+                }
+            }
+        } catch (t: Throwable) {
+            L.w("bar colour snapshot: ${t.javaClass.simpleName}: ${t.message}")
+            return 0
+        }
+        if (recorded.isEmpty()) return 0
+        return try {
+            val root = rootOf(probe) ?: return 0
+            val sameRoot = recorded.filter { rootOf(it.first) === root }
+            if (sameRoot.isEmpty()) return 0
+            var bestDepth = -1
+            val best = ArrayList<Pair<View, Int>>(sameRoot.size)
+            for ((view, color) in sameRoot) {
+                val nca = nearestCommonAncestor(probe, view) ?: continue
+                val depth = depthBelow(root, nca) ?: continue
+                when {
+                    depth > bestDepth -> {
+                        bestDepth = depth
+                        best.clear()
+                        best.add(view to color)
+                    }
+                    depth == bestDepth -> best.add(view to color)
+                }
+            }
+            if (best.isEmpty()) return 0
+            // Only the window root is common: accept a colour only when the whole bar agrees.
+            val candidates = if (bestDepth == 0) sameRoot else best
+            val colors = candidates.map { it.second }.toSet()
+            if (colors.size == 1) colors.first() else 0
+        } catch (t: Throwable) {
+            L.w("bar colour resolve: ${t.javaClass.simpleName}: ${t.message}")
+            0
+        }
+    }
+
+    /** The topmost ancestor of [view], bounded so a broken tree cannot loop forever. */
+    private fun rootOf(view: View): View? {
+        var current: View? = view
+        var root: View? = view
+        var steps = 0
+        while (current != null && steps < MAX_TREE_DEPTH) {
+            root = current
+            current = current.parent as? View
+            steps++
+        }
+        return root
+    }
+
+    /** [view]'s depth below [root], or null when [root] is not one of its ancestors. */
+    private fun depthBelow(root: View, view: View): Int? {
+        var current: View? = view
+        var depth = 0
+        while (current != null && depth <= MAX_TREE_DEPTH) {
+            if (current === root) return depth
+            current = current.parent as? View
+            depth++
+        }
+        return null
+    }
+
+    /** The nearest ancestor [a] and [b] share, or null when they are in different trees. */
+    private fun nearestCommonAncestor(a: View, b: View): View? {
+        val ancestors = HashSet<View>()
+        var current: View? = a
+        var steps = 0
+        while (current != null && steps < MAX_TREE_DEPTH) {
+            ancestors.add(current)
+            current = current.parent as? View
+            steps++
+        }
+        current = b
+        steps = 0
+        while (current != null && steps < MAX_TREE_DEPTH) {
+            if (current in ancestors) return current
+            current = current.parent as? View
+            steps++
+        }
+        return null
     }
 
     /** Test seam: replaces the monotonic clock used by [update] and the settle handler. */
@@ -168,6 +284,9 @@ internal object BarTint {
 
     /** Test seam: the number of live surface entries (a weak map drops a collected key on access). */
     internal fun surfaceCountForTest(): Int = synchronized(surfaces) { surfaces.size }
+
+    /** Test seam: the view-surface resolution alone, so the ambiguous "0 path" is observable. */
+    internal fun resolveSurfaceForTest(probe: View): Int = resolveSurfaceColor(probe)
 
     private fun settleAll(now: Long) {
         var next = Long.MAX_VALUE

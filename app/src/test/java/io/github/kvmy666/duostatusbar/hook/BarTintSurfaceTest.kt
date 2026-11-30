@@ -63,8 +63,32 @@ class BarTintSurfaceTest {
     }
 
     @Test
-    fun `a settled surface change notifies the listener exactly once`() {
+    fun `a 16 ms pair for one surface is one commit and one listener call`() {
         BarTint.reset()
+        var fired = 0
+        BarTint.setSettledListener { fired++ }
+        try {
+            assertTrue(BarTint.update(BarTint.BLACK, "main", 0L))
+            // Report 20261130-122727: the same transition reaches both hooks about 16 ms apart. The
+            // per-surface stabiliser must treat the pair as one transition, not two repaints.
+            assertFalse(BarTint.update(BarTint.WHITE, "main", 1000L))
+            assertFalse(BarTint.update(BarTint.WHITE, "main", 1016L))
+            assertEquals("the pair must not commit before the quiet window", 0, fired)
+
+            BarTint.settleForTest(1016L + TintStabilizer.QUIET_MS)
+            assertEquals("the 16 ms pair is one commit", 1, fired)
+            assertEquals(BarTint.WHITE, BarTint.fgColor(context(), "main"))
+
+            // The pair already settled; another quiet pass must stay silent.
+            BarTint.settleForTest(1016L + TintStabilizer.QUIET_MS * 2)
+            assertEquals(1, fired)
+        } finally {
+            BarTint.setSettledListener(null)
+        }
+    }
+
+    @Test
+    fun `a settled surface change notifies the listener exactly once`() {        BarTint.reset()
         var fired = 0
         BarTint.setSettledListener { fired++ }
         try {
