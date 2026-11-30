@@ -1,0 +1,26 @@
+# source: 20261130-105014 diagnostics-dump.txt:22-26,485-493,494-506
+# expect: ok
+window:
+  attached=true size=1080x81
+  visibility proof failed surface=keyguard bar reason=offscreen rect=[917,-10,998,81] window=1080x2460 visible=[917,0,998,81] culprit=DuoRiveView#0x15 (left=-55, translationX=0, clip=true)
+    DuoRiveView#0x15 bounds=[917,-10,998,81] vis=0 alpha=1 translationX=0 clip=true measured=81x91 lp=81x91 weight=0 clipToPadding=true padding=[0,0,0,0] content=[917,-10,998,81]
+    LinearLayout#com.android.systemui:id/system_icons bounds=[972,0,1010,81] vis=0 alpha=1 translationX=0 clip=false measured=38x81 lp=wrapxwrap weight=0 clipToPadding=false padding=[9,0,12,0] content=[981,0,998,81]
+    FrameLayout#com.android.systemui:id/system_icons_container bounds=[972,0,1010,81] vis=0 alpha=1 translationX=0 clip=false measured=38x81 lp=wrapxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[972,0,1010,81]
+    LinearLayout#com.android.systemui:id/status_icon_area bounds=[601,0,1022,81] vis=0 alpha=1 translationX=0 clip=false measured=421x81 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[601,0,1022,81]
+    KeyguardStatusBarView#com.android.systemui:id/keyguard_header bounds=[0,0,1080,81] vis=0 alpha=1 translationX=0 clip=false measured=1080x81 lp=matchx81 weight=0 clipToPadding=false padding=[35,0,58,0] content=[35,0,1022,81]
+    NotificationsQuickSettingsContainer#com.android.systemui:id/notification_container_parent bounds=[0,0,1080,2460] vis=0 alpha=1 translationX=0 clip=false measured=1080x2460 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,2460]
+    NotificationPanelView#com.android.systemui:id/notification_panel bounds=[0,0,1080,2460] vis=0 alpha=1 translationX=0 clip=false measured=1080x2460 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,2460]
+    NotificationShadeWindowView#com.android.systemui:id/legacy_window_root bounds=[0,0,1080,2460] vis=0 alpha=1 translationX=0 clip=false measured=1080x2460 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,2460]
+  visibility proof failed surface=main reason=offscreen rect=[929,-10,1010,81] window=1080x81 visible=[929,0,1010,81] culprit=DuoRiveView#0x13 (left=-63, translationX=12, clip=true)
+    DuoRiveView#0x13 bounds=[929,-10,1010,81] vis=0 alpha=1 translationX=12 clip=true measured=81x91 lp=81x91 weight=0 clipToPadding=true padding=[0,0,0,0] content=[929,-10,1010,81]
+    LinearLayout#com.android.systemui:id/system_icons bounds=[980,9,1010,72] vis=0 alpha=1 translationX=0 clip=false measured=30x63 lp=wrapx63 weight=0 clipToPadding=false padding=[9,0,12,0] content=[989,9,998,72]
+    AlphaOptimizedLinearLayout#com.android.systemui:id/status_bar_end_side_content bounds=[980,0,1010,81] vis=0 alpha=1 translationX=0 clip=false measured=30x81 lp=wrapxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[980,0,1010,81]
+    FrameLayout#com.android.systemui:id/status_bar_end_side_container bounds=[589,0,1010,81] vis=0 alpha=1 translationX=0 clip=false measured=421x81 lp=0xmatch weight=1 clipToPadding=false padding=[0,0,0,0] content=[589,0,1010,81]
+    LinearLayout#com.android.systemui:id/status_bar_contents bounds=[35,0,1022,81] vis=0 alpha=1 translationX=0 clip=false measured=987x81 lp=matchxmatch weight=0 clipToPadding=false padding=[12,0,12,0] content=[47,0,1010,81]
+    PhoneStatusBarView#com.android.systemui:id/status_bar bounds=[0,0,1080,81] vis=0 alpha=1 translationX=0 clip=false measured=1080x81 lp=matchx81 weight=0 clipToPadding=false padding=[35,0,58,0] content=[35,0,1022,81]
+    ViewFactoryHolder#none bounds=[0,0,1080,81] vis=0 alpha=1 translationX=0 clip=false measured=1080x81 lp=matchx81 weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,81]
+    AndroidViewsHandler#none bounds=[0,0,1080,81] vis=0 alpha=1 translationX=0 clip=false measured=1080x81 lp=wrapxwrap weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,81]
+    AndroidComposeView#none bounds=[0,0,1080,81] vis=0 alpha=1 translationX=0 clip=false measured=1080x81 lp=wrapxwrap weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,81]
+    ComposeView#none bounds=[0,0,1080,81] vis=0 alpha=1 translationX=0 clip=false measured=1080x81 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,81]
+    FrameLayout#com.android.systemui:id/status_bar_container bounds=[0,0,1080,81] vis=0 alpha=1 translationX=0 clip=false measured=1080x81 lp=matchxwrap weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,81]
+    StatusBarWindowView#none bounds=[0,0,1080,81] vis=0 alpha=1 translationX=0 clip=false measured=1080x81 lp=matchx81 weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,81]

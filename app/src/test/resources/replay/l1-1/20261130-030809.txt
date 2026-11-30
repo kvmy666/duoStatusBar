@@ -1,0 +1,14 @@
+# source: 20261130-030809 diagnostics-dump.txt:22-26,1669-1678
+# expect: ok
+window:
+  attached=true size=1080x66
+  visibility proof failed surface=main reason=offscreen rect=[955,-8,1021,66] window=1080x66 visible=[955,0,1021,66] culprit=DuoRiveView#0x6c (left=284, translationX=0, clip=true)
+    DuoRiveView#0x6c bounds=[955,-8,1021,66] vis=0 alpha=1 translationX=0 clip=true measured=66x74 lp=66x74 weight=0 clipToPadding=true padding=[0,0,0,0] content=[955,-8,1021,66]
+    LinearLayout#com.android.systemui:id/system_icons bounds=[671,8,1021,66] vis=0 alpha=1 translationX=0 clip=false measured=350x58 lp=wrapxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[671,8,1021,66]
+    FrameLayout#none bounds=[671,8,1021,66] vis=0 alpha=1 translationX=0 clip=false measured=350x58 lp=0xmatch weight=1 clipToPadding=false padding=[0,0,0,0] content=[671,8,1021,66]
+    AlphaOptimizedLinearLayout#com.android.systemui:id/status_bar_end_side_content bounds=[671,8,1021,66] vis=0 alpha=1 translationX=0 clip=false measured=350x58 lp=wrapxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[671,8,1021,66]
+    IndicatorGardenMaxWidthLinearLayout#com.android.systemui:id/system_icon_area bounds=[671,8,1021,66] vis=0 alpha=1 translationX=0 clip=false measured=350x58 lp=wrapxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[671,8,1021,66]
+    RelativeLayout#com.android.systemui:id/status_bar_contents bounds=[0,8,1080,66] vis=0 alpha=1 translationX=0 clip=false measured=1080x58 lp=matchx58 weight=0 clipToPadding=false padding=[59,0,59,0] content=[59,8,1021,66]
+    PhoneStatusBarView#com.android.systemui:id/status_bar bounds=[0,0,1080,66] vis=0 alpha=1 translationX=0 clip=false measured=1080x66 lp=matchx66 weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,66]
+    FrameLayout#com.android.systemui:id/status_bar_container bounds=[0,0,1080,66] vis=0 alpha=1 translationX=0 clip=false measured=1080x66 lp=matchxwrap weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,66]
+    StatusBarWindowView#none bounds=[0,0,1080,66] vis=0 alpha=1 translationX=0 clip=false measured=1080x66 lp=matchx66 weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,66]
