@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * R17C: the refresh core is top-level pure Kotlin, so a plain JUnit test never initialises Android.
@@ -114,5 +115,29 @@ class IosStatusIconRefreshTest {
         assertEquals(1, result.icons)
         assertEquals(1, result.reloaded)
         assertEquals(0, result.failed)
+    }
+
+    @Test
+    fun `the leaves diagnostic line interpolates the family constant`() {
+        // The frozen `ios v2 refresh:` line keeps its literal; only the new additive line must use FAMILY.
+        val line = sourceFile("IosStatusIconRefresh.kt")
+            .readLines()
+            .firstOrNull { it.contains("ios v2 leaves:") }
+        requireNotNull(line) { "the leaves diagnostic line is missing" }
+        assertTrue("the leaves line must interpolate FAMILY: $line", line.contains("\$FAMILY"))
+        assertFalse("the leaves line must not repeat the vendor literal: $line", line.contains("samsung"))
+    }
+
+    private fun sourceFile(name: String): File {
+        val relative = "io/github/kvmy666/duostatusbar/hook/$name"
+        val candidates = listOf(
+            File("src/main/java/$relative"),
+            File("app/src/main/java/$relative"),
+            File("../app/src/main/java/$relative")
+        )
+        candidates.firstOrNull { it.isFile }?.let { return it }
+        val resource = javaClass.classLoader?.getResource(relative)
+        requireNotNull(resource) { "$name not found from ${File(".").absolutePath}" }
+        return File(resource.toURI())
     }
 }

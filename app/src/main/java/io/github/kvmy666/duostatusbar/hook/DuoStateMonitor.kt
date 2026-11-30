@@ -633,7 +633,9 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
                 cells.defaultSrc
             )
             cellLevel = picked.dots
-            val generation = SystemReaders.networkGeneration(context, airplane, networkText)
+            val generation = CellReader.networkGeneration(
+                context, airplane, cells.samples, cells.defaultSub, networkText
+            )
             if (generation != networkText) {
                 L.i("network -> ${generation.ifEmpty { "off" }}")
                 networkText = generation
@@ -648,7 +650,8 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
                 lastCellDiagnostic = cellDiagnostic
             }
             val cellEvidence = (cells.samples.map { SignalMapping.cellSampleLine(it) } +
-                SignalMapping.cellPickLine(host.simChoice, picked, cells.defaultSub))
+                SignalMapping.cellPickLine(host.simChoice, picked, cells.defaultSub) +
+                listOfNotNull(CellReader.labelLine(cells, CellReader.lastGenerationDetail())))
                 .joinToString("\n")
             if (cellEvidence != lastCellEvidence) {
                 for (line in cellEvidence.lines()) L.i(line)

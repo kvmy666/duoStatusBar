@@ -2,7 +2,11 @@ package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Handler
+import android.os.Looper
 import io.github.kvmy666.duostatusbar.L
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * What colour the status bar's own icons are right now, so the Duo element can match them like a
@@ -12,75 +16,102 @@ import io.github.kvmy666.duostatusbar.L
  * window behind the bar changes; [install] captures that tint and [fgColor] answers with black or white.
  * The capture is best-effort and ROM-guarded: when it never fires the system day/night setting is the
  * fallback, and a manual black/white override in the app wins over both.
+ *
+ * One UI 9 runs at least three independent `StatusBarIconView` bars - the main strip, the shade header
+ * and the keyguard container (report 20261130-122727) - so each surface keeps its own state. The
+ * owner-less path stays the legacy single global capture, which is what OxygenOS was measured with.
  */
 internal object BarTint {
 
     const val BLACK = DuoMapping.BLACK
     const val WHITE = DuoMapping.WHITE
 
-    /** How many consecutive agreeing readings a new colour needs before it is committed. */
-    private const val STABLE_READINGS = 2
+    /**
+     * The owner-less path. It keeps the pre-L2-2 two-reading rule exactly (no pairing gap, no quiet
+     * settle), so the OxygenOS behaviour and the existing tests do not move. A surface passes an owner
+     * and gets [TintStabilizer]'s measured rules.
+     */
+    private val global = TintStabilizer(minConfirmGapMs = 0L, quietMs = Long.MAX_VALUE)
 
-    /** Normalised to black or white; 0 until something is captured. */
-    @Volatile
-    private var normalized: Int = 0
-
-    @Volatile
-    private var captured = false
-
-    /** The decision waiting to settle, and how many consecutive readings agreed on it. */
-    @Volatile
-    private var pending: Int = 0
-    @Volatile
-    private var pendingCount = 0
+    /**
+     * One stabiliser per status-bar surface (the `StatusBarIconView` or its bar root). Weak keys: the
+     * bar tree owns the view, so a detached bar must not be kept alive by this capture map. The backing
+     * map is kept separately so [isWeakForTest] can prove the construction.
+     */
+    private val surfaceStore = WeakHashMap<Any, TintStabilizer>()
+    private val surfaces: MutableMap<Any, TintStabilizer> = Collections.synchronizedMap(surfaceStore)
 
     private val logOnce = LogOnce()
+
+    /** Monotonic milliseconds; the settle handler and the callbacks share it. */
+    @Volatile
+    private var clock: () -> Long = { System.nanoTime() / 1_000_000L }
+
+    @Volatile
+    private var settleHandler: Handler? = null
+
+    /** Whether the one-time warning for an unavailable handler has been logged. */
+    @Volatile
+    private var settleHandlerWarned = false
+
+    /**
+     * Called once after a settle pass actually applied a new colour. Lane 1 registers the redraw
+     * (`monitor?.onBarAppearanceChanged()`) here, because a settle `Commit` is otherwise only logged.
+     */
+    @Volatile
+    private var settledListener: (() -> Unit)? = null
+
+    private val settleRunnable = Runnable { settleAll(clock()) }
+
+    /** Registers the callback invoked once after a settle pass commits a colour; null clears it. */
+    fun setSettledListener(listener: (() -> Unit)?) {
+        settledListener = listener
+    }
 
     /**
      * Records a tint SystemUI applied to its icons. Returns true only when the black/white decision has
      * **settled**, so a caller redraws once per real transition rather than per frame.
      *
-     * `onDarkChanged` fires as the bar's scrim animates, and on some ROMs it alternates black/white every
-     * callback (measured: 206 flips in the Samsung Android 17 report). Committing each one repainted the
-     * element several times a second — the user-visible flicker. A new decision must therefore be seen
-     * [STABLE_READINGS] times in a row before it is committed; an alternating stream never repeats, so it
-     * never commits and the bar stays put. The first capture commits immediately (there is nothing to
-     * flicker against).
+     * [owner] is the surface that delivered the callback. When it is null the old global capture runs
+     * unchanged; otherwise that surface gets its own stabiliser and the global colour is left alone.
      */
-    fun update(color: Int): Boolean {
+    fun update(color: Int, owner: Any? = null, nowMs: Long = clock()): Boolean {
         if (color == 0) return false
         val next = if (isDark(color)) BLACK else WHITE
-        if (captured && next == normalized) {
-            pending = 0
-            pendingCount = 0
+        if (owner == null) {
+            val decision = global.reading(next, nowMs)
+            if (decision is TintStabilizer.TintDecision.Commit) {
+                log(null, decision.color)
+                return true
+            }
             return false
         }
-        if (next == pending) pendingCount++ else {
-            pending = next
-            pendingCount = 1
+        val stabilizer = synchronized(surfaces) {
+            surfaces[owner] ?: TintStabilizer().also { surfaces[owner] = it }
         }
-        if (!captured || pendingCount >= STABLE_READINGS) {
-            val changed = !captured || next != normalized
-            normalized = next
-            captured = true
-            pending = 0
-            pendingCount = 0
-            if (changed) {
-                logOnce.once("bar") {
-                    L.i("status bar icons are ${if (next == BLACK) "dark" else "light"} - matching them")
-                }
+        return when (val decision = stabilizer.reading(next, nowMs)) {
+            is TintStabilizer.TintDecision.Commit -> {
+                log(owner, decision.color)
+                true
             }
-            return changed
+            is TintStabilizer.TintDecision.Schedule -> {
+                scheduleSettle(decision.delayMs)
+                false
+            }
+            TintStabilizer.TintDecision.None -> false
         }
-        return false
     }
 
-    /** Forgets the captured colour and any pending decision (teardown / tests). */
+    /** Forgets every captured colour, surface and pending settle (teardown / tests). */
     fun reset() {
-        normalized = 0
-        captured = false
-        pending = 0
-        pendingCount = 0
+        global.reset()
+        synchronized(surfaces) { surfaces.clear() }
+        settledListener = null
+        try {
+            settleHandler?.removeCallbacks(settleRunnable)
+        } catch (t: Throwable) {
+            L.w("bar tint reset: ${t.javaClass.simpleName}: ${t.message}")
+        }
     }
 
     /**
@@ -101,9 +132,17 @@ internal object BarTint {
         return color
     }
 
-    /** Black or white to draw the element in. Captured bar colour first, system day/night as fallback. */
-    fun fgColor(context: Context): Int {
-        if (captured) return normalized
+    /**
+     * Black or white to draw the element in. [owner]'s captured colour first, then the global capture,
+     * then the system day/night setting.
+     */
+    fun fgColor(context: Context, owner: Any? = null): Int {
+        if (owner != null) {
+            val surface = synchronized(surfaces) { surfaces[owner]?.currentColor() } ?: 0
+            if (surface != 0) return surface
+        }
+        val captured = global.currentColor()
+        if (captured != 0) return captured
         return try {
             val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
@@ -114,11 +153,217 @@ internal object BarTint {
         }
     }
 
+    /** Test seam: replaces the monotonic clock used by [update] and the settle handler. */
+    internal fun setClockForTest(now: () -> Long) {
+        clock = now
+    }
+
+    /** Test seam: runs the settle pass without a main looper. */
+    internal fun settleForTest(now: Long) {
+        settleAll(now)
+    }
+
+    /** Test seam: true when the surface capture uses weak keys, so it cannot leak a bar tree. */
+    internal fun isWeakForTest(): Boolean = WeakHashMap::class.java.isInstance(surfaceStore)
+
+    /** Test seam: the number of live surface entries (a weak map drops a collected key on access). */
+    internal fun surfaceCountForTest(): Int = synchronized(surfaces) { surfaces.size }
+
+    private fun settleAll(now: Long) {
+        var next = Long.MAX_VALUE
+        var committed = false
+        // Snapshot under the lock: a WeakHashMap may be mutated by the GC or another callback while
+        // this pass runs, and its iterators are not safe against concurrent modification.
+        val snapshot = synchronized(surfaces) { surfaces.entries.map { it.key to it.value } }
+        for ((owner, stabilizer) in snapshot) {
+            when (val decision = stabilizer.settle(now)) {
+                is TintStabilizer.TintDecision.Commit -> {
+                    log(owner, decision.color)
+                    committed = true
+                }
+                is TintStabilizer.TintDecision.Schedule ->
+                    if (decision.delayMs < next) next = decision.delayMs
+                TintStabilizer.TintDecision.None -> Unit
+            }
+        }
+        if (committed) {
+            try {
+                settledListener?.invoke()
+            } catch (t: Throwable) {
+                L.w("bar tint settle listener: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        }
+        if (next != Long.MAX_VALUE) {
+            val handler = mainHandler() ?: return
+            handler.removeCallbacks(settleRunnable)
+            handler.postDelayed(settleRunnable, next.coerceAtLeast(0L))
+        }
+    }
+
+    /** One coalesced settle pass; a newer reading moves it to [delayMs] after itself. */
+    private fun scheduleSettle(delayMs: Long) {
+        val handler = mainHandler() ?: return
+        try {
+            handler.removeCallbacks(settleRunnable)
+            handler.postDelayed(settleRunnable, delayMs.coerceAtLeast(0L))
+        } catch (t: Throwable) {
+            L.w("bar tint settle: ${t.javaClass.simpleName}: ${t.message}")
+        }
+    }
+
+    /** Lazily, so a unit test that never settles never touches the Android looper. */
+    private fun mainHandler(): Handler? {
+        settleHandler?.let { return it }
+        // Do not latch a failure: a missing main looper now may exist on a later call, so retry then.
+        return try {
+            Handler(Looper.getMainLooper()).also { settleHandler = it }
+        } catch (t: Throwable) {
+            if (!settleHandlerWarned) {
+                settleHandlerWarned = true
+                L.w("bar tint handler: ${t.javaClass.simpleName}: ${t.message}")
+            }
+            null
+        }
+    }
+
+    private fun log(owner: Any?, color: Int) {
+        val key = if (owner == null) "bar" else "bar:${System.identityHashCode(owner)}"
+        logOnce.once(key) {
+            L.i("status bar icons are ${if (color == BLACK) "dark" else "light"} - matching them")
+        }
+    }
+
     /** Perceived brightness, so a mid-grey tint still picks the better extreme. */
     private fun isDark(color: Int): Boolean {
         val r = (color shr 16) and 0xFF
         val g = (color shr 8) and 0xFF
         val b = color and 0xFF
         return (r * 299 + g * 587 + b * 114) / 1000 < 128
+    }
+}
+
+/**
+ * The black/white decision for one status-bar surface, driven by the timestamps measured in report
+ * 20261130-122727. Pure Kotlin (no Android calls), so the whole burst replays in a unit test.
+ *
+ * A reading is one `StatusBarIconView` tint callback. The same transition reaches us twice (both
+ * `onDarkChanged` and `setIconColor` are hooked) about 16 ms apart, and the shade/keyguard attach
+ * delivers a 117 ms alternating burst; neither may repaint the element. A new colour therefore needs
+ * two confirmations at least [MIN_CONFIRM_GAP_MS] apart, or [QUIET_MS] of quiet, whichever comes first.
+ */
+internal class TintStabilizer(
+    private val minConfirmGapMs: Long = MIN_CONFIRM_GAP_MS,
+    private val quietMs: Long = QUIET_MS,
+) {
+
+    internal sealed class TintDecision {
+        object None : TintDecision()
+        data class Commit(val color: Int) : TintDecision()
+        data class Schedule(val delayMs: Long) : TintDecision()
+    }
+
+    /** Normalised to black or white; 0 until something is captured. */
+    private var current = 0
+    private var captured = false
+
+    /** The candidate waiting for a second confirmation or the quiet window. */
+    private var pending = 0
+    private var pendingCount = 0
+
+    private var lastReading = 0L
+    private var lastColor = 0
+    private var hasReading = false
+
+    @Synchronized
+    fun reading(color: Int, nowMs: Long): TintDecision {
+        if (!captured) {
+            captured = true
+            current = color
+            lastColor = color
+            lastReading = nowMs
+            hasReading = true
+            return TintDecision.Commit(color)
+        }
+        val gap = if (hasReading) (nowMs - lastReading).coerceAtLeast(0L) else Long.MAX_VALUE
+        lastReading = nowMs
+        lastColor = color
+        hasReading = true
+
+        if (color == current) {
+            // Back to the colour already on screen: a pending candidate is stale. Inside a burst this
+            // is just the next reading, so the quiet settle below still resolves the last colour.
+            pending = 0
+            pendingCount = 0
+            return TintDecision.None
+        }
+        if (color == pending) {
+            if (gap >= minConfirmGapMs) {
+                pendingCount++
+                if (pendingCount >= STABLE_READINGS) {
+                    current = color
+                    pending = 0
+                    pendingCount = 0
+                    return TintDecision.Commit(color)
+                }
+            }
+            return schedule()
+        }
+        pending = color
+        pendingCount = 1
+        return schedule()
+    }
+
+    @Synchronized
+    fun settle(nowMs: Long): TintDecision {
+        if (!captured || !hasReading) return TintDecision.None
+        val quiet = (nowMs - lastReading).coerceAtLeast(0L)
+        if (quiet < quietMs) {
+            return if (pending != 0 || lastColor != current) {
+                TintDecision.Schedule((quietMs - quiet).coerceAtLeast(0L))
+            } else {
+                TintDecision.None
+            }
+        }
+        if (pending != 0) {
+            val color = pending
+            current = color
+            pending = 0
+            pendingCount = 0
+            return TintDecision.Commit(color)
+        }
+        // The burst ended on the committed colour. Only a real difference is a commit: re-committing
+        // `lastColor` on every quiet pass would make a quiescent surface redraw forever.
+        return if (lastColor != current) TintDecision.Commit(lastColor) else TintDecision.None
+    }
+
+    @Synchronized
+    fun currentColor(): Int = if (captured) current else 0
+
+    @Synchronized
+    fun reset() {
+        current = 0
+        captured = false
+        pending = 0
+        pendingCount = 0
+        lastReading = 0L
+        lastColor = 0
+        hasReading = false
+    }
+
+    private fun schedule(): TintDecision =
+        if (quietMs == Long.MAX_VALUE) TintDecision.None else TintDecision.Schedule(quietMs)
+
+    internal companion object {
+        /**
+         * Evidence: report 20261130-122727 `module-log.txt:103,125-126,133-155,162-163`.
+         * First reading 1796021695606; pairs 16 ms apart (1796021698142/1796021698158,
+         * 1796021698957/1796021698958); the shade/keyguard attach gives 22 readings between
+         * 1796021698957 and 1796021699074 (117 ms); the last reading is 1796021703089. A 16 ms pair is
+         * one transition, so a second confirmation needs a larger gap (40 ms); the 117 ms burst is one
+         * transition, so the quiet window is larger still (150 ms).
+         */
+        internal const val MIN_CONFIRM_GAP_MS = 40L
+        internal const val QUIET_MS = 150L
+        internal const val STABLE_READINGS = 2
     }
 }
