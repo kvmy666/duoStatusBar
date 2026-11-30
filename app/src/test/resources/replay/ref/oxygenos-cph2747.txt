@@ -1,0 +1,14 @@
+# source: u1129/duo-report-20261127-201948/diagnostics-dump.txt:21,25,117-123,170-173
+window:
+  attached=true size=1272x141
+                      NotificationIconContainer id=notificationIcons 0x94 vis=8 @183,36
+          Space id=cutout_space_view 104x141 vis=0 @582,36
+          FrameLayout id=status_bar_end_side_container 584x94 vis=0 @686,36
+            FrameLayout id=status_bar_end_side_container_for_fake 229x94 vis=0 @954,36
+              EndSideContentLayout id=status_bar_end_side_content 229x94 vis=0 @954,36
+                LinearLayout id=system_icons 229x63 vis=0 @954,51
+                  StatusIconContainer id=statusIcons 140x63 vis=0 @954,51
+                    SingleBindableStatusBarIconView id=- 0x0 vis=0 @954,82
+                      ImageView id=icon_view 0x0 vis=4 @954,82
+                      StatusBarIconView id=status_bar_dot 0x0 vis=4 @954,82
+                  StatBatteryMeterView id=battery 89x63 vis=0 @1094,51

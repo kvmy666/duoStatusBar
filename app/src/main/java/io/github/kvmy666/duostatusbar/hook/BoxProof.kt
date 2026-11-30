@@ -8,6 +8,16 @@ internal const val BOX_INVISIBLE = 4
 internal const val BOX_GONE = 8
 
 /**
+ * Minimum share of the drawn ink that must lie inside the window before an element counts as
+ * on-screen even when its full rect is not contained. Measured reports: the lowest on-screen
+ * full-view share is 75.8 % (report 144227) because the transparent artboard margin lies outside
+ * the window, while the ring ink of every on-screen sample is fully inside; the off-screen keyguard
+ * sample is 0 % and the collapsed-window samples are under 2 %. Three quarters leaves a wide margin
+ * below the on-screen samples and well above the dead/collapsed ones.
+ */
+internal const val DRAWN_VISIBLE_FRACTION = 0.75f
+
+/**
  * A closed set of reasons a view cannot be proven visible. [wire] is the stable report token.
  *
  * Priority (see [BoxProof.evaluate]): detached -> wrong-parent -> visibility (self/ancestor) ->
@@ -61,7 +71,12 @@ internal data class BoxFacts(
     val viewRect: Bounds,
     val windowRect: Bounds,
     val globalVisibleRect: Bounds,
-    val clipped: Boolean
+    val clipped: Boolean,
+    /**
+     * The ring ink inside [viewRect] (see [BoxProof.drawnContent]). The transparent artboard margin
+     * is not part of the visibility proof; old facts default to the full view rect.
+     */
+    val drawnRect: Bounds = viewRect
 ) {
     /** The same question `View.isShown` answers, plus the window itself. */
     val shown: Boolean get() = attached && selfVisible && ancestorVisible && windowVisible
@@ -148,9 +163,51 @@ internal object BoxProof {
         facts.alpha <= 0f -> BoxFailure.ALPHA0
         !facts.windowSized -> BoxFailure.WINDOW_UNSIZED
         !facts.windowVisible -> BoxFailure.WINDOW_HIDDEN
-        !facts.windowRect.contains(facts.viewRect) -> BoxFailure.OFFSCREEN
+        !facts.windowRect.contains(facts.drawnRect) &&
+            visibleFraction(facts.drawnRect, facts.windowRect) < DRAWN_VISIBLE_FRACTION ->
+            BoxFailure.OFFSCREEN
         facts.clipped -> BoxFailure.CLIPPED
         else -> BoxFailure.OK
+    }
+
+    /**
+     * The box the ring's ink actually occupies inside an element view.
+     *
+     * Rive draws the 120x136 artboard with Fit.CONTAIN + Alignment.CENTER, so the transparent
+     * artboard margin around the ring must not take part in the visibility proof. The ring ink is a
+     * circle of [RingGeometry.RING_INK_RADIUS] at [RingGeometry.RING_CENTER_Y]; floor/ceil keep every
+     * inked pixel. A zero-width or zero-height view has no ink box, so the view rect is returned.
+     */
+    fun drawnContent(viewRect: Bounds): Bounds {
+        if (viewRect.width <= 0 || viewRect.height <= 0) return viewRect
+        val scale = minOf(
+            viewRect.width / RingGeometry.ARTBOARD_SIZE,
+            viewRect.height / RingGeometry.ARTBOARD_HEIGHT
+        )
+        val cx = viewRect.left + viewRect.width / 2f
+        val cy = viewRect.top +
+            (viewRect.height - RingGeometry.ARTBOARD_HEIGHT * scale) / 2f +
+            RingGeometry.RING_CENTER_Y * scale
+        val radius = RingGeometry.RING_INK_RADIUS * scale
+        return Bounds(
+            kotlin.math.floor(cx - radius).toInt(),
+            kotlin.math.floor(cy - radius).toInt(),
+            kotlin.math.ceil(cx + radius).toInt(),
+            kotlin.math.ceil(cy + radius).toInt()
+        )
+    }
+
+    /** Share of [rect]'s area lying inside [window]; 0 when [rect] has no area or no overlap. */
+    fun visibleFraction(rect: Bounds, window: Bounds): Float {
+        val area = rect.width.toLong() * rect.height.toLong()
+        if (area <= 0L) return 0f
+        val left = maxOf(rect.left, window.left)
+        val top = maxOf(rect.top, window.top)
+        val right = minOf(rect.right, window.right)
+        val bottom = minOf(rect.bottom, window.bottom)
+        if (right <= left || bottom <= top) return 0f
+        val overlap = (right - left).toLong() * (bottom - top).toLong()
+        return (overlap.toDouble() / area.toDouble()).toFloat()
     }
 
     /** See [BoxProofResult.pending]: attached, in the right parent, but not shown. */

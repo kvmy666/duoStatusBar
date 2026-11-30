@@ -53,6 +53,13 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private val attaching = AtomicBoolean(false)
 
     /**
+     * True while an [scheduleAttach] callback is queued or retrying. A status sampled inside the first
+     * 2.5 s delay must say `attached=pending` instead of the indistinguishable `attached=false`.
+     */
+    @Volatile
+    private var attachPending = false
+
+    /**
      * Defense in depth for a direct [install] call: MainHook owns the per-process claim
      * ([ProcessState.claimInstall]), so this only stops the same host instance from running its install
      * body twice. A failed install leaves it set; MainHook's claim reset is what allows a retry with a
@@ -144,6 +151,12 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     /** How many unreachable-provider re-reads have been scheduled since the last successful read. */
     private var settingsRereadAttempt = 0
 
+    /** The one queued slow re-read while the boot gate waits for an unreachable provider. */
+    private var gateRetry: Runnable? = null
+
+    /** How many slow gate re-reads have been posted; feeds [GateRetry.delayFor] and is reset on cancel. */
+    private var gateRetryAttempt = 0
+
     /** One-shot logging gates, so a repeated apply does not flood the report with the same cause. */
     private val logOnce = LogOnce()
 
@@ -166,7 +179,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         { host?.duo },
         // The shade/keyguard window and the shade header are separate windows the status-bar dump never
         // reaches; their tree is what shows where the shade element actually sits (Issue #1).
-        { listOf("shade window" to shadeRoot, "shade header" to shadeHeader) }
+        { listOf("shade window" to shadeRoot, "shade header" to shadeHeader) },
+        // Read live: a status sampled during the attach delay must say `pending`, not `false`.
+        { attachPending }
     )
 
     /**
@@ -287,6 +302,13 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 // pending rotation apply either - the next successful read still has to draw it.
                 if (applySavedSize) orientationPending.set(true)
                 scheduleSettingsReread()
+                reporter.report(ctx, stage, null, features.owner)
+                return@guard
+            }
+            if (action == SettingsApplyAction.WAIT_UNREACHABLE) {
+                // Gated boot with no owner and an unreachable provider: never commit DEFAULT (that would
+                // look like a real off). Keep the current state and re-read on the capped slow schedule.
+                scheduleGateRetry(ctx)
                 reporter.report(ctx, stage, null, features.owner)
                 return@guard
             }
@@ -411,9 +433,43 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     applyDuoRegistrations()
                 }
                 SettingsApplyAction.KEEP_UNREACHABLE -> Unit
+                // Defense in depth: the no-owner case returns above, but if this action ever reaches the
+                // final diff it must still re-read instead of committing an off.
+                SettingsApplyAction.WAIT_UNREACHABLE -> scheduleGateRetry(ctx)
             }
             reporter.report(ctx, stage, settings, features.owner)
         }
+    }
+
+    /**
+     * Schedules the slow re-read used when the boot gate found an unreachable provider and no owner.
+     *
+     * An unreachable provider is not an authoritative off: the module must not latch off just because
+     * the first reads failed. The wait is capped ([GateRetry.capMs]) and never posts twice at once. The
+     * retry enters [enable] with the fast boot budget exhausted, so it skips the fast loop and the
+     * heartbeat but still installs the hooks and attaches when the provider recovers - no System UI
+     * restart.
+     */
+    private fun scheduleGateRetry(ctx: Context) {
+        if (gateRetry != null) return
+        val delay = GateRetry.delayFor(gateRetryAttempt)
+        gateRetryAttempt++
+        logOnce.once("settings-gate-retry") {
+            L.w("settings provider unreachable - not off; re-reading in $delay ms (no System UI restart)")
+        }
+        val runnable = Runnable {
+            gateRetry = null
+            L.guard("DuoHook gate retry") { enable(ctx, attempt = StageRetry.retryCount) }
+        }
+        gateRetry = runnable
+        handler.postDelayed(runnable, delay)
+    }
+
+    /** Drops a queued gate re-read and resets its backoff (a real answer arrived or the runtime stopped). */
+    private fun cancelGateRetry() {
+        gateRetry?.let { handler.removeCallbacks(it) }
+        gateRetry = null
+        gateRetryAttempt = 0
     }
 
     /**
@@ -636,12 +692,17 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      */
     private fun stopDuoRuntime(next: FeatureSet = features) {
         features = next
+        // A pending unreachable-provider re-read belongs to the runtime being stopped; a later owner or a
+        // real off answer must not be overwritten by it.
+        cancelGateRetry()
         monitor?.stop()
         monitor = null
         applyDuoRegistrations()
         host?.teardown()
         host = null
         attaching.set(false)
+        // No attach callback may still describe the runtime that is being torn down.
+        attachPending = false
         // `panelHookInstalled` is owned by hookShadeExpansion and its unhook, not by this teardown:
         // the shared panel hook survives a Duo -> iOS switch, so clearing it here would make the Duo
         // coverage branch skip setPanelOwner(null) after iOS -> Duo. The unhook clears it for NONE.
@@ -1151,12 +1212,35 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 }
                 // Off in *both* orientations leaves the process untouched, the same as a single off switch.
                 // Off in only this orientation still installs the hooks: rotating has to be able to attach
-                // the other set without a System UI restart.
-                if (!DuoSettingsClient.otherOrientationEnabled(ctx)) {
-                    L.i("gated off - nothing hooked. Enable with: ${guard.enableHint}, then restart SystemUI")
-                    return@guard
+                // the other set without a System UI restart. An unreachable provider is not an off answer,
+                // so the gate waits and re-reads instead of latching the module off.
+                val otherOrientationEnabled = DuoSettingsClient.otherOrientationEnabled(ctx)
+                when (bootGate(
+                    features.duoRuntime,
+                    features.iosRuntime,
+                    otherOrientationEnabled,
+                    DuoSettingsClient.providerUnreachable,
+                    override != null,
+                    DuoSettingsClient.servedFromBridge
+                )) {
+                    BootGate.PROCEED -> cancelGateRetry()
+                    BootGate.WAIT_REREAD -> {
+                        scheduleGateRetry(ctx)
+                        return@guard
+                    }
+                    BootGate.LATCHED_OFF -> {
+                        cancelGateRetry()
+                        L.i(
+                            "gated off by an authoritative settings answer - shared hooks stay installed; " +
+                                "enable in the app (live, no System UI restart)"
+                        )
+                        return@guard
+                    }
                 }
             }
+            // A slow retry that finally activated has a real answer now: drop any stale queued re-read
+            // and reset the backoff so a later outage waits 30 s again, not the exhausted cap.
+            cancelGateRetry()
             L.i("application ready: ${ctx.packageName} (stage $stage)")
             if (features.iosRuntime) L.i("ios mode on - Duo element suppressed")
             // Shared boot hooks are installed for both owners; the Duo/iOS-only work is branched.
@@ -1281,6 +1365,15 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         }
                         return
                     }
+                    if (intent?.action == SettingsBridge.ACTION_SETTINGS_PUSH) {
+                        // On a ROM whose provider is unreachable at boot the module read stage 0 and
+                        // gated itself off. The app's bridge push is the first readable settings
+                        // source; coalesce it into the same apply so enable() runs and schedules the
+                        // attach, instead of only a status snapshot taking the new stage.
+                        handler.removeCallbacks(settingsApply)
+                        handler.postDelayed(settingsApply, SETTINGS_DEBOUNCE_MS)
+                        return
+                    }
                     // Coalesce a burst of changes (a slider drag broadcasts on every tick) into one
                     // apply. Each apply does synchronous provider reads on System UI's main thread, so
                     // without this a drag could block it and get System UI restarted by the watchdog.
@@ -1292,6 +1385,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 receiver,
                 IntentFilter().apply {
                     addAction(DuoSettingsClient.ACTION_SETTINGS_CHANGED)
+                    addAction(SettingsBridge.ACTION_SETTINGS_PUSH)
                     addAction(DuoPrefs.ACTION_RESTART_SYSTEMUI)
                     addAction(DuoPrefs.ACTION_DIAGNOSTICS_REQUEST)
                 },
@@ -1422,6 +1516,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     /** The bar inflates its children over a few seconds; retry until the icon strip exists. */
     private fun scheduleAttach(attempt: Int) {
         if (attempt > MAX_ATTEMPTS) {
+            attachPending = false
             L.i("giving up after $MAX_ATTEMPTS attempts - status bar left untouched")
             // A ROM the module could not attach on must still leave evidence: send the same diagnostic
             // dump as a successful attach, so a report names the ids/probes that were tried. Without
@@ -1436,50 +1531,76 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             }
             return
         }
+        // A callback is queued: until it attaches, a status sample is "pending", not "off".
+        attachPending = true
         handler.postDelayed({
             L.guard("DuoHook attach #$attempt") {
-                val root = liveStatusBarRoot() ?: return@guard
-                // Prefer the Application, but fall back to the bar window's own context: on a ROM where
-                // the module is injected late the Application may never have been captured.
-                val ctx = app ?: root.context
-                if (features.iosRuntime) {
-                    // v2 has no host to attach; the native owners are already in place.
-                    return@guard
-                }
-                // A6: nothing attaches while no owner is named (off, kill switch, unreachable).
-                if (!features.duoRuntime) return@guard
-                val attached = ensureHost(ctx).attach(root)
-                if (attached) {
-                    // attach() re-reads the settings; take the same snapshot for the monitor and the
-                    // Duo-only registrations so a live toggle during attach cannot leave a stale set.
-                    val appliedSettings =
-                        DuoSettingsClient.lastRead() ?: DuoSettingsClient.read(ctx)
-                    val guard = DuoGuard(ctx)
-                    refreshFeatures(guard.stage(), guard.override(), appliedSettings)
-                    if (monitor == null) {
-                        monitor = DuoStateMonitor(ctx, host!!).also { it.start(features) }
+                try {
+                    val root = liveStatusBarRoot()
+                    if (root == null) {
+                        // The window can be recreated between scheduling and this callback. That is not
+                        // a reason to end the retry silently: spend the same bounded budget. Log once,
+                        // so a slow boot does not flood the report.
+                        logOnce.once("attach-pending-window") {
+                            L.w("attach #$attempt: status-bar window not attached yet - retrying")
+                        }
+                        scheduleAttach(attempt + 1)
+                        return@guard
+                    }
+                    // Prefer the Application, but fall back to the bar window's own context: on a ROM
+                    // where the module is injected late the Application may never have been captured.
+                    val ctx = app ?: root.context
+                    if (features.iosRuntime) {
+                        // v2 has no host to attach; the native owners are already in place.
+                        attachPending = false
+                        return@guard
+                    }
+                    // A6: nothing attaches while no owner is named (off, kill switch, unreachable).
+                    if (!features.duoRuntime) {
+                        attachPending = false
+                        return@guard
+                    }
+                    val attached = ensureHost(ctx).attach(root)
+                    if (attached) {
+                        attachPending = false
+                        // attach() re-reads the settings; take the same snapshot for the monitor and the
+                        // Duo-only registrations so a live toggle during attach cannot leave a stale set.
+                        val appliedSettings =
+                            DuoSettingsClient.lastRead() ?: DuoSettingsClient.read(ctx)
+                        val guard = DuoGuard(ctx)
+                        refreshFeatures(guard.stage(), guard.override(), appliedSettings)
+                        if (monitor == null) {
+                            monitor = DuoStateMonitor(ctx, host!!).also { it.start(features) }
+                        } else {
+                            monitor?.apply(features)
+                        }
+                        // Installs the Duo-only layout listener and touch hook through the same diff.
+                        applyDuoRegistrations()
+                        if (!attaching.compareAndSet(false, true)) return@guard
+                        // The keyguard and the shade header may already be on screen (the element
+                        // attaches at boot, they come later, but a re-attach after rotation can land
+                        // either way).
+                        val shadeWindow = shadeRoot
+                        ShadeProbe.logOnce(
+                            "shadeProbe:scheduleAttach:shadeRoot:${shadeWindow != null}",
+                            "shade window=${ShadeProbe.describe(shadeWindow)}"
+                        )
+                        shadeWindow?.let { shade -> attachExtraBars(shade) }
+                        host?.setMainBarVisible(!shadedOrQsExpanded)
+                        if (qsExpanded || notificationExpanded) {
+                            host?.setPanelOwner(if (qsExpanded) "qs header" else "shade header")
+                        }
+                        L.i("Duo attached on attempt $attempt")
+                        reporter.report(ctx, guard.stage(), null, features.owner)
                     } else {
-                        monitor?.apply(features)
+                        // Keeps attachPending true: the next callback is still a pending attach.
+                        scheduleAttach(attempt + 1)
                     }
-                    // Installs the Duo-only layout listener and touch hook through the same diff.
-                    applyDuoRegistrations()
-                    if (!attaching.compareAndSet(false, true)) return@guard
-                    // The keyguard and the shade header may already be on screen (the element attaches
-                    // at boot, they come later, but a re-attach after rotation can land either way).
-                    val shadeWindow = shadeRoot
-                    ShadeProbe.logOnce(
-                        "shadeProbe:scheduleAttach:shadeRoot:${shadeWindow != null}",
-                        "shade window=${ShadeProbe.describe(shadeWindow)}"
-                    )
-                    shadeWindow?.let { shade -> attachExtraBars(shade) }
-                    host?.setMainBarVisible(!shadedOrQsExpanded)
-                    if (qsExpanded || notificationExpanded) {
-                        host?.setPanelOwner(if (qsExpanded) "qs header" else "shade header")
-                    }
-                    L.i("Duo attached on attempt $attempt")
-                    reporter.report(ctx, guard.stage(), null, features.owner)
-                } else {
-                    scheduleAttach(attempt + 1)
+                } catch (t: Throwable) {
+                    // A crashing step must not leave the status claiming `attached=pending` forever:
+                    // clear it, then let L.guard log the failure as before.
+                    attachPending = false
+                    throw t
                 }
             }
         }, if (attempt == 0) FIRST_DELAY_MS else RETRY_MS)

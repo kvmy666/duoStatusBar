@@ -136,7 +136,12 @@ internal object Diag {
          * R3 A5.3 self-diagnosis: one `ios surface=...` line per iOS icon, appended after the
          * existing `iosMode=...` line. Empty keeps the historical dump byte-identical.
          */
-        iosLines: List<String> = emptyList()
+        iosLines: List<String> = emptyList(),
+        /**
+         * True while an attach is still queued/retrying. Appends exactly one `attachPending=true`
+         * line inside `module:`; false keeps every existing dump byte-identical.
+         */
+        attachPending: Boolean = false
     ): String = try {
         val profiles = RomProfiles.load(context)
         val rom = RomResolver.resolve(context)
@@ -262,6 +267,7 @@ internal object Diag {
             )
             appendLine("  provider=${if (DuoSettingsClient.providerUnreachable) "unreachable" else "ok"}")
             appendLine("  renderer=${element?.rendererName ?: "none"} ready=${element?.isReady ?: false}")
+            if (attachPending) appendLine("  attachPending=true")
             // B3: one line, absent while Rive bound. The reason code names the failed stage.
             RiveBindReport.last()?.let { appendLine("  " + riveBindDiagLine(it)) }
             // R22 rule 4: only a failed visibility proof writes here, so a healthy dump is unchanged.
