@@ -157,7 +157,16 @@ internal fun visualForElement(
     v: DuoVisual,
     target: DuoElement,
     fgFor: ((DuoElement) -> Int)?
-): DuoVisual = if (fgFor == null) v else v.copy(fgColor = fgFor(target))
+): DuoVisual {
+    val fg = fgFor?.invoke(target) ?: return v
+    // The neutral battery tint is the foreground colour itself (Colors.tint(..., base = fgColor)).
+    // Carry the element's own neutral tint with its foreground, or a bar whose ink differs from the
+    // main bar draws its ring in one colour and its percentage/dots in the other (keyguard regression,
+    // 20261130: main black / keyguard white). Fixed state colours (charging green, saver yellow,
+    // critical red) are not the foreground and must stay unchanged.
+    val tint = if (v.tint == v.fgColor) fg else v.tint
+    return v.copy(fgColor = fg, tint = tint)
+}
 
 /**
  * The app-facing fallback line. It carries the latest bind reason *and* detail (moto g04s

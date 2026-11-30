@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,12 +57,67 @@ class DuoIconHostRenderTest {
         val keyguardVisual = visualForElement(v, keyguard, provider)
 
         assertEquals(Color.BLACK, mainVisual.fgColor)
+        assertEquals(Color.BLACK, mainVisual.tint)
         assertEquals(Color.WHITE, keyguardVisual.fgColor)
-        // Everything besides the foreground is the same snapshot.
-        assertEquals(v.copy(fgColor = Color.BLACK), mainVisual)
-        assertEquals(v.copy(fgColor = Color.WHITE), keyguardVisual)
+        assertEquals(Color.WHITE, keyguardVisual.tint)
+        // Everything besides the neutral foreground/tint pair is the same snapshot.
+        assertEquals(v.copy(fgColor = Color.BLACK, tint = Color.BLACK), mainVisual)
+        assertEquals(v.copy(fgColor = Color.WHITE, tint = Color.WHITE), keyguardVisual)
         assertEquals(v.percentText, mainVisual.percentText)
         assertEquals(v.middleMode, keyguardVisual.middleMode)
+    }
+
+    @Test
+    fun `a fixed battery state colour is not replaced`() {
+        val main = FakeElement(FrameLayout(context))
+        val keyguard = FakeElement(FrameLayout(context))
+        val charging = DuoMapping.visual(
+            level = 50,
+            charging = true,
+            saver = false,
+            showPercent = true,
+            wifiLevel = 2,
+            cellLevel = 3,
+            airplane = false
+        )
+        // Charging is a fixed state colour: it is not the bar's ink, so it must survive the copy.
+        assertEquals(Colors.GREEN_CHARGING, charging.tint)
+        assertNotEquals(charging.fgColor, charging.tint)
+        val provider: (DuoElement) -> Int = { if (it === main) Color.BLACK else Color.WHITE }
+
+        val mainVisual = visualForElement(charging, main, provider)
+        val keyguardVisual = visualForElement(charging, keyguard, provider)
+
+        assertEquals(Color.BLACK, mainVisual.fgColor)
+        assertEquals(Color.WHITE, keyguardVisual.fgColor)
+        assertEquals(Colors.GREEN_CHARGING, mainVisual.tint)
+        assertEquals(Colors.GREEN_CHARGING, keyguardVisual.tint)
+    }
+
+    @Test
+    fun `the keyguard contact sheet shows the neutral pair moving together`() {
+        // reproof-A/B-keyguard.png (20261130): the main bar draws black ink while the stock keyguard
+        // icons are white. The shared snapshot is the main bar's (black fg + neutral black tint); the
+        // keyguard must take white for both its ring and its percentage/dots, not just the ring.
+        val main = FakeElement(FrameLayout(context))
+        val keyguard = FakeElement(FrameLayout(context))
+        val v = DuoMapping.visual(
+            level = 50,
+            charging = false,
+            saver = false,
+            showPercent = true,
+            wifiLevel = 2,
+            cellLevel = 3,
+            airplane = false,
+            fgColor = Colors.BLACK
+        )
+        assertEquals(v.fgColor, v.tint)
+        val provider: (DuoElement) -> Int = { if (it === main) Color.BLACK else Color.WHITE }
+
+        val keyguardVisual = visualForElement(v, keyguard, provider)
+
+        assertEquals(Color.WHITE, keyguardVisual.fgColor)
+        assertEquals("percentage/dots (tint) follow the keyguard foreground", Color.WHITE, keyguardVisual.tint)
     }
 
     @Test
