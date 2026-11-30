@@ -10,6 +10,78 @@ import java.lang.reflect.Method
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 
+/** `TelephonyManager.NETWORK_TYPE_UNKNOWN`; spelled out so the chooser stays Android-free. */
+private const val TYPE_UNKNOWN = 0
+
+/** Closed source enum for the data-type label: which line the generation was read from. */
+internal const val GEN_SRC_PER_SUB_DATA = "per-sub-data"
+internal const val GEN_SRC_PER_SUB_VOICE = "per-sub-voice"
+internal const val GEN_SRC_DEFAULT = "default"
+internal const val GEN_SRC_NONE = "none"
+
+/**
+ * The generation label and where it came from, kept together so the diagnostics line cannot describe a
+ * different read than the one the label was drawn from.
+ *
+ * [type] is the `TelephonyManager.NETWORK_TYPE_*` value used; [gen] is the label ("5G"/"4G"/...), empty
+ * when the data line is off or the type is unknown. [subId] is the default data subscription, [slot] its
+ * SIM slot (-1 when the active list did not name it), [src] one of the `GEN_SRC_*` values.
+ *
+ * The line prints the raw numeric [type] as `netType=` rather than a RAT name: the name table already
+ * lives in `SignalMapping`/`cell sample` (`rat=`), and a second table drifted and mislabelled iDEN. A
+ * reader compares the int against the same sub's `cell sample` evidence without a second mapping.
+ */
+internal data class GenerationDetail(
+    val subId: Int,
+    val slot: Int,
+    val type: Int,
+    val gen: String,
+    val src: String,
+    val dataEnabled: Boolean
+) {
+    /** The one dual-SIM diagnostic line; the legacy `cell raw` line is never rewritten. */
+    fun line(): String =
+        "cell label sub=$subId slot=$slot netType=$type gen=${gen.ifEmpty { "off" }}" +
+            " src=$src dataEnabled=$dataEnabled"
+}
+
+/**
+ * Chooses the generation from the **active data subscription** only.
+ *
+ * [defaultSub] comes from `SubscriptionManager.getDefaultDataSubscriptionId()`. The caller's lambdas
+ * read that same sub's per-subscription `TelephonyManager`; the voice fallback is the same sub's voice
+ * type, never another sub's. A negative sub id is the single-SIM/unreadable case and reads the default
+ * instance. No cross-subscription fallback exists: a wrong label is worse than no label.
+ */
+internal fun chooseGeneration(
+    defaultSub: Int,
+    samples: List<CellSample>,
+    dataTypeOf: (Int) -> Int,
+    voiceTypeOf: (Int) -> Int,
+    dataEnabledOf: (Int) -> Boolean,
+    nrConnectedOf: (Int) -> Boolean = { false }
+): GenerationDetail {
+    val sub = if (defaultSub >= 0) defaultSub else -1
+    val slot = samples.firstOrNull { it.subscriptionId == defaultSub }?.slot ?: -1
+    val dataEnabled = dataEnabledOf(sub)
+    val data = dataTypeOf(sub)
+    val voice = if (data == TYPE_UNKNOWN) voiceTypeOf(sub) else TYPE_UNKNOWN
+    val type = if (data != TYPE_UNKNOWN) data else voice
+    val src = when {
+        type == TYPE_UNKNOWN -> GEN_SRC_NONE
+        data != TYPE_UNKNOWN -> if (defaultSub >= 0) GEN_SRC_PER_SUB_DATA else GEN_SRC_DEFAULT
+        else -> if (defaultSub >= 0) GEN_SRC_PER_SUB_VOICE else GEN_SRC_DEFAULT
+    }
+    return GenerationDetail(
+        subId = defaultSub,
+        slot = slot,
+        type = type,
+        gen = SignalMapping.networkGeneration(type, nrConnectedOf(sub), dataEnabled),
+        src = src,
+        dataEnabled = dataEnabled
+    )
+}
+
 /**
  * The cellular platform reads behind the Duo element.
  *
@@ -27,6 +99,13 @@ internal object CellReader {
      * on SystemUI's main thread; the lookup itself is the expensive part, not the call.
      */
     private val methodCache = ConcurrentHashMap<String, Optional<Method>>()
+
+    /**
+     * The detail behind the last monitor generation read. The diagnostics line is formatted from this
+     * stored value, never recomputed in the dump (a second read could name a different moment).
+     */
+    @Volatile
+    private var lastGeneration: GenerationDetail? = null
 
     private fun method(cls: Class<*>, name: String, vararg parameterTypes: Class<*>): Method? {
         val key = cls.name + "#" + name + parameterTypes.joinToString(",") { it.name }
@@ -398,34 +477,137 @@ internal object CellReader {
      * state would still say 5G/4G; the middle slot is the data-path label, and with data off it goes.
      */
     @SuppressLint("MissingPermission")
-    fun networkGeneration(context: Context, airplane: Boolean, current: String): String = try {
-        if (airplane) ""
-        else {
-            val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-            val data = tm?.dataNetworkType ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
-            val type = if (data != TelephonyManager.NETWORK_TYPE_UNKNOWN) data
-            else tm?.voiceNetworkType ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
-            DuoMapping.networkGeneration(
-                type,
-                nrConnected = isNrConnected(tm),
-                dataEnabled = isMobileDataEnabled(context)
-            )
+    fun networkGeneration(context: Context, airplane: Boolean, current: String): String =
+        generation(context, airplane, emptyList(), defaultSubscriptionId(), current, store = false)
+
+    /**
+     * The monitor's generation read. [samples] and [defaultSub] are this refresh's snapshot, so the
+     * label follows the same sub the `cell pick` line named instead of re-reading the platform. The
+     * generation itself follows that default data subscription.
+     */
+    @SuppressLint("MissingPermission")
+    fun networkGeneration(
+        context: Context,
+        airplane: Boolean,
+        samples: List<CellSample>,
+        defaultSub: Int,
+        current: String
+    ): String = generation(context, airplane, samples, defaultSub, current, store = true)
+
+    private fun generation(
+        context: Context,
+        airplane: Boolean,
+        samples: List<CellSample>,
+        defaultSub: Int,
+        current: String,
+        store: Boolean
+    ): String = try {
+        if (airplane) {
+            if (store) lastGeneration = null
+            ""
+        } else {
+            val detail = readGeneration(context, samples, defaultSub)
+            if (store) lastGeneration = detail
+            detail.gen
         }
     } catch (t: Throwable) {
         L.w("networkGeneration: ${t.message}")
+        // A failed monitor read must not leave the previous read's detail looking current.
+        if (store) lastGeneration = null
         current
     }
 
+    /** The detail the last monitor read produced; null before the first read or in airplane mode. */
+    internal fun lastGenerationDetail(): GenerationDetail? = lastGeneration
+
     /**
-     * Whether the user has mobile data switched on for the default data line.
+     * The one dual-SIM label line, or null for a single active subscription. The legacy `cell raw` line
+     * is untouched either way; this only adds evidence when a second subscription exists.
+     */
+    internal fun labelLine(reading: CellReading, detail: GenerationDetail?): String? =
+        if (reading.samples.size > 1 && detail != null) detail.line() else null
+
+    /**
+     * Reads the generation from [defaultSub]'s own `TelephonyManager`. The caller supplies the sub
+     * from the same snapshot as the `cell pick` line; this must not re-read the platform default.
+     */
+    @SuppressLint("MissingPermission")
+    private fun readGeneration(
+        context: Context,
+        samples: List<CellSample>,
+        defaultSub: Int
+    ): GenerationDetail {
+        val base = try {
+            context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        } catch (t: Throwable) {
+            L.w("cell telephony: ${t.message}")
+            null
+        }
+        val perSub = HashMap<Int, TelephonyManager?>()
+        fun tmFor(sub: Int): TelephonyManager? {
+            if (perSub.containsKey(sub)) return perSub[sub]
+            val tm = perSubscription(base, sub)
+            perSub[sub] = tm
+            return tm
+        }
+        return chooseGeneration(
+            defaultSub = defaultSub,
+            samples = samples,
+            dataTypeOf = { sub -> readNetworkType(tmFor(sub), data = true) },
+            voiceTypeOf = { sub -> readNetworkType(tmFor(sub), data = false) },
+            dataEnabledOf = { sub -> isMobileDataEnabled(context, sub) },
+            nrConnectedOf = { sub -> isNrConnected(tmFor(sub)) }
+        )
+    }
+
+    /**
+     * The per-subscription `TelephonyManager`, or the default instance when the sub is unreadable.
+     *
+     * [findMethod] is a test seam: the real call resolves `createForSubscriptionId` reflectively, and a
+     * test can supply a resolver that fails to prove the fallback is [base].
+     */
+    internal fun perSubscription(
+        base: TelephonyManager?,
+        subId: Int,
+        findMethod: (Class<*>, String, Array<Class<*>>) -> Method? = { cls, name, types ->
+            method(cls, name, *types)
+        }
+    ): TelephonyManager? {
+        if (base == null || subId < 0) return base
+        return try {
+            val tm = findMethod(
+                base.javaClass,
+                "createForSubscriptionId",
+                arrayOf(Int::class.javaPrimitiveType!!)
+            )?.invoke(base, subId) as? TelephonyManager
+            tm ?: base
+        } catch (t: Throwable) {
+            L.w("cell telephony[$subId]: ${t.message}")
+            base
+        }
+    }
+
+    private fun readNetworkType(tm: TelephonyManager?, data: Boolean): Int = try {
+        (if (data) tm?.dataNetworkType else tm?.voiceNetworkType) ?: TYPE_UNKNOWN
+    } catch (t: Throwable) {
+        L.w("networkGeneration type: ${t.message}")
+        TYPE_UNKNOWN
+    }
+
+    /**
+     * Whether the user has mobile data switched on for [subId] (-1 means the default data line).
      *
      * Unreadable means "still on": blanking a working 5G/4G label is worse than keeping it (FR-21).
      * The settings key is only the fallback; `TelephonyManager.isDataEnabled()` is the toggle itself,
      * including the per-SIM switch the quick-settings tile writes.
      */
     @SuppressLint("MissingPermission")
-    fun isMobileDataEnabled(context: Context): Boolean = try {
-        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+    fun isMobileDataEnabled(context: Context): Boolean = isMobileDataEnabled(context, -1)
+
+    @SuppressLint("MissingPermission")
+    fun isMobileDataEnabled(context: Context, subId: Int): Boolean = try {
+        val base = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        val tm = perSubscription(base, subId)
         if (tm != null) tm.isDataEnabled else mobileDataSetting(context)
     } catch (t: Throwable) {
         L.w("isMobileDataEnabled: ${t.message}")
