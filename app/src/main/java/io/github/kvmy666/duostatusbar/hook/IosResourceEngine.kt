@@ -145,6 +145,14 @@ internal object IosResourceEngine : IosDiagnosticSource {
     @Volatile
     private var snapshot: Snapshot? = null
 
+    /**
+     * L2-2: the element surface's seed colour, captured on the main thread by [primeTint]. [buildMap]
+     * may run on a daemon thread, so it must never touch a View; it reads this int instead. 0 means
+     * "not primed" and keeps the owner-less day/night fallback.
+     */
+    @Volatile
+    private var seedTint: Int = 0
+
     @Volatile
     private var activeFamily: String = ""
 
@@ -268,6 +276,29 @@ internal object IosResourceEngine : IosDiagnosticSource {
     }
 
     // --------------------------------------------------------------------------------- activate
+
+    /**
+     * L2-2: captures the seed colour for the element's own surface on the calling (main) thread.
+     *
+     * [owner] is the view the map is seeded for ([BarTint.fgColor]'s tree walk needs the main looper);
+     * the result is stored as an int so [buildMap] can run on a daemon thread without touching a View.
+     * A zero result leaves the day/night fallback in [defaultTintForBuild] in place.
+     */
+    fun primeTint(context: android.content.Context, owner: Any?) {
+        seedTint = BarTint.fgColor(context, owner)
+    }
+
+    /** Test seam: the primed surface seed (0 while unprimed). */
+    internal fun seedTintForTest(): Int = seedTint
+
+    /** Test seam: forget the primed seed so each test starts unprimed. */
+    internal fun resetSeedForTest() {
+        seedTint = 0
+    }
+
+    /** The seed the next build starts from: the primed surface, else the owner-less day/night read. */
+    internal fun defaultTintForBuild(context: android.content.Context): Int =
+        seedTint.takeIf { it != 0 } ?: BarTint.fgColor(context)
 
     /**
      * Publishes a map for [rom]. No-op (and returns false) unless the hook is installed and the family
@@ -572,10 +603,11 @@ internal object IosResourceEngine : IosDiagnosticSource {
         try {
             val resources = context.resources
             val densityDpi = resources.displayMetrics.densityDpi.let { if (it > 0) it else 160 }
-            // R7 P5: seed the glyph ink from the bar foreground. If the system never pushes a tint
-            // list/colour filter (some ROM leaves do not), a hard-coded white would vanish on a light
-            // bar. The system's own tint still overrides this through setTintList/captureColorFilter.
-            val defaultTint = BarTint.fgColor(context)
+            // R7 P5/L2-2: seed the glyph ink from the element's own surface (primed on the main
+            // thread), else the bar foreground. If the system never pushes a tint list/colour filter
+            // (some ROM leaves do not), a hard-coded white would vanish on a light bar. The system's
+            // own tint still overrides this through setTintList/captureColorFilter.
+            val defaultTint = defaultTintForBuild(context)
             val specs = IosResourceNames.specs(rom.id)
             val seen = HashSet<Int>(specs.size * 2)
             val resolved = ArrayList<ResolvedEntry>(specs.size)

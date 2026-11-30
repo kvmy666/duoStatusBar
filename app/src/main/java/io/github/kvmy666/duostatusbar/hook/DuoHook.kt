@@ -806,6 +806,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private fun activateIosV2(ctx: Context, settings: ModuleSettings, synchronous: Boolean): Boolean {
         if (iosRoute != IosRoute.V2) return false
         return try {
+            IosResourceEngine.primeTint(ctx, liveStatusBarRoot() ?: statusBarRoot)
             val engineReady = IosResourceEngine.activate(ctx, rom, settings, synchronous) {
                 IosStatusIconRefresh.request(rom.id)
             }
