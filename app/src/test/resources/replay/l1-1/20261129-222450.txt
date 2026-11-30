@@ -1,0 +1,22 @@
+# source: 20261129-222450 diagnostics-dump.txt:22-26,1323-1326,1327-1340
+# expect: window-unsized
+window:
+  attached=true size=1080x103
+  visibility proof failed surface=shade header reason=offscreen rect=[1022,-4,1080,61] window=1080x2340 visible=[1022,0,1080,62] culprit=DuoRiveView#0x1e (left=0, translationX=1022, clip=true)
+    DuoRiveView#0x1e bounds=[1022,-4,1080,61] vis=0 alpha=1 translationX=1022 clip=true measured=58x65 lp=58x65 weight=0 clipToPadding=true padding=[0,0,0,0] content=[1022,-4,1080,61]
+    FrameLayout#com.android.systemui:id/lock_clock_blur bounds=[0,0,1080,2340] vis=0 alpha=1 translationX=0 clip=false measured=1080x2340 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,2340]
+    NotificationShadeWindowView#com.android.systemui:id/legacy_window_root bounds=[0,0,1080,2340] vis=0 alpha=1 translationX=0 clip=false measured=1080x2340 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,2340]
+  visibility proof failed surface=main reason=offscreen rect=[1027,-33,1085,32] window=1080x1 visible=[1027,0,1080,1] culprit=DuoRiveView#0x1a (left=169, translationX=57, clip=true)
+    DuoRiveView#0x1a bounds=[1027,-33,1085,32] vis=0 alpha=1 translationX=57 clip=true measured=58x65 lp=1x1 weight=0 clipToPadding=true padding=[0,0,0,0] content=[1027,-33,1085,32]
+    LinearLayout#com.android.systemui:id/system_icons bounds=[801,19,1028,91] vis=0 alpha=1 translationX=0 clip=false measured=227x72 lp=wrapxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[801,19,1028,91]
+    FrameLayout#none bounds=[801,19,1028,91] vis=0 alpha=1 translationX=0 clip=false measured=227x72 lp=0xmatch weight=1 clipToPadding=false padding=[0,0,0,0] content=[801,19,1028,91]
+    AlphaOptimizedLinearLayout#com.android.systemui:id/status_bar_end_side_content bounds=[801,19,1028,91] vis=0 alpha=1 translationX=0 clip=false measured=227x72 lp=wrapxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[801,19,1028,91]
+    IndicatorGardenMaxWidthLinearLayout#com.android.systemui:id/system_icon_area bounds=[801,19,1028,91] vis=0 alpha=1 translationX=0 clip=false measured=227x72 lp=wrapxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[801,19,1028,91]
+    RelativeLayout#com.android.systemui:id/status_bar_contents bounds=[0,19,1080,91] vis=0 alpha=1 translationX=0 clip=false measured=1080x72 lp=matchx72 weight=0 clipToPadding=false padding=[56,0,52,0] content=[56,19,1028,91]
+    PhoneStatusBarView#com.android.systemui:id/status_bar bounds=[0,0,1080,1] vis=0 alpha=1 translationX=0 clip=false measured=1080x1 lp=matchx103 weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,1]
+    ViewFactoryHolder#none bounds=[0,0,1080,1] vis=0 alpha=1 translationX=0 clip=false measured=1080x1 lp=matchx103 weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,1]
+    AndroidViewsHandler#none bounds=[0,0,1080,1] vis=0 alpha=1 translationX=0 clip=false measured=1080x1 lp=wrapxwrap weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,1]
+    AndroidComposeView#none bounds=[0,0,1080,1] vis=0 alpha=1 translationX=0 clip=false measured=1080x1 lp=wrapxwrap weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,1]
+    ComposeView#none bounds=[0,0,1080,1] vis=0 alpha=1 translationX=0 clip=false measured=1080x1 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,1]
+    FrameLayout#com.android.systemui:id/status_bar_container bounds=[0,0,1080,1] vis=0 alpha=1 translationX=0 clip=false measured=1080x1 lp=matchxwrap weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,1]
+    StatusBarWindowView#none bounds=[0,0,1080,1] vis=0 alpha=1 translationX=0 clip=false measured=1080x1 lp=matchx1 weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,1]

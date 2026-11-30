@@ -1,25 +1,42 @@
 package io.github.kvmy666.duostatusbar.ui
 
+import android.content.Context
+import android.content.ContextWrapper
 import io.github.kvmy666.duostatusbar.BuildConfig
+import io.github.kvmy666.duostatusbar.settings.AutoReportCollected
+import io.github.kvmy666.duostatusbar.settings.AutoReportManager
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 import java.util.zip.ZipFile
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class LogReporterZipTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    /** A context whose external files dir is unavailable and whose files dir is [files]. */
+    private class NoExternalContext(base: Context, private val files: File) : ContextWrapper(base) {
+        override fun getExternalFilesDir(type: String?): File? = null
+        override fun getFilesDir(): File = files
+    }
 
     /**
      * The ZIP name is stamped to the second and [writeReportZip] refuses to overwrite, so tests that
@@ -204,6 +221,105 @@ class LogReporterZipTest {
                 .bufferedReader().readText()
             assertFalse(text.startsWith("[stale"))
             assertEquals(dump, text)
+        }
+    }
+
+    @Test
+    fun `a null external dir falls back to filesDir diagnostics`() {
+        val base = RuntimeEnvironment.getApplication()
+        val files = tmp.newFolder("files")
+        val file = writeReportZip(
+            NoExternalContext(base, files),
+            report = "diag",
+            logs = "logs",
+            status = "status",
+            dump = "dump"
+        )
+        assertNotNull("the fallback directory must produce a zip", file)
+        assertEquals(File(files, "diagnostics"), file!!.parentFile)
+        assertTrue(file.exists())
+        assertTrue("the zip must carry bytes", file.length() > 0L)
+    }
+
+    @Test
+    fun `two reports in the same second get distinct files`() {
+        val context = RuntimeEnvironment.getApplication()
+        val first = writeReportZip(context, "diag-1", "logs", "status", "dump")
+        val second = writeReportZip(context, "diag-2", "logs", "status", "dump")
+        assertNotNull(first)
+        assertNotNull(second)
+        assertNotEquals(
+            "a same-second report must not collide with the overwrite refusal",
+            first!!.absolutePath,
+            second!!.absolutePath
+        )
+        assertTrue(first.exists())
+        assertTrue(second.exists())
+    }
+
+    @Test
+    fun `a prune failure keeps the written zip`() {
+        val context = RuntimeEnvironment.getApplication()
+        val failures = mutableListOf<String>()
+        val file = writeReportZip(
+            context,
+            report = "diag",
+            logs = "logs",
+            status = "status",
+            dump = "dump",
+            prune = { _, _, _ -> throw SecurityException("denied") },
+            onFailure = { failures += it }
+        )
+        assertNotNull("a prune failure must not discard a written zip", file)
+        assertTrue(file!!.exists())
+        assertEquals(listOf("prune"), failures)
+    }
+
+    @Test
+    fun `a write failure names the stage and deletes the partial file`() {
+        val context = RuntimeEnvironment.getApplication()
+        var attempted: File? = null
+        val failures = mutableListOf<String>()
+        val file = writeReportZip(
+            context,
+            report = "diag",
+            logs = "logs",
+            status = "status",
+            dump = "dump",
+            writer = { destination, _ ->
+                attempted = destination
+                destination.writeText("partial")
+                throw IOException("disk full")
+            },
+            onFailure = { failures += it }
+        )
+        assertNull(file)
+        assertEquals(listOf("write:IOException"), failures)
+        assertNotNull(attempted)
+        assertFalse("the partial file must be deleted", attempted!!.exists())
+    }
+
+    @Test
+    fun `auto report manager names the zip stage`() {
+        val base = RuntimeEnvironment.getApplication()
+        // A file where the directory should be: the fallback dir cannot be created, so the stage is `dir`.
+        val notADir = tmp.newFile("files-not-a-dir")
+        val collected = AutoReportCollected(
+            report = "diag",
+            logs = "logs",
+            status = "status",
+            dump = "dump",
+            sections = 0,
+            problems = emptyList()
+        )
+        try {
+            AutoReportManager.zip(NoExternalContext(base, notADir), collected)
+            org.junit.Assert.fail("expected IllegalStateException")
+        } catch (e: IllegalStateException) {
+            assertTrue(
+                "the failure must name the stage: ${e.message}",
+                e.message.orEmpty().contains("zip unavailable: dir")
+            )
         }
     }
 }

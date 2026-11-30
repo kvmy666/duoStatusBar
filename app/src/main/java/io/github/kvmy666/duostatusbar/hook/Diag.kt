@@ -136,7 +136,12 @@ internal object Diag {
          * R3 A5.3 self-diagnosis: one `ios surface=...` line per iOS icon, appended after the
          * existing `iosMode=...` line. Empty keeps the historical dump byte-identical.
          */
-        iosLines: List<String> = emptyList()
+        iosLines: List<String> = emptyList(),
+        /**
+         * True while an attach is still queued/retrying. Appends exactly one `attachPending=true`
+         * line inside `module:`; false keeps every existing dump byte-identical.
+         */
+        attachPending: Boolean = false
     ): String = try {
         val profiles = RomProfiles.load(context)
         val rom = RomResolver.resolve(context)
@@ -262,8 +267,10 @@ internal object Diag {
             )
             appendLine("  provider=${if (DuoSettingsClient.providerUnreachable) "unreachable" else "ok"}")
             appendLine("  renderer=${element?.rendererName ?: "none"} ready=${element?.isReady ?: false}")
-            // B3: one line, absent while Rive bound. The reason code names the failed stage.
-            RiveBindReport.last()?.let { appendLine("  " + riveBindDiagLine(it)) }
+            if (attachPending) appendLine("  attachPending=true")
+            // B3: one line, absent while Rive bound or before Rive is attempted. Stage gating keeps a
+            // stage 0/1 dump from printing a stale failure from a stopped runtime.
+            RiveBindReport.lastForStage(stage)?.let { appendLine("  " + riveBindDiagLine(it)) }
             // R22 rule 4: only a failed visibility proof writes here, so a healthy dump is unchanged.
             BoxProofReport.dumpLines().forEach { appendLine(it) }
             // Additive: the iOS Rive breaker is gone, so `iosAttempts` stays 0 for dump compatibility.
@@ -395,6 +402,9 @@ internal object Diag {
                     "cellMaxIndex=${cells.defaultMaxIndex} cellSlots=${cells.slots} " +
                     "cellSubs=${cells.subs} cellPickedSub=${picked.subscriptionId} " +
                     "cellPickedSlot=${picked.slot} cellSource=${picked.src}")
+            // L2-6: the dual-SIM label evidence lives in the module log; the dump lacked it. Null for a
+            // single SIM, so the frozen OxygenOS dump is unchanged.
+            cellLabelLine(cells, CellReader.lastGenerationDetail())?.let { sb.appendLine("  $it") }
             sb.appendLine("  wifiRssi=${wifi.rssi} wifiCalc5=${wifi.calc5} " +
                     "wifiStockBars=${wifi.stockBars} wifiDots=${wifi.dots} wifiSource=${wifi.source}")
             sb.appendLine("  airplane=$airplane saver=${SystemReaders.isPowerSaveOn(context)} " +
@@ -403,6 +413,13 @@ internal object Diag {
             sb.appendLine("  readers unavailable: ${t.javaClass.simpleName}: ${t.message}")
         }
     }
+
+    /**
+     * The dual-SIM label line the dump adds after `cellRaw`, or null for a single active subscription.
+     * Pure seam over [CellReader.labelLine] so the gating is testable without building a dump.
+     */
+    internal fun cellLabelLine(reading: CellReading, detail: GenerationDetail?): String? =
+        CellReader.labelLine(reading, detail)
 
     /** A depth-limited walk: enough to see the strip and its siblings, never the whole window. */
     private fun dumpTree(view: View, sb: StringBuilder, depth: Int) {

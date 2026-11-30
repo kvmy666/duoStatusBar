@@ -1,6 +1,7 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.SurfaceTexture
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** The raw drawing for [designStyle]; an unknown value keeps the classic drawing. Pure and testable. */
 internal fun rawResourceFor(designStyle: String?): Int =
     if (DuoPrefs.normalizeDesignStyle(designStyle) == DuoPrefs.DESIGN_OLD) R.raw.duo_old else R.raw.duo
+
+/**
+ * The module's `createPackageContext` result, with a non-null application context.
+ *
+ * In the SystemUI process the module package's `Application` is never created, so the package context's
+ * `getApplicationContext()` is null. The Rive builder dereferences it (`Builder(application ?: context)`),
+ * which threw `getApplicationContext(...) must not be null` on every boot. Returning this wrapper keeps
+ * the module's resources (the `R.styleable.RiveAnimationView_*` ids and `res/raw`) while satisfying the
+ * library's non-null expectation.
+ */
+internal class ModuleContext(base: Context) : ContextWrapper(base) {
+    override fun getApplicationContext(): Context = this
+}
 
 /**
  * The Duo element (the real one), drawn by Rive inside the SystemUI process.
@@ -152,20 +166,46 @@ internal class DuoRiveView(
             }
             val bytes = loadRiveBytes() ?: return false
 
-            val builder = RiveAnimationView.Builder(context)
-                .setRendererType(RendererType.Canvas)
-                .setResource(bytes)
-                .setArtboardName(ARTBOARD)
-                .setStateMachineName(STATE_MACHINE)
-                .setFit(Fit.CONTAIN)
-                .setAlignment(Alignment.CENTER)
-                .setAutoplay(true)
-                .setAutoBind(true)
-                .setShouldLoadCDNAssets(false)
-                // Touch feedback is not needed from Rive: any gesture the user asks for is handled one level
-                // up and handed to Auto Expand. Letting Rive consume touches would swallow it instead.
-                .setTouchPassThrough(true)
-            val view = GuardedRiveView(builder)
+            // The builder and the view it creates are their own failure boundary: the Rive
+            // XML-attribute constructor resolves the module's styleable ids against whichever theme it
+            // is given, so a failure here is a builder problem, not a start/render problem.
+            val view = try {
+                // A foreign styleable resource id must be resolved against the package that defines it.
+                // `RiveAnimationView.Builder(context)` with the host SystemUI context makes the Rive
+                // constructor resolve `R.styleable.RiveAnimationView_riveFit` against SystemUI's
+                // resources, where it can read an arbitrary value (measured 0xE6FFFFFF, a translucent
+                // white ARGB colour, as a fit index) before `.setFit(Fit.CONTAIN)` below can run. The
+                // module package context is the one that owns the id, exactly like `loadRiveBytes()`.
+                val module = moduleContext()
+                if (module == null) {
+                    L.w("rive module context unavailable - building with the host context")
+                    RiveBindReport.record(
+                        "builder-context",
+                        "createPackageContext($MODULE_PACKAGE) failed"
+                    )
+                }
+                val builder = RiveAnimationView.Builder(module ?: context)
+                    .setRendererType(RendererType.Canvas)
+                    .setResource(bytes)
+                    .setArtboardName(ARTBOARD)
+                    .setStateMachineName(STATE_MACHINE)
+                    .setFit(Fit.CONTAIN)
+                    .setAlignment(Alignment.CENTER)
+                    .setAutoplay(true)
+                    .setAutoBind(true)
+                    .setShouldLoadCDNAssets(false)
+                    // Touch feedback is not needed from Rive: any gesture the user asks for is handled one
+                    // level up and handed to Auto Expand. Letting Rive consume touches would swallow it.
+                    .setTouchPassThrough(true)
+                GuardedRiveView(builder)
+            } catch (t: Throwable) {
+                L.e("rive builder failed: ${t.javaClass.simpleName}: ${t.message}")
+                noteFailure(
+                    classifyStartFailure(t, duringBuild = true),
+                    "${t.javaClass.simpleName}: ${t.message.orEmpty()}"
+                )
+                return false
+            }
             ensureInjectedViewId(view, this)
             addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             rive = view
@@ -174,7 +214,10 @@ internal class DuoRiveView(
             true
         } catch (t: Throwable) {
             L.e("start failed: ${t.javaClass.simpleName}: ${t.message}")
-            noteFailure("start", "${t.javaClass.simpleName}: ${t.message.orEmpty()}")
+            noteFailure(
+                classifyStartFailure(t),
+                "${t.javaClass.simpleName}: ${t.message.orEmpty()}"
+            )
             false
         }
     }
@@ -424,6 +467,19 @@ internal class DuoRiveView(
     // ---------------------------------------------------------------------- asset loading
 
     /**
+     * The module's own context, which owns `R.styleable.RiveAnimationView_*` and the `res/raw` resources.
+     *
+     * Never throws: a missing module context leaves the caller on the host context (the old path)
+     * instead of aborting the element.
+     */
+    private fun moduleContext(): Context? = try {
+        ModuleContext(context.createPackageContext(MODULE_PACKAGE, 0))
+    } catch (t: Throwable) {
+        L.w("rive module context: ${t.javaClass.simpleName}: ${t.message}")
+        null
+    }
+
+    /**
      * Reads the selected drawing from the module APK through the module's own resource table.
      *
      * R8/resource shrinking renames `res/raw/duo.riv` to a short name (`res/zy.riv` on 1.0.1), so
@@ -463,6 +519,24 @@ internal class DuoRiveView(
         /** Whether the single late poll is still available: normal budget spent and not yet tried. */
         internal fun lateRetryDue(polls: Int, maxPolls: Int, lateTried: Boolean): Boolean =
             polls >= maxPolls && !lateTried
+
+        /**
+         * A closed set of start-failure reasons, so a report names the failing step instead of the
+         * generic `start`.
+         *
+         * The measured fit failure is a `IndexOutOfBoundsException` whose message carries the value the
+         * Rive builder read from the wrong resource table (`Invalid Fit index value -419430401`); that is
+         * always the builder's styleable lookup, so it gets its own token. Everything else thrown while
+         * the builder or its view is created is `builder`; anything thrown later (attach, poll kick-off)
+         * stays `start`.
+         */
+        internal fun classifyStartFailure(t: Throwable, duringBuild: Boolean = false): String =
+            when {
+                t is IndexOutOfBoundsException &&
+                    t.message?.contains("Invalid Fit index") == true -> "builder-fit"
+                duringBuild -> "builder"
+                else -> "start"
+            }
 
         /** Idle time after the last change before the renderer is paused (see [idleStop]). */
         private const val IDLE_MS = 3_000L
@@ -545,36 +619,88 @@ internal object RiveBindReport {
 
     private val lock = Any()
 
-    @Volatile
+    /**
+     * Which Rive attempt the current failure belongs to.
+     *
+     * The report is process-wide (the dump and the app status read it after the view is torn down), but
+     * a failure must not vanish merely because another bar starts its own attempt: the keyguard bar's
+     * Rive attempt used to hide the main bar's failure, so `fallbackReportText` lost the reason. A new
+     * attempt therefore carries the live failure into its generation; a new failure overwrites it, a
+     * successful bind calls [clear], and [DuoIconHost.teardown] drops it when the runtime stops. The
+     * stage gate ([lastForStage]) still hides it below `DuoGuard.RIVE`, so the DNY-NX9 stage=0 dump
+     * stays clean.
+     */
+    private var generation: Long = 0L
+    private var failureGeneration: Long = -1L
     private var failure: RiveBindFailure? = null
 
-    /** Records the newest failure; the one-shot log is emitted by the view, not here. */
+    /**
+     * Starts a new attempt generation. A failure that still describes the runtime is carried into the
+     * new generation instead of being erased by an unrelated bar's attempt. Called only when Rive is
+     * actually attempted, never on a Canvas-only pass, so the fallback cannot invent a failure.
+     */
+    fun beginAttempt(): Long = synchronized(lock) {
+        generation += 1
+        // Re-tag a live failure for this generation. A new failure still overwrites it below; a new
+        // record is always tagged with the current generation, so a late old-generation record cannot
+        // become visible through this re-tag.
+        if (failure != null) failureGeneration = generation
+        generation
+    }
+
+    /** Records the newest failure for the current generation; the one-shot log is emitted by the view. */
     fun record(reason: String, detail: String) {
         synchronized(lock) {
             failure = RiveBindFailure(token(reason, 40), detail)
+            failureGeneration = generation
         }
     }
 
     /** Records only when nothing failed yet (the host's generic fallback must not mask a real reason). */
     fun recordIfAbsent(reason: String, detail: String) {
         synchronized(lock) {
-            if (failure == null) failure = RiveBindFailure(token(reason, 40), detail)
+            if (currentLocked() == null) {
+                failure = RiveBindFailure(token(reason, 40), detail)
+                failureGeneration = generation
+            }
         }
     }
 
-    fun last(): RiveBindFailure? = failure
+    /** The current generation's failure; an older attempt's failure is invisible. */
+    fun last(): RiveBindFailure? = synchronized(lock) { currentLocked() }
 
-    /** Drops an older failure once a later bind/state-machine start succeeded. */
+    /** Drops an older failure once a later bind/state-machine start succeeded or the runtime stopped. */
     fun clear() {
         synchronized(lock) {
             failure = null
+            failureGeneration = -1L
         }
     }
 
-    fun reason(): String? = failure?.reason
+    /** Alias for [clear]: the failure no longer describes the current runtime. */
+    fun invalidate() = clear()
+
+    fun reason(): String? = last()?.reason
+
+    /**
+     * The failure only while the runtime is at Rive stage. A stage 0/1 (off / icons-only) dump must not
+     * print a Rive failure at all; stage 2 keeps it, so a failed attempt that fell back to Canvas still
+     * shows the reason it did.
+     */
+    fun lastForStage(stage: Int): RiveBindFailure? =
+        if (stage < DuoGuard.RIVE) null else last()
+
+    fun reasonForStage(stage: Int): String? = lastForStage(stage)?.reason
+
+    private fun currentLocked(): RiveBindFailure? =
+        if (failureGeneration == generation) failure else null
 
     internal fun resetForTest() {
-        clear()
+        synchronized(lock) {
+            generation = 0L
+            failure = null
+            failureGeneration = -1L
+        }
     }
 
     /** One line token: no newlines and a bounded length, so a report stays parseable. */

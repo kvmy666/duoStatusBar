@@ -99,13 +99,75 @@ class SettingsApplyDecisionTest {
     }
 
     @Test
-    fun `off from an unreachable provider with no element still tears down`() {
+    fun `off from an unreachable provider with no element waits and re-reads`() {
+        assertEquals(
+            SettingsApplyAction.WAIT_UNREACHABLE,
+            settingsApplyAction(
+                stage = DuoGuard.OFF,
+                stageFromAdbOverride = false,
+                providerUnreachable = true,
+                servedFromBridge = false,
+                hasElement = false,
+                iosLive = false
+            )
+        )
+    }
+
+    @Test
+    fun `off served by the bridge with no element tears down`() {
         assertEquals(
             SettingsApplyAction.TEARDOWN,
             settingsApplyAction(
                 stage = DuoGuard.OFF,
                 stageFromAdbOverride = false,
                 providerUnreachable = true,
+                servedFromBridge = true,
+                hasElement = false,
+                iosLive = false
+            )
+        )
+    }
+
+    @Test
+    fun `the adb kill switch with no element tears down`() {
+        assertEquals(
+            SettingsApplyAction.TEARDOWN,
+            settingsApplyAction(
+                stage = DuoGuard.OFF,
+                stageFromAdbOverride = true,
+                providerUnreachable = true,
+                servedFromBridge = false,
+                hasElement = false,
+                iosLive = false
+            )
+        )
+    }
+
+    @Test
+    fun `a late stage two with no element enables even when the provider was unreachable`() {
+        // The measured late-enable path: the provider stayed unreachable, then a bridge push carried the
+        // real stage. The bridge answer is authoritative, so the module must enable instead of waiting.
+        assertEquals(
+            SettingsApplyAction.ENABLE,
+            settingsApplyAction(
+                stage = DuoGuard.RIVE,
+                stageFromAdbOverride = false,
+                providerUnreachable = true,
+                servedFromBridge = true,
+                hasElement = false,
+                iosLive = false
+            )
+        )
+    }
+
+    @Test
+    fun `a late reachable stage two with no element enables`() {
+        assertEquals(
+            SettingsApplyAction.ENABLE,
+            settingsApplyAction(
+                stage = DuoGuard.RIVE,
+                stageFromAdbOverride = false,
+                providerUnreachable = false,
                 servedFromBridge = false,
                 hasElement = false,
                 iosLive = false

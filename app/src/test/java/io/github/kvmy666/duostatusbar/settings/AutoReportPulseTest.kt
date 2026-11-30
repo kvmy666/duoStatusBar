@@ -303,7 +303,7 @@ class AutoReportPulseTest {
                 "- attach|attach|2.1.2|CPH2747 (count=1): " +
                 "Duo owns the bar but did not attach after its retries\n" +
                 "- fallback|rive|2.1.2|CPH2747 (count=3): " +
-                "Rive did not bind; the bar fell back to Canvas",
+                "Rive could not draw the element; the bar fell back to Canvas",
             section
         )
     }
@@ -437,6 +437,25 @@ class AutoReportPulseTest {
         assertEquals(PulseAction.FAILED, result.action)
         assertEquals(0, sender.zipCalls)
         assertTrue(store.state.pending.any { it.fingerprint.startsWith("reporter|zip:IllegalStateException|") })
+    }
+
+    @Test
+    fun `a zip unavailable stage is kept instead of the exception class`() {
+        val store = FakeStore()
+        val sender = FakeSender()
+        val result = pulse(
+            store,
+            FakeCollector(problems = listOf(attach)),
+            FakeZipper(failure = IllegalStateException("zip unavailable: write:IOException")),
+            sender
+        ).run()
+        assertEquals(PulseAction.FAILED, result.action)
+        assertEquals(0, sender.zipCalls)
+        assertEquals("zip:write:IOException", store.state.lastFailure)
+        assertTrue(
+            "the reporter fingerprint must name the stage, not the class",
+            store.state.pending.any { it.fingerprint.startsWith("reporter|zip:write:IOException|") }
+        )
     }
 
     @Test
@@ -769,6 +788,43 @@ class AutoReportPulseTest {
         assertEquals("deferred", store.state.lastPulseResult)
         assertEquals("evidence-thin", store.state.lastFailure)
         assertEquals(now, store.state.lastPulseAt)
+    }
+
+    @Test
+    fun `the reporter fingerprint names the upload phase`() {
+        val store = FakeStore()
+        val sender = FakeSender(zipOutcome = SendOutcome.Failed("SocketTimeoutException:body"))
+        val result = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
+        assertEquals(PulseAction.FAILED, result.action)
+        assertTrue(
+            "the fingerprint must distinguish body from connect: ${store.state.pending}",
+            store.state.pending.any {
+                it.fingerprint.startsWith("reporter|upload:SocketTimeoutException:body|")
+            }
+        )
+        assertEquals("upload:SocketTimeoutException:body", store.state.lastFailure)
+    }
+
+    @Test
+    fun `a delivery-unknown upload is treated as sent and never queued again`() {
+        assertTrue(
+            "delivery-unknown maps to sent on the automatic path",
+            TelegramLog.relayResult(
+                TelegramLog.UploadOutcome(
+                    body = null,
+                    delivered = true,
+                    error = "",
+                    deliveryUnknown = true
+                )
+            ).sent
+        )
+        val store = FakeStore()
+        val sender = FakeSender(zipOutcome = SendOutcome.Sent)
+        pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
+        val repeat = pulse(store, FakeCollector(problems = listOf(attach)), sender = sender).run()
+        assertEquals(PulseAction.NOTHING, repeat.action)
+        assertEquals("a delivery-unknown report is never re-sent", 1, sender.zipCalls)
+        assertTrue(store.state.pending.none { it.fingerprint.startsWith("reporter|upload:") })
     }
 
     @Test

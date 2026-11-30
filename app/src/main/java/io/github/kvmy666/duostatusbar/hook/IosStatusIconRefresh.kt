@@ -99,11 +99,31 @@ internal object IosStatusIconRefresh : IosDiagnosticSource {
     @Volatile
     private var lastFallback = false
 
+    // R25 L2-1: the image-leaf pass (wifi_signal / mobile_signal / mobile_type) runs beside the
+    // StatusBarIconView pass; its counters are a separate diagnostic line.
+    @Volatile
+    private var lastLeaves = 0
+    @Volatile
+    private var lastLeafReloaded = 0
+    @Volatile
+    private var lastLeafFailed = 0
+    @Volatile
+    private var lastLeafSkipped = 0
+    @Volatile
+    private var lastRoles = IntArray(IosLeafRole.values().size)
+
     fun install() {
         try {
             IosDiagnostics.register(this)
         } catch (t: Throwable) {
             IosV2Log.failureOnce("refresh.install", t)
+        }
+        // R25 L2-1: install the leaf recorder early, before the bar inflates. A leaf that binds after
+        // this point is recorded; one that bound earlier has no id and stays stock (reported NO_ID).
+        try {
+            IosLeafBinds.install()
+        } catch (t: Throwable) {
+            IosV2Log.failureOnce("refresh.leafInstall", t)
         }
     }
 
@@ -145,12 +165,13 @@ internal object IosStatusIconRefresh : IosDiagnosticSource {
                 IosV2Log.failureOnce("refresh.roots", t)
                 emptyList()
             }
-            val targets = try {
+            val collected = try {
                 collectTargets(rootViews)
             } catch (t: Throwable) {
                 IosV2Log.failureOnce("refresh.collect", t)
-                emptyList()
+                CollectedTargets(emptyList(), emptyList(), 0, 0, IntArray(IosLeafRole.values().size))
             }
+            val targets = collected.status
             var result = refreshTargets(targets)
             var fallback = false
             // Last resort: when the slot-name heuristic and the id read find nothing, reload every
@@ -160,10 +181,21 @@ internal object IosStatusIconRefresh : IosDiagnosticSource {
                 fallback = true
                 result = refreshTargets(targets, force = true)
             }
+            val leafResult = try {
+                refreshTargets(collected.leaves)
+            } catch (t: Throwable) {
+                IosV2Log.failureOnce("refresh.leafPass", t)
+                RefreshResult(0, 0, 0)
+            }
             lastFallback = fallback
             lastIcons = result.icons
             lastReloaded = result.reloaded
             lastFailed = result.failed
+            lastLeaves = collected.leafCount
+            lastLeafReloaded = leafResult.reloaded
+            lastLeafFailed = leafResult.failed
+            lastLeafSkipped = collected.leafSkipped
+            lastRoles = collected.roles
             if (result.icons > 0 || result.failed > 0) {
                 L.i(
                     "ios v2 refresh: family=samsung mode=$lastMode fallback=$lastFallback " +
@@ -177,11 +209,17 @@ internal object IosStatusIconRefresh : IosDiagnosticSource {
 
     /**
      * Iterative walk of the bound roots, identity-deduplicated so a window listed twice (or a child
-     * shared between roots) is visited once. Only the Samsung reload owner is targeted.
+     * shared between roots) is visited once. Two owners are targeted: the measured
+     * `StatusBarIconView` of a notification icon, and the live ImageView leaf of a Wi-Fi/cell/data-type
+     * slot (`IosLeafRole`), which is not a `StatusBarIconView` on the measured layouts.
      */
-    private fun collectTargets(rootViews: List<View>): List<RefreshTarget> {
+    private fun collectTargets(rootViews: List<View>): CollectedTargets {
         val seen = Collections.newSetFromMap(IdentityHashMap<View, Boolean>())
-        val out = ArrayList<RefreshTarget>()
+        val status = ArrayList<RefreshTarget>()
+        val leaves = ArrayList<RefreshTarget>()
+        val roles = IntArray(IosLeafRole.values().size)
+        var leafCount = 0
+        var leafSkipped = 0
         val stack = ArrayDeque<View>()
         for (root in rootViews) {
             if (seen.add(root)) stack.addLast(root)
@@ -192,7 +230,32 @@ internal object IosStatusIconRefresh : IosDiagnosticSource {
                 val slot = readSlot(view)
                 val mapped = readMapped(view)
                 val glyph = hasOurGlyph(view)
-                out.add(RefreshTarget(slot, mapped, glyph) { reloadView(view) })
+                status.add(RefreshTarget(slot, mapped, glyph) { reloadView(view) })
+            } else if (view is ImageView) {
+                val role = IosLeafBinds.roleFor(view)
+                if (role != null) {
+                    leafCount++
+                    roles[role.ordinal]++
+                    val id = IosLeafBinds.lastId(view)
+                    val active = IosResourceEngine.isActive
+                    val pkg = if (id > 0) packageNameOf(view, id) else null
+                    val mapped = !active ||
+                        (id > 0 && pkg != null && IosResourceEngine.isMappedForRefresh(id, pkg))
+                    val glyph = hasOurGlyph(view)
+                    if (shouldReloadLeaf(active, mapped, glyph, id)) {
+                        leaves.add(RefreshTarget(role.slot, mapped, glyph) {
+                            IosLeafBinds.reloadLeaf(view, id)
+                        })
+                    } else {
+                        leafSkipped++
+                        val reason = when {
+                            id <= 0 -> IosLeafSkipReason.NO_ID
+                            active && pkg == null -> IosLeafSkipReason.NO_PACKAGE
+                            else -> IosLeafSkipReason.NOT_MAPPED
+                        }
+                        IosLeafBinds.reportSkip(role, reason)
+                    }
+                }
             }
             if (view !is ViewGroup) continue
             try {
@@ -204,7 +267,27 @@ internal object IosStatusIconRefresh : IosDiagnosticSource {
                 IosV2Log.failureOnce("refresh.children", t)
             }
         }
-        return out
+        return CollectedTargets(status, leaves, leafCount, leafSkipped, roles)
+    }
+
+    /** R25 L2-1: one walk yields both owners and the leaf counters for the second diag line. */
+    private data class CollectedTargets(
+        val status: List<RefreshTarget>,
+        val leaves: List<RefreshTarget>,
+        val leafCount: Int,
+        val leafSkipped: Int,
+        val roles: IntArray
+    )
+
+    /** The package the resource id was published in; the view's own context is the guarded fallback. */
+    private fun packageNameOf(view: View, id: Int): String? = try {
+        view.resources.getResourcePackageName(id).takeIf { it.isNotBlank() }
+    } catch (t: Throwable) {
+        try {
+            view.context.packageName.takeIf { it.isNotBlank() }
+        } catch (t2: Throwable) {
+            null
+        }
     }
 
     /** True when the class hierarchy contains the measured reload owner (never a guessed subclass). */
@@ -282,10 +365,25 @@ internal object IosStatusIconRefresh : IosDiagnosticSource {
     }
 
     override fun diagnosticLines(): List<String> {
-        if (lastFamily != FAMILY || requests <= 0 || lastIcons <= 0) return emptyList()
-        return listOf(
-            "ios v2 refresh: family=samsung mode=$lastMode fallback=$lastFallback requests=$requests " +
-                "icons=$lastIcons reloaded=$lastReloaded failed=$lastFailed"
-        )
+        if (lastFamily != FAMILY || requests <= 0) return emptyList()
+        val out = ArrayList<String>(2)
+        if (lastIcons > 0) {
+            out.add(
+                "ios v2 refresh: family=samsung mode=$lastMode fallback=$lastFallback requests=$requests " +
+                    "icons=$lastIcons reloaded=$lastReloaded failed=$lastFailed"
+            )
+        }
+        // R25 L2-1: a separate line, so the frozen refresh line above is unchanged.
+        if (lastLeaves > 0) {
+            val roles = lastRoles
+            val wifi = roles.getOrElse(IosLeafRole.WIFI.ordinal) { 0 }
+            val cell = roles.getOrElse(IosLeafRole.CELL.ordinal) { 0 }
+            val label = roles.getOrElse(IosLeafRole.DATA_TYPE.ordinal) { 0 }
+            out.add(
+                "ios v2 leaves: family=$FAMILY leaves=$lastLeaves reloaded=$lastLeafReloaded " +
+                    "failed=$lastLeafFailed skipped=$lastLeafSkipped roles=wifi:$wifi,cell:$cell,label:$label"
+            )
+        }
+        return out
     }
 }

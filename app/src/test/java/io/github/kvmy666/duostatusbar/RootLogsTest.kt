@@ -254,13 +254,19 @@ class RootLogsTest {
         assertFalse("nested generic adb log sweep returned", script.contains("/data/adb/*/*/log"))
 
         val moduleProp = script.substringAfter("echo '=== module.prop ==='")
-            .substringBefore("echo '=== /data/adb layout ==='")
+            .substringBefore("echo '=== root framework ==='")
         assertTrue(
             "the module.prop block must be in the script: $moduleProp",
             moduleProp.contains("grep -a -m1 '^id='")
         )
         assertTrue("only framework ids may pass the case filter", moduleProp.contains("*) continue ;;"))
         assertFalse("the whole module.prop must never be echoed", moduleProp.contains("cat \"\$f\""))
+        assertFalse("the arbitrary module path must never be printed", moduleProp.contains("file="))
+        assertTrue(
+            "the framework id names the module, not its path",
+            moduleProp.contains("framework=\$ID")
+        )
+        assertFalse("a zygisk-only module id must not pass the case filter", moduleProp.contains("rezygisk"))
 
         val afterRestart = """
             dir=/data/adb/ksu/log
@@ -394,7 +400,6 @@ class RootLogsTest {
             "LSPosed config (enabled / scope)",
             "framework manager",
             "module.prop",
-            "/data/adb layout",
             "root framework",
             "kernel modules",
             "installed module package",
@@ -404,6 +409,8 @@ class RootLogsTest {
             "breadcrumb",
             "build props"
         ).forEach { assertTrue("missing section $it", it in titles) }
+        assertFalse("the /data/adb directory listing must be gone", "/data/adb layout" in titles)
+        assertTrue("the framework presence section is still kept", "root framework" in titles)
         sections.forEach {
             assertEquals("${it.title} must be skipped", SectionState.SKIPPED, it.state)
             assertTrue("${it.title} needs a reason", it.reason.isNotBlank())
@@ -412,6 +419,36 @@ class RootLogsTest {
                 it.reason.contains("no root") || it.reason.contains("Shizuku")
             )
         }
+    }
+
+    @Test
+    fun `a fake directory listing cannot pass the marker sanitizer`() {
+        val listing = """
+            === root framework ===
+            duckads
+            pif.prop
+            rezygisk
+            tricky_store
+            magisk
+            ksu
+            lspd
+            === kernel modules ===
+        """.trimIndent()
+        assertEquals(
+            "bare directory names are not markers",
+            emptySet<String>(),
+            RootLogs.rootFrameworkMarkers(RootLogs.section(listing, "root framework"))
+        )
+        val body = RootLogs.privilegedSections(listing, "", null)
+            .first { it.title == "root framework" }
+            .text
+        listOf("duckads", "pif.prop", "rezygisk", "tricky_store").forEach {
+            assertFalse("$it leaked into the report body", body.contains(it))
+        }
+        assertEquals("markers=none", body)
+
+        val fake = "duckads=present\nksu=present\nlspd=present\ntricky_store=absent"
+        assertEquals(setOf("ksu", "lspd"), RootLogs.rootFrameworkMarkers(fake))
     }
 
     @Test
@@ -891,7 +928,8 @@ class RootLogsTest {
         ).forEach { assertFalse(it, RootLogs.isFrameworkModuleId(it)) }
         val script = RootLogs.rootScript()
         assertTrue("the script must filter by id", script.contains("*lsposed*"))
-        assertTrue(script.contains("zygisksu"))
+        assertFalse("a zygisk-only module id is not framework evidence", script.contains("zygisksu"))
+        assertFalse("rezygisk is not one of the framework logs we read", script.contains("rezygisk"))
         assertTrue(script.contains("vector"))
         assertTrue(script.contains("lspatch"))
         assertTrue("only the prop header lines are printed", script.contains("head -n 4"))
@@ -1116,7 +1154,11 @@ class RootLogsTest {
     @Test
     fun `the expanded script discovers framework logs and crash records`() {
         val script = RootLogs.rootScript()
-        assertTrue(script.contains("ls -la /data/adb"))
+        assertFalse(script.contains("ls -la /data/adb"))
+        assertFalse(script.contains("ls /data/adb"))
+        assertFalse(script.contains("/data/adb layout"))
+        assertTrue(script.contains("for m in lspd vector lspatch magisk ksu ap; do"))
+        assertTrue(script.contains("m=present"))
         assertTrue(script.contains("dumpsys dropbox --print system_app_crash"))
         assertTrue(script.contains("dumpsys dropbox --print system_app_native_crash"))
         assertTrue(script.contains("dumpsys dropbox --print SYSTEM_TOMBSTONE"))

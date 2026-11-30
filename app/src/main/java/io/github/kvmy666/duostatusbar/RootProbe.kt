@@ -27,6 +27,12 @@ internal object RootProbe {
     /** How a report will be collected. Ordered best → weakest. */
     enum class Route { ROOT, SHIZUKU, MODULE_LOG }
 
+    /**
+     * The only `/data/adb` entries a report may name. `/data/adb` also holds the user's own modules and
+     * root tools, so a directory listing is never reported: a marker is one of these fixed names.
+     */
+    internal val KNOWN_MARKERS: List<String> = listOf("lspd", "vector", "lspatch", "magisk", "ksu", "ap")
+
     data class Facts(
         /** The command [RootLogs] will run (an absolute path, or the `su` PATH fallback). */
         val suCommand: String,
@@ -67,7 +73,10 @@ internal object RootProbe {
         if (f.shizukuUid >= 0) append("(uid=").append(f.shizukuUid).append(')')
         append(" · sui=").append(f.suiAvailable)
         append(" · rootGranted=").append(f.rootAllowed)
-        if (f.adbMarkers.isNotEmpty()) append(" · adb=").append(f.adbMarkers.sorted().joinToString(","))
+        val known = f.adbMarkers.filter { it in KNOWN_MARKERS }.sorted()
+        if (known.isNotEmpty()) {
+            append(" · adb=").append(known.joinToString(",") { "$it=present" })
+        }
     }
 
     private fun kind(f: Facts): RootKind = when {

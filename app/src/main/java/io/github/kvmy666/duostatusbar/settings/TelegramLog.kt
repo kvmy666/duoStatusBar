@@ -73,6 +73,16 @@ internal object TelegramLog {
             RelaySendResult(false, outcome.error.ifBlank { "upload" })
         }
 
+    /**
+     * Where an upload failed, for the stable retry token: the response when a code was read, the body
+     * when the whole body was handed over, else the connect/write phase. Pure, so the token is tested.
+     */
+    internal fun uploadPhase(bodyWritten: Boolean, httpCode: Int?): String = when {
+        httpCode != null -> "response"
+        bodyWritten -> "body"
+        else -> "connect"
+    }
+
     private const val API = "https://api.telegram.org"
 
     /**
@@ -198,7 +208,8 @@ internal object TelegramLog {
 
     /**
      * The one multipart upload. [UploadOutcome.error] is a stable token (`not-configured`, `http-403`,
-     * an exception class) that the automatic reporter stores in its fingerprint.
+     * `<ExceptionClass>:<phase>` where phase is `connect`, `body` or `response`) that the automatic
+     * reporter stores in its fingerprint.
      *
      * A throw after the body was written but before a response code was read is delivery-unknown: the
      * relay may have accepted the report, so the automatic path must stamp it rather than re-send it. A
@@ -232,9 +243,10 @@ internal object TelegramLog {
                 if (caption.isNotBlank()) field(out, boundary, "caption", caption)
                 filePart(out, boundary, "document", file)
                 out.write("--$boundary--\r\n".toByteArray())
+                // The whole multipart body is now handed to the stream. Set this before close/flush so a
+                // timeout there is a delivery we cannot confirm, not a pre-body retry.
+                bodyWritten = true
             }
-            // Only after the whole block completes is the body fully handed to the socket.
-            bodyWritten = true
             val code = conn.responseCode
             httpCode = code
             val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
@@ -261,8 +273,9 @@ internal object TelegramLog {
                     UploadOutcome(null, true, "", deliveryUnknown = false)
                 }
                 UploadFailure.RETRY -> {
+                    val phase = uploadPhase(bodyWritten, httpCode)
                     L.w("telegram send: ${t.javaClass.simpleName}: ${t.message}")
-                    UploadOutcome(null, false, t.javaClass.simpleName)
+                    UploadOutcome(null, false, "${t.javaClass.simpleName}:$phase")
                 }
             }
         }

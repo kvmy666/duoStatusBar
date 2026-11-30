@@ -55,13 +55,15 @@ internal object BoxProofCollector {
         } else {
             Bounds(0, 0, 0, 0)
         }
-        val windowSized = root != null && windowWidth > 0 && windowHeight > 0
+        val drawnRect = BoxProof.drawnContent(viewRect)
+        val windowSized = root != null && windowWidth > 0 && windowHeight > 0 &&
+            windowWidth >= drawnRect.width && windowHeight >= drawnRect.height
         val windowVisible = try {
             root?.isShown == true
         } catch (_: Throwable) {
             false
         }
-        val clipped = BoxProof.clipCulprit(chain, viewRect) != null
+        val clipped = BoxProof.clipCulprit(chain, drawnRect) != null
         val facts = BoxFacts(
             attached = try {
                 view.isAttachedToWindow
@@ -81,7 +83,8 @@ internal object BoxProofCollector {
             viewRect = viewRect,
             windowRect = windowRect,
             globalVisibleRect = globalRect,
-            clipped = clipped
+            clipped = clipped,
+            drawnRect = drawnRect
         )
         val failure = BoxProof.evaluate(facts)
         return BoxProofResult(
@@ -91,7 +94,7 @@ internal object BoxProofCollector {
             viewRect = viewRect,
             windowWidth = windowWidth,
             windowHeight = windowHeight,
-            culprit = BoxProof.firstCulprit(failure, chain, viewRect),
+            culprit = BoxProof.firstCulprit(failure, chain, drawnRect),
             chain = chain
         )
     }

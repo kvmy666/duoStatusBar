@@ -115,7 +115,17 @@ internal object DuoReport {
             throw IllegalArgumentException("destination already exists: ${destination.absolutePath}")
         }
         destination.parentFile?.mkdirs()
+        try {
+            writeZipFile(destination, inputs)
+        } catch (t: Throwable) {
+            // A failed attempt must not leave a partial ZIP that poisons the next one (the overwrite
+            // refusal would then reject the retry, and a truncated file could be shipped).
+            destination.delete()
+            throw t
+        }
+    }
 
+    private fun writeZipFile(destination: File, inputs: DuoReportInputs) {
         val entryNames = mutableListOf("diagnostics.txt", "module-log.txt", "logcat.txt")
         if (inputs.diagnosticsDump != null) entryNames.add("diagnostics-dump.txt")
         if (inputs.screenshotPng != null) entryNames.add("screenshot.png")

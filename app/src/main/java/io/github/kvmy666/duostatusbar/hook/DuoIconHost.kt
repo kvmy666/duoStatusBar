@@ -72,6 +72,22 @@ internal fun slotInSameWindow(elementRoot: View?, windowRoot: View?): Boolean =
     elementRoot != null && windowRoot != null && elementRoot === windowRoot
 
 /**
+ * Pure live-slot surface test. A slot may answer for [target] only when one of its containers is that
+ * target, its element is attached, and its element lives in the target's window.
+ *
+ * The window check is the cross-window guard (review: an older rotation window): a stock container can
+ * be re-pointed to the new target while the element stays attached in the old window, and adopting that
+ * slot would hide the target's stock icons with a view that draws elsewhere. An element in a different
+ * container of the *same* window still matches (the overlay/other-container case).
+ */
+internal fun liveSlotSurface(
+    containerMatch: Boolean,
+    stockMatch: Boolean,
+    elementAttached: Boolean,
+    sameWindow: Boolean
+): Boolean = (containerMatch || stockMatch) && elementAttached && sameWindow
+
+/**
  * The one absolute horizontal seat for a placed view (R4 item 8).
  *
  * [seat] already carries the right-edge/flow offset and [burnIn] the hourly nudge. [holdPx] is the
@@ -128,6 +144,47 @@ internal fun ensureInjectedViewId(view: View, parent: ViewGroup?) {
             )
         }
     }
+}
+
+/**
+ * The snapshot one element draws: the shared state, with its own foreground colour when the caller
+ * supplies a per-surface provider. Measured on 20261130-122727: the main bar and the keyguard bar want
+ * different foregrounds (main black, keyguard white), so one snapshot cannot be reused verbatim.
+ *
+ * Pure and internal so it is tested without a host: a null provider returns the input unchanged.
+ */
+internal fun visualForElement(
+    v: DuoVisual,
+    target: DuoElement,
+    fgFor: ((DuoElement) -> Int)?
+): DuoVisual {
+    val fg = fgFor?.invoke(target) ?: return v
+    // The neutral battery tint is the foreground colour itself (Colors.tint(..., base = fgColor)).
+    // Carry the element's own neutral tint with its foreground, or a bar whose ink differs from the
+    // main bar draws its ring in one colour and its percentage/dots in the other (keyguard regression,
+    // 20261130: main black / keyguard white). Fixed state colours (charging green, saver yellow,
+    // critical red) are not the foreground and must stay unchanged.
+    val tint = if (v.tint == v.fgColor) fg else v.tint
+    return v.copy(fgColor = fg, tint = tint)
+}
+
+/**
+ * The app-facing fallback line. It carries the latest bind reason *and* detail (moto g04s
+ * 20261130-011500 lost the `start` detail when the report named only the reason), tokenised to one
+ * bounded line. A null failure keeps the historical wording for a precheck that never attempted a
+ * bind.
+ */
+internal fun fallbackReportText(
+    boxFailure: Boolean,
+    model: String,
+    failure: RiveBindFailure?
+): String {
+    val verb = if (boxFailure) "draw" else "bind"
+    val fallbackReason = if (boxFailure) "box" else "bind"
+    val reason = failure?.let { RiveBindReport.token(it.reason, 40) } ?: fallbackReason
+    val detail = failure?.let { RiveBindReport.token(it.detail, 120) }
+    val parenthesised = if (detail == null) "reason=$reason" else "reason=$reason detail=$detail"
+    return "Rive did not $verb on $model ($parenthesised); using the simple drawing"
 }
 
 internal class DuoIconHost(private val context: Context) {
@@ -593,7 +650,7 @@ internal class DuoIconHost(private val context: Context) {
     }
 
     /** Pushes a snapshot at every element that is drawing, in every bar. */
-    fun render(v: DuoVisual) {
+    fun render(v: DuoVisual, fgFor: ((DuoElement) -> Int)? = null) {
         if (v.middleMode != laidOutMiddle) {
             laidOutMiddle = v.middleMode
             // Margins only. A full relayout here would re-seat a centered ring, and resizing the Rive
@@ -604,7 +661,7 @@ internal class DuoIconHost(private val context: Context) {
         }
         for (target in allElements()) {
             try {
-                target.render(v)
+                target.render(visualForElement(v, target, fgFor))
             } catch (t: Throwable) {
                 L.w("render: ${t.javaClass.simpleName}: ${t.message}")
             }
@@ -668,6 +725,23 @@ internal class DuoIconHost(private val context: Context) {
             }
             val target = found as? ViewGroup ?: return false
             if (target === host) return true // same strip as the main bar: nothing extra to do
+            // One Duo per surface: the main element may already draw here, or another slot may own this
+            // keyguard/shade strip under a different name. Reuse it instead of adding a second element.
+            if (target === hideStrip || element?.ui?.parent === target) {
+                logOnce.once("same-surface:$name:${System.identityHashCode(target)}") {
+                    L.i("$name: main Duo already draws on ${target.javaClass.simpleName} - " +
+                        "not adding a second")
+                }
+                return true
+            }
+            liveSlotIn(target)?.let { owner ->
+                logOnce.once("live-slot:$name:${System.identityHashCode(target)}") {
+                    L.i("$name: live slot ${owner.name} already on ${target.javaClass.simpleName} - " +
+                        "not adding a second")
+                }
+                adoptLiveSlot(owner, target)
+                return true
+            }
             if (!containerUsable(target)) {
                 logOnce.once("not-ready:$name") {
                     L.i("$name: $stripId is not laid out or not attached yet (id=$id) - waiting")
@@ -850,6 +924,18 @@ internal class DuoIconHost(private val context: Context) {
             L.e("shade header attach: ${t.javaClass.simpleName}: ${t.message}")
             false
         }
+    }
+
+    /**
+     * A panel expansion is a new attach event: reset the bounded retry and schedule it again.
+     *
+     * The shade header is not shown until the panel expands, so a retry started at boot is already
+     * expired by the first open. Re-arming here gives that first open the same 3 s window a later
+     * settings apply used to get by accident.
+     */
+    fun rearmShadeAttach(header: View, window: View?) {
+        clearShadeRetry()
+        scheduleShadeRetry(header, window)
     }
 
     /**
@@ -1833,7 +1919,41 @@ internal class DuoIconHost(private val context: Context) {
             }
             return true
         }
+        // One Duo per surface: the main element may already draw in this parent, or another slot may
+        // own this keyguard/shade strip under a different name. Reuse it, never add a second element.
+        if (target === host || target === hideStrip || element?.ui?.parent === target) {
+            logOnce.once("same-surface:$name:${System.identityHashCode(target)}") {
+                L.i("$name: main Duo already draws on ${target.javaClass.simpleName} - " +
+                    "not adding a second")
+            }
+            return true
+        }
+        liveSlotIn(target)?.let { owner ->
+            logOnce.once("live-slot:$name:${System.identityHashCode(target)}") {
+                L.i("$name: live slot ${owner.name} already on ${target.javaClass.simpleName} - " +
+                    "not adding a second")
+            }
+            adoptLiveSlot(owner, stockTarget ?: target)
+            return true
+        }
         val stock = stockTarget ?: target
+        if (stock !== target) {
+            if (stock === host || stock === hideStrip || element?.ui?.parent === stock) {
+                logOnce.once("same-surface:$name:${System.identityHashCode(stock)}") {
+                    L.i("$name: main Duo already draws on ${stock.javaClass.simpleName} - " +
+                        "not adding a second")
+                }
+                return true
+            }
+            liveSlotIn(stock)?.let { owner ->
+                logOnce.once("live-slot:$name:${System.identityHashCode(stock)}") {
+                    L.i("$name: live slot ${owner.name} already on ${stock.javaClass.simpleName} - " +
+                        "not adding a second")
+                }
+                adoptLiveSlot(owner, stock)
+                return true
+            }
+        }
         if (!containerUsable(target) || !containerUsable(stock)) {
             ShadeProbe.log(
                 "shadeProbe attach: $name target not usable " +
@@ -2196,14 +2316,41 @@ internal class DuoIconHost(private val context: Context) {
         composeAnchor: View? = null
     ) {
         val ours = ourViews()
+        // A Compose status bar: the stock battery may be a generic ComposeView rather than a `battery`
+        // View. Resolve it structurally so the pass keeps its layout (INVISIBLE) instead of walking past it.
+        val batteryHost = try {
+            (composeAnchor ?: finder.findBatteryHost(container))?.takeUnless { it === keep }
+        } catch (t: Throwable) {
+            L.w("battery host resolve: ${t.javaClass.simpleName}: ${t.message}")
+            null
+        }
+        logOnce.once("batteryHost:${System.identityHashCode(container)}") {
+            if (batteryHost != null) {
+                L.i("battery host hidden: ${batteryHost.javaClass.simpleName} " +
+                    "id=${idNameOf(batteryHost)} ${batteryHost.width}x${batteryHost.height}")
+            } else {
+                L.i("battery host: none")
+            }
+        }
         if (settings.hideOtherIcons) {
             // The Compose anchor is never a View strip child; keep its layout so the bar it draws in
             // does not collapse.
-            owner.hideAllExcept(container, keep, keepLayout ?: composeAnchor, ours)
+            owner.hideAllExcept(container, keep, keepLayout ?: batteryHost, ours)
         } else {
-            owner.hideReplaced(container, keep, keepLayout, ours, hiddenStockKeys, composeAnchor)
-            // The pass ignores a generic ComposeView by class; hide the resolved anchor explicitly.
-            composeAnchor?.let { owner.hideKeepLayout(it) }
+            owner.hideReplaced(container, keep, keepLayout, ours, hiddenStockKeys, batteryHost)
+        }
+        // The pass ignores a generic ComposeView by class, and a host resolved outside the strip is not
+        // a child the passes reach; hide the resolved anchor with its layout kept in both modes.
+        batteryHost?.let { owner.hideKeepLayout(it) }
+    }
+
+    /** The resource entry name for the battery-host log, or `-`/the hex id when it is unreadable. */
+    private fun idNameOf(view: View): String {
+        if (view.id == View.NO_ID) return "-"
+        return try {
+            view.resources.getResourceEntryName(view.id)
+        } catch (_: Throwable) {
+            "0x${Integer.toHexString(view.id)}"
         }
     }
 
@@ -2253,15 +2400,28 @@ internal class DuoIconHost(private val context: Context) {
      */
     private fun hideSlotStock(slot: ExtraBar, container: ViewGroup, keep: View?) {
         if (!slot.qsCluster) {
-            hideStock(container, keep, owner = slot.stock)
+            // The battery may be a ComposeView on a Compose status bar, so resolve it structurally and
+            // keep its layout instead of allowing the pass to walk past it and leave it visible.
+            val batteryHost = try {
+                finder.findBatteryHost(container)
+                    ?: (slot.bar as? ViewGroup)?.let { finder.findBatteryHost(it) }
+            } catch (t: Throwable) {
+                L.w("slot battery host: ${t.javaClass.simpleName}: ${t.message}")
+                null
+            }
+            hideStock(container, keep, keepLayout = batteryHost, owner = slot.stock)
             return
         }
         val icons = (slot.stockStatusIcons ?: finder.findShadeStatusIcons(container).also {
             slot.stockStatusIcons = it
         }) as? ViewGroup
-        val battery = slot.stockBattery ?: finder.findShadeBattery(container).also {
-            slot.stockBattery = it
+        val battery = slot.stockBattery ?: finder.findShadeBattery(container) ?: try {
+            finder.findBatteryHost(container)
+        } catch (t: Throwable) {
+            L.w("shade battery host: ${t.javaClass.simpleName}: ${t.message}")
+            null
         }
+        if (battery != null) slot.stockBattery = battery
         // Never hide the whole `statusIcons` container: it carries every icon in the cluster, so a
         // GONE container removes icons the user did not select and cannot be restored per icon.
         // Run the same per-icon pass as the main bar inside it instead.
@@ -2281,6 +2441,23 @@ internal class DuoIconHost(private val context: Context) {
         // R3 A6: remember the outer cluster too, so the per-layout predicate can skip the nested
         // `statusIcons` walk when neither container nor a remembered hidden view changed.
         slot.stock.notePass(container)
+    }
+
+    /**
+     * Adopts a live slot found on the same surface: point it at the new stock strip and hide that
+     * strip's stock with the slot's own hider, keeping its layout. Without this a reused element can
+     * leave the new bar's stock icons visible over it. The element itself is never moved or recreated.
+     */
+    private fun adoptLiveSlot(slot: ExtraBar, stock: ViewGroup) {
+        if (slot.stockContainer !== stock) {
+            slot.stockContainer = stock
+            try {
+                hideSlotStock(slot, stock, slot.element?.ui)
+            } catch (t: Throwable) {
+                L.w("adopt live slot stock: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        }
+        markSurface(slot.name)
     }
 
     /** FR-25: how long an arrival takes, in ms — asked by the monitor when it fires one. */
@@ -3288,9 +3465,19 @@ internal class DuoIconHost(private val context: Context) {
         return slotOwnsHost(container, ui.parent as? View, ui.isAttachedToWindow, container)
     }
 
-    /** The one live slot currently owning [target], if any. */
-    private fun liveSlotIn(target: ViewGroup): ExtraBar? =
-        extras.firstOrNull { slotElementAttached(it, target) }
+    /** The one *live* slot currently on [target], whether it draws there or hides that stock surface. */
+    private fun liveSlotIn(target: ViewGroup): ExtraBar? {
+        val window = target.rootView
+        return extras.firstOrNull {
+            val ui = it.element?.ui
+            liveSlotSurface(
+                containerMatch = it.container === target,
+                stockMatch = it.stockContainer === target,
+                elementAttached = ui?.isAttachedToWindow == true,
+                sameWindow = slotInSameWindow(ui?.rootView, window)
+            )
+        }
+    }
 
     /**
      * A same-named slot whose element is still attached to [windowRoot]'s window, regardless of its
@@ -3749,19 +3936,18 @@ internal class DuoIconHost(private val context: Context) {
         } else {
             RiveBindReport.recordIfAbsent("bind", "element not bound")
         }
-        val reason = RiveBindReport.reason() ?: (if (boxFailure) "box" else "bind")
+        val failure = RiveBindReport.last()
+        val reason = failure?.reason ?: (if (boxFailure) "box" else "bind")
         if (boxFailure) {
             L.w("Rive element not drawable - falling back to Canvas (reason=$reason)")
         } else {
             L.w("Rive element did not bind - falling back to Canvas (reason=$reason)")
         }
         // Tell the app so it can ask the user to send the log; this is the failure we most need evidence for.
-        val report = if (boxFailure) {
-            "Rive did not draw on ${android.os.Build.MODEL} (reason=$reason); using the simple drawing"
-        } else {
-            "Rive did not bind on ${android.os.Build.MODEL} (reason=$reason); using the simple drawing"
-        }
-        DuoSettingsClient.reportFallback(context, report)
+        DuoSettingsClient.reportFallback(
+            context,
+            fallbackReportText(boxFailure, android.os.Build.MODEL, failure)
+        )
         val canvas = try {
             DuoCanvasView(context, ringPart(), appliedDesignStyle).also { it.start() }
         } catch (t: Throwable) {
@@ -4012,6 +4198,9 @@ internal class DuoIconHost(private val context: Context) {
         }
         guard.noteRiveAttempt()
         Breadcrumb.step("rive:start")
+        // Only a real Rive attempt starts a generation: a Canvas-only pass must not erase a failure
+        // that still describes this runtime (see RiveBindReport).
+        RiveBindReport.beginAttempt()
         val rive = DuoRiveView(context, part, appliedDesignStyle)
         if (!rive.start()) {
             // A clean failure, not a death: hand the attempt back so the breaker only counts crashes.
@@ -4323,6 +4512,8 @@ internal class DuoIconHost(private val context: Context) {
      */
     fun teardown(restoreStock: Boolean = true, resetGeometry: Boolean = true) {
         L.i("teardown: removing Duo element and restoring stock icons (element=${element != null}, extras=${extras.size}, restoreStock=$restoreStock)")
+        // A stopped/off runtime must not keep printing a stale Rive failure in the status or the dump.
+        RiveBindReport.clear()
         // A pending re-hide and the "hidden for AOD" latch belong to the element that is going away.
         // The caller saved the rebuild plan before this call (see [rebuildForLiveSettings]), so clearing
         // it here cannot swallow a live change; it only stops stale state from leaking into the next

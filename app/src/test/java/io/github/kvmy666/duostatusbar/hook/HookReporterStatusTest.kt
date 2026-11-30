@@ -3,6 +3,7 @@ package io.github.kvmy666.duostatusbar.hook
 import io.github.kvmy666.duostatusbar.ProcessIdentity
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -13,10 +14,12 @@ class HookReporterStatusTest {
     @Before
     fun pinIdentity() {
         ProcessIdentity.forceForTest("com.android.systemui", 4321)
+        RiveBindReport.resetForTest()
     }
 
     @After
     fun releaseIdentity() {
+        RiveBindReport.resetForTest()
         ProcessIdentity.resetForTest()
     }
 
@@ -94,6 +97,37 @@ class HookReporterStatusTest {
         )
         assertTrue("failed status: $failed", failed.startsWith("process=com.android.systemui pid=4321 · owner=duo · "))
         assertTrue("failed status: $failed", failed.endsWith(" · riveBind=poll"))
+    }
+
+    @Test
+    fun `a recorded box failure is not printed below Rive stage`() {
+        // DNY-NX9 20261130-171124: stage=0/useRive=false still printed the stale `riveBind=box`.
+        RiveBindReport.beginAttempt()
+        RiveBindReport.record("box", "box 0x0 shown=true")
+
+        for (stage in listOf(0, 1)) {
+            val line = hookStatusText(
+                owner = BarOwner.DUO.tag,
+                stage = stage,
+                renderer = "none",
+                attached = false,
+                settings = null,
+                riveAttempts = 0,
+                riveBind = RiveBindReport.reasonForStage(stage)
+            )
+            assertFalse("stage $stage must not claim a Rive bind: $line", line.contains("riveBind="))
+        }
+
+        val stage2 = hookStatusText(
+            owner = BarOwner.DUO.tag,
+            stage = 2,
+            renderer = "Canvas",
+            attached = true,
+            settings = null,
+            riveAttempts = 1,
+            riveBind = RiveBindReport.reasonForStage(2)
+        )
+        assertTrue("stage 2 keeps the failure: $stage2", stage2.endsWith(" · riveBind=box"))
     }
 
     @Test

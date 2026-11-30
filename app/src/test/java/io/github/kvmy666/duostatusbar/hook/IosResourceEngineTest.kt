@@ -3,22 +3,39 @@ package io.github.kvmy666.duostatusbar.hook
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.view.View
+import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 /** P1 engine seams: density/intrinsic scaling, the diagnostic line, gating, and install safety. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class IosResourceEngineTest {
+
+    @Before
+    fun setUp() {
+        BarTint.reset()
+        IosResourceEngine.resetSeedForTest()
+    }
+
+    @After
+    fun tearDown() {
+        BarTint.reset()
+        IosResourceEngine.resetSeedForTest()
+    }
 
     private fun context(): Context = ApplicationProvider.getApplicationContext()
 
@@ -189,6 +206,63 @@ class IosResourceEngineTest {
         val snapshot = buildSnapshot(listOf(entry()), baseDensity = 160, defaultTint = seeded)
         val drawable = snapshot.newDrawable(0, context().resources, 160, false) as IosGlyphDrawable
         assertEquals(seeded, drawable.visualForTest!!.tint)
+    }
+
+    // ------------------------------------------------------------------- primed surface seed (L2-2)
+
+    @Test
+    fun `a primed surface seed wins over the day-night fallback`() {
+        val root = FrameLayout(context())
+        val recorded = View(context())
+        root.addView(recorded)
+        assertTrue(BarTint.update(BarTint.BLACK, recorded, 0L))
+        // Make the owner-less fallback disagree, so this proves the seed wins rather than merely
+        // matching the day/night value.
+        assertTrue(BarTint.update(BarTint.WHITE))
+
+        IosResourceEngine.primeTint(context(), root)
+        assertEquals(BarTint.BLACK, IosResourceEngine.seedTintForTest())
+        assertEquals(BarTint.WHITE, BarTint.fgColor(context()))
+
+        val defaultTint = IosResourceEngine.defaultTintForBuild(context())
+        assertEquals(BarTint.BLACK, defaultTint)
+        val snapshot = buildSnapshot(listOf(entry()), baseDensity = 160, defaultTint = defaultTint)
+        val drawable = snapshot.newDrawable(0, context().resources, 160, false) as IosGlyphDrawable
+        assertEquals(BarTint.BLACK, drawable.visualForTest!!.tint)
+    }
+
+    @Test
+    fun `an unprimed engine keeps the day-night fallback and never hard-coded white`() {
+        assertEquals(0, IosResourceEngine.seedTintForTest())
+
+        val fallback = IosResourceEngine.defaultTintForBuild(context())
+        assertEquals(BarTint.fgColor(context()), fallback)
+        // The old build default is opaque white; the unprimed path must not use it on a light bar.
+        assertTrue(fallback != 0xFFFFFFFF.toInt())
+        val snapshot = buildSnapshot(listOf(entry()), baseDensity = 160, defaultTint = fallback)
+        val drawable = snapshot.newDrawable(0, context().resources, 160, false) as IosGlyphDrawable
+        assertEquals(fallback, drawable.visualForTest!!.tint)
+    }
+
+    @Test
+    fun `activateIosV2 primes the tint before the engine activate`() {
+        val source = duoHookSource()
+        val start = source.indexOf("private fun activateIosV2(")
+        assertTrue("activateIosV2 not found", start >= 0)
+        val next = source.indexOf("private fun ", start + 1)
+        val body = source.substring(start, if (next < 0) source.length else next)
+        val prime = body.indexOf("IosResourceEngine.primeTint(")
+        val activate = body.indexOf("IosResourceEngine.activate(")
+        assertTrue("activateIosV2 must prime the tint on its own surface", prime >= 0)
+        assertTrue("the prime call must precede the engine activate", activate > prime)
+    }
+
+    /** Reads DuoHook.kt from the test working directory (the app module) or its parents. */
+    private fun duoHookSource(): String {
+        val rel = "src/main/java/io/github/kvmy666/duostatusbar/hook/DuoHook.kt"
+        val file = listOf(File(rel), File("app/$rel"), File("../$rel")).firstOrNull { it.isFile }
+            ?: throw AssertionError("DuoHook.kt not found from ${File(".").absolutePath}")
+        return file.readText()
     }
 
     // ----------------------------------------------------------------------------- diagnostics
