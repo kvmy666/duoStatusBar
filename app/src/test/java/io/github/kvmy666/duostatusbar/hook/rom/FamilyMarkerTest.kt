@@ -27,9 +27,12 @@ class FamilyMarkerTest {
 
     @Test
     fun `lineage gsi on motorola brand selects lineage not motorola`() {
+        // R25: the measured proof is the traffic-holder id group (R35
+        // `.pm/evidence/u1129/duo-report-20261128-184522/diagnostics.txt:129` and LGE
+        // `u1130/duo-report-20261130-105014/diagnostics.txt:184`), not an invented FQCN.
         val selection = select(
-            classes = setOf("LineageStatusBarItemHolder", "StatusIconContainer", "BatteryMeterView"),
-            ids = setOf("system_icons"),
+            classes = setOf("StatusIconContainer", "BatteryMeterView"),
+            ids = setOf("network_traffic_holder_start", "system_icons"),
             facts = DeviceFacts(
                 brand = "motorola",
                 product = "lineage_arm64_bgN",

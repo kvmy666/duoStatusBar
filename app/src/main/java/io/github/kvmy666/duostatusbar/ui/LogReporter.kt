@@ -339,7 +339,7 @@ internal fun buildDiagnostics(
         appendLine()
         // Always present, so even a report with no module log says exactly which build, device and
         // module state it came from - the facts that fix a "nothing happens" report.
-        append(appEnvironment(context))
+        append(appEnvironment(context, evidenceDump))
         appendLine()
         append(ReportCompleteness.autoReportBlock(autoFacts))
         // The full dump (build identity, id probes, view tree, readers). Release dumps are present; a
@@ -437,11 +437,46 @@ internal fun adapterSummary(rom: RomAdapter?): String {
 }
 
 /**
+ * R25: the module's own adapter id from its diagnostic dump.
+ *
+ * The dump carries the block form:
+ * ```
+ * rom adapter:
+ *   id=coloros label=... marker=...
+ * ```
+ * The app-side line `rom adapter: aosp (measured=false)` must not match, so the regex requires the
+ * colon to end the line. The app process used to print its own (wrong) `aosp` on a device the module
+ * had already resolved to `coloros` (`.pm/evidence/u1130/duo-report-20261130-103421/diagnostics.txt:49`
+ * vs `:72`); preferring this id makes the report agree with the module. No vendor literal is used.
+ */
+private val MODULE_ADAPTER_BLOCK = Regex("(?m)^rom adapter:[ \\t]*\\r?\\n[ \\t]*id=(\\S+)")
+
+internal fun moduleAdapterId(dump: String): String? =
+    MODULE_ADAPTER_BLOCK.find(dump)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+
+/**
+ * R25: the module's own marker from the same block line as [moduleAdapterId].
+ *
+ * The marker is the reason the module chose the adapter (`marker=class:...` / `marker=id:...`); the
+ * app process must not keep printing its own local marker when the module already recorded the proof.
+ * The token has no spaces, so reading it up to the next whitespace stays on the dump's `id=` line.
+ */
+private val MODULE_ADAPTER_MARKER =
+    Regex("(?m)^rom adapter:[ \\t]*\\r?\\n[ \\t]*id=\\S+[^\\r\\n]*?\\bmarker=(\\S+)")
+
+internal fun moduleAdapterMarker(dump: String): String? =
+    MODULE_ADAPTER_MARKER.find(dump)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+
+/** The adapter id the report should print/ZIP: the module's when present, else the local one. */
+internal fun reportAdapterId(rom: RomAdapter?, dump: String): String =
+    moduleAdapterId(dump) ?: rom?.id ?: "unknown"
+
+/**
  * Facts the app can always read, even when the module never loaded and there is no root. This is what
  * turns a ~1 KB "module load: never" report into something actionable: the app build, the device identity,
  * the ROM adapter and, above all, whether LSPosed actually has the module enabled and scoped.
  */
-internal fun appEnvironment(context: Context): String = buildString {
+internal fun appEnvironment(context: Context, dump: String = ""): String = buildString {
     appendLine("=== app environment ===")
     appendLine("app: ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}, debug=${BuildConfig.DEBUG})")
     appendLine(
@@ -459,7 +494,18 @@ internal fun appEnvironment(context: Context): String = buildString {
             RomMarkerSource.read(context)
         )
     }.getOrNull()
-    appendLine(adapterSummary(rom))
+    // R25: prefer the module's own id from the dump; without a dump the local adapter is the only fact.
+    val moduleId = moduleAdapterId(dump)
+    val moduleMarker = moduleAdapterMarker(dump)
+    appendLine(
+        if (moduleId != null) {
+            val markerSuffix =
+                if (!moduleMarker.isNullOrBlank()) ", marker=$moduleMarker" else ""
+            "rom adapter: $moduleId (measured=${rom?.measured ?: false}$markerSuffix)"
+        } else {
+            adapterSummary(rom)
+        }
+    )
     val lsposed = hasPackage(context, "org.lsposed.manager")
     appendLine("lsposed manager installed: $lsposed")
     val health = runCatching { ModuleHealthCheck.of(context) }.getOrNull()

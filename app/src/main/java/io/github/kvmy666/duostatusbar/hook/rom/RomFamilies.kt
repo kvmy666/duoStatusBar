@@ -25,7 +25,14 @@ internal object RomFamilies {
         return ALIASES[normalized] ?: normalized
     }
 
-    /** The one id per family the code and the shipped asset must use. */
+    /**
+     * The one id per family the code and the shipped asset must use.
+     *
+     * `lineage` is deliberately absent: it is the generic tenth `CapabilityTable` row (AOSP
+     * capabilities plus the measured Lineage traffic-holder ids), not a vendor family with an asset
+     * profile. Adding it here would make the shipped asset/profile checks expect a row that does not
+     * exist.
+     */
     val CANONICAL_IDS = setOf(
         "oxygenos", "coloros", "samsung", "hyperos", "vivo", "honor", "motorola", "nothing", "aosp"
     )

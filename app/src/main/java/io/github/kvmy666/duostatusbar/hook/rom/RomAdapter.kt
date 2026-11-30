@@ -133,9 +133,27 @@ internal object RomDetection {
         product: String,
         display: String,
         api: Int = 0,
-        markers: RomMarkers = RomMarkers.UNKNOWN
+        markers: RomMarkers = RomMarkers.UNKNOWN,
+        /**
+         * R20 M2 marker-first selection, computed once per process by [RomResolver]. `null` keeps the
+         * legacy brand-first body below, which is the pre-context bootstrap path. OxygenOS is the one
+         * documented exception: its identity/brand is checked before this, so CPH2749/CPH2613 stay
+         * OxygenOS even when the probe vector is partial or empty.
+         */
+        selection: FamilySelection? = null
     ): RomAdapter {
         val haystack = haystack(manufacturer, brand, product, display)
+        // The documented OxygenOS exception. It runs before any brand branch and before the marker
+        // selection: a OnePlus/Oxygen build keeps the unchanged OxygenOS adapter even when its Oplus
+        // marker set is partial (CPH2749) or empty (CPH2613).
+        if (haystack.contains("oneplus") || haystack.contains("oxygen")) {
+            return oxygenOs(api, haystack)
+        }
+        // R20 M2 cutover: once a context exists and the marker vector has been probed, the marker picks
+        // the family. Brand is a tie-break only inside FamilyMarker's proven Oplus group.
+        if (selection != null) {
+            return adapterForFamily(selection, api, markers, haystack)
+        }
         val oplusFamily = haystack.contains("oneplus") || haystack.contains("oxygen") ||
             haystack.contains("oppo") || haystack.contains("oplus") ||
             haystack.contains("coloros") || haystack.contains("realme")
@@ -163,7 +181,11 @@ internal object RomDetection {
                 if (markers.provesNonMiui) aosp() else hyperOs(api, markers)
             haystack.contains("vivo") || haystack.contains("iqoo") || haystack.contains("origin") ||
                 haystack.contains("funtouch") -> vivo()
-            haystack.contains("honor") || haystack.contains("magic") -> honor()
+            // R25: `magic` alone is not Honor. The NX809J display `RedMagicOS9.0.9_NX769J_V1A`
+            // false-matched Honor while its probes were AOSP (evidence:
+            // .pm/evidence/u1130/duo-report-20261130-090912/diagnostics.txt:67,75,98,108). The marker
+            // path now selects AOSP by role; this legacy bootstrap no longer treats the word as Honor.
+            haystack.contains("honor") -> honor()
             haystack.contains("motorola") || haystack.contains("moto") || haystack.contains("myos") ->
                 motorola()
             haystack.contains("nothing") -> nothing()
@@ -204,11 +226,16 @@ internal object RomDetection {
         display: String,
         profiles: List<RomAdapter>,
         api: Int = 0,
-        markers: RomMarkers = RomMarkers.UNKNOWN
+        markers: RomMarkers = RomMarkers.UNKNOWN,
+        /** R20 M2 marker-first selection; `null` preserves the legacy measured-profile/brand path. */
+        selection: FamilySelection? = null
     ): RomAdapter {
         val haystack = haystack(manufacturer, brand, product, display)
         profiles.firstOrNull { profile ->
             profile.measured && markers.provesFamily(profile.id) &&
+                // R20 M2: a measured profile may only override when it agrees with the marker-selected
+                // family. With a null selection this is the unchanged pre-M2 rule.
+                (selection == null || RomFamilies.canonical(profile.id) == selection.family) &&
                 apiInRange(profile.apiMin, profile.apiMax, api) &&
                 // Custom AOSPA/Lineage/Infinity builds keep the Xiaomi brand and would otherwise take
                 // the measured HyperOS asset profile (evidence: .pm/evidence/duo-log-20261115-214854.txt:22-25).
@@ -217,7 +244,7 @@ internal object RomDetection {
                 (profile.id != "hyperos" || !markers.provesNonMiui) &&
                 profile.match.any { haystack.contains(it.lowercase()) }
         }?.let { return it }
-        return forThisRom(manufacturer, brand, product, display, api, markers)
+        return forThisRom(manufacturer, brand, product, display, api, markers, selection)
     }
 
     /**
@@ -231,8 +258,35 @@ internal object RomDetection {
         display: String,
         api: Int,
         profiles: List<RomAdapter>,
-        markers: RomMarkers = RomMarkers.UNKNOWN
-    ): RomAdapter = forThisRom(manufacturer, brand, product, display, profiles, api, markers)
+        markers: RomMarkers = RomMarkers.UNKNOWN,
+        selection: FamilySelection? = null
+    ): RomAdapter =
+        forThisRom(manufacturer, brand, product, display, profiles, api, markers, selection)
+
+    /**
+     * R20 M2: the family picked by [FamilyMarker] mapped to the adapter that draws it.
+     *
+     * The mapping is a pure lookup, not a brand decision: every family here was proven by the marker
+     * vector. Only ColorOS uses the selection's own marker (it shares the Oplus group with OxygenOS and
+     * has no distinct marker of its own); every other family uses its unchanged adapter.
+     */
+    private fun adapterForFamily(
+        selection: FamilySelection,
+        api: Int,
+        markers: RomMarkers,
+        haystack: String
+    ): RomAdapter = when (selection.family) {
+        "oxygenos" -> oxygenOs(api, haystack)
+        "coloros" -> if (selection.marker.isNotBlank()) colorOsMarker(selection.marker) else colorOs()
+        "hyperos" -> hyperOs(api, markers)
+        "samsung" -> samsung()
+        "vivo" -> vivo()
+        "honor" -> honor()
+        "motorola" -> motorola()
+        "nothing" -> nothing()
+        "lineage" -> lineage()
+        else -> aosp()
+    }
 
     private fun haystack(manufacturer: String, brand: String, product: String, display: String): String =
         listOf(manufacturer, brand, product, display).joinToString(" ").lowercase()
@@ -490,7 +544,7 @@ internal object RomDetection {
         notes = "static APK MagicOS 11 old; runtime unverified; vendor status_bar.xml puts " +
             "FrameLayout signal_cluster_container under system_icon_area_fixed, a sibling of " +
             "hw_system_icons, so the strip pass never hides it",
-        match = listOf("honor", "magic"),
+        match = listOf("honor"),
         shadeContainerIds = listOf("hw_system_icons", "system_icon_area", "statusIcons"),
         shadeBatteryId = "battery",
         coverHook = false,
@@ -532,6 +586,31 @@ internal object RomDetection {
         coverHook = true,
         panelExpansionKind = "fzz_3arg",
         panelHookMeasured = false
+    )
+
+    /**
+     * Generic LineageOS / AOSP-based builds (design row 8, the generic tenth `CapabilityTable` row).
+     *
+     * Evidence: the R35 tree carries `LineageStatusBarItemHolder id=network_traffic_holder_start`
+     * (`.pm/evidence/u1129/duo-report-20261128-184522/diagnostics.txt:129`) and the LGE LM-V600 carries
+     * the same holders (`.pm/evidence/u1130/duo-report-20261130-105014/diagnostics.txt:184,189,237`).
+     * The ids are measured; no Lineage SystemUI FQCN has been read, so [measured] stays false and the
+     * note keeps the "unverified" promise. This family is deliberately **not** in
+     * [RomFamilies.CANONICAL_IDS]: it is the generic tenth capability row, not one of the nine vendor
+     * families, and it has no asset profile.
+     */
+    private fun lineage(): RomAdapter = RomAdapter(
+        id = "lineage",
+        label = "LineageOS / AOSP-based (unverified)",
+        systemUiPackage = AOSP,
+        containerIds = listOf("system_icons", "system_icons_container", "status_bar_end_side_content"),
+        batteryId = "battery",
+        clockId = "clock",
+        notes = "unverified: LineageOS/AOSP-based; network_traffic_holder_start/center/end measured on " +
+            "the R35 Lineage GSI and the LGE LM-V600 (R35 :129, LGE :184,189,237); the container ids " +
+            "are the AOSP names and no Lineage SystemUI FQCN has been read",
+        coverHook = true,
+        panelExpansionKind = "panel_type_5arg"
     )
 
     private fun aosp(): RomAdapter = RomAdapter(

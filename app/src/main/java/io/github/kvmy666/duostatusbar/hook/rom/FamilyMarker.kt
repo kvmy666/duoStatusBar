@@ -209,21 +209,29 @@ internal object FamilyMarker {
         negatives = listOf(NEG_OPLUS, NEG_MIUI, NEG_SAMSUNG, NEG_VIVO, NEG_HONOR, NEG_NOTHING)
     )
 
+    /**
+     * LineageOS / AOSP-based (design row 8). The measured proof is the traffic-holder id group, not a
+     * class: the R35 tree carries `LineageStatusBarItemHolder id=network_traffic_holder_start`
+     * (`.pm/evidence/u1129/duo-report-20261128-184522/diagnostics.txt:129`) and the LGE LM-V600 carries
+     * the same ids (`.pm/evidence/u1130/duo-report-20261130-105014/diagnostics.txt:184,189,237`). No
+     * Lineage SystemUI FQCN has been read, so `LineageStatusBarItemHolder` is only an optional class
+     * marker rather than an invented requirement.
+     */
     private val LINEAGE = Spec(
         "lineage",
         required = listOf(
-            Group(classes = listOf("LineageStatusBarItemHolder")),
-            Group(ids = listOf("system_icons"))
-        ),
-        optional = listOf(
             Group(
                 ids = listOf(
                     "network_traffic_holder_start",
                     "network_traffic_holder_center",
-                    "network_traffic_holder_end",
-                    "status_bar_end_side_content"
+                    "network_traffic_holder_end"
                 )
-            )
+            ),
+            Group(ids = listOf("system_icons"))
+        ),
+        optional = listOf(
+            Group(classes = listOf("LineageStatusBarItemHolder")),
+            Group(ids = listOf("status_bar_end_side_content"))
         ),
         negatives = listOf(
             NEG_OPLUS, NEG_MIUI, NEG_SAMSUNG, NEG_VIVO, NEG_HONOR, NEG_NOTHING, NEG_MOTOROLA
