@@ -173,6 +173,13 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     /** The pulled-down shade's header, handed over by [hookShadeHeader]. */
     private var shadeHeader: View? = null
 
+    /**
+     * The keyguard bar's own icon strip inside the shade window (FR-03b). Resolved from the adapter's
+     * `keyguardContainerId`, never guessed. The refresh roots provider reads it live, so a strip that
+     * is inflated after the window was adopted is still picked up.
+     */
+    private var keyguardRoot: View? = null
+
     /** Sends status and the one-shot diagnostic dump to the app. */
     private val reporter = HookReporter(
         { statusBarRoot },
@@ -553,7 +560,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // except Samsung, so the OxygenOS output is byte-identical.
             runCatching {
                 IosStatusIconRefresh.install()
-                IosStatusIconRefresh.bindRoots { listOfNotNull(statusBarRoot, shadeRoot, shadeHeader) }
+                IosStatusIconRefresh.bindRoots {
+                    listOfNotNull(statusBarRoot, shadeRoot, shadeHeader, keyguardRoot)
+                }
             }.onFailure { IosV2Log.failureOnce("duohook.refresh.install", it) }
             Breadcrumb.step("install:ios-engine-ok")
             Breadcrumb.step("install:battery")
@@ -905,6 +914,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.placement", it) }
         runCatching { IosBatteryV2.deactivate() }
             .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.battery", it) }
+        // L1 merge note: put back any structural Compose battery host the keyguard/shade pass hid.
+        runCatching { IosStructuralBattery.restore() }
+            .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.structuralBattery", it) }
         runCatching { IosResourceEngine.deactivate() }
             .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.engine", it) }
         // R17C: the engine is already inactive here, so the pass reloads the stock drawables the same
@@ -1000,6 +1012,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // (A6), never here: an iOS boot must not register them at all.
         hookStatusIconContainer()
         hookBarAppearance()
+        // L2: a per-surface tint commits through a coalesced settle pass, which only logs. The redraw
+        // is registered here once, not cleared on a Duo teardown: install runs once per process, so a
+        // later iOS -> Duo switch still has the listener and redraws on the next real transition.
+        BarTint.setSettledListener { if (features.duoRuntime) monitor?.onBarAppearanceChanged() }
         // The settings receiver is already registered in start(), before this gate, so a restart
         // request still arrives when the module reads as off. Orientation is installed here, once
         // we know a rotation might need to attach the other set.
@@ -1107,11 +1123,30 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         if (shadeRoot != null) return
         shadeRoot = view
         L.i("keyguard/shade window found: ${view.javaClass.name} (FR-03b)")
+        // Resolve the keyguard strip now and ask for a reload after the field is set: the roots
+        // provider is a lambda read at post time, so this pass sees it.
+        keyguardRoot = resolveKeyguardRoot(view)
         requestIconRefreshIfLive()
         if (monitor != null) {
             attachExtraBars(view)
-            addShadeLayoutListener(view)
         }
+        // The listener gates on duo/ios itself, so an iOS-only process still gets the pass. The Duo
+        // attach above stays gated on a live monitor, exactly as before.
+        addShadeLayoutListener(view)
+    }
+
+    /**
+     * The keyguard bar's icon strip inside [shade]. The adapter's `keyguardContainerId` is the measured
+     * id (`system_icons` / `system_icons_container`); when it does not resolve, the bar is located
+     * structurally from the window. Never a guessed id or class; a failure leaves it null.
+     */
+    private fun resolveKeyguardRoot(shade: View): View? = try {
+        val id = RomResources.id(shade.context, rom, rom.keyguardContainerId)
+        val found = if (id != 0) shade.findViewById<View>(id) else null
+        found ?: ContainerFinder(shade.context, rom, LogOnce()).findBar(shade)
+    } catch (t: Throwable) {
+        L.w("keyguard root: ${t.javaClass.simpleName}: ${t.message}")
+        null
     }
 
     /**
@@ -1962,7 +1997,24 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 val duo = features.duoRuntime
                 val ios = features.iosRuntime
                 if (!duo && !ios) return@guard
+                // The keyguard strip can be inflated after the shade window was adopted; resolve it
+                // lazily until it exists so the roots provider (read at post time) picks it up.
+                if (keyguardRoot == null) {
+                    keyguardRoot = resolveKeyguardRoot(shade)
+                    if (keyguardRoot != null) requestIconRefreshIfLive()
+                }
                 attachExtraBars(shade)
+                if (ios) {
+                    // L1 merge note (report 20261130-010945): the keyguard/shade bar draws its stock
+                    // battery with a structural Compose host that has no View equivalent, so iOS had
+                    // nothing hiding it. Apply to each bar once per pass, deduplicated by identity.
+                    val seen = java.util.Collections.newSetFromMap(
+                        java.util.IdentityHashMap<View, Boolean>()
+                    )
+                    for (bar in listOfNotNull(shade, shadeHeader, keyguardRoot)) {
+                        if (seen.add(bar)) IosStructuralBattery.apply(bar, bar.context, rom)
+                    }
+                }
                 if (duo) {
                     // R3 A1/A6: every Duo call below is gated on a live host. While iOS owns the bar
                     // the settings apply drops the Duo host, so a torn-down instance is never touched.
@@ -2149,8 +2201,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         // int(s) that can be a resolved colour, so an intensity is never read as one.
                         val color = BarTint.pickTint(param.args)
                         // The shared work (remember the bar colour) always runs; only the owning
-                        // mode's redraw is branched.
-                        if (color != 0 && BarTint.update(color)) {
+                        // mode's redraw is branched. The StatusBarIconView is the per-surface owner:
+                        // report 20261130-122727 measured three independent bars in one process, so a
+                        // single global capture let the last callback win for all of them.
+                        if (color != 0 && BarTint.update(color, param.thisObject)) {
                             if (features.duoRuntime) monitor?.onBarAppearanceChanged()
                         }
                     } catch (t: Throwable) {
