@@ -35,11 +35,13 @@ class IosBatteryV2Test {
     @Before
     fun setUp() {
         IosSlotLayout.resetForTest()
+        BarTint.reset()
     }
 
     @After
     fun tearDown() {
         IosSlotLayout.resetForTest()
+        BarTint.reset()
     }
 
     private fun rom(id: String) = RomAdapter(
@@ -438,6 +440,35 @@ class IosBatteryV2Test {
     }
 
     // ------------------------------------------------------------------ tint (M17)
+
+    @Test
+    fun `a controller seeds its tint from its own bar surface`() {
+        // Two battery containers, each under its own window root (the report measured three
+        // independent status-bar surfaces in one process).
+        val fA = fixture()
+        val fB = fixture()
+        val fC = fixture()
+        FrameLayout(context).addView(fA.root)
+        FrameLayout(context).addView(fB.root)
+        FrameLayout(context).addView(fC.root)
+
+        assertTrue(BarTint.update(BarTint.BLACK, fA.root, 0L))
+        assertTrue(BarTint.update(BarTint.WHITE, fB.root, 0L))
+
+        val a = fA.controller()
+        val b = fB.controller()
+        assertTrue(a.install(reading(level = 50), saver = false))
+        assertTrue(b.install(reading(level = 50), saver = false))
+        assertEquals(BarTint.BLACK, a.visualForTest!!.tint)
+        assertEquals(BarTint.WHITE, b.visualForTest!!.tint)
+
+        // A view in a bar with no recorded surface keeps the day/night fallback, never the other
+        // surface's colour.
+        val c = fC.controller()
+        assertTrue(c.install(reading(level = 50), saver = false))
+        assertEquals(BarTint.fgColor(context), c.visualForTest!!.tint)
+        assertTrue(c.visualForTest!!.tint != BarTint.WHITE)
+    }
 
     @Test
     fun `setTint ignores a zero-alpha int and applies a resolved colour`() {

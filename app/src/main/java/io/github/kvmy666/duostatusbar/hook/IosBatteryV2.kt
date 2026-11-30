@@ -522,6 +522,7 @@ internal object IosBatteryV2 : IosDiagnosticSource {
         try {
             val color = BarTint.pickTint(param.args)
             if (color == 0) return
+            BarTint.update(color, param.thisObject)
             lastTint = color
             (param.thisObject as? View)?.let { controllers[it]?.setTint(color) }
         } catch (t: Throwable) {
@@ -1130,7 +1131,7 @@ internal object IosBatteryV2 : IosDiagnosticSource {
         private var originalVisibility = View.VISIBLE
         private var reading: IosBatteryReading? = null
         private var saver = false
-        private var tint = BarTint.fgColor(context)
+        private var tint = BarTint.fgColor(context, view)
         private val boltVisibility = ArrayList<Pair<View, Int>>()
         private var installedFlag = false
 
