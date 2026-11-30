@@ -1,6 +1,7 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.SurfaceTexture
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** The raw drawing for [designStyle]; an unknown value keeps the classic drawing. Pure and testable. */
 internal fun rawResourceFor(designStyle: String?): Int =
     if (DuoPrefs.normalizeDesignStyle(designStyle) == DuoPrefs.DESIGN_OLD) R.raw.duo_old else R.raw.duo
+
+/**
+ * The module's `createPackageContext` result, with a non-null application context.
+ *
+ * In the SystemUI process the module package's `Application` is never created, so the package context's
+ * `getApplicationContext()` is null. The Rive builder dereferences it (`Builder(application ?: context)`),
+ * which threw `getApplicationContext(...) must not be null` on every boot. Returning this wrapper keeps
+ * the module's resources (the `R.styleable.RiveAnimationView_*` ids and `res/raw`) while satisfying the
+ * library's non-null expectation.
+ */
+internal class ModuleContext(base: Context) : ContextWrapper(base) {
+    override fun getApplicationContext(): Context = this
+}
 
 /**
  * The Duo element (the real one), drawn by Rive inside the SystemUI process.
@@ -459,7 +473,7 @@ internal class DuoRiveView(
      * instead of aborting the element.
      */
     private fun moduleContext(): Context? = try {
-        context.createPackageContext(MODULE_PACKAGE, 0)
+        ModuleContext(context.createPackageContext(MODULE_PACKAGE, 0))
     } catch (t: Throwable) {
         L.w("rive module context: ${t.javaClass.simpleName}: ${t.message}")
         null
