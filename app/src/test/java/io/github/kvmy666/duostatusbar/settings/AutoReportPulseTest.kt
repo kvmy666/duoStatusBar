@@ -303,7 +303,7 @@ class AutoReportPulseTest {
                 "- attach|attach|2.1.2|CPH2747 (count=1): " +
                 "Duo owns the bar but did not attach after its retries\n" +
                 "- fallback|rive|2.1.2|CPH2747 (count=3): " +
-                "Rive did not bind; the bar fell back to Canvas",
+                "Rive could not draw the element; the bar fell back to Canvas",
             section
         )
     }

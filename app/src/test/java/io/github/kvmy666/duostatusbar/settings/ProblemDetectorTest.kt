@@ -135,6 +135,38 @@ class ProblemDetectorTest {
     }
 
     @Test
+    fun `a box failure in the status is a fallback problem and is not called a bind failure`() {
+        // SM-S948B module-log.txt:105-106,115-116 and dump :2968: Rive bound, then the host box was 0x0.
+        val problems = ProblemDetector.detect(
+            ProblemInputs(
+                status = "process=com.android.systemui pid=1 · owner=duo · stage=2 · " +
+                    "renderer=Canvas · attached=true · riveBind=box",
+                capture = capture(facts())
+            )
+        )
+        assertTrue(problems.any { it.type == "fallback" && it.location == "rive" })
+        val reason = ProblemDetector.humanReason("fallback|rive|2.1.2|SM-S948B")
+        assertFalse("a box failure did bind: $reason", reason.contains("did not bind"))
+        assertEquals(
+            "Rive could not draw the element; the bar fell back to Canvas",
+            reason
+        )
+    }
+
+    @Test
+    fun `a builder-fit status still detects the fallback`() {
+        val problems = ProblemDetector.detect(
+            ProblemInputs(
+                status = "process=com.android.systemui pid=1 · owner=duo · stage=2 · " +
+                    "renderer=Canvas · attached=true · riveBind=builder-fit",
+                dump = "  rive bind: reason=builder-fit detail=Invalid_Fit_index_value_-419430401",
+                capture = capture(facts())
+            )
+        )
+        assertTrue(problems.any { it.type == "fallback" && it.location == "rive" })
+    }
+
+    @Test
     fun `a stale rive bind line in the dump history is not a problem`() {
         val problems = ProblemDetector.detect(
             ProblemInputs(

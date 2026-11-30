@@ -129,7 +129,7 @@ internal object ProblemDetector {
         val location = parts.getOrNull(1).orEmpty()
         return when {
             type == "attach" -> "Duo owns the bar but did not attach after its retries"
-            type == "fallback" -> "Rive did not bind; the bar fell back to Canvas"
+            type == "fallback" -> "Rive could not draw the element; the bar fell back to Canvas"
             type == "hook" && location == LOCATION_HOOK -> "A required System UI hook failed to install"
             type == "hook" && location == LOCATION_PANEL ->
                 "A panel hook missed; the panel fell back to attach order"
