@@ -668,6 +668,23 @@ internal class DuoIconHost(private val context: Context) {
             }
             val target = found as? ViewGroup ?: return false
             if (target === host) return true // same strip as the main bar: nothing extra to do
+            // One Duo per surface: the main element may already draw here, or another slot may own this
+            // keyguard/shade strip under a different name. Reuse it instead of adding a second element.
+            if (target === hideStrip || element?.ui?.parent === target) {
+                logOnce.once("same-surface:$name:${System.identityHashCode(target)}") {
+                    L.i("$name: main Duo already draws on ${target.javaClass.simpleName} - " +
+                        "not adding a second")
+                }
+                return true
+            }
+            liveSlotIn(target)?.let { owner ->
+                logOnce.once("live-slot:$name:${System.identityHashCode(target)}") {
+                    L.i("$name: live slot ${owner.name} already on ${target.javaClass.simpleName} - " +
+                        "not adding a second")
+                }
+                adoptLiveSlot(owner, target)
+                return true
+            }
             if (!containerUsable(target)) {
                 logOnce.once("not-ready:$name") {
                     L.i("$name: $stripId is not laid out or not attached yet (id=$id) - waiting")
@@ -1833,7 +1850,41 @@ internal class DuoIconHost(private val context: Context) {
             }
             return true
         }
+        // One Duo per surface: the main element may already draw in this parent, or another slot may
+        // own this keyguard/shade strip under a different name. Reuse it, never add a second element.
+        if (target === host || target === hideStrip || element?.ui?.parent === target) {
+            logOnce.once("same-surface:$name:${System.identityHashCode(target)}") {
+                L.i("$name: main Duo already draws on ${target.javaClass.simpleName} - " +
+                    "not adding a second")
+            }
+            return true
+        }
+        liveSlotIn(target)?.let { owner ->
+            logOnce.once("live-slot:$name:${System.identityHashCode(target)}") {
+                L.i("$name: live slot ${owner.name} already on ${target.javaClass.simpleName} - " +
+                    "not adding a second")
+            }
+            adoptLiveSlot(owner, stockTarget ?: target)
+            return true
+        }
         val stock = stockTarget ?: target
+        if (stock !== target) {
+            if (stock === host || stock === hideStrip || element?.ui?.parent === stock) {
+                logOnce.once("same-surface:$name:${System.identityHashCode(stock)}") {
+                    L.i("$name: main Duo already draws on ${stock.javaClass.simpleName} - " +
+                        "not adding a second")
+                }
+                return true
+            }
+            liveSlotIn(stock)?.let { owner ->
+                logOnce.once("live-slot:$name:${System.identityHashCode(stock)}") {
+                    L.i("$name: live slot ${owner.name} already on ${stock.javaClass.simpleName} - " +
+                        "not adding a second")
+                }
+                adoptLiveSlot(owner, stock)
+                return true
+            }
+        }
         if (!containerUsable(target) || !containerUsable(stock)) {
             ShadeProbe.log(
                 "shadeProbe attach: $name target not usable " +
@@ -2196,14 +2247,41 @@ internal class DuoIconHost(private val context: Context) {
         composeAnchor: View? = null
     ) {
         val ours = ourViews()
+        // A Compose status bar: the stock battery may be a generic ComposeView rather than a `battery`
+        // View. Resolve it structurally so the pass keeps its layout (INVISIBLE) instead of walking past it.
+        val batteryHost = try {
+            (composeAnchor ?: finder.findBatteryHost(container))?.takeUnless { it === keep }
+        } catch (t: Throwable) {
+            L.w("battery host resolve: ${t.javaClass.simpleName}: ${t.message}")
+            null
+        }
+        logOnce.once("batteryHost:${System.identityHashCode(container)}") {
+            if (batteryHost != null) {
+                L.i("battery host hidden: ${batteryHost.javaClass.simpleName} " +
+                    "id=${idNameOf(batteryHost)} ${batteryHost.width}x${batteryHost.height}")
+            } else {
+                L.i("battery host: none")
+            }
+        }
         if (settings.hideOtherIcons) {
             // The Compose anchor is never a View strip child; keep its layout so the bar it draws in
             // does not collapse.
-            owner.hideAllExcept(container, keep, keepLayout ?: composeAnchor, ours)
+            owner.hideAllExcept(container, keep, keepLayout ?: batteryHost, ours)
         } else {
-            owner.hideReplaced(container, keep, keepLayout, ours, hiddenStockKeys, composeAnchor)
-            // The pass ignores a generic ComposeView by class; hide the resolved anchor explicitly.
-            composeAnchor?.let { owner.hideKeepLayout(it) }
+            owner.hideReplaced(container, keep, keepLayout, ours, hiddenStockKeys, batteryHost)
+        }
+        // The pass ignores a generic ComposeView by class, and a host resolved outside the strip is not
+        // a child the passes reach; hide the resolved anchor with its layout kept in both modes.
+        batteryHost?.let { owner.hideKeepLayout(it) }
+    }
+
+    /** The resource entry name for the battery-host log, or `-`/the hex id when it is unreadable. */
+    private fun idNameOf(view: View): String {
+        if (view.id == View.NO_ID) return "-"
+        return try {
+            view.resources.getResourceEntryName(view.id)
+        } catch (_: Throwable) {
+            "0x${Integer.toHexString(view.id)}"
         }
     }
 
@@ -2253,15 +2331,28 @@ internal class DuoIconHost(private val context: Context) {
      */
     private fun hideSlotStock(slot: ExtraBar, container: ViewGroup, keep: View?) {
         if (!slot.qsCluster) {
-            hideStock(container, keep, owner = slot.stock)
+            // The battery may be a ComposeView on a Compose status bar, so resolve it structurally and
+            // keep its layout instead of allowing the pass to walk past it and leave it visible.
+            val batteryHost = try {
+                finder.findBatteryHost(container)
+                    ?: (slot.bar as? ViewGroup)?.let { finder.findBatteryHost(it) }
+            } catch (t: Throwable) {
+                L.w("slot battery host: ${t.javaClass.simpleName}: ${t.message}")
+                null
+            }
+            hideStock(container, keep, keepLayout = batteryHost, owner = slot.stock)
             return
         }
         val icons = (slot.stockStatusIcons ?: finder.findShadeStatusIcons(container).also {
             slot.stockStatusIcons = it
         }) as? ViewGroup
-        val battery = slot.stockBattery ?: finder.findShadeBattery(container).also {
-            slot.stockBattery = it
+        val battery = slot.stockBattery ?: finder.findShadeBattery(container) ?: try {
+            finder.findBatteryHost(container)
+        } catch (t: Throwable) {
+            L.w("shade battery host: ${t.javaClass.simpleName}: ${t.message}")
+            null
         }
+        if (battery != null) slot.stockBattery = battery
         // Never hide the whole `statusIcons` container: it carries every icon in the cluster, so a
         // GONE container removes icons the user did not select and cannot be restored per icon.
         // Run the same per-icon pass as the main bar inside it instead.
@@ -2281,6 +2372,23 @@ internal class DuoIconHost(private val context: Context) {
         // R3 A6: remember the outer cluster too, so the per-layout predicate can skip the nested
         // `statusIcons` walk when neither container nor a remembered hidden view changed.
         slot.stock.notePass(container)
+    }
+
+    /**
+     * Adopts a live slot found on the same surface: point it at the new stock strip and hide that
+     * strip's stock with the slot's own hider, keeping its layout. Without this a reused element can
+     * leave the new bar's stock icons visible over it. The element itself is never moved or recreated.
+     */
+    private fun adoptLiveSlot(slot: ExtraBar, stock: ViewGroup) {
+        if (slot.stockContainer !== stock) {
+            slot.stockContainer = stock
+            try {
+                hideSlotStock(slot, stock, slot.element?.ui)
+            } catch (t: Throwable) {
+                L.w("adopt live slot stock: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        }
+        markSurface(slot.name)
     }
 
     /** FR-25: how long an arrival takes, in ms — asked by the monitor when it fires one. */
@@ -3288,9 +3396,12 @@ internal class DuoIconHost(private val context: Context) {
         return slotOwnsHost(container, ui.parent as? View, ui.isAttachedToWindow, container)
     }
 
-    /** The one live slot currently owning [target], if any. */
+    /** The one *live* slot currently on [target], whether it draws there or hides that stock surface. */
     private fun liveSlotIn(target: ViewGroup): ExtraBar? =
-        extras.firstOrNull { slotElementAttached(it, target) }
+        extras.firstOrNull {
+            (it.container === target || it.stockContainer === target) &&
+                it.element?.ui?.isAttachedToWindow == true
+        }
 
     /**
      * A same-named slot whose element is still attached to [windowRoot]'s window, regardless of its
