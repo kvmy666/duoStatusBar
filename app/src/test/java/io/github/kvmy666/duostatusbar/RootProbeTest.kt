@@ -4,6 +4,7 @@ import io.github.kvmy666.duostatusbar.RootProbe.Facts
 import io.github.kvmy666.duostatusbar.RootProbe.RootKind
 import io.github.kvmy666.duostatusbar.RootProbe.Route
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -111,5 +112,15 @@ class RootProbeTest {
         ).detail
         assertTrue(detail, detail.contains("apatch"))
         assertTrue(detail, detail.contains("route=root"))
+    }
+
+    @Test
+    fun `describe never prints a user module name`() {
+        val markers = setOf("duckads", "pif.prop", "rezygisk", "tricky_store", "magisk", "ksu", "lspd")
+        val detail = RootProbe.describe(RootKind.MAGISK, Route.ROOT, facts(markers = markers))
+        listOf("duckads", "pif.prop", "rezygisk", "tricky_store").forEach {
+            assertFalse("$it must never be printed", detail.contains(it))
+        }
+        assertTrue(detail, detail.contains("adb=ksu=present,lspd=present,magisk=present"))
     }
 }
