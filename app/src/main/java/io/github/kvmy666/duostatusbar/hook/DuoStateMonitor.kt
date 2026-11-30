@@ -707,15 +707,15 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
      * FR-15b: black or white for the element, matching the bar. A manual choice in the app wins; "auto"
      * uses the colour captured from SystemUI's own icons, falling back to the system day/night setting.
      */
-    private fun fgColor(): Int {
+    private fun fgColor(owner: Any? = null): Int {
         val color = when (host.iconColor) {
             "black" -> BarTint.BLACK
             "white" -> BarTint.WHITE
-            else -> BarTint.fgColor(context)
+            else -> BarTint.fgColor(context, owner)
         }
-        // Log only on a real change: it names the colour and where it came from, which is the one fact a
-        // "the colour does not follow the bar" report is missing.
-        if (color != lastFg) {
+        // Log only on a real change, and only for the main element (or the owner-less call): every extra
+        // element reads its own bar, and the per-surface BarTint commit log already names its colour.
+        if ((owner == null || owner === host.duo?.ui) && color != lastFg) {
             lastFg = color
             val name = when (color) {
                 BarTint.BLACK -> "black"
@@ -753,7 +753,7 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
                     charging = charging,
                     saver = saver,
                     showPercent = host.showPercent,
-                    fgColor = fgColor(),
+                    fgColor = fgColor(host.duo?.ui),
                     wifiLevel = wifiLevel,
                     cellLevel = cellLevel,
                     airplane = airplane,
@@ -781,7 +781,7 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
                     eventType = liveEvents.active?.type?.riveId ?: 0,
                     eventVisible = liveEvents.active != null
                 )
-            host.render(visual)
+            host.render(visual) { element -> fgColor(element.ui) }
         } catch (t: Throwable) {
             L.e("render: ${t.javaClass.simpleName}: ${t.message}")
         }
