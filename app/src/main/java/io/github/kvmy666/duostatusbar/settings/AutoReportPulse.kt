@@ -253,7 +253,14 @@ internal class AutoReportPulse(
                     )
                     zipper(enriched)
                 } catch (t: Throwable) {
-                    zipError = t.javaClass.simpleName
+                    zipError = if (t is IllegalStateException &&
+                        t.message?.startsWith("zip unavailable: ") == true
+                    ) {
+                        // Keep the failing stage (`dir`, `write:IOException`, …) instead of the class.
+                        t.message!!.removePrefix("zip unavailable: ")
+                    } else {
+                        t.javaClass.simpleName
+                    }
                     null
                 }
                 if (artifact == null) {
