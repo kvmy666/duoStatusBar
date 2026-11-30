@@ -152,20 +152,46 @@ internal class DuoRiveView(
             }
             val bytes = loadRiveBytes() ?: return false
 
-            val builder = RiveAnimationView.Builder(context)
-                .setRendererType(RendererType.Canvas)
-                .setResource(bytes)
-                .setArtboardName(ARTBOARD)
-                .setStateMachineName(STATE_MACHINE)
-                .setFit(Fit.CONTAIN)
-                .setAlignment(Alignment.CENTER)
-                .setAutoplay(true)
-                .setAutoBind(true)
-                .setShouldLoadCDNAssets(false)
-                // Touch feedback is not needed from Rive: any gesture the user asks for is handled one level
-                // up and handed to Auto Expand. Letting Rive consume touches would swallow it instead.
-                .setTouchPassThrough(true)
-            val view = GuardedRiveView(builder)
+            // The builder and the view it creates are their own failure boundary: the Rive
+            // XML-attribute constructor resolves the module's styleable ids against whichever theme it
+            // is given, so a failure here is a builder problem, not a start/render problem.
+            val view = try {
+                // A foreign styleable resource id must be resolved against the package that defines it.
+                // `RiveAnimationView.Builder(context)` with the host SystemUI context makes the Rive
+                // constructor resolve `R.styleable.RiveAnimationView_riveFit` against SystemUI's
+                // resources, where it can read an arbitrary value (measured 0xE6FFFFFF, a translucent
+                // white ARGB colour, as a fit index) before `.setFit(Fit.CONTAIN)` below can run. The
+                // module package context is the one that owns the id, exactly like `loadRiveBytes()`.
+                val module = moduleContext()
+                if (module == null) {
+                    L.w("rive module context unavailable - building with the host context")
+                    RiveBindReport.record(
+                        "builder-context",
+                        "createPackageContext($MODULE_PACKAGE) failed"
+                    )
+                }
+                val builder = RiveAnimationView.Builder(module ?: context)
+                    .setRendererType(RendererType.Canvas)
+                    .setResource(bytes)
+                    .setArtboardName(ARTBOARD)
+                    .setStateMachineName(STATE_MACHINE)
+                    .setFit(Fit.CONTAIN)
+                    .setAlignment(Alignment.CENTER)
+                    .setAutoplay(true)
+                    .setAutoBind(true)
+                    .setShouldLoadCDNAssets(false)
+                    // Touch feedback is not needed from Rive: any gesture the user asks for is handled one
+                    // level up and handed to Auto Expand. Letting Rive consume touches would swallow it.
+                    .setTouchPassThrough(true)
+                GuardedRiveView(builder)
+            } catch (t: Throwable) {
+                L.e("rive builder failed: ${t.javaClass.simpleName}: ${t.message}")
+                noteFailure(
+                    classifyStartFailure(t, duringBuild = true),
+                    "${t.javaClass.simpleName}: ${t.message.orEmpty()}"
+                )
+                return false
+            }
             ensureInjectedViewId(view, this)
             addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             rive = view
@@ -174,7 +200,10 @@ internal class DuoRiveView(
             true
         } catch (t: Throwable) {
             L.e("start failed: ${t.javaClass.simpleName}: ${t.message}")
-            noteFailure("start", "${t.javaClass.simpleName}: ${t.message.orEmpty()}")
+            noteFailure(
+                classifyStartFailure(t),
+                "${t.javaClass.simpleName}: ${t.message.orEmpty()}"
+            )
             false
         }
     }
@@ -424,6 +453,19 @@ internal class DuoRiveView(
     // ---------------------------------------------------------------------- asset loading
 
     /**
+     * The module's own context, which owns `R.styleable.RiveAnimationView_*` and the `res/raw` resources.
+     *
+     * Never throws: a missing module context leaves the caller on the host context (the old path)
+     * instead of aborting the element.
+     */
+    private fun moduleContext(): Context? = try {
+        context.createPackageContext(MODULE_PACKAGE, 0)
+    } catch (t: Throwable) {
+        L.w("rive module context: ${t.javaClass.simpleName}: ${t.message}")
+        null
+    }
+
+    /**
      * Reads the selected drawing from the module APK through the module's own resource table.
      *
      * R8/resource shrinking renames `res/raw/duo.riv` to a short name (`res/zy.riv` on 1.0.1), so
@@ -463,6 +505,24 @@ internal class DuoRiveView(
         /** Whether the single late poll is still available: normal budget spent and not yet tried. */
         internal fun lateRetryDue(polls: Int, maxPolls: Int, lateTried: Boolean): Boolean =
             polls >= maxPolls && !lateTried
+
+        /**
+         * A closed set of start-failure reasons, so a report names the failing step instead of the
+         * generic `start`.
+         *
+         * The measured fit failure is a `IndexOutOfBoundsException` whose message carries the value the
+         * Rive builder read from the wrong resource table (`Invalid Fit index value -419430401`); that is
+         * always the builder's styleable lookup, so it gets its own token. Everything else thrown while
+         * the builder or its view is created is `builder`; anything thrown later (attach, poll kick-off)
+         * stays `start`.
+         */
+        internal fun classifyStartFailure(t: Throwable, duringBuild: Boolean = false): String =
+            when {
+                t is IndexOutOfBoundsException &&
+                    t.message?.contains("Invalid Fit index") == true -> "builder-fit"
+                duringBuild -> "builder"
+                else -> "start"
+            }
 
         /** Idle time after the last change before the renderer is paused (see [idleStop]). */
         private const val IDLE_MS = 3_000L
