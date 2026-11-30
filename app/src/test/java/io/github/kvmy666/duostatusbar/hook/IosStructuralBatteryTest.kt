@@ -66,6 +66,12 @@ class IosStructuralBatteryTest {
     /** A generic Compose host, as the measured battery sibling is (class name ends with `ComposeView`). */
     private class ComposeView(context: Context) : FrameLayout(context)
 
+    /** The keyguard bar: its simpleName is what [ContainerFinder.findBar] measures the strip by. */
+    private class FakeKeyguardStatusBar(context: Context) : FrameLayout(context)
+
+    /** The shade header bar, the second bar of the same shade window. */
+    private class FakeShadeHeader(context: Context) : FrameLayout(context)
+
     @Test
     fun `a GONE battery stub and a visible Compose host hide the host and restore it`() {
         val root = attachedRoot()
@@ -186,5 +192,54 @@ class IosStructuralBatteryTest {
         IosStructuralBattery.apply(strip, context, rom)
 
         assertEquals(View.INVISIBLE, compose.visibility)
+    }
+
+    @Test
+    fun `two bars of one window each hide their own Compose host`() {
+        // Report 010945 measured the keyguard Compose battery and the shade `battery_meter_composable_view`
+        // as two bars of the same shade window. The old root-wide "still hidden" short-circuit skipped the
+        // shade header once the keyguard host was hidden, leaving the second stock battery on screen.
+        val window = attachedRoot()
+        val header = FakeShadeHeader(activity)
+        val keyguard = FakeKeyguardStatusBar(activity)
+        val keyguardStrip = LinearLayout(activity)
+        val headerStrip = LinearLayout(activity)
+        val keyguardIcons = FakeStatusIconContainer(activity)
+        val headerIcons = FakeStatusIconContainer(activity)
+        val keyguardCompose = ComposeView(activity)
+        val headerCompose = ComposeView(activity)
+
+        keyguardStrip.addView(keyguardIcons)
+        keyguardStrip.addView(keyguardCompose)
+        keyguard.addView(keyguardStrip)
+        headerStrip.addView(headerIcons)
+        headerStrip.addView(headerCompose)
+        header.addView(keyguard)
+        header.addView(headerStrip)
+        window.addView(header)
+
+        window.layout(0, 0, 1080, 200)
+        header.layout(0, 0, 1080, 200)
+        keyguard.layout(0, 0, 400, 40)
+        keyguardStrip.layout(0, 0, 400, 40)
+        headerStrip.layout(500, 0, 900, 40)
+        keyguardIcons.layout(0, 0, 60, 34)
+        keyguardCompose.layout(60, 0, 140, 34)
+        headerIcons.layout(500, 0, 560, 34)
+        headerCompose.layout(560, 0, 640, 34)
+
+        IosStructuralBattery.apply(keyguard, context, rom)
+        assertEquals("the keyguard Compose host is hidden", View.INVISIBLE, keyguardCompose.visibility)
+
+        IosStructuralBattery.apply(header, context, rom)
+        assertEquals(
+            "the shade header host is not skipped after the keyguard host",
+            View.INVISIBLE,
+            headerCompose.visibility
+        )
+
+        IosStructuralBattery.restore()
+        assertEquals(View.VISIBLE, keyguardCompose.visibility)
+        assertEquals(View.VISIBLE, headerCompose.visibility)
     }
 }

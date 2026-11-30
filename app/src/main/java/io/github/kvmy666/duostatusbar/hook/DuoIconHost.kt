@@ -72,6 +72,22 @@ internal fun slotInSameWindow(elementRoot: View?, windowRoot: View?): Boolean =
     elementRoot != null && windowRoot != null && elementRoot === windowRoot
 
 /**
+ * Pure live-slot surface test. A slot may answer for [target] only when one of its containers is that
+ * target, its element is attached, and its element lives in the target's window.
+ *
+ * The window check is the cross-window guard (review: an older rotation window): a stock container can
+ * be re-pointed to the new target while the element stays attached in the old window, and adopting that
+ * slot would hide the target's stock icons with a view that draws elsewhere. An element in a different
+ * container of the *same* window still matches (the overlay/other-container case).
+ */
+internal fun liveSlotSurface(
+    containerMatch: Boolean,
+    stockMatch: Boolean,
+    elementAttached: Boolean,
+    sameWindow: Boolean
+): Boolean = (containerMatch || stockMatch) && elementAttached && sameWindow
+
+/**
  * The one absolute horizontal seat for a placed view (R4 item 8).
  *
  * [seat] already carries the right-edge/flow offset and [burnIn] the hourly nudge. [holdPx] is the
@@ -3429,11 +3445,18 @@ internal class DuoIconHost(private val context: Context) {
     }
 
     /** The one *live* slot currently on [target], whether it draws there or hides that stock surface. */
-    private fun liveSlotIn(target: ViewGroup): ExtraBar? =
-        extras.firstOrNull {
-            (it.container === target || it.stockContainer === target) &&
-                it.element?.ui?.isAttachedToWindow == true
+    private fun liveSlotIn(target: ViewGroup): ExtraBar? {
+        val window = target.rootView
+        return extras.firstOrNull {
+            val ui = it.element?.ui
+            liveSlotSurface(
+                containerMatch = it.container === target,
+                stockMatch = it.stockContainer === target,
+                elementAttached = ui?.isAttachedToWindow == true,
+                sameWindow = slotInSameWindow(ui?.rootView, window)
+            )
         }
+    }
 
     /**
      * A same-named slot whose element is still attached to [windowRoot]'s window, regardless of its

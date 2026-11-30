@@ -1144,7 +1144,12 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private fun resolveKeyguardRoot(shade: View): View? = try {
         val id = RomResources.id(shade.context, rom, rom.keyguardContainerId)
         val found = if (id != 0) shade.findViewById<View>(id) else null
-        found ?: ContainerFinder(shade.context, rom, LogOnce()).findBar(shade)
+        // C6: a GONE strip is a dead leftover (Android 17 AOSP keeps a GONE `system_icons`, and the
+        // measured keyguard bar pairs it with a 0x0 stub), so attaching there hides icons with nothing
+        // drawn. Skip it and fall back to the structural bar, which gets the same GONE check.
+        found?.takeIf { it.visibility != View.GONE }
+            ?: ContainerFinder(shade.context, rom, LogOnce()).findBar(shade)
+                ?.takeIf { it.visibility != View.GONE }
     } catch (t: Throwable) {
         L.w("keyguard root: ${t.javaClass.simpleName}: ${t.message}")
         null

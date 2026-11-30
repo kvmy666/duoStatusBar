@@ -609,24 +609,28 @@ internal object RiveBindReport {
      * Which Rive attempt the current failure belongs to.
      *
      * The report is process-wide (the dump and the app status read it after the view is torn down), but
-     * a failure is only meaningful for the attempt that produced it. DNY-NX9 20261130-171124 printed a
-     * stage=2 `box` failure in a stage=0/stopped process because the old report never expired: the
-     * generation makes an attempt's failure unreachable as soon as a newer attempt begins, and
-     * [DuoIconHost.teardown] drops it entirely.
+     * a failure must not vanish merely because another bar starts its own attempt: the keyguard bar's
+     * Rive attempt used to hide the main bar's failure, so `fallbackReportText` lost the reason. A new
+     * attempt therefore carries the live failure into its generation; a new failure overwrites it, a
+     * successful bind calls [clear], and [DuoIconHost.teardown] drops it when the runtime stops. The
+     * stage gate ([lastForStage]) still hides it below `DuoGuard.RIVE`, so the DNY-NX9 stage=0 dump
+     * stays clean.
      */
     private var generation: Long = 0L
     private var failureGeneration: Long = -1L
     private var failure: RiveBindFailure? = null
 
     /**
-     * Starts a new attempt generation and clears the older failure. Called only when Rive is actually
-     * attempted, never on a Canvas-only pass, so the fallback cannot erase a real Rive failure that
-     * still describes the current runtime.
+     * Starts a new attempt generation. A failure that still describes the runtime is carried into the
+     * new generation instead of being erased by an unrelated bar's attempt. Called only when Rive is
+     * actually attempted, never on a Canvas-only pass, so the fallback cannot invent a failure.
      */
     fun beginAttempt(): Long = synchronized(lock) {
         generation += 1
-        failure = null
-        failureGeneration = -1L
+        // Re-tag a live failure for this generation. A new failure still overwrites it below; a new
+        // record is always tagged with the current generation, so a late old-generation record cannot
+        // become visible through this re-tag.
+        if (failure != null) failureGeneration = generation
         generation
     }
 

@@ -25,9 +25,6 @@ internal object IosStructuralBattery {
     /** The `ios v2` diagnostics site; [IosV2Log.branchOnce] prepends `ios v2 battery: `. */
     private const val SITE = "battery"
 
-    /** Bound on a parent walk, so a broken tree can never spin the main thread. */
-    private const val MAX_DEPTH = 512
-
     /** One hider, so [restore] can put back every host this owner hid. */
     private val hider = StockIconHider()
 
@@ -43,12 +40,9 @@ internal object IosStructuralBattery {
     fun apply(root: View?, context: Context, rom: RomAdapter) {
         if (root == null) return
         try {
-            // Fast path: the host we hid under this root is still hidden and attached, so a per-frame
-            // layout pass does not walk the tree again. A re-shown or re-inflated host falls through.
-            val stillHidden = hidden.keys.any {
-                it.visibility == View.INVISIBLE && it.isAttachedToWindow && isWithin(it, root)
-            }
-            if (stillHidden) return
+            // Drop bookkeeping for hosts torn out of the window, so a long-lived SystemUI does not hold
+            // dead views across a re-inflation. A detached host is no longer this owner's concern.
+            hidden.keys.removeAll { !it.isAttachedToWindow }
             val finder = ContainerFinder(context, rom, LogOnce())
             val strip = resolveStrip(finder, root) ?: return
             val host = finder.findBatteryHost(strip)
@@ -101,18 +95,6 @@ internal object IosStructuralBattery {
             for (i in 0 until view.childCount) {
                 if (containsImageView(view.getChildAt(i))) return true
             }
-        }
-        return false
-    }
-
-    /** True when [root] is [view] or one of its ancestors. */
-    private fun isWithin(view: View, root: View): Boolean {
-        var current: View? = view
-        var steps = 0
-        while (current != null && steps < MAX_DEPTH) {
-            if (current === root) return true
-            current = current.parent as? View
-            steps++
         }
         return false
     }

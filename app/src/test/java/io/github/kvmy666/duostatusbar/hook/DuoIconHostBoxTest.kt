@@ -200,4 +200,41 @@ class DuoIconHostBoxTest {
             DuoIconHost.shouldRemoveUnready(isReady = false, attached = true, width = 50, height = 0)
         )
     }
+
+    @Test
+    fun `liveSlotSurface accepts a same-window match and rejects a cross-window one`() {
+        // Review scenario: a stock container was re-pointed to the new target while the element stayed
+        // attached in the older rotation window. Adopting that slot would hide the target's stock icons
+        // with a view that draws in the dead window.
+        assertTrue(
+            "container-only in the same window",
+            liveSlotSurface(
+                containerMatch = true, stockMatch = false, elementAttached = true, sameWindow = true
+            )
+        )
+        assertTrue(
+            "stock-only in the same window (overlay case)",
+            liveSlotSurface(
+                containerMatch = false, stockMatch = true, elementAttached = true, sameWindow = true
+            )
+        )
+        assertFalse(
+            "either match in the older rotation window",
+            liveSlotSurface(
+                containerMatch = true, stockMatch = true, elementAttached = true, sameWindow = false
+            )
+        )
+        assertFalse(
+            "detached element",
+            liveSlotSurface(
+                containerMatch = true, stockMatch = true, elementAttached = false, sameWindow = true
+            )
+        )
+        assertFalse(
+            "no container/stock match",
+            liveSlotSurface(
+                containerMatch = false, stockMatch = false, elementAttached = true, sameWindow = true
+            )
+        )
+    }
 }

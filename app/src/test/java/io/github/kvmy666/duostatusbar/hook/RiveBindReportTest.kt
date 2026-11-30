@@ -97,14 +97,19 @@ class RiveBindReportTest {
     }
 
     @Test
-    fun `a failure recorded before beginAttempt is invisible after it`() {
-        // DNY-NX9 20261130-171124: a stage=0/stopped process printed a stage=2 `box` failure.
+    fun `a recorded failure survives beginAttempt and is still the last`() {
+        // A main-bar failure must not be erased when the keyguard bar starts its own Rive attempt;
+        // the fallback report still names the real reason.
         RiveBindReport.record("box", "box 0x0 shown=true")
         assertEquals("box", RiveBindReport.reason())
 
         RiveBindReport.beginAttempt()
-        assertNull("an older attempt's failure must not survive beginAttempt", RiveBindReport.last())
-        assertNull(RiveBindReport.reason())
+        assertEquals("box", RiveBindReport.last()?.reason)
+        assertEquals("box 0x0 shown=true", RiveBindReport.last()?.detail)
+
+        RiveBindReport.record("poll", "no view model instance after 25 polls")
+        assertEquals("poll", RiveBindReport.last()?.reason)
+        assertEquals("no view model instance after 25 polls", RiveBindReport.last()?.detail)
     }
 
     @Test
@@ -118,12 +123,13 @@ class RiveBindReportTest {
     }
 
     @Test
-    fun `recordIfAbsent treats an older generation's failure as absent`() {
+    fun `recordIfAbsent after begin keeps the real reason`() {
         RiveBindReport.record("poll", "old failure")
         RiveBindReport.beginAttempt()
 
         RiveBindReport.recordIfAbsent("box", "box 49x61 shown=true")
-        assertEquals("box", RiveBindReport.reason())
+        assertEquals("poll", RiveBindReport.reason())
+        assertEquals("old failure", RiveBindReport.last()?.detail)
     }
 
     @Test
@@ -139,9 +145,10 @@ class RiveBindReportTest {
     }
 
     @Test
-    fun `stage gating hides a failure below Rive and keeps it at stage 2`() {
+    fun `stage gating hides a carried failure below Rive and keeps it at stage 2`() {
         RiveBindReport.beginAttempt()
         RiveBindReport.record("box", "box 0x0 shown=true")
+        RiveBindReport.beginAttempt() // a second bar's attempt carries the failure into its generation
 
         assertNull("stage 0 is not a Rive runtime", RiveBindReport.lastForStage(0))
         assertNull(RiveBindReport.reasonForStage(1))
