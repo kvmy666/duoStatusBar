@@ -103,6 +103,27 @@ class AutoReportWorkerTest {
         assertFalse("the re-check delay constant must be gone", sources.contains("RECHECK_MS"))
     }
 
+    @Test
+    fun `the retry chain is bounded by the hard cap`() {
+        assertTrue(shouldRetryPulse(0))
+        assertTrue(shouldRetryPulse(MAX_PULSE_ATTEMPTS - 1))
+        assertFalse(shouldRetryPulse(MAX_PULSE_ATTEMPTS))
+        assertFalse("an attempt past the cap must not retry", shouldRetryPulse(MAX_PULSE_ATTEMPTS + 3))
+    }
+
+    @Test
+    fun `the worker result rule uses the cap`() {
+        assertEquals(PulseVerdict.RETRY, pulseResultFor(0, PulseAttempt.RETRY))
+        assertEquals(
+            PulseVerdict.RETRY,
+            pulseResultFor(MAX_PULSE_ATTEMPTS - 1, PulseAttempt.RETRY)
+        )
+        assertEquals(
+            PulseVerdict.FAIL,
+            pulseResultFor(MAX_PULSE_ATTEMPTS, PulseAttempt.RETRY)
+        )
+    }
+
     private fun sourceOf(relative: String): String {
         val rel = "src/main/java/io/github/kvmy666/duostatusbar/$relative"
         val file = listOf(File(rel), File("app/$rel"), File("../$rel"))

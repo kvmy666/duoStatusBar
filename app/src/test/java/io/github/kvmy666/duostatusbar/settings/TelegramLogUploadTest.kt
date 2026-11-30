@@ -60,7 +60,29 @@ class TelegramLogUploadTest {
         val outcome = upload(FakeConnection(writeFailure = ConnectException("refused")))
         assertFalse(outcome.delivered)
         assertFalse(outcome.deliveryUnknown)
-        assertEquals("ConnectException", outcome.error)
+        assertEquals("ConnectException:connect", outcome.error)
+        assertFalse(TelegramLog.relayResult(outcome).sent)
+    }
+
+    @Test
+    fun `a close timeout after the final boundary is delivery-unknown`() {
+        // The whole multipart body was handed over; the close/flush timed out. This is a delivery we
+        // cannot confirm, not a pre-body retry, so the automatic path must never re-send it.
+        val outcome = upload(FakeConnection(closeFailure = SocketTimeoutException("close")))
+        assertTrue(outcome.delivered)
+        assertTrue(outcome.deliveryUnknown)
+        assertEquals("", outcome.error)
+        assertEquals("body", TelegramLog.uploadPhase(bodyWritten = true, httpCode = null))
+        assertTrue(TelegramLog.relayResult(outcome).sent)
+    }
+
+    @Test
+    fun `a failure after a response code carries the response phase`() {
+        val outcome = upload(
+            FakeConnection(code = 200, bodyFailure = java.io.IOException("reset"))
+        )
+        assertFalse(outcome.delivered)
+        assertEquals("IOException:response", outcome.error)
         assertFalse(TelegramLog.relayResult(outcome).sent)
     }
 
@@ -139,14 +161,15 @@ class TelegramLogUploadTest {
         private val responseFailure: Throwable? = null,
         private val writeFailure: Throwable? = null,
         private val bodyFailure: Throwable? = null,
-        private val errorFailure: Throwable? = null
+        private val errorFailure: Throwable? = null,
+        private val closeFailure: Throwable? = null
     ) : HttpURLConnection(URL("http://127.0.0.1/upload")) {
         override fun connect() {}
         override fun disconnect() {}
         override fun usingProxy(): Boolean = false
         override fun getOutputStream(): OutputStream {
             writeFailure?.let { throw it }
-            return ByteArrayOutputStream()
+            return CloseThrowingStream(closeFailure)
         }
         override fun getResponseCode(): Int {
             responseFailure?.let { throw it }
@@ -159,6 +182,18 @@ class TelegramLogUploadTest {
         override fun getErrorStream(): InputStream {
             errorFailure?.let { throw it }
             return ByteArrayInputStream("error".toByteArray())
+        }
+    }
+
+    /** Buffers the body; a configured close failure is thrown from `close()` after the body is written. */
+    private class CloseThrowingStream(private val closeFailure: Throwable?) : OutputStream() {
+        private val delegate = ByteArrayOutputStream()
+        override fun write(b: Int) = delegate.write(b)
+        override fun write(b: ByteArray, off: Int, len: Int) = delegate.write(b, off, len)
+        override fun flush() = delegate.flush()
+        override fun close() {
+            closeFailure?.let { throw it }
+            delegate.close()
         }
     }
 }

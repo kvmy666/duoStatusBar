@@ -418,7 +418,8 @@ internal object AutoReportManager {
         deferDetail = AutoReportEligibility.deferDetail(freshness, false, failureClass(failures), cause)
     )
 
-    private fun zip(context: Context, collected: AutoReportCollected): ZipArtifact {
+    internal fun zip(context: Context, collected: AutoReportCollected): ZipArtifact {
+        var stage = "unknown"
         val file = writeReportZip(
             context,
             collected.report,
@@ -426,8 +427,9 @@ internal object AutoReportManager {
             collected.evidenceStatus,
             collected.evidenceDump,
             collected.evidenceDumpAt,
-            evidenceLive = collected.evidenceLive
-        ) ?: throw IllegalStateException("zip unavailable")
+            evidenceLive = collected.evidenceLive,
+            onFailure = { stage = it }
+        ) ?: throw IllegalStateException("zip unavailable: $stage")
         return ZipArtifact(file, file.length())
     }
 

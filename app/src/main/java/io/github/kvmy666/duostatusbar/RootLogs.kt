@@ -272,10 +272,7 @@ internal object RootLogs {
         val facts = RootProbe.Facts(
             suCommand = su,
             suExistsAtAbsolutePath = suAbsolute,
-            adbMarkers = section(evidence, "root framework").lines()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && !it.contains(' ') }
-                .toSet(),
+            adbMarkers = rootFrameworkMarkers(section(evidence, "root framework")),
             kernelModules = section(evidence, "kernel modules"),
             suiAvailable = false, // Sui is detected via the Shizuku binder; see the class note.
             shizukuRunning = shizukuRunning,
@@ -714,16 +711,16 @@ internal object RootLogs {
           [ -f "${'$'}f" ] || continue
           ID=${'$'}(grep -a -m1 '^id=' "${'$'}f" 2>/dev/null | cut -d= -f2- | tr -d '\r' | tr -d '"' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
           case "${'$'}ID" in
-            *lsposed*|lspatch|zygisk_lspatch|vector|zygisksu|zygisk-next|rezygisk) ;;
+            *lsposed*|lspatch|vector) ;;
             *) continue ;;
           esac
-          echo "file=${'$'}f"
+          echo "framework=${'$'}ID"
           grep -a -E '^(id|name|version|versionCode)=' "${'$'}f" | head -n 4
         done
-        echo '=== /data/adb layout ==='
-        ls -la /data/adb 2>&1 | head -n 80
         echo '=== root framework ==='
-        ls /data/adb 2>/dev/null
+        for m in lspd vector lspatch magisk ksu ap; do
+          if [ -e "/data/adb/${'$'}m" ]; then echo "${'$'}m=present"; fi
+        done
         echo '=== kernel modules ==='
         grep -i -E 'kernelsu|ksu' /proc/modules 2>/dev/null
         echo '=== installed module package ==='
@@ -782,6 +779,30 @@ internal object RootLogs {
         return out.joinToString("\n").trim()
     }
 
+    /**
+     * Reads the `root framework` section back into marker names. A line is a marker only when it ends in
+     * `=present`, and only the fixed [RootProbe.KNOWN_MARKERS] list may pass. A directory listing, or a
+     * future script regression that prints user module names, therefore yields nothing.
+     */
+    internal fun rootFrameworkMarkers(sectionText: String): Set<String> =
+        sectionText.lines()
+            .map { it.trim() }
+            .filter { it.endsWith("=present") }
+            .map { it.substringBefore('=') }
+            .filter { it in RootProbe.KNOWN_MARKERS }
+            .toSet()
+
+    /**
+     * The only `root framework` body a report may carry. It is rebuilt from the known present markers in
+     * [RootProbe.KNOWN_MARKERS] order, or `markers=none`, so a leaked listing can never reach the report
+     * even if the capture script regresses.
+     */
+    private fun sanitizedRootFramework(raw: String): String {
+        val present = rootFrameworkMarkers(raw)
+        val known = RootProbe.KNOWN_MARKERS.filter { it in present }
+        return if (known.isEmpty()) "markers=none" else known.joinToString("\n") { "$it=present" }
+    }
+
     // --- Wave C1 stubs: the red tests pin the real rules first. ---
 
     // --- R15 C1: section capture helpers (pure, so the rules are unit-tested on the JVM). ---
@@ -819,7 +840,6 @@ internal object RootLogs {
         "LSPosed config (enabled / scope)",
         "framework manager",
         "module.prop",
-        "/data/adb layout",
         "root framework",
         "kernel modules",
         "installed module package",
@@ -1397,12 +1417,18 @@ internal object RootLogs {
         bootEpochMillis: Long? = null
     ): List<CaptureSection> = PRIVILEGED_SECTIONS.map { title ->
         val raw = bounded(section(evidence, title))
+        // The root-framework body is rebuilt from known markers only; a leaked listing never reaches it.
+        val body = if (title == "root framework" && raw.isNotBlank()) {
+            sanitizedRootFramework(raw)
+        } else {
+            raw
+        }
         val verdict = when {
             failureReason != null -> SectionVerdict(SectionState.UNREADABLE, failureReason)
             raw.isBlank() && skipReason.isNotBlank() -> SectionVerdict(SectionState.SKIPPED, skipReason)
             else -> verdictFor(raw)
         }
-        augmentSection(CaptureSection(title, verdict.state, verdict.reason, raw), bootEpochMillis)
+        augmentSection(CaptureSection(title, verdict.state, verdict.reason, body), bootEpochMillis)
     }
 
     /** Adds the parsed safe-mode/framework/module lines without inventing anything the capture lacked. */

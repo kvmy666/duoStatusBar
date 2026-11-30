@@ -339,7 +339,7 @@ internal fun buildDiagnostics(
         appendLine()
         // Always present, so even a report with no module log says exactly which build, device and
         // module state it came from - the facts that fix a "nothing happens" report.
-        append(appEnvironment(context))
+        append(appEnvironment(context, evidenceDump))
         appendLine()
         append(ReportCompleteness.autoReportBlock(autoFacts))
         // The full dump (build identity, id probes, view tree, readers). Release dumps are present; a
@@ -437,11 +437,46 @@ internal fun adapterSummary(rom: RomAdapter?): String {
 }
 
 /**
+ * R25: the module's own adapter id from its diagnostic dump.
+ *
+ * The dump carries the block form:
+ * ```
+ * rom adapter:
+ *   id=coloros label=... marker=...
+ * ```
+ * The app-side line `rom adapter: aosp (measured=false)` must not match, so the regex requires the
+ * colon to end the line. The app process used to print its own (wrong) `aosp` on a device the module
+ * had already resolved to `coloros` (`.pm/evidence/u1130/duo-report-20261130-103421/diagnostics.txt:49`
+ * vs `:72`); preferring this id makes the report agree with the module. No vendor literal is used.
+ */
+private val MODULE_ADAPTER_BLOCK = Regex("(?m)^rom adapter:[ \\t]*\\r?\\n[ \\t]*id=(\\S+)")
+
+internal fun moduleAdapterId(dump: String): String? =
+    MODULE_ADAPTER_BLOCK.find(dump)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+
+/**
+ * R25: the module's own marker from the same block line as [moduleAdapterId].
+ *
+ * The marker is the reason the module chose the adapter (`marker=class:...` / `marker=id:...`); the
+ * app process must not keep printing its own local marker when the module already recorded the proof.
+ * The token has no spaces, so reading it up to the next whitespace stays on the dump's `id=` line.
+ */
+private val MODULE_ADAPTER_MARKER =
+    Regex("(?m)^rom adapter:[ \\t]*\\r?\\n[ \\t]*id=\\S+[^\\r\\n]*?\\bmarker=(\\S+)")
+
+internal fun moduleAdapterMarker(dump: String): String? =
+    MODULE_ADAPTER_MARKER.find(dump)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+
+/** The adapter id the report should print/ZIP: the module's when present, else the local one. */
+internal fun reportAdapterId(rom: RomAdapter?, dump: String): String =
+    moduleAdapterId(dump) ?: rom?.id ?: "unknown"
+
+/**
  * Facts the app can always read, even when the module never loaded and there is no root. This is what
  * turns a ~1 KB "module load: never" report into something actionable: the app build, the device identity,
  * the ROM adapter and, above all, whether LSPosed actually has the module enabled and scoped.
  */
-internal fun appEnvironment(context: Context): String = buildString {
+internal fun appEnvironment(context: Context, dump: String = ""): String = buildString {
     appendLine("=== app environment ===")
     appendLine("app: ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}, debug=${BuildConfig.DEBUG})")
     appendLine(
@@ -459,7 +494,18 @@ internal fun appEnvironment(context: Context): String = buildString {
             RomMarkerSource.read(context)
         )
     }.getOrNull()
-    appendLine(adapterSummary(rom))
+    // R25: prefer the module's own id from the dump; without a dump the local adapter is the only fact.
+    val moduleId = moduleAdapterId(dump)
+    val moduleMarker = moduleAdapterMarker(dump)
+    appendLine(
+        if (moduleId != null) {
+            val markerSuffix =
+                if (!moduleMarker.isNullOrBlank()) ", marker=$moduleMarker" else ""
+            "rom adapter: $moduleId (measured=${rom?.measured ?: false}$markerSuffix)"
+        } else {
+            adapterSummary(rom)
+        }
+    )
     val lsposed = hasPackage(context, "org.lsposed.manager")
     appendLine("lsposed manager installed: $lsposed")
     val health = runCatching { ModuleHealthCheck.of(context) }.getOrNull()
@@ -578,6 +624,13 @@ internal fun fileUri(context: Context, file: File): Uri? = try {
  * T3b2a: builds a self-contained bug-report ZIP (manifest + diagnostics + module log + logcat) in the
  * app's diagnostics directory, prunes old reports and text dumps, and returns the file (or null on
  * failure). UI wiring is intentionally not part of this function.
+ *
+ * The directory is the external files dir, falling back to `filesDir/diagnostics` when the external one
+ * is unavailable (the LM-G820 ZIP failure was a null external dir). [onFailure] names the failing stage
+ * (`dir`, `dest`, `inputs`, `write:<Class>`, `prune`) so the caller's report says the cause instead of
+ * a bare class. A `prune` failure is best-effort and still returns the written ZIP.
+ *
+ * [writer] and [prune] are test seams; production uses [DuoReport.writeZip] and [DuoReport.prune].
  */
 internal fun writeReportZip(
     context: Context,
@@ -587,80 +640,126 @@ internal fun writeReportZip(
     dump: String,
     /** When [dump] was written (see [DuoPrefs.dumpAt]); 0 falls back to the stored stamp. */
     dumpAt: Long = 0L,
-    evidenceLive: Boolean = true
-): File? = try {
-    val dir = context.getExternalFilesDir("diagnostics") ?: return null
+    evidenceLive: Boolean = true,
+    writer: (File, DuoReportInputs) -> Unit = { file, inputs -> DuoReport.writeZip(file, inputs) },
+    prune: (File, String, Int) -> Unit = { dir, prefix, keep -> DuoReport.prune(dir, prefix, keep) },
+    onFailure: (String) -> Unit = {}
+): File? {
+    val dir = context.getExternalFilesDir("diagnostics") ?: File(context.filesDir, "diagnostics")
+    dir.mkdirs()
+    if (!dir.isDirectory || !dir.canWrite()) {
+        onFailure("dir")
+        L.w("report zip: dir: not a writable directory: ${dir.absolutePath}")
+        return null
+    }
     val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-    val destination = File(dir, "duo-report-$stamp.zip")
-    // Same gate as buildDiagnostics: a dead-run status/dump must not be embedded in the ZIP either.
-    val evidence = reportEvidence(status, dump, dumpAt, evidenceLive)
-    val evidenceStatus = evidence.status
-    val evidenceDump = evidence.dump
-    val evidenceDumpAt = evidenceDumpTime(context, evidence, evidenceLive)
+    val destination = try {
+        // Reserve a unique name: two reports in the same second must not collide, and writeZip
+        // refuses an existing destination. Remove the placeholder so writeZip may create the file.
+        val placeholder = File.createTempFile("duo-report-$stamp-", ".zip", dir)
+        if (!placeholder.delete()) {
+            onFailure("dest")
+            L.w("report zip: dest: could not clear placeholder ${placeholder.name}")
+            return null
+        }
+        placeholder
+    } catch (t: Throwable) {
+        onFailure("dest")
+        L.w("report zip: dest: ${t.javaClass.simpleName}: ${t.message}")
+        return null
+    }
 
-    val rom = runCatching {
-        reportRom(
-            android.os.Build.MANUFACTURER.orEmpty(), android.os.Build.BRAND.orEmpty(),
-            android.os.Build.PRODUCT.orEmpty(), android.os.Build.DISPLAY.orEmpty(),
-            RomProfiles.load(context), android.os.Build.VERSION.SDK_INT,
-            RomMarkerSource.read(context)
+    val inputs = try {
+        // Same gate as buildDiagnostics: a dead-run status/dump must not be embedded in the ZIP either.
+        val evidence = reportEvidence(status, dump, dumpAt, evidenceLive)
+        val evidenceStatus = evidence.status
+        val evidenceDump = evidence.dump
+        val evidenceDumpAt = evidenceDumpTime(context, evidence, evidenceLive)
+
+        val rom = runCatching {
+            reportRom(
+                android.os.Build.MANUFACTURER.orEmpty(), android.os.Build.BRAND.orEmpty(),
+                android.os.Build.PRODUCT.orEmpty(), android.os.Build.DISPLAY.orEmpty(),
+                RomProfiles.load(context), android.os.Build.VERSION.SDK_INT,
+                RomMarkerSource.read(context)
+            )
+        }.getOrNull()
+
+        val device = mapOf(
+            "manufacturer" to android.os.Build.MANUFACTURER.orEmpty(),
+            "brand" to android.os.Build.BRAND.orEmpty(),
+            "model" to android.os.Build.MODEL.orEmpty(),
+            "device" to android.os.Build.DEVICE.orEmpty(),
+            "product" to android.os.Build.PRODUCT.orEmpty(),
+            "sdk" to android.os.Build.VERSION.SDK_INT.toString(),
+            "release" to android.os.Build.VERSION.RELEASE.orEmpty()
         )
-    }.getOrNull()
+        val adapter = mapOf(
+            // R25: the module's own id wins when the dump carries it, so manifest.json and the printed
+            // environment cannot disagree with the module (103421 used to say aosp while the module said
+            // coloros).
+            "id" to reportAdapterId(rom, evidenceDump),
+            "measured" to (rom?.measured ?: false).toString(),
+            "marker" to (moduleAdapterMarker(evidenceDump) ?: rom?.marker ?: ""),
+            "shadeMeasured" to (rom?.shadeMeasured ?: false).toString(),
+            "coverHook" to (rom?.coverHook ?: false).toString(),
+            "panelExpansionKind" to (rom?.panelExpansionKind ?: "unknown"),
+            "panelHookMeasured" to (rom?.panelHookMeasured ?: false).toString(),
+            "panelOwnerAvailable" to (rom?.panelOwnerAvailable ?: false).toString()
+        )
 
-    val device = mapOf(
-        "manufacturer" to android.os.Build.MANUFACTURER.orEmpty(),
-        "brand" to android.os.Build.BRAND.orEmpty(),
-        "model" to android.os.Build.MODEL.orEmpty(),
-        "device" to android.os.Build.DEVICE.orEmpty(),
-        "product" to android.os.Build.PRODUCT.orEmpty(),
-        "sdk" to android.os.Build.VERSION.SDK_INT.toString(),
-        "release" to android.os.Build.VERSION.RELEASE.orEmpty()
-    )
-    val adapter = mapOf(
-        "id" to (rom?.id ?: "unknown"),
-        "measured" to (rom?.measured ?: false).toString(),
-        "marker" to (rom?.marker ?: ""),
-        "shadeMeasured" to (rom?.shadeMeasured ?: false).toString(),
-        "coverHook" to (rom?.coverHook ?: false).toString(),
-        "panelExpansionKind" to (rom?.panelExpansionKind ?: "unknown"),
-        "panelHookMeasured" to (rom?.panelHookMeasured ?: false).toString(),
-        "panelOwnerAvailable" to (rom?.panelOwnerAvailable ?: false).toString()
-    )
+        // The module pushed its own log inside the dump; the app's ring here is only this process.
+        val moduleLog = moduleLogFromDump(evidenceDump)
+            ?: "[app-process log; module log not present]\n" +
+                runCatching { L.recentText() }.getOrElse { evidenceStatus }
 
-    // The module pushed its own log inside the dump; the app's ring here is only this process.
-    val moduleLog = moduleLogFromDump(evidenceDump)
-        ?: "[app-process log; module log not present]\n" +
-            runCatching { L.recentText() }.getOrElse { evidenceStatus }
+        DuoReportInputs(
+            generatedAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date()),
+            appVersion = "${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+            buildType = BuildConfig.BUILD_TYPE,
+            device = device,
+            adapter = adapter,
+            diagnostics = report,
+            moduleLog = moduleLog,
+            logcat = logs,
+            diagnosticsDump = evidenceDump.takeIf { it.isNotBlank() }
+                ?.let {
+                    labelStaleDump(
+                        it,
+                        BuildConfig.VERSION_NAME,
+                        dumpAt = evidenceDumpAt
+                    )
+                },
+            screenshotPng = null,
+            // The header is the one schema both the manual and the automatic report understand.
+            completeness = ReportCompleteness.parseHeader(report)
+        )
+    } catch (t: Throwable) {
+        onFailure("inputs")
+        L.w("report zip: inputs: ${t.javaClass.simpleName}: ${t.message}")
+        return null
+    }
 
-    val inputs = DuoReportInputs(
-        generatedAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date()),
-        appVersion = "${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
-        buildType = BuildConfig.BUILD_TYPE,
-        device = device,
-        adapter = adapter,
-        diagnostics = report,
-        moduleLog = moduleLog,
-        logcat = logs,
-        diagnosticsDump = evidenceDump.takeIf { it.isNotBlank() }
-            ?.let {
-                labelStaleDump(
-                    it,
-                    BuildConfig.VERSION_NAME,
-                    dumpAt = evidenceDumpAt
-                )
-            },
-        screenshotPng = null,
-        // The header is the one schema both the manual and the automatic report understand.
-        completeness = ReportCompleteness.parseHeader(report)
-    )
+    try {
+        writer(destination, inputs)
+    } catch (t: Throwable) {
+        // DuoReport.writeZip deletes its own partial file; delete here too so a seam/future writer
+        // cannot leave a partial ZIP that poisons the next attempt.
+        destination.delete()
+        onFailure("write:${t.javaClass.simpleName}")
+        L.w("report zip: write:${t.javaClass.simpleName}: ${t.message}")
+        return null
+    }
 
-    DuoReport.writeZip(destination, inputs)
-    DuoReport.prune(dir, "duo-report-", 10)
-    DuoReport.prune(dir, "duo-diagnostics-", 10)
-    destination
-} catch (t: Throwable) {
-    L.w("report zip: ${t.javaClass.simpleName}: ${t.message}")
-    null
+    // Best-effort: a prune failure must not throw away a ZIP that was written successfully.
+    try {
+        prune(dir, "duo-report-", 10)
+        prune(dir, "duo-diagnostics-", 10)
+    } catch (t: Throwable) {
+        onFailure("prune")
+        L.w("report zip: prune: ${t.javaClass.simpleName}: ${t.message}")
+    }
+    return destination
 }
 
 /**

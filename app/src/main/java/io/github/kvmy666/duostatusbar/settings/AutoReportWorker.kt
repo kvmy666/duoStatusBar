@@ -48,6 +48,26 @@ internal fun finishPulse(
 internal fun pulseOutcome(result: PulseResult): PulseAttempt =
     if (result.action == PulseAction.FAILED) PulseAttempt.RETRY else PulseAttempt.SUCCESS
 
+/**
+ * Hard cap on the pulse retry chain. WorkManager's own backoff is exponential; without a cap a pulse
+ * that can never succeed would keep waking forever. The pending fingerprint and first-pulse stamp are
+ * left untouched, so the next periodic pulse can still run.
+ */
+internal const val MAX_PULSE_ATTEMPTS = 8
+
+/** Whether a failed pulse at [attempt] (0-based [androidx.work.ListenableWorker.runAttemptCount]) retries. */
+internal fun shouldRetryPulse(attempt: Int, max: Int = MAX_PULSE_ATTEMPTS): Boolean = attempt < max
+
+/** The worker's verdict for a failed pulse: retry under the cap, otherwise stop this chain. */
+internal enum class PulseVerdict { RETRY, FAIL }
+
+/** The retry rule, kept pure so the cap is unit-tested without WorkManager. */
+internal fun pulseResultFor(attempt: Int, outcome: PulseAttempt): PulseVerdict = when {
+    outcome != PulseAttempt.RETRY -> PulseVerdict.FAIL
+    shouldRetryPulse(attempt) -> PulseVerdict.RETRY
+    else -> PulseVerdict.FAIL
+}
+
 class AutoReportWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
@@ -61,7 +81,7 @@ class AutoReportWorker(context: Context, params: WorkerParameters) : CoroutineWo
             if (pulseOutcome(result) == PulseAttempt.RETRY) {
                 L.w("auto report pulse failed: ${result.detail}")
                 // The pulse already persisted its own collect/zip/upload failure.
-                return Result.retry()
+                return retryOrFail(pulseOutcome(result), result.detail)
             }
             finishPulse(
                 failure = null,
@@ -81,7 +101,18 @@ class AutoReportWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 log = { L.w(it) }
             )
             // Backoff retries the pulse; the first-pulse stamp stays pending, so it is not the 24 h run.
-            Result.retry()
+            retryOrFail(PulseAttempt.RETRY, t.javaClass.simpleName)
         }
     }
+
+    private fun retryOrFail(outcome: PulseAttempt, detail: String): Result =
+        when (pulseResultFor(runAttemptCount, outcome)) {
+            PulseVerdict.RETRY -> Result.retry()
+            PulseVerdict.FAIL -> {
+                // The failure is persisted and the pending fingerprint/first-pulse stamp stay, so the
+                // next periodic pulse can still run; only this backoff chain stops.
+                L.w("auto report pulse attempts exhausted (${runAttemptCount + 1}): $detail")
+                Result.failure()
+            }
+        }
 }

@@ -82,4 +82,36 @@ class OxygenOsFrozenDumpTest {
             logLine.containsMatchIn(frozen)
         )
     }
+
+    @Test
+    fun `rom family line names the selected family and keeps detected only on disagreement`() {
+        // 091850 printed `id=motorola ... detected=aosp` because Diag passed the legacy adapter id.
+        // After M2 Diag passes the selected id (aosp), so the line is `id=aosp` with no `detected`.
+        val aosp = FamilySelection("aosp", "class:StatusIconContainer", 101)
+        assertEquals(
+            "rom family: id=aosp marker=class:StatusIconContainer score=101",
+            CapabilityLog.romFamilyLine("aosp", aosp)
+        )
+        assertTrue(
+            "a caller that still passes the legacy id keeps the disagreement visible",
+            CapabilityLog.romFamilyLine("motorola", aosp)!!.endsWith(" detected=aosp")
+        )
+    }
+
+    @Test
+    fun `oxygenos adapter is byte-identical with and without a marker selection`() {
+        val display = "OnePlus/CPH2747/OP611FL1:16"
+        val without = RomDetection.forThisRom("OnePlus", "OnePlus", "CPH2747", display, 36)
+        val withSelection = RomDetection.forThisRom(
+            "OnePlus", "OnePlus", "CPH2747", display, 36,
+            selection = FamilySelection("aosp", "class:StatusIconContainer", 100)
+        )
+
+        assertEquals("oxygenos", withSelection.id)
+        assertEquals(
+            "the OxygenOS exception must ignore a marker selection: the frozen adapter is unchanged",
+            without,
+            withSelection
+        )
+    }
 }

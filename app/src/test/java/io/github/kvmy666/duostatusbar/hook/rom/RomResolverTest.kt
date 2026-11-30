@@ -2,6 +2,8 @@ package io.github.kvmy666.duostatusbar.hook.rom
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,5 +94,33 @@ class RomResolverTest {
         assertEquals(RomMarkers.UNKNOWN, merged)
         assertFalse(merged.read)
         assertEquals("", merged.oplusMarker)
+    }
+
+    // ------------------------------------------------------- R25: no class evidence, no selection
+
+    @Test
+    fun `an ids-only vector is a probe failure and keeps the legacy adapter`() {
+        val facts = DeviceFacts(brand = "samsung", product = "dm1q", sdk = 34)
+        assertNull(
+            "ids without SystemUI classes must not select a family",
+            RomResolver.selectionFromVector(
+                MarkerVector(ids = setOf("system_icons"), classes = emptySet()),
+                facts
+            )
+        )
+    }
+
+    @Test
+    fun `a vector with measured classes selects the family`() {
+        val facts = DeviceFacts(brand = "google", product = "raven", sdk = 34)
+        val selection = RomResolver.selectionFromVector(
+            MarkerVector(
+                ids = setOf("system_icons"),
+                classes = setOf("StatusIconContainer", "BatteryMeterView")
+            ),
+            facts
+        )
+        assertNotNull("class evidence must authorize a selection", selection)
+        assertEquals("aosp", selection!!.family)
     }
 }
