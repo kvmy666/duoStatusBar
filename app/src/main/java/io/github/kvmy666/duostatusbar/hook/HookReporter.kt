@@ -16,7 +16,9 @@ internal class HookReporter(
     private val statusBarRoot: () -> View?,
     private val duo: () -> DuoElement?,
     /** Other windows the module draws into (shade/keyguard window, shade header), for the dump. */
-    private val extraRoots: () -> List<Pair<String, View?>> = { emptyList() }
+    private val extraRoots: () -> List<Pair<String, View?>> = { emptyList() },
+    /** True while an attach is still queued/retrying; a sampled status then says `pending`. */
+    private val attachPending: () -> Boolean = { false }
 ) {
 
     /** The debug diagnostic dump is written to the log once per process, not on every settings change. */
@@ -43,6 +45,7 @@ internal class HookReporter(
     ) {
         L.guard("DuoHook status report") {
             val element = duo()
+            val pending = element == null && attachPending()
             val status = hookStatusText(
                 owner = owner.tag,
                 stage = stage,
@@ -50,7 +53,8 @@ internal class HookReporter(
                 attached = element != null,
                 settings = settings,
                 riveAttempts = DuoGuard(ctx).attempts(),
-                riveBind = RiveBindReport.reason()
+                riveBind = RiveBindReport.reason(),
+                attachPending = pending
             )
             // L already prefixes process/pid; drop the status's own copy so the log line has one
             // identity while the app-facing status keeps it.
@@ -75,6 +79,7 @@ internal class HookReporter(
         element: DuoElement?,
         iosLines: List<String> = IosDiagnostics.lines()
     ) {
+        val pending = element == null && attachPending()
         val tree = Diag.collect(
             ctx,
             statusBarRoot(),
@@ -83,7 +88,8 @@ internal class HookReporter(
             element,
             extraRoots(),
             extrasSnapshot,
-            iosLines
+            iosLines,
+            attachPending = pending
         )
         // The module's own log rides along, so the report carries the module's lines even on a device
         // where the app cannot run `su` to read LSPosed's log file. Read before logging the tree, so the
@@ -122,12 +128,14 @@ internal fun hookStatusText(
     settings: ModuleSettings?,
     riveAttempts: Int,
     /** B3: the Rive bind reason code; appended only when Rive failed. */
-    riveBind: String? = null
+    riveBind: String? = null,
+    /** True while an attach is still queued: renders `attached=pending` instead of `attached=false`. */
+    attachPending: Boolean = false
 ): String = buildString {
     append(hookStatusPrefix(owner))
     append("stage=").append(stage)
     append(" · renderer=").append(renderer)
-    append(" · attached=").append(attached)
+    append(" · attached=").append(if (attachPending && !attached) "pending" else attached)
     settings?.let {
         append(" · size=").append(it.sizePercent).append('%')
         append(" · offset=").append(it.offsetX).append("dp")

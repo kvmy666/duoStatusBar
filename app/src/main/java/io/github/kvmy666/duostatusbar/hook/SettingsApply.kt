@@ -36,7 +36,13 @@ internal object StageRetry {
  * like REFRESH); [iosLive] means a live iOS v2 owner exists and is consulted only for the unreachable
  * keep decision, so an unreachable read cannot release a live iOS bar (C11).
  */
-internal enum class SettingsApplyAction { ENABLE, REFRESH, KEEP_UNREACHABLE, TEARDOWN }
+internal enum class SettingsApplyAction {
+    ENABLE,
+    REFRESH,
+    KEEP_UNREACHABLE,
+    WAIT_UNREACHABLE,
+    TEARDOWN
+}
 
 internal fun settingsApplyAction(
     stage: Int,
@@ -49,9 +55,57 @@ internal fun settingsApplyAction(
     if (stage == DuoGuard.OFF) {
         // C10: the adb kill switch is authoritative, so it is never treated as "unreachable".
         val unreachable = providerUnreachable && !stageFromAdbOverride && !servedFromBridge
-        if (unreachable && (hasElement || iosLive)) SettingsApplyAction.KEEP_UNREACHABLE else SettingsApplyAction.TEARDOWN
+        when {
+            // A live element is kept while the provider is unreachable (C-07 / I-2).
+            unreachable && (hasElement || iosLive) -> SettingsApplyAction.KEEP_UNREACHABLE
+            // No element yet: an unreachable read is not an off answer, so wait and re-read instead of
+            // tearing down (or latching the boot gate off). A real off answer still tears down.
+            unreachable -> SettingsApplyAction.WAIT_UNREACHABLE
+            else -> SettingsApplyAction.TEARDOWN
+        }
     } else if (hasElement) {
         SettingsApplyAction.REFRESH
     } else {
         SettingsApplyAction.ENABLE
     }
+
+/**
+ * The bounded backoff for re-reading a provider that stayed unreachable after the boot retry budget.
+ *
+ * The boot loop in [StageRetry] is fast and finite; this one is slow and keeps going while the provider
+ * is unreachable, so a provider that becomes reachable later still activates the module without a
+ * System UI restart. The delay is capped so the wait never costs more than one read every [capMs].
+ */
+internal object GateRetry {
+
+    private val delaysMs = longArrayOf(30_000L, 60_000L, 120_000L, 300_000L)
+
+    /** The largest wait between two re-reads; also the ceiling once the schedule is exhausted. */
+    val capMs: Long get() = delaysMs.last()
+
+    /** The wait before re-read [attempt] (0-based), never null and never above [capMs]. */
+    fun delayFor(attempt: Int): Long = delaysMs[minOf(attempt.coerceAtLeast(0), delaysMs.lastIndex)]
+}
+
+/**
+ * What a boot-time enable should do when neither owner is live yet.
+ *
+ * [BootGate.PROCEED] means an owner (or the other orientation) is on, so the hooks and attach may run.
+ * [BootGate.WAIT_REREAD] means the only reason it looks off is that the provider could not be reached:
+ * that is not authoritative, so the caller schedules a re-read and keeps the shared hooks installed.
+ * [BootGate.LATCHED_OFF] means an authoritative answer (provider, bridge or adb override) said off.
+ */
+internal enum class BootGate { PROCEED, WAIT_REREAD, LATCHED_OFF }
+
+internal fun bootGate(
+    duoRuntime: Boolean,
+    iosRuntime: Boolean,
+    otherOrientationEnabled: Boolean,
+    providerUnreachable: Boolean,
+    stageFromAdbOverride: Boolean,
+    servedFromBridge: Boolean
+): BootGate = when {
+    duoRuntime || iosRuntime || otherOrientationEnabled -> BootGate.PROCEED
+    providerUnreachable && !stageFromAdbOverride && !servedFromBridge -> BootGate.WAIT_REREAD
+    else -> BootGate.LATCHED_OFF
+}
