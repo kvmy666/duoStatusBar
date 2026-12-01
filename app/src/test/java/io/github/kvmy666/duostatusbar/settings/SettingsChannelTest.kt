@@ -1162,6 +1162,107 @@ class SettingsChannelTest {
         assertEquals(true, fromRow.showCellDots)
     }
 
+    @Test
+    fun `ios v3 placement round trips, uses landscape values, and inherits portrait when absent`() {
+        val portrait = DuoSettings(
+            iosV3Mode = DuoPrefs.IOS_V3_ADVANCED,
+            iosV3HomeX = 3, iosV3HomeY = 0, iosV3HomeScale = 150,
+            iosV3KeyguardX = -4, iosV3KeyguardY = 5, iosV3KeyguardScale = 90,
+            iosV3ShadeX = 6, iosV3ShadeY = -7, iosV3ShadeScale = 110,
+            iosV3QsX = 8, iosV3QsY = 9, iosV3QsScale = 120,
+            iosV3CellX = -2, iosV3CellY = 1, iosV3CellScale = 150,
+            iosV3WifiX = 2, iosV3WifiY = -3, iosV3WifiScale = 75,
+            iosV3BatteryX = 4, iosV3BatteryY = -5, iosV3BatteryScale = 200
+        )
+        val landscape = DuoSettings(
+            iosV3Mode = DuoPrefs.IOS_V3_SIMPLE,
+            iosV3HomeX = -11, iosV3HomeY = 12, iosV3HomeScale = 80
+        )
+        val row = DuoSettingsProvider.rowFor(portrait, revision = 9L, landscape)
+        val cursor = MatrixCursor(DuoPrefs.COLUMNS).apply { addRow(row.toList()) }
+        cursor.moveToFirst()
+
+        val inPortrait = DuoSettingsClient.fromCursor(cursor, Configuration.ORIENTATION_PORTRAIT)
+        assertEquals(DuoPrefs.IOS_V3_ADVANCED, inPortrait.iosV3Mode)
+        assertEquals(3, inPortrait.iosV3HomeX)
+        assertEquals(0, inPortrait.iosV3HomeY)
+        assertEquals(150, inPortrait.iosV3HomeScale)
+        assertEquals(-4, inPortrait.iosV3KeyguardX)
+        assertEquals(5, inPortrait.iosV3KeyguardY)
+        assertEquals(90, inPortrait.iosV3KeyguardScale)
+        assertEquals(6, inPortrait.iosV3ShadeX)
+        assertEquals(-7, inPortrait.iosV3ShadeY)
+        assertEquals(110, inPortrait.iosV3ShadeScale)
+        assertEquals(8, inPortrait.iosV3QsX)
+        assertEquals(9, inPortrait.iosV3QsY)
+        assertEquals(120, inPortrait.iosV3QsScale)
+        assertEquals(-2, inPortrait.iosV3CellX)
+        assertEquals(1, inPortrait.iosV3CellY)
+        assertEquals(150, inPortrait.iosV3CellScale)
+        assertEquals(2, inPortrait.iosV3WifiX)
+        assertEquals(-3, inPortrait.iosV3WifiY)
+        assertEquals(75, inPortrait.iosV3WifiScale)
+        assertEquals(4, inPortrait.iosV3BatteryX)
+        assertEquals(-5, inPortrait.iosV3BatteryY)
+        assertEquals(200, inPortrait.iosV3BatteryScale)
+
+        val inLandscape = DuoSettingsClient.fromCursor(cursor, Configuration.ORIENTATION_LANDSCAPE)
+        assertEquals(DuoPrefs.IOS_V3_SIMPLE, inLandscape.iosV3Mode)
+        assertEquals(-11, inLandscape.iosV3HomeX)
+        assertEquals(12, inLandscape.iosV3HomeY)
+        assertEquals(80, inLandscape.iosV3HomeScale)
+
+        // A mixed row may carry landscape columns without the later land_ios_v3_* ones; each missing
+        // v3 column must fall back to the portrait value while the other landscape fields stay land.
+        val v3Columns = DuoPrefs.PORTRAIT_COLUMNS.drop(DuoPrefs.V3_PORTRAIT_START)
+            .map { DuoPrefs.LAND_PREFIX + it }
+            .toSet()
+        val columns = DuoPrefs.COLUMNS.filter { it !in v3Columns }.toTypedArray()
+        val values = row.toMutableList()
+        v3Columns.map { DuoPrefs.COLUMNS.indexOf(it) }.sortedDescending()
+            .forEach { values.removeAt(it) }
+        val inheritedCursor = MatrixCursor(columns).apply { addRow(values) }
+        inheritedCursor.moveToFirst()
+        val inherited = DuoSettingsClient.fromCursor(
+            inheritedCursor,
+            Configuration.ORIENTATION_LANDSCAPE
+        )
+        assertEquals(portrait.iosV3Mode, inherited.iosV3Mode)
+        assertEquals(portrait.iosV3HomeX, inherited.iosV3HomeX)
+        assertEquals(portrait.iosV3HomeY, inherited.iosV3HomeY)
+        assertEquals(portrait.iosV3HomeScale, inherited.iosV3HomeScale)
+        assertEquals(portrait.iosV3CellX, inherited.iosV3CellX)
+        assertEquals(portrait.iosV3BatteryScale, inherited.iosV3BatteryScale)
+    }
+
+    @Test
+    fun `an old 109 column row keeps the ios v3 defaults`() {
+        val bridge = DuoSettingsProvider.bridgeRowFor(
+            DuoSettings(enabled = true),
+            revision = 1L,
+            installId = "old-install"
+        )
+        // A pre-v3 app's push has the legacy layout with WIRE_SCHEMA 1 and no v3 names at all.
+        val oldPush = bridge.take(109).toMutableList()
+        oldPush[107] = 1
+        val row = DuoSettingsClient.bridgeValuesToRow(oldPush)
+        val cursor = MatrixCursor(DuoPrefs.COLUMNS).apply { addRow(row) }
+        cursor.moveToFirst()
+
+        val read = DuoSettingsClient.fromCursor(cursor, Configuration.ORIENTATION_PORTRAIT)
+        assertEquals(DuoPrefs.IOS_V3_SIMPLE, read.iosV3Mode)
+        assertEquals(0, read.iosV3HomeX)
+        assertEquals(0, read.iosV3HomeY)
+        assertEquals(DuoPrefs.DEFAULT_IOS_V3_SCALE, read.iosV3HomeScale)
+        assertEquals(DuoPrefs.DEFAULT_IOS_V3_SCALE, read.iosV3KeyguardScale)
+        assertEquals(DuoPrefs.DEFAULT_IOS_V3_SCALE, read.iosV3ShadeScale)
+        assertEquals(DuoPrefs.DEFAULT_IOS_V3_SCALE, read.iosV3QsScale)
+        assertEquals(0, read.iosV3CellX)
+        assertEquals(DuoPrefs.DEFAULT_IOS_V3_SCALE, read.iosV3CellScale)
+        assertEquals(DuoPrefs.DEFAULT_IOS_V3_SCALE, read.iosV3WifiScale)
+        assertEquals(DuoPrefs.DEFAULT_IOS_V3_SCALE, read.iosV3BatteryScale)
+    }
+
     private fun deleteStoreFile() {
         // DuoApp.onCreate opens the store before the test runs, so drop its in-memory copy first.
         ShadowContextImpl.reset()

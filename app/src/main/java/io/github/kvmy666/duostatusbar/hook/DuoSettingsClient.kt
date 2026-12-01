@@ -122,7 +122,32 @@ internal data class ModuleSettings(
     /** Whether the iOS battery draws the level inside it; missing keeps today's battery. */
     val iosPercentInside: Boolean = false,
     /** Whether the iOS icons hide the Wi-Fi 6 badge and the data arrows; missing keeps them shown. */
-    val hideExtras: Boolean = true
+    val hideExtras: Boolean = true,
+    /** iOS v3 placement mode: [DuoPrefs.IOS_V3_SIMPLE] moves one block per surface; "advanced" per piece. */
+    val iosV3Mode: String = DuoPrefs.IOS_V3_SIMPLE,
+    /** Per-surface block placement (home, keyguard, shade, Quick Settings), X/Y dp + block size %. */
+    val iosV3HomeX: Int = 0,
+    val iosV3HomeY: Int = 0,
+    val iosV3HomeScale: Int = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+    val iosV3KeyguardX: Int = 0,
+    val iosV3KeyguardY: Int = 0,
+    val iosV3KeyguardScale: Int = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+    val iosV3ShadeX: Int = 0,
+    val iosV3ShadeY: Int = 0,
+    val iosV3ShadeScale: Int = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+    val iosV3QsX: Int = 0,
+    val iosV3QsY: Int = 0,
+    val iosV3QsScale: Int = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+    /** Advanced-mode per-piece placement: X/Y in dp and scale as a percent, shared by all surfaces. */
+    val iosV3CellX: Int = 0,
+    val iosV3CellY: Int = 0,
+    val iosV3CellScale: Int = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+    val iosV3WifiX: Int = 0,
+    val iosV3WifiY: Int = 0,
+    val iosV3WifiScale: Int = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+    val iosV3BatteryX: Int = 0,
+    val iosV3BatteryY: Int = 0,
+    val iosV3BatteryScale: Int = DuoPrefs.DEFAULT_IOS_V3_SCALE
 ) {
     /** Whether Do Not Disturb may take the middle of the ring. */
     val showDnd: Boolean get() = DuoPrefs.dndInMiddle(dndMode)
@@ -190,7 +215,29 @@ internal data class ModuleSettings(
             iosCellScale = DuoPrefs.DEFAULT_ICON_SCALE,
             simDisplay = DuoPrefs.SIM_DISPLAY_AUTO,
             iosPercentInside = false,
-            hideExtras = true
+            hideExtras = true,
+            iosV3Mode = DuoPrefs.IOS_V3_SIMPLE,
+            iosV3HomeX = 0,
+            iosV3HomeY = 0,
+            iosV3HomeScale = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+            iosV3KeyguardX = 0,
+            iosV3KeyguardY = 0,
+            iosV3KeyguardScale = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+            iosV3ShadeX = 0,
+            iosV3ShadeY = 0,
+            iosV3ShadeScale = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+            iosV3QsX = 0,
+            iosV3QsY = 0,
+            iosV3QsScale = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+            iosV3CellX = 0,
+            iosV3CellY = 0,
+            iosV3CellScale = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+            iosV3WifiX = 0,
+            iosV3WifiY = 0,
+            iosV3WifiScale = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+            iosV3BatteryX = 0,
+            iosV3BatteryY = 0,
+            iosV3BatteryScale = DuoPrefs.DEFAULT_IOS_V3_SCALE
         )
     }
 }
@@ -705,7 +752,67 @@ internal object DuoSettingsClient {
         // Optional: an older settings app has no percentage-inside column, which keeps today's battery.
         iosPercentInside = cursor.optionalBool(DuoPrefs.COL_IOS_PERCENT_INSIDE, false),
         // Optional: an older settings app has no hide-extras column, which keeps the current iOS drawing.
-        hideExtras = cursor.optionalBool(DuoPrefs.COL_HIDE_EXTRAS, true)
+        hideExtras = cursor.optionalBool(DuoPrefs.COL_HIDE_EXTRAS, true),
+        // Optional: an older settings app publishes no v3 columns, which keeps the simple defaults.
+        iosV3Mode = DuoPrefs.normalizeIosV3Mode(
+            cursor.optionalString(DuoPrefs.COL_IOS_V3_MODE, DuoPrefs.IOS_V3_SIMPLE)
+        ),
+        iosV3HomeX = cursor.optionalInt(DuoPrefs.COL_IOS_V3_HOME_X)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3HomeY = cursor.optionalInt(DuoPrefs.COL_IOS_V3_HOME_Y)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3HomeScale = cursor.optionalInt(
+            DuoPrefs.COL_IOS_V3_HOME_SCALE,
+            DuoPrefs.DEFAULT_IOS_V3_SCALE
+        ).coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+        iosV3KeyguardX = cursor.optionalInt(DuoPrefs.COL_IOS_V3_KEYGUARD_X)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3KeyguardY = cursor.optionalInt(DuoPrefs.COL_IOS_V3_KEYGUARD_Y)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3KeyguardScale = cursor.optionalInt(
+            DuoPrefs.COL_IOS_V3_KEYGUARD_SCALE,
+            DuoPrefs.DEFAULT_IOS_V3_SCALE
+        ).coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+        iosV3ShadeX = cursor.optionalInt(DuoPrefs.COL_IOS_V3_SHADE_X)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3ShadeY = cursor.optionalInt(DuoPrefs.COL_IOS_V3_SHADE_Y)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3ShadeScale = cursor.optionalInt(
+            DuoPrefs.COL_IOS_V3_SHADE_SCALE,
+            DuoPrefs.DEFAULT_IOS_V3_SCALE
+        ).coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+        iosV3QsX = cursor.optionalInt(DuoPrefs.COL_IOS_V3_QS_X)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3QsY = cursor.optionalInt(DuoPrefs.COL_IOS_V3_QS_Y)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3QsScale = cursor.optionalInt(
+            DuoPrefs.COL_IOS_V3_QS_SCALE,
+            DuoPrefs.DEFAULT_IOS_V3_SCALE
+        ).coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+        iosV3CellX = cursor.optionalInt(DuoPrefs.COL_IOS_V3_CELL_X)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3CellY = cursor.optionalInt(DuoPrefs.COL_IOS_V3_CELL_Y)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3CellScale = cursor.optionalInt(
+            DuoPrefs.COL_IOS_V3_CELL_SCALE,
+            DuoPrefs.DEFAULT_IOS_V3_SCALE
+        ).coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+        iosV3WifiX = cursor.optionalInt(DuoPrefs.COL_IOS_V3_WIFI_X)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3WifiY = cursor.optionalInt(DuoPrefs.COL_IOS_V3_WIFI_Y)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3WifiScale = cursor.optionalInt(
+            DuoPrefs.COL_IOS_V3_WIFI_SCALE,
+            DuoPrefs.DEFAULT_IOS_V3_SCALE
+        ).coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+        iosV3BatteryX = cursor.optionalInt(DuoPrefs.COL_IOS_V3_BATTERY_X)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3BatteryY = cursor.optionalInt(DuoPrefs.COL_IOS_V3_BATTERY_Y)
+            .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+        iosV3BatteryScale = cursor.optionalInt(
+            DuoPrefs.COL_IOS_V3_BATTERY_SCALE,
+            DuoPrefs.DEFAULT_IOS_V3_SCALE
+        ).coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE)
         )
     }
 
@@ -811,7 +918,53 @@ internal object DuoSettingsClient {
                 str(DuoPrefs.COL_SIM_DISPLAY, portrait.simDisplay)
             ),
             iosPercentInside = bool(DuoPrefs.COL_IOS_PERCENT_INSIDE, portrait.iosPercentInside),
-            hideExtras = bool(DuoPrefs.COL_HIDE_EXTRAS, portrait.hideExtras)
+            hideExtras = bool(DuoPrefs.COL_HIDE_EXTRAS, portrait.hideExtras),
+            // v3 columns added after the landscape set existed: a missing land_ column keeps portrait.
+            iosV3Mode = DuoPrefs.normalizeIosV3Mode(
+                str(DuoPrefs.COL_IOS_V3_MODE, portrait.iosV3Mode)
+            ),
+            iosV3HomeX = int(DuoPrefs.COL_IOS_V3_HOME_X, portrait.iosV3HomeX)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3HomeY = int(DuoPrefs.COL_IOS_V3_HOME_Y, portrait.iosV3HomeY)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3HomeScale = int(DuoPrefs.COL_IOS_V3_HOME_SCALE, portrait.iosV3HomeScale)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            iosV3KeyguardX = int(DuoPrefs.COL_IOS_V3_KEYGUARD_X, portrait.iosV3KeyguardX)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3KeyguardY = int(DuoPrefs.COL_IOS_V3_KEYGUARD_Y, portrait.iosV3KeyguardY)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3KeyguardScale = int(DuoPrefs.COL_IOS_V3_KEYGUARD_SCALE, portrait.iosV3KeyguardScale)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            iosV3ShadeX = int(DuoPrefs.COL_IOS_V3_SHADE_X, portrait.iosV3ShadeX)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3ShadeY = int(DuoPrefs.COL_IOS_V3_SHADE_Y, portrait.iosV3ShadeY)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3ShadeScale = int(DuoPrefs.COL_IOS_V3_SHADE_SCALE, portrait.iosV3ShadeScale)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            iosV3QsX = int(DuoPrefs.COL_IOS_V3_QS_X, portrait.iosV3QsX)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3QsY = int(DuoPrefs.COL_IOS_V3_QS_Y, portrait.iosV3QsY)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3QsScale = int(DuoPrefs.COL_IOS_V3_QS_SCALE, portrait.iosV3QsScale)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            iosV3CellX = int(DuoPrefs.COL_IOS_V3_CELL_X, portrait.iosV3CellX)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3CellY = int(DuoPrefs.COL_IOS_V3_CELL_Y, portrait.iosV3CellY)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3CellScale = int(DuoPrefs.COL_IOS_V3_CELL_SCALE, portrait.iosV3CellScale)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            iosV3WifiX = int(DuoPrefs.COL_IOS_V3_WIFI_X, portrait.iosV3WifiX)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3WifiY = int(DuoPrefs.COL_IOS_V3_WIFI_Y, portrait.iosV3WifiY)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3WifiScale = int(DuoPrefs.COL_IOS_V3_WIFI_SCALE, portrait.iosV3WifiScale)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            iosV3BatteryX = int(DuoPrefs.COL_IOS_V3_BATTERY_X, portrait.iosV3BatteryX)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3BatteryY = int(DuoPrefs.COL_IOS_V3_BATTERY_Y, portrait.iosV3BatteryY)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            iosV3BatteryScale = int(DuoPrefs.COL_IOS_V3_BATTERY_SCALE, portrait.iosV3BatteryScale)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE)
         )
     }
 
