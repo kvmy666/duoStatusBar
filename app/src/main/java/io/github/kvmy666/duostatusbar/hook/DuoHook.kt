@@ -2218,6 +2218,15 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             // iOS branch only: repaint the live v2 surfaces. No Duo host access.
                             iosRefreshAll()
                         }
+                        // R29: the SHADE surface can attach only while its battery host is visible.
+                        // On AOSP 17 neither the per-panel hook (PanelType is absent) nor the shade
+                        // window's layout listener fires on an expansion, so nothing re-ran the v3
+                        // pass when the shade opened and the surface stayed refused. Re-run it once
+                        // after the panel settles; the pass is idempotent (an attached surface keeps
+                        // its one block, so creations stays 1).
+                        if (changed && features.iosRuntime) {
+                            handler.postDelayed({ v3Attach() }, SHADE_SETTLE_MS)
+                        }
                         // A6: the Duo part of this shared registration must not touch the torn-down
                         // Duo host while iOS (or nothing) owns the bar.
                         if (!features.duoRuntime) return@onMain
