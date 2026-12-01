@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.BatteryManager
 import android.telephony.TelephonyManager
 import android.view.Gravity
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.test.core.app.ApplicationProvider
@@ -23,12 +24,30 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+
+/** A second classic battery shape so the proof can name the row that replaced the first one. */
+private class ReplacedBatteryMeterView(context: Context) : View(context)
+
+/**
+ * A classic battery shape (the simple name carries the finder's `BatteryMeterView` token) that counts
+ * every `setVisibility` write, so a state push can prove it never restores/re-hides our own hidden node.
+ */
+private class VisibilityCountingBatteryMeterView(context: Context) : View(context) {
+    var visibilityWrites: Int = 0
+
+    override fun setVisibility(visibility: Int) {
+        visibilityWrites++
+        super.setVisibility(visibility)
+    }
+}
 
 /**
  * R29 lane 1 engine assembly (`.pm/out-r29/contract.md` §Engine assembly).
@@ -147,7 +166,9 @@ class IosV3EngineTest {
         hide: IosV3HideController = FakeHide(),
         prover: () -> Boolean = { false },
         userListProvider: () -> Set<String>? = { emptySet() },
-        percentInside: Boolean = false
+        percentInside: Boolean = false,
+        capabilityGate: (String) -> Boolean = { true },
+        familyProvider: () -> String = { "aosp" }
     ): IosV3Engine {
         var hideCreated = 0
         val engine = IosV3Engine(
@@ -159,7 +180,9 @@ class IosV3EngineTest {
             surfaceProver = prover,
             stockHeightProvider = { 44 },
             percentInside = percentInside,
-            userListProvider = userListProvider
+            userListProvider = userListProvider,
+            familyProvider = familyProvider,
+            capabilityGate = capabilityGate
         )
         engine.stateExecutor = direct
         this.engine = engine
@@ -219,19 +242,479 @@ class IosV3EngineTest {
     }
 
     @Test
-    fun `attach refuses an unverified vendor attach point and touches no parent`() {
-        val engine = build()
+    fun `capability off refuses start and attach touches no parent`() {
+        val engine = build(capabilityGate = { false })
         enterIos()
-        engine.start()
+
+        L.clearRecentForTest()
+        assertFalse(engine.start())
+        assertEquals("capability_off:aosp", engine.snapshot().reason)
+        assertFalse(engine.snapshot().active)
+        assertEquals(1, count(L.recentText(), "v3 engine: refused reason=capability_off:aosp"))
+
         val parent = FrameLayout(context)
-        val before = parent.childCount
+        val result = engine.attach(IosV3Surface.HOME, parent, anchor = null)
+
+        assertEquals(AttachResult.Refused("not_active"), result)
+        assertEquals(0, parent.childCount)
+    }
+
+    @Test
+    fun `attach re-checks the capability gate when the family turns off`() {
+        var allowed = true
+        val engine = build(capabilityGate = { allowed })
+        enterIos()
+        assertTrue(engine.start())
+        allowed = false
+        val parent = FrameLayout(context)
 
         val result = engine.attach(IosV3Surface.HOME, parent, anchor = null)
 
-        assertTrue(result is AttachResult.Refused)
-        assertEquals("attach_point_unverified", (result as AttachResult.Refused).reason)
-        assertEquals(before, parent.childCount)
+        assertEquals(AttachResult.Refused("capability_off"), result)
         assertEquals(0, parent.childCount)
+    }
+
+    @Test
+    fun `attach refuses an empty surface with the finder reason`() {
+        val engine = build()
+        enterIos()
+        assertTrue(engine.start())
+        val parent = FrameLayout(context)
+
+        assertEquals(
+            AttachResult.Refused("no_battery_node"),
+            engine.attach(IosV3Surface.HOME, parent, anchor = null)
+        )
+        assertEquals(
+            AttachResult.Refused("no_battery_row"),
+            engine.attach(IosV3Surface.QS, parent, anchor = null)
+        )
+        assertEquals(0, parent.childCount)
+    }
+
+    @Test
+    fun `attach hides the classic battery, proves ok after layout, and stop restores it`() {
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val icons = StatusIconContainer(context)
+        val battery = BatteryMeterView(context)
+        val data = View(context).apply { tag = "mobile_type" }
+        row.addView(icons)
+        row.addView(battery)
+        row.addView(data)
+        row.layout(0, 0, 125, 53)
+        icons.layout(0, 0, 53, 53)
+        battery.layout(0, 0, 64, 53)
+        data.layout(0, 0, 8, 8)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+
+        val index = row.indexOfChild(battery) + 1
+        val block = row.getChildAt(index) as IosBlockView
+        assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
+        assertEquals(View.GONE, battery.visibility)
+        assertEquals(View.GONE, data.visibility)
+
+        block.layout(0, 0, block.layoutParams.width, block.layoutParams.height)
+        gateway.raw = raw(level = 79)
+        gateway.trigger()
+
+        val log = L.recentText()
+        assertTrue(log, log.contains("v3 attach:"))
+        assertTrue(log, log.contains("verdict=ok"))
+        assertTrue(log, log.contains("tint=seed"))
+        assertTrue(
+            log,
+            log.contains("hide=battery:view,wifi:blacklist,mobile:blacklist,data:view")
+        )
+        assertTrue(
+            log,
+            log.contains(
+                "hideReason=battery:visible_leaf,wifi:blacklist_complement," +
+                    "mobile:blacklist_complement,data:visible_leaf"
+            )
+        )
+
+        engine.stop()
+
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(View.VISIBLE, data.visibility)
+        assertNull(block.parent)
+        assertEquals(3, row.childCount)
+    }
+
+    @Test
+    fun `attach follows the Compose battery host and hides it`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val icons = StatusIconContainer(context)
+        val compose = ComposeView(context)
+        row.addView(icons)
+        row.addView(compose)
+        row.layout(0, 0, 200, 58)
+        icons.layout(0, 0, 83, 53)
+        compose.layout(0, 0, 80, 34)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, compose))
+
+        val block = row.getChildAt(row.indexOfChild(compose) + 1)
+        assertTrue(block is IosBlockView)
+        assertEquals(View.GONE, compose.visibility)
+
+        engine.stop()
+        assertEquals(View.VISIBLE, compose.visibility)
+        assertEquals(2, row.childCount)
+    }
+
+    @Test
+    fun `a compose battery born after a gone classic stub is followed on state`() {
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val icons = StatusIconContainer(context)
+        val classic = BatteryMeterView(context)
+        row.addView(icons)
+        row.addView(classic)
+        row.layout(0, 0, 105, 53)
+        icons.layout(0, 0, 53, 53)
+        classic.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, classic))
+        val block = row.getChildAt(row.indexOfChild(classic) + 1) as IosBlockView
+
+        classic.visibility = View.GONE
+        val compose = ComposeView(context)
+        row.addView(compose)
+        compose.layout(0, 0, 80, 34)
+        gateway.raw = raw(level = 79)
+        gateway.trigger()
+
+        assertEquals(row.indexOfChild(compose) + 1, row.indexOfChild(block))
+        assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
+        assertEquals(View.GONE, compose.visibility)
+        engine.stop()
+    }
+
+    // A state push must not restore and re-hide our own GONE anchor: the lifecycle keeps the stored
+    // node, so no visibility write happens and the proof stays clean.
+    @Test
+    fun `a state push keeps our hidden anchor gone and writes no visibility`() {
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val icons = StatusIconContainer(context)
+        val battery = VisibilityCountingBatteryMeterView(context)
+        val data = View(context).apply { tag = "mobile_type" }
+        row.addView(icons)
+        row.addView(battery)
+        row.addView(data)
+        row.layout(0, 0, 125, 53)
+        icons.layout(0, 0, 53, 53)
+        battery.layout(0, 0, 64, 53)
+        data.layout(0, 0, 8, 8)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+        block.layout(0, 0, block.layoutParams.width, block.layoutParams.height)
+        assertEquals(View.GONE, battery.visibility)
+
+        battery.visibilityWrites = 0
+        gateway.raw = raw(level = 79)
+        // Clear before the push so the assertion can only see the proof this push emits, not the old
+        // attach line that already carried verdict=ok.
+        L.clearRecentForTest()
+        gateway.trigger()
+
+        assertEquals(0, battery.visibilityWrites)
+        assertEquals(View.GONE, battery.visibility)
+        assertEquals(row.indexOfChild(battery) + 1, row.indexOfChild(block))
+        assertEquals(row, block.parent)
+        val log = L.recentText()
+        assertTrue(log, log.contains("v3 attach:"))
+        assertTrue(log, log.contains("reason=anchor_hidden"))
+        assertTrue(log, log.contains("verdict=ok"))
+        assertFalse(log, log.contains("verify:"))
+    }
+
+    // A vendor row replacement: verify adopts row B, and the engine must rebind the node, watchers and
+    // hide pass to the new block before it proves, otherwise the new stock battery stays visible.
+    @Test
+    fun `a replaced battery row rebinds the block hides the new battery and names it`() {
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true })
+        enterIos()
+        val root = FrameLayout(context)
+        val rowA = LinearLayout(context)
+        val batteryA = BatteryMeterView(context)
+        val dataA = View(context).apply { tag = "mobile_type" }
+        rowA.addView(batteryA)
+        rowA.addView(dataA)
+        root.addView(rowA)
+        root.layout(0, 0, 300, 100)
+        rowA.layout(0, 0, 125, 53)
+        batteryA.layout(0, 0, 64, 53)
+        dataA.layout(0, 0, 8, 8)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, root, batteryA))
+        val oldBlock = rowA.getChildAt(rowA.indexOfChild(batteryA) + 1) as IosBlockView
+
+        // Replace row A with row B in the same root; the old battery is gone with its row.
+        root.removeView(rowA)
+        val rowB = LinearLayout(context)
+        val batteryB = ReplacedBatteryMeterView(context)
+        val dataB = View(context).apply { tag = "mobile_type" }
+        rowB.addView(batteryB)
+        rowB.addView(dataB)
+        root.addView(rowB)
+        rowB.layout(0, 0, 125, 53)
+        batteryB.layout(0, 0, 64, 53)
+        dataB.layout(0, 0, 8, 8)
+
+        L.clearRecentForTest()
+        gateway.raw = raw(level = 79)
+        gateway.trigger() // verify sees row B, removes the old block and adopts row B
+
+        val blocks = mutableListOf<IosBlockView>()
+        for (index in 0 until root.childCount) {
+            val child = root.getChildAt(index)
+            if (child is IosBlockView) blocks += child
+            if (child is LinearLayout) {
+                for (i in 0 until child.childCount) {
+                    (child.getChildAt(i) as? IosBlockView)?.let { blocks += it }
+                }
+            }
+        }
+        assertEquals(1, blocks.size)
+        val newBlock = blocks.single()
+        assertEquals(rowB, newBlock.parent)
+        assertEquals(rowB.indexOfChild(batteryB) + 1, rowB.indexOfChild(newBlock))
+        assertNull(oldBlock.parent)
+        assertEquals(View.GONE, batteryB.visibility)
+
+        newBlock.layout(0, 0, newBlock.layoutParams.width, newBlock.layoutParams.height)
+        gateway.raw = raw(level = 78)
+        gateway.trigger()
+
+        val log = L.recentText()
+        assertTrue(log, log.contains("battery=ReplacedBatteryMeterView"))
+        assertTrue(log, log.contains("verdict=ok"))
+        engine.stop()
+    }
+
+    // A row change where the old row survives (its ancestor hidden) must not restore the old stock
+    // battery: both batteries stay GONE and exactly one block remains (C9).
+    @Test
+    fun `a surviving old row does not restore its stock battery on a row change`() {
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true })
+        enterIos()
+        val root = FrameLayout(context)
+        val rowA = LinearLayout(context)
+        val batteryA = BatteryMeterView(context)
+        rowA.addView(batteryA)
+        root.addView(rowA)
+        root.layout(0, 0, 300, 100)
+        rowA.layout(0, 0, 125, 53)
+        batteryA.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, root, batteryA))
+        assertEquals(View.GONE, batteryA.visibility)
+
+        // Row A still exists but is hidden, so the visible finder picks row B.
+        rowA.visibility = View.GONE
+        val rowB = LinearLayout(context)
+        val batteryB = BatteryMeterView(context)
+        rowB.addView(batteryB)
+        root.addView(rowB)
+        rowB.layout(0, 0, 125, 53)
+        batteryB.layout(0, 0, 64, 53)
+
+        gateway.raw = raw(level = 79)
+        gateway.trigger()
+
+        assertEquals(View.GONE, batteryA.visibility)
+        assertEquals(View.GONE, batteryB.visibility)
+        val blocks = mutableListOf<IosBlockView>()
+        collectBlocks(root, blocks)
+        assertEquals(1, blocks.size)
+        assertEquals(rowB, blocks.single().parent)
+        engine.stop()
+    }
+
+    // A detached block must not make attach report the idempotent Attached while the stock battery
+    // stays hidden: the engine re-attaches and inserts a fresh block.
+    @Test
+    fun `attaching again after the block was detached inserts a new block`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val battery = BatteryMeterView(context)
+        row.addView(battery)
+        row.layout(0, 0, 64, 53)
+        battery.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        val first = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+        row.removeView(first)
+        assertNull(first.parent)
+
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+
+        val blocks = (0 until row.childCount).map { row.getChildAt(it) }
+            .filterIsInstance<IosBlockView>()
+        assertEquals(1, blocks.size)
+        assertNotSame(first, blocks.single())
+        assertSame(row, blocks.single().parent)
+        assertEquals(View.GONE, battery.visibility)
+        assertTrue(engine.snapshot().attached)
+        engine.stop()
+    }
+
+    // data is the data-type leaf and is not an IOS_OWNED blacklist slot: a BLACKLIST complement for it
+    // must be a named failure, never a recorded success.
+    @Test
+    fun `data without an owned blacklist slot fails the proof`() {
+        val gateway = FakeGateway(raw())
+        val hide = FakeHide()
+        val engine = build(gateway, hide, prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val icons = StatusIconContainer(context)
+        val battery = BatteryMeterView(context)
+        row.addView(icons)
+        row.addView(battery)
+        row.layout(0, 0, 105, 53)
+        icons.layout(0, 0, 53, 53)
+        battery.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+        block.layout(0, 0, block.layoutParams.width, block.layoutParams.height)
+        L.clearRecentForTest()
+        gateway.raw = raw(level = 79)
+        gateway.trigger()
+
+        val log = L.recentText()
+        assertTrue(log, log.contains("data:blacklist_no_slot"))
+        assertFalse(log, log.contains("verdict=ok"))
+    }
+
+    // The in-memory complement can only hide when the augmenter actually installed its hook.
+    @Test
+    fun `blacklist stays inactive when the hide controller is unavailable`() {
+        val gateway = FakeGateway(raw())
+        val hide = FakeHide(available = false)
+        val engine = build(gateway, hide, prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val icons = StatusIconContainer(context)
+        val battery = BatteryMeterView(context)
+        val data = View(context).apply { tag = "mobile_type" }
+        row.addView(icons)
+        row.addView(battery)
+        row.addView(data)
+        row.layout(0, 0, 125, 53)
+        icons.layout(0, 0, 53, 53)
+        battery.layout(0, 0, 64, 53)
+        data.layout(0, 0, 8, 8)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+        block.layout(0, 0, block.layoutParams.width, block.layoutParams.height)
+        L.clearRecentForTest()
+        gateway.raw = raw(level = 79)
+        gateway.trigger()
+
+        assertFalse(engine.snapshot().hideActive)
+        assertEquals(0, hide.activateCount)
+        val log = L.recentText()
+        assertTrue(log, log.contains("blacklist_unavailable"))
+        assertFalse(log, log.contains("verdict=ok"))
+    }
+
+    // Re-attaching is idempotent on the same surface/root; on a different root the old block must go
+    // before the new find, so a later refusal leaves stock intact and no block behind.
+    @Test
+    fun `a refused re-attach removes the old block and restores the stock battery`() {
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val battery = BatteryMeterView(context)
+        row.addView(battery)
+        row.layout(0, 0, 64, 53)
+        battery.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+
+        // Same surface + same root is an idempotent Attached, never a second block.
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
+
+        val empty = FrameLayout(context)
+        assertEquals(
+            AttachResult.Refused("no_battery_node"),
+            engine.attach(IosV3Surface.HOME, empty, anchor = null)
+        )
+
+        assertNull(block.parent)
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(0, empty.childCount)
+        assertFalse(engine.snapshot().attached)
+    }
+
+    // A transient verify miss must fail the proof; it must not be rebuilt from the last good proof.
+    @Test
+    fun `a transient verify none fails the proof instead of rebuilding ok`() {
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true })
+        enterIos()
+        val root = FrameLayout(context)
+        val row = LinearLayout(context)
+        val battery = BatteryMeterView(context)
+        val data = View(context).apply { tag = "mobile_type" }
+        row.addView(battery)
+        row.addView(data)
+        root.addView(row)
+        root.layout(0, 0, 200, 100)
+        row.layout(0, 0, 125, 53)
+        battery.layout(0, 0, 64, 53)
+        data.layout(0, 0, 8, 8)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, root, battery))
+        val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+        block.layout(0, 0, block.layoutParams.width, block.layoutParams.height)
+
+        row.removeView(battery)
+        L.clearRecentForTest()
+        gateway.raw = raw(level = 79)
+        gateway.trigger()
+
+        val log = L.recentText()
+        assertTrue(log, log.contains("verify:no_battery_node"))
+        assertTrue(log, log.contains("failed:verify:no_battery_node"))
+        assertFalse(log, log.contains("verdict=ok"))
+        assertTrue(engine.snapshot().active)
+        assertTrue(engine.snapshot().attached)
     }
 
     @Test
@@ -452,5 +935,12 @@ class IosV3EngineTest {
             i = text.indexOf(needle, i + needle.length)
         }
         return n
+    }
+
+    private fun collectBlocks(view: View, out: MutableList<IosBlockView>) {
+        if (view is IosBlockView) out += view
+        if (view is android.view.ViewGroup) {
+            for (index in 0 until view.childCount) collectBlocks(view.getChildAt(index), out)
+        }
     }
 }

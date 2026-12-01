@@ -128,8 +128,9 @@ internal data class IosSlotLine(
     val piece: String?
 )
 
-/** The `doubled=`/`blanks=` fields of one `ios verdict:` line. */
+/** The `device=`, `doubled=`/`blanks=` fields of one `ios verdict:` line. */
 internal data class IosVerdictLine(
+    val device: String,
     val doubled: String,
     val blanks: String
 )
@@ -137,6 +138,8 @@ internal data class IosVerdictLine(
 /** Everything the replay harness reads from one diagnostics dump. */
 internal data class IosReplay(
     val family: String,
+    /** `iosMode=true` in the dump. Duo-mode `ios hide` rows are Duo hides, not iOS evidence. */
+    val iosActive: Boolean,
     val hides: List<IosHideLine>,
     val slots: List<IosSlotLine>,
     val blacklists: List<String>,
@@ -152,9 +155,12 @@ internal data class IosReplay(
 internal object IosHideReplay {
 
     private val adapter = Regex("(?m)^rom adapter:\\R\\s+id=(\\S+)")
+    private val iosMode = Regex("(?m)\\biosMode=(true|false)")
 
     fun parse(text: String): IosReplay {
         val family = normalizeFamily(adapter.find(text)?.groupValues?.get(1))
+        // Older iOS dumps predate the line; they are iOS evidence, so default to active.
+        val iosActive = iosMode.find(text)?.groupValues?.get(1)?.toBooleanStrictOrNull() ?: true
         val hides = ArrayList<IosHideLine>()
         val slots = ArrayList<IosSlotLine>()
         val blacklists = ArrayList<String>()
@@ -166,7 +172,7 @@ internal object IosHideReplay {
                     val body = raw.substringAfter("ios hide:")
                     val slot = field(body, "slot") ?: continue
                     hides += IosHideLine(
-                        surface = field(body, "surface") ?: "unknown",
+                        surface = surfaceOf(field(body, "surface")),
                         slot = slot,
                         route = field(body, "route") ?: "none",
                         state = field(body, "state") ?: "stock",
@@ -194,13 +200,14 @@ internal object IosHideReplay {
                 raw.contains("ios verdict:") -> {
                     val body = raw.substringAfter("ios verdict:")
                     verdicts += IosVerdictLine(
+                        device = field(body, "device") ?: "unknown",
                         doubled = field(body, "doubled") ?: "none",
                         blanks = field(body, "blanks") ?: "none"
                     )
                 }
             }
         }
-        return IosReplay(family, hides, slots, blacklists, verdicts)
+        return IosReplay(family, iosActive, hides, slots, blacklists, verdicts)
     }
 
     private fun field(line: String, name: String): String? =
@@ -209,6 +216,16 @@ internal object IosHideReplay {
     private fun pieceOfRole(role: String): String? = when (role) {
         "wifi", "mobile", "data", "battery", "airplane" -> role
         else -> null
+    }
+
+    /**
+     * The hide ledger names the shade header `header`; the matrix owns it under the shade surface.
+     * Canonicalise the token so the table stays unchanged and the observation is still checked.
+     */
+    private fun surfaceOf(raw: String?): String = when (raw) {
+        null -> "unknown"
+        "header" -> "shade"
+        else -> raw
     }
 
     private fun pieceOfSlot(slot: String): String? = when {
