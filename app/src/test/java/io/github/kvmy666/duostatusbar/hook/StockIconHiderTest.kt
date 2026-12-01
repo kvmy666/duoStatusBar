@@ -677,4 +677,75 @@ class StockIconHiderTest {
         assertEquals(View.VISIBLE, wifi.visibility)
         assertEquals(40, battery.layoutParams.width)
     }
+
+    // ------------------------------------------------------------------ R27 owned airplane
+
+    private fun airplaneStrip(): Pair<LinearLayout, FakeIcon> {
+        val strip = LinearLayout(context)
+        val plane = FakeIcon(context, "airplane").apply {
+            layoutParams = LinearLayout.LayoutParams(24, 24)
+        }
+        strip.addView(plane)
+        return strip to plane
+    }
+
+    @Test
+    fun `an owned airplane is GONE and zero and restore puts it back`() {
+        val (strip, plane) = airplaneStrip()
+        val hider = StockIconHider(surface = "home")
+
+        hider.hideReplaced(strip, keep = null, owned = setOf(StockIconKind.AIRPLANE))
+
+        assertEquals(View.GONE, plane.visibility)
+        assertEquals(0, plane.layoutParams.width)
+        assertEquals(0, plane.layoutParams.height)
+
+        hider.restore()
+
+        assertEquals(View.VISIBLE, plane.visibility)
+        assertEquals(24, plane.layoutParams.width)
+        assertEquals(24, plane.layoutParams.height)
+    }
+
+    @Test
+    fun `an unowned airplane stays visible`() {
+        val (strip, plane) = airplaneStrip()
+
+        StockIconHider().hideReplaced(strip, keep = null, owned = setOf(StockIconKind.WIFI))
+
+        assertEquals("Canvas owns no airplane, so the stock icon is kept", View.VISIBLE, plane.visibility)
+    }
+
+    @Test
+    fun `the default owned set keeps the airplane`() {
+        val (strip, plane) = airplaneStrip()
+
+        StockIconHider().hideReplaced(strip, keep = null)
+
+        assertEquals(View.VISIBLE, plane.visibility)
+    }
+
+    @Test
+    fun `hide all still hides the airplane`() {
+        val (strip, plane) = airplaneStrip()
+
+        StockIconHider().hideAllExcept(strip, keep = null)
+
+        assertEquals(View.GONE, plane.visibility)
+    }
+
+    @Test
+    fun `a keyguard hider records the owned airplane hide`() {
+        val (strip, plane) = airplaneStrip()
+        val hider = StockIconHider(surface = "keyguard")
+
+        hider.hideReplaced(strip, keep = null, owned = setOf(StockIconKind.AIRPLANE))
+
+        val fact = hider.diagnosticsSnapshot().single()
+        assertEquals("keyguard", fact.surface)
+        assertEquals("slot:airplane", fact.slot)
+        assertEquals("gone", fact.mode)
+        assertTrue(fact.applied)
+        assertEquals(View.GONE, plane.visibility)
+    }
 }

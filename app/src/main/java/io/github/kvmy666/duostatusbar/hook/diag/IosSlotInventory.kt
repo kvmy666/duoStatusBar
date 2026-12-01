@@ -188,10 +188,12 @@ internal object IosSlotInventory {
         )
     }
 
-    private fun roleOf(kind: StockIconKind): String = when (kind) {
+    internal fun roleOf(kind: StockIconKind): String = when (kind) {
         StockIconKind.BATTERY -> "battery"
         StockIconKind.WIFI -> "wifi"
         StockIconKind.CELLULAR, StockIconKind.COMBINED -> "mobile"
+        // Airplane is its own role, not "other": it is requested/hidden only when the renderer owns it.
+        StockIconKind.AIRPLANE -> "airplane"
         StockIconKind.COMPOSE, StockIconKind.OTHER, StockIconKind.IGNORED -> "other"
     }
 

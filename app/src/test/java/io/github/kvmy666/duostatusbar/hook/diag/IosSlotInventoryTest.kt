@@ -56,6 +56,10 @@ class IosSlotInventoryTest {
 
     class Fake_mobile_type_View(context: Context) : ImageView(context)
 
+    class FakeAirplaneView(context: Context) : View(context) {
+        fun getSlot(): String = "airplane"
+    }
+
     /** A generic Compose host (no SingleBindable/StatusBarCompose token), so `whole` must stay no. */
     class FakeComposeViewHost(context: Context) : FrameLayout(context) {
         fun getSlot(): String = "wifi"
@@ -200,6 +204,20 @@ class IosSlotInventoryTest {
             )
         )
         assertEquals("IosWifiDrawable", IosSlotInventory.drawableName(image))
+    }
+
+    @Test
+    fun `the airplane role is its own role`() {
+        assertEquals(
+            "airplane",
+            IosSlotInventory.roleOf(io.github.kvmy666.duostatusbar.hook.StockIconKind.AIRPLANE)
+        )
+        val root = FrameLayout(context)
+        root.addView(FakeAirplaneView(context))
+        val scan = IosSlotInventory.scan("home", root)
+        assertEquals(1, scan.total)
+        assertEquals("airplane", scan.slots.single().fact.slot)
+        assertEquals("airplane", scan.slots.single().fact.role)
     }
 
     @Test

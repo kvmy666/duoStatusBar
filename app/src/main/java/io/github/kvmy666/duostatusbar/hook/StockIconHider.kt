@@ -122,9 +122,15 @@ internal class StockIconHider(
         keepLayout: View? = null,
         alsoKeep: Collection<View> = emptyList(),
         selected: Set<String> = emptySet(),
-        composeAnchor: View? = null
+        composeAnchor: View? = null,
+        /**
+         * Kinds the live renderer actually draws on this surface but does not own permanently. Today
+         * that is [StockIconKind.AIRPLANE] on Rive only: an owned icon is hidden like any replaced one,
+         * while an unowned one is kept so Canvas/fallback never leaves a blank indicator.
+         */
+        owned: Set<StockIconKind> = emptySet()
     ) {
-        walk(container, keep, keepLayout, alsoKeep, selected, composeAnchor, HashMap())
+        walk(container, keep, keepLayout, alsoKeep, selected, composeAnchor, owned, HashMap())
         noteApplied(container)
         logOnce.once("hide-replaced") {
             L.i("only the replaced battery/Wi-Fi/cellular and selected status views hidden; " +
@@ -263,6 +269,7 @@ internal class StockIconHider(
         alsoKeep: Collection<View>,
         selected: Set<String>,
         composeAnchor: View?,
+        owned: Set<StockIconKind>,
         counts: MutableMap<String, Int>
     ) {
         if (parent !is ViewGroup) return
@@ -279,7 +286,7 @@ internal class StockIconHider(
             val kind = StockIconKey.kindOf(child)
             if (kind == StockIconKind.IGNORED) {
                 // A container (or an unreadable wrapper): walk into it, never hide it.
-                walk(child, keep, keepLayout, alsoKeep, selected, composeAnchor, counts)
+                walk(child, keep, keepLayout, alsoKeep, selected, composeAnchor, owned, counts)
                 continue
             }
             val base = StockIconKey.baseKey(child)
@@ -287,10 +294,11 @@ internal class StockIconHider(
             counts[base] = occurrence
             val key = StockIconKey.key(base, occurrence)
             if (isKeptDualSim(base, key, child)) continue
-            if (!kind.replaced && key !in selected) continue
+            if (kind !in owned && !kind.replaced && key !in selected) continue
             if (kind == StockIconKind.BATTERY || kind == StockIconKind.COMPOSE || child === keepLayout) {
                 hideKeepLayout(child)
             } else {
+                // An owned AIRPLANE takes this path: GONE + 0x0, like the other icons Duo draws.
                 hide(child)
             }
         }
