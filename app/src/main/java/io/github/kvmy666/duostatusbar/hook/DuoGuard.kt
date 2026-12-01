@@ -3,6 +3,67 @@ package io.github.kvmy666.duostatusbar.hook
 import android.content.Context
 import android.provider.Settings
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.ProcessIdentity
+import io.github.kvmy666.duostatusbar.settings.DuoPrefs
+import java.util.UUID
+
+/**
+ * Where one [SettingsSnapshot] came from.
+ *
+ * [PROVIDER] and [BRIDGE] are both *authoritative answers* from the app (the bridge is an answer that
+ * arrived over the broadcast when the provider could not be queried, not an outage). [ADB_OVERRIDE] is
+ * the developer kill switch, which wins without asking the app. [LAST_GOOD] means the provider could
+ * not be reached, so the previous authoritative settings are kept. [NONE] means no authoritative answer
+ * has ever been read, so the caller must wait rather than decide the module is off.
+ */
+internal enum class SettingsSource {
+    PROVIDER,
+    BRIDGE,
+    ADB_OVERRIDE,
+    LAST_GOOD,
+    NONE
+}
+
+/**
+ * One immutable settings decision per apply, so a bar cannot read half of one revision and half of the
+ * next. Callers inspect [source] instead of inferring intent from a bare stage number.
+ *
+ * [settings] is null **only** when no authoritative answer was ever read ([SettingsSource.NONE]); it is
+ * never [ModuleSettings.DEFAULT] used as a stand-in for "unreachable" (C11).
+ */
+internal data class SettingsSnapshot(
+    val settings: ModuleSettings?,
+    val stage: Int,
+    val override: Int?,
+    val source: SettingsSource,
+    val unreachable: Boolean,
+    val revision: Long
+) {
+    /** True when the app or adb actually answered, as opposed to keeping a stale/last-good value. */
+    val authoritative: Boolean
+        get() = source == SettingsSource.PROVIDER ||
+            source == SettingsSource.BRIDGE ||
+            source == SettingsSource.ADB_OVERRIDE
+
+    /** True when this snapshot carries settings a caller may apply. */
+    val usable: Boolean get() = settings != null
+}
+
+/**
+ * One provider/bridge answer: the settings **and** the two flags that describe how they were obtained,
+ * captured together. Passing this through a seam means `session()` never has to consult the client's
+ * mutable globals after the fact and cannot mix an answer with a later read's flags.
+ */
+internal data class SettingsReadResult(
+    val settings: ModuleSettings,
+    val unreachable: Boolean,
+    val fromBridge: Boolean
+)
+
+/** The read seam behind [DuoGuard.session]; the default wraps [DuoSettingsClient.read]. */
+internal fun interface SettingsReader {
+    fun read(context: Context): SettingsReadResult
+}
 
 /**
  * The safety valve for a failure that `try`/`catch` cannot reach.
@@ -55,21 +116,93 @@ internal class DuoGuard(private val context: Context) {
      *
      * The app cannot write global settings (no `WRITE_SECURE_SETTINGS` for a normal app), which is why the
      * user path arrives over the provider instead — see `settings/DuoPrefs.kt`.
+     *
+     * This is now the stage half of [session]; callers that also need to know whether the value was an
+     * authoritative answer or a kept last-good snapshot must call [session] instead.
      */
-    fun stage(iosAvailable: Boolean = IosAvailability.effective()): Int {
-        val override = globalStage()
+    fun stage(iosAvailable: Boolean = IosAvailability.effective()): Int =
+        session(iosAvailable).stage
+
+    /**
+     * One immutable settings snapshot per apply (R26-R10).
+     *
+     * The reader is called **exactly once**, then [resolveSnapshot] decides in one place. An unreachable
+     * provider never becomes [ModuleSettings.DEFAULT] or stage 0 when a good snapshot exists: the previous
+     * authoritative settings are kept with [SettingsSource.LAST_GOOD] (C11 — "unreachable" is not "off").
+     * Only an authoritative answer replaces the process last-good (the latest observed one wins, whatever
+     * its revision); an adb override never reads the provider and never overwrites it.
+     *
+     * The read result carries the settings and the two flags together ([SettingsReadResult]), so the
+     * decision cannot mix one read's settings with another read's `unreachable`/`fromBridge` state. The
+     * default reader still has to read the client's two process-wide flags immediately after the one
+     * read; the truly atomic fix is a `DuoSettingsClient.readResult()` that returns all three (lane-2
+     * request below). The process last-good read→resolve→write is guarded by [lastGoodLock], so every
+     * `session()` caller shares one serialised owner; the existing production reads are on the main thread,
+     * where the client's flags cannot be overwritten mid-session by this module.
+     *
+     * [reader] is injectable for tests; [override] defaults to the live `Settings.Global` value and is
+     * injectable so the "override never reads the provider" rule is testable without touching global
+     * settings.
+     */
+    fun session(
+        iosAvailable: Boolean = IosAvailability.effective(),
+        reader: SettingsReader = defaultReader,
+        override: Int? = globalStage()
+    ): SettingsSnapshot {
         if (override != null) {
             // One owner decision: the override is fed through featureSetFor, exactly like the runtime.
             L.i("stage $override (adb override)")
-            return stageOf(featureSetFor(null, override, iosAvailable, false))
+            // An override never reads the provider, and it must not replace the last authoritative
+            // snapshot: turning the override back off must let the real settings reappear.
+            val previous = synchronized(lastGoodLock) { lastGood }
+            return overrideSnapshot(previous, override, iosAvailable)
         }
-        val app = DuoSettingsClient.read(context)
-        val ios = effectiveIosMode(app.iosMode, iosAvailable)
-        val resolved = stageOf(featureSetFor(app, null, iosAvailable, false))
-        if (ios) {
-            L.i("stage $resolved (iOS mode on - Duo element off)")
-        } else {
-            L.i("stage $resolved (app settings rev ${app.revision}, enabled=${app.enabled}, engine=${app.engineMode})")
+
+        val read = reader.read(context)
+        // Read the previous snapshot, resolve and update under one lock: two bars applying at once can no
+        // longer lose each other's authoritative answer, so the latest observed authoritative answer
+        // always wins. The revision is deliberately NOT compared: after an app data clear/reinstall the
+        // provider legitimately returns revision 1, and keeping an older revision 50 last-good would make
+        // the next outage resurrect the previous install (the opposite of C11-safe). The remaining race is
+        // an external DuoSettingsClient.read() overwriting its process-wide flags mid-session; lane 2's
+        // readResult() removes it, and production will run one main-thread session per apply.
+        val resolved = synchronized(lastGoodLock) {
+            val previous = lastGood
+            val snapshot = resolveSnapshot(
+                previous = previous,
+                read = read.settings,
+                unreachable = read.unreachable,
+                fromBridge = read.fromBridge,
+                iosAvailable = iosAvailable
+            )
+            if (snapshot.authoritative) {
+                lastGood = snapshot
+            }
+            snapshot
+        }
+
+        if (!resolved.authoritative) {
+            // Exactly one warning per process, whichever outage state we are in first (C11).
+            when (resolved.source) {
+                SettingsSource.LAST_GOOD -> if (settingsWarningLogged.compareAndSet(false, true)) {
+                    L.w("settings unreachable - keeping last good snapshot (rev ${resolved.revision})")
+                }
+                SettingsSource.NONE -> if (settingsWarningLogged.compareAndSet(false, true)) {
+                    L.w("no settings yet - waiting for the provider/bridge")
+                }
+                else -> Unit
+            }
+        }
+
+        if (resolved.authoritative) {
+            val settings = resolved.settings
+            if (settings != null) {
+                if (effectiveIosMode(settings.iosMode, iosAvailable)) {
+                    L.i("stage ${resolved.stage} (iOS mode on - Duo element off)")
+                } else {
+                    L.i("stage ${resolved.stage} (app settings rev ${settings.revision}, enabled=${settings.enabled}, engine=${settings.engineMode})")
+                }
+            }
         }
         return resolved
     }
@@ -167,7 +300,55 @@ internal class DuoGuard(private val context: Context) {
     fun noteLoaded() {
         putLong(KEY_LAST_LOAD, System.currentTimeMillis())
         noteHeartbeat()
+        // Materialise the shared install id now so an app report can read the same global value later.
+        // The id is opaque and is never logged; it must never be derived from ANDROID_ID/serial/IMEI.
+        try {
+            installId()
+        } catch (_: Throwable) {
+            // A report key is not a status-bar dependency - never propagate.
+        }
     }
+
+    /**
+     * The stable, opaque install id shared with the app through `Settings.Global`.
+     *
+     * The app owns the report, but both sides must name the same install. This reads the global value,
+     * accepts it only when it is a real UUID, and otherwise generates one and writes it **once per
+     * process**. It is deliberately random: building it from `ANDROID_ID`, a serial or an IMEI would make
+     * it a stable device identifier instead of an opaque report key.
+     */
+    fun installId(): String {
+        cachedInstallId?.let { return it }
+        synchronized(installIdLock) {
+            cachedInstallId?.let { return it }
+            val existing = try {
+                Settings.Global.getString(context.contentResolver, DuoPrefs.KEY_INSTALL_ID)
+            } catch (_: Throwable) {
+                null
+            }
+            val id = if (existing != null && UUID_SHAPE.matches(existing)) {
+                existing
+            } else {
+                UUID.randomUUID().toString().also { generated ->
+                    try {
+                        Settings.Global.putString(context.contentResolver, DuoPrefs.KEY_INSTALL_ID, generated)
+                    } catch (_: Throwable) {
+                        // Losing the write only means a later process may generate its own id; never throw.
+                    }
+                }
+            }
+            cachedInstallId = id
+            return id
+        }
+    }
+
+    /**
+     * The stable epoch for the iOS counters: this process, the moment it was activated, and how many
+     * times it has been (re)activated. A counter value is only comparable inside the same epoch, so a
+     * process restart or a re-activation cannot inherit a stale count.
+     */
+    fun epoch(activatedAtMs: Long, generation: Int): String =
+        formatEpoch(ProcessIdentity.pid(), activatedAtMs, generation)
 
     /**
      * Updates the "the module is running right now" stamp. [noteLoaded] writes it once at load; the
@@ -224,6 +405,145 @@ internal class DuoGuard(private val context: Context) {
 
         /** Sentinel for "the user never set an override": `getInt` cannot return null, so it needs one. */
         private const val ABSENT = -1
+
+        /** The previous authoritative snapshot, kept across reads inside this process. C11. */
+        @Volatile
+        private var lastGood: SettingsSnapshot? = null
+
+        /** Owner of the last-good read→resolve→write; the @Volatile copy is only a fast companion. */
+        private val lastGoodLock = Any()
+
+        /**
+         * One settings warning per process, shared by both outage states: LAST_GOOD keeps the bar alive,
+         * NONE means there is nothing to apply yet. One latch, so an outage cannot flood the log and the
+         * two messages can never both fire.
+         */
+        private val settingsWarningLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        /**
+         * The default read seam.
+         *
+         * [DuoSettingsClient.read] returns the settings and publishes `providerUnreachable`/
+         * `servedFromBridge` as process-wide fields. Reading them immediately after the one read is the
+         * best that can be done from this side; a truly atomic answer needs the client to return all
+         * three together.
+         *
+         * TODO(lane 2 request): add `DuoSettingsClient.readResult(): SettingsReadResult` (or an equivalent
+         * settings+flags return) and make this reader call it, so a concurrent read elsewhere cannot
+         * overwrite the flags between the settings read and the flag reads. Until then, the production
+         * read sites are on the main thread, and [session] still funnels every caller through one lock.
+         */
+        internal val defaultReader: SettingsReader = SettingsReader { ctx ->
+            val settings = DuoSettingsClient.read(ctx)
+            val fromBridge = DuoSettingsClient.servedFromBridge
+            SettingsReadResult(
+                settings = settings,
+                unreachable = DuoSettingsClient.providerUnreachable && !fromBridge,
+                fromBridge = fromBridge
+            )
+        }
+
+        private val installIdLock = Any()
+
+        /** The id is generated once per process at most, even when several bars ask for it. */
+        @Volatile
+        private var cachedInstallId: String? = null
+
+        /** A real UUID and nothing else; the install id is opaque, never a device identifier. */
+        private val UUID_SHAPE =
+            Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+        /**
+         * The one pure settings decision behind [session]. No Android calls, so the C11 contract is
+         * unit-tested off the phone.
+         *
+         * Rules:
+         *  - A provider answer, or a bridge answer, is authoritative: source PROVIDER/BRIDGE, stage from
+         *    that settings value, `unreachable=false`, revision from the read.
+         *  - An unreachable provider with a prior good snapshot keeps that snapshot (LAST_GOOD) and its
+         *    revision, still `unreachable=true`; it never substitutes [ModuleSettings.DEFAULT].
+         *  - An unreachable provider with no prior answer returns NONE with null settings, `usable=false`
+         *    and stage OFF, so a caller waits instead of tearing the bar down.
+         *
+         * A bridge is an answer, not an outage: `fromBridge=true` is authoritative even if the raw
+         * provider flag is set, because the session computes `unreachable = providerUnreachable &&
+         * !servedFromBridge` in the first place.
+         */
+        internal fun resolveSnapshot(
+            previous: SettingsSnapshot?,
+            read: ModuleSettings,
+            unreachable: Boolean,
+            fromBridge: Boolean,
+            iosAvailable: Boolean
+        ): SettingsSnapshot {
+            if (!unreachable || fromBridge) {
+                return SettingsSnapshot(
+                    settings = read,
+                    stage = stageOf(featureSetFor(read, null, iosAvailable, false)),
+                    override = null,
+                    source = if (fromBridge) SettingsSource.BRIDGE else SettingsSource.PROVIDER,
+                    unreachable = false,
+                    revision = read.revision
+                )
+            }
+            val lastGood = previous?.settings
+            if (lastGood != null) {
+                return SettingsSnapshot(
+                    settings = lastGood,
+                    stage = stageOf(featureSetFor(lastGood, null, iosAvailable, false)),
+                    override = null,
+                    source = SettingsSource.LAST_GOOD,
+                    unreachable = true,
+                    revision = previous.revision
+                )
+            }
+            return SettingsSnapshot(
+                settings = null,
+                stage = OFF,
+                override = null,
+                source = SettingsSource.NONE,
+                unreachable = true,
+                revision = 0L
+            )
+        }
+
+        /**
+         * What a refresh should re-apply: the resolved snapshot when it carries settings, otherwise the
+         * settings already in force. A NONE snapshot must not blank a live element (C11).
+         */
+        internal fun resolveRefresh(
+            previous: ModuleSettings?,
+            snapshot: SettingsSnapshot
+        ): ModuleSettings? = snapshot.settings ?: previous
+
+        /** The override snapshot: keeps the last authoritative settings/revision but applies the stage. */
+        internal fun overrideSnapshot(
+            previous: SettingsSnapshot?,
+            override: Int,
+            iosAvailable: Boolean
+        ): SettingsSnapshot = SettingsSnapshot(
+            settings = previous?.settings,
+            stage = stageOf(featureSetFor(null, override, iosAvailable, false)),
+            override = override,
+            source = SettingsSource.ADB_OVERRIDE,
+            unreachable = false,
+            revision = previous?.revision ?: 0L
+        )
+
+        /** The stable epoch shape `pid:activatedAtMs:generation`, pure for tests. */
+        internal fun formatEpoch(pid: Int, activatedAtMs: Long, generation: Int): String =
+            "$pid:$activatedAtMs:$generation"
+
+        /** Test seam: every test starts with no last-good snapshot, no warning latch and no cached id. */
+        internal fun resetForTest() {
+            synchronized(lastGoodLock) {
+                lastGood = null
+            }
+            settingsWarningLogged.set(false)
+            synchronized(installIdLock) {
+                cachedInstallId = null
+            }
+        }
 
         /**
          * The iOS mode that may actually run in this build. A saved ON is ignored when the capability
