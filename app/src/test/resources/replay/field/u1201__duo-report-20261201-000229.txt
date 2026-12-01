@@ -1,0 +1,137 @@
+# source: .pm/evidence/u1201/duo-report-20261201-000229/diagnostics-dump.txt lines 26,58-168,1042-1056
+# pack: u1201
+# report: duo-report-20261201-000229
+# dump-sha256: c5ab1c14c9befe9e212a66d948760fa73f294b0f17dd1ceaefaa60e7bcfce115
+# version: 2.1.7 (code 117, debug=false)
+# family: aosp
+# proofs: 2
+# tree-lines: 111
+# expect: offscreen
+window:
+  attached=true size=1080x133
+  visibility proof failed surface=main reason=offscreen rect=[1033,23,1102,101] window=1080x133 visible=[1033,22,1080,101] culprit=DuoRiveView#0x1b (left=0, translationX=0, clip=true)
+    DuoRiveView#0x1b bounds=[1033,23,1102,101] vis=0 alpha=1 translationX=0 clip=true measured=69x78 lp=69x78 weight=0 clipToPadding=true padding=[0,0,0,0] content=[1033,23,1102,101]
+    LinearLayout#com.android.systemui:id/system_icons bounds=[1033,38,1033,94] vis=0 alpha=1 translationX=0 clip=false measured=0x56 lp=wrapx56 weight=0 clipToPadding=false padding=[0,0,0,0] content=[1033,38,1033,94]
+    AlphaOptimizedLinearLayout#com.android.systemui:id/status_bar_end_side_content bounds=[1033,0,1033,133] vis=0 alpha=1 translationX=0 clip=false measured=0x133 lp=wrapxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[1033,0,1033,133]
+    FrameLayout#com.android.systemui:id/status_bar_end_side_container bounds=[589,0,1033,133] vis=0 alpha=1 translationX=0 clip=false measured=444x133 lp=0xmatch weight=1 clipToPadding=false padding=[0,0,0,0] content=[589,0,1033,133]
+    LinearLayout#com.android.systemui:id/status_bar_contents bounds=[140,0,1038,133] vis=0 alpha=1 translationX=-1 clip=false measured=898x133 lp=matchxmatch weight=0 clipToPadding=false padding=[5,0,5,0] content=[145,0,1033,133]
+    PhoneStatusBarView#com.android.systemui:id/status_bar bounds=[0,0,1080,133] vis=0 alpha=1 translationX=0 clip=false measured=1080x133 lp=matchx133 weight=0 clipToPadding=false padding=[141,0,41,0] content=[141,0,1039,133]
+    FrameLayout#com.android.systemui:id/status_bar_container bounds=[0,0,1080,133] vis=0 alpha=1 translationX=0 clip=false measured=1080x133 lp=matchxwrap weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,133]
+    StatusBarWindowView#none bounds=[0,0,1080,133] vis=0 alpha=1 translationX=0 clip=false measured=1080x133 lp=matchx133 weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,133]
+  visibility proof failed surface=shade header reason=offscreen rect=[1011,-5,1118,117] window=1080x2412 visible=[1011,0,1080,118] culprit=DuoRiveView#0x1f (left=932, translationX=79, clip=true)
+    DuoRiveView#0x1f bounds=[1011,-5,1118,117] vis=0 alpha=1 translationX=79 clip=true measured=107x122 lp=69x78 weight=0 clipToPadding=true padding=[0,0,0,0] content=[1011,-5,1118,117]
+    NoRemeasureMotionLayout#com.android.systemui:id/split_shade_status_bar bounds=[0,0,1080,306] vis=0 alpha=1 translationX=0 clip=false measured=1080x306 lp=matchx306 weight=0 clipToPadding=false padding=[41,0,41,0] content=[41,0,1039,306]
+    NotificationsQuickSettingsContainer#com.android.systemui:id/notification_container_parent bounds=[0,0,1080,2412] vis=0 alpha=1 translationX=0 clip=false measured=1080x2412 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,2412]
+    NotificationPanelView#com.android.systemui:id/notification_panel bounds=[0,0,1080,2412] vis=0 alpha=1 translationX=0 clip=false measured=1080x2412 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,2412]
+    NotificationShadeWindowView#com.android.systemui:id/legacy_window_root bounds=[0,0,1080,2412] vis=0 alpha=1 translationX=0 clip=false measured=1080x2412 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,2412]
+  StatusBarWindowView id=- 1080x133 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 1080x133 vis=0 @0,0
+    FrameLayout id=status_bar_container 1080x133 vis=0 @0,0
+      PhoneStatusBarView id=status_bar 1080x133 vis=0 @0,0
+        ImageView id=notification_lights_out 0x0 vis=8 @0,0
+        LinearLayout id=status_bar_contents 898x133 vis=0 @140,0
+          FrameLayout id=status_bar_start_side_container 444x133 vis=0 @145,0
+            FrameLayout id=status_bar_start_side_content 94x133 vis=0 @145,0
+              HeadsUpStatusBarView id=heads_up_status_bar_view 94x133 vis=4 @145,0
+                Space id=icon_placeholder 56x56 vis=4 @145,38
+                TextView id=text 38x45 vis=0 @201,44
+              LinearLayout id=status_bar_start_side_except_heads_up 94x133 vis=0 @145,0
+                AlphaOptimizedFrameLayout id=operator_name_frame 0x0 vis=8 @145,0
+                  OperatorNameView id=operator_name 0x0 vis=0 @145,0
+                LogoImageView id=statusbar_logo 5x133 vis=0 @145,0
+                Clock id=clock 89x59 vis=0 @150,37
+                FrameLayout id=ongoing_activity_chip_primary 0x0 vis=8 @145,0
+                  ChipBackgroundContainer id=ongoing_activity_chip_background 0x0 vis=0 @145,0
+                    ImageView id=ongoing_activity_chip_icon 0x0 vis=0 @145,0
+                    ChipChronometer id=ongoing_activity_chip_time 0x0 vis=0 @145,0
+                    TextView id=ongoing_activity_chip_text 0x0 vis=8 @145,0
+                    DateTimeView id=ongoing_activity_chip_short_time_delta 0x0 vis=8 @145,0
+                FrameLayout id=ongoing_activity_chip_secondary 0x0 vis=8 @145,0
+                  ChipBackgroundContainer id=ongoing_activity_chip_background 0x0 vis=0 @145,0
+                    ImageView id=ongoing_activity_chip_icon 0x0 vis=0 @145,0
+                    ChipChronometer id=ongoing_activity_chip_time 0x0 vis=0 @145,0
+                    TextView id=ongoing_activity_chip_text 0x0 vis=8 @145,0
+                    DateTimeView id=ongoing_activity_chip_short_time_delta 0x0 vis=8 @145,0
+                LinearLayout id=status_bar_ongoing_action_chip 0x0 vis=8 @145,0
+                  ImageView id=ongoing_action_app_icon 0x0 vis=0 @145,0
+                  View id=- 0x0 vis=0 @145,0
+                  ProgressBar id=app_action_progress 0x0 vis=0 @145,0
+                FrameLayout id=ongoing_progress_chip_compact 0x0 vis=8 @145,0
+                  ProgressBar id=circular_progress 0x0 vis=0 @145,0
+                  ImageView id=ongoing_action_app_icon_compact 0x0 vis=0 @145,0
+                AlphaOptimizedFrameLayout id=notification_icon_area 0x133 vis=0 @239,0
+                  NotificationIconContainer id=notificationIcons 0x133 vis=0 @239,0
+          Space id=cutout_space_view 0x0 vis=8 @140,0
+          FrameLayout id=status_bar_end_side_container 444x133 vis=0 @589,0
+            AlphaOptimizedLinearLayout id=status_bar_end_side_content 64x133 vis=0 @969,0
+              StatusBarUserSwitcherContainer id=user_switcher_container 0x0 vis=8 @969,0
+                ImageView id=current_user_avatar 0x0 vis=0 @969,0
+                TextView id=current_user_name 0x0 vis=0 @969,0
+              LinearLayout id=system_icons 64x56 vis=0 @969,38
+                StatusIconContainer id=statusIcons 180x56 vis=8 @969,38
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  NetworkTraffic id=- 50x56 vis=8 @969,38
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  SingleBindableStatusBarIconView id=- 0x0 vis=8 @969,66
+                    ImageView id=icon_view 0x0 vis=8 @969,66
+                    StatusBarIconView id=status_bar_dot 0x0 vis=8 @969,66
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  ModernStatusBarWifiView id=wifi_combo 44x56 vis=0 @1019,38
+                    AlphaOptimizedLinearLayout id=wifi_group 38x56 vis=8 @1025,38
+                      ImageView id=vowifi 0x0 vis=8 @1025,38
+                      FrameLayout id=inout_container 16x43 vis=8 @1025,44
+                        ImageView id=wifi_in 16x38 vis=8 @1025,44
+                        ImageView id=wifi_out 16x38 vis=8 @1025,44
+                      FrameLayout id=wifi_combo 38x38 vis=8 @1025,47
+                        AlphaOptimizedImageView id=wifi_signal 38x38 vis=8 @1025,47
+                        WifiStandardImageView id=wifi_standard 38x38 vis=0 @1025,47
+                      View id=wifi_signal_spacer 0x0 vis=8 @1025,38
+                      ViewStub id=connected_device_signals_stub 0x0 vis=8 @1025,38
+                      View id=wifi_airplane_spacer 0x0 vis=8 @1025,38
+                    StatusBarIconView id=status_bar_dot 56x56 vis=8 @1019,38
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                  ModernStatusBarMobileView id=mobile_combo 38x56 vis=8 @1063,38
+                    AlphaOptimizedLinearLayout id=mobile_group 38x56 vis=8 @1063,38
+                      FrameLayout id=inout_container 16x43 vis=8 @1063,44
+                        ImageView id=mobile_in 16x38 vis=8 @1063,44
+                        ImageView id=mobile_out 16x38 vis=8 @1063,44
+                      FrameLayout id=mobile_type_container 0x0 vis=8 @1063,38
+                        ImageView id=mobile_type 0x0 vis=8 @1063,38
+                      Space id=mobile_hd_space 0x0 vis=8 @1063,38
+                      FrameLayout id=- 38x38 vis=8 @1063,47
+                        AnimatedImageView id=mobile_signal 38x38 vis=8 @1063,47
+                        ImageView id=mobile_hd 0x0 vis=8 @1063,47
+                    StatusBarIconView id=status_bar_dot 56x56 vis=8 @1063,38
+                  ModernStatusBarMobileView id=mobile_combo 38x56 vis=8 @1101,38
+                    AlphaOptimizedLinearLayout id=mobile_group 38x56 vis=8 @1101,38
+                      FrameLayout id=inout_container 16x43 vis=8 @1101,44
+                        ImageView id=mobile_in 16x38 vis=8 @1101,44
+                        ImageView id=mobile_out 16x38 vis=8 @1101,44
+                      FrameLayout id=mobile_type_container 0x0 vis=8 @1101,38
+                        ImageView id=mobile_type 0x0 vis=8 @1101,38
+                      Space id=mobile_hd_space 0x0 vis=8 @1101,38
+                      FrameLayout id=- 38x38 vis=8 @1101,47
+                        AnimatedImageView id=mobile_signal 38x38 vis=8 @1101,47
+                        ImageView id=mobile_hd 0x0 vis=8 @1101,47
+                    StatusBarIconView id=status_bar_dot 56x56 vis=8 @1101,38
+                  StatusBarIconView id=- 0x0 vis=8 @969,66
+                BatteryMeterView id=battery 69x38 vis=8 @1149,47
+                  ImageView id=- 69x38 vis=8 @1149,47
+                  ImageView id=- 0x0 vis=8 @1149,47
+                AlphaOptimizedLinearLayout id=right_clock_layout 0x56 vis=8 @1218,38
+                  Clock id=clock_right 0x0 vis=8 @1218,38
+                  LogoImageViewRight id=statusbar_logo_right 0x0 vis=8 @1218,38
+                DuoRiveView id=0x33 64x72 vis=0 @969,26
+                  GuardedRiveView id=0x32 64x72 vis=0 @969,26
+        AlphaOptimizedLinearLayout id=centered_area 1080x133 vis=0 @0,0
+          Clock id=clock_center 0x0 vis=8 @0,0
+        BatteryBarController id=battery_bar 898x5 vis=0 @141,0

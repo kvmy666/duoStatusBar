@@ -1,0 +1,94 @@
+# source: .pm/evidence/u1201/duo-report-20261130-185049-408843977959096954/diagnostics-dump.txt lines 26,59-142
+# pack: u1201
+# report: duo-report-20261130-185049-408843977959096954
+# dump-sha256: 0c626584c1f0163540d504ac1682d41802608050185a5aff5ee4d2026894a425
+# version: 2.1.8 (code 118, debug=false)
+# family: aosp
+# proofs: 0
+# tree-lines: 84
+window:
+  attached=true size=1080x93
+  StatusBarWindowView id=- 1080x93 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 1080x93 vis=0 @0,0
+    FrameLayout id=status_bar_container 1080x93 vis=0 @0,0
+      PhoneStatusBarView id=status_bar 1080x93 vis=0 @0,0
+        ImageView id=notification_lights_out 0x0 vis=8 @0,0
+        LinearLayout id=status_bar_contents 1003x93 vis=0 @21,0
+          FrameLayout id=status_bar_start_side_container 441x93 vis=0 @54,0
+            FrameLayout id=status_bar_start_side_content 128x93 vis=0 @54,0
+              HeadsUpStatusBarView id=heads_up_status_bar_view 128x93 vis=4 @54,0
+                Space id=icon_placeholder 41x41 vis=4 @54,26
+                TextView id=text 87x48 vis=0 @95,22
+              LinearLayout id=status_bar_start_side_except_heads_up 128x93 vis=0 @54,0
+                AlphaOptimizedFrameLayout id=operator_name_frame 14x93 vis=0 @54,0
+                  OperatorNameView id=operator_name 14x93 vis=0 @54,0
+                LogoImageView id=statusbar_logo 6x93 vis=0 @68,0
+                Clock id=clock 108x57 vis=0 @74,18
+                FrameLayout id=ongoing_call_chip 0x0 vis=8 @54,0
+                  LaunchableLinearLayout id=ongoing_call_chip_background 0x0 vis=0 @54,0
+                    ImageView id=- 0x0 vis=0 @54,0
+                    OngoingCallChronometer id=ongoing_call_chip_time 0x0 vis=0 @54,0
+                AlphaOptimizedFrameLayout id=notification_icon_area 0x93 vis=0 @182,0
+                  NotificationIconContainer id=notificationIcons 0x93 vis=0 @182,0
+          Space id=cutout_space_view 74x93 vis=0 @495,0
+          FrameLayout id=status_bar_end_side_container 441x93 vis=0 @569,0
+            AlphaOptimizedLinearLayout id=status_bar_end_side_content 223x93 vis=0 @787,0
+              StatusBarUserSwitcherContainer id=user_switcher_container 0x0 vis=8 @787,0
+                ImageView id=current_user_avatar 0x0 vis=0 @787,0
+                TextView id=current_user_name 0x0 vis=0 @787,0
+              LinearLayout id=system_icons 223x93 vis=0 @787,0
+                StatusIconContainer id=statusIcons 17x93 vis=0 @787,0
+                  StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarNetworkTraffic id=- 0x0 vis=8 @787,46
+                  StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarBluetoothView id=bluetooth_combo 0x0 vis=8 @787,46
+                    AlphaOptimizedLinearLayout id=bluetooth_group 0x0 vis=8 @787,46
+                      ImageView id=bluetooth_icon 0x0 vis=0 @787,46
+                      ImageView id=bluetooth_battery 0x0 vis=8 @787,46
+                    StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarWifiView id=wifi_combo 0x0 vis=8 @787,46
+                    AlphaOptimizedLinearLayout id=wifi_group 41x61 vis=8 @794,46
+                      FrameLayout id=inout_container 0x0 vis=8 @794,46
+                        ImageView id=wifi_in 0x0 vis=8 @794,46
+                        ImageView id=wifi_out 0x0 vis=8 @794,46
+                      FrameLayout id=wifi_combo 41x41 vis=8 @794,56
+                        AlphaOptimizedImageView id=wifi_signal 41x41 vis=8 @794,56
+                        AlphaOptimizedImageView id=wifi_standard 0x0 vis=8 @794,56
+                      View id=wifi_signal_spacer 0x0 vis=8 @794,46
+                      ViewStub id=connected_device_signals_stub 0x0 vis=8 @794,46
+                      View id=wifi_airplane_spacer 0x0 vis=8 @794,46
+                    StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarMobileView id=mobile_combo 0x0 vis=8 @787,46
+                    AlphaOptimizedLinearLayout id=mobile_group 44x61 vis=8 @787,46
+                      FrameLayout id=inout_container 0x0 vis=8 @787,46
+                        ImageView id=mobile_in 0x0 vis=8 @787,46
+                        ImageView id=mobile_out 0x0 vis=8 @787,46
+                      ImageView id=mobile_type 0x0 vis=8 @787,46
+                      Space id=mobile_roaming_space 0x0 vis=8 @787,46
+                      FrameLayout id=mobile_signal_type 44x50 vis=8 @787,51
+                        AnimatedImageView id=mobile_signal 41x41 vis=8 @790,55
+                        ImageView id=mobile_roaming 0x0 vis=8 @787,51
+                        ImageView id=mobile_type_small 0x0 vis=8 @787,51
+                      ImageView id=mobile_roaming_large 0x0 vis=8 @787,46
+                    StatusBarIconView id=- 0x0 vis=8 @787,46
+                  StatusBarIconView id=- 0x0 vis=8 @787,46
+                BatteryMeterView id=battery 113x93 vis=4 @804,0
+                  ImageView id=- 21x36 vis=0 @804,28
+                  TextView id=battery_percentage_view 92x93 vis=0 @825,0
+                AlphaOptimizedLinearLayout id=right_clock_layout 0x93 vis=0 @917,0
+                  Clock id=clock_right 0x0 vis=8 @917,0
+                  LogoImageViewRight id=statusbar_logo_right 0x0 vis=8 @917,0
+                DuoRiveView id=0x16b 93x105 vis=0 @917,-12
+                  GuardedRiveView id=0x16a 93x105 vis=0 @917,-12
+        AlphaOptimizedLinearLayout id=centered_area 1080x93 vis=0 @0,0
+          Clock id=clock_center 0x0 vis=8 @0,0
+        BatteryBarController id=battery_bar 1003x6 vis=0 @22,0

@@ -1,0 +1,135 @@
+# source: .pm/evidence/u1201/duo-report-20261130-134333/diagnostics-dump.txt lines 26,59-177,2275-2280
+# pack: u1201
+# report: duo-report-20261130-134333
+# dump-sha256: eb23b6881c61f468f4c47dc6f9d6c3f635bb6829d8e942e948722c4ad4f1711d
+# version: 2.1.7 (code 117, debug=false)
+# family: hyperos
+# proofs: 1
+# tree-lines: 119
+window:
+  attached=true size=1080x111
+  visibility proof failed surface=keyguard bar reason=offscreen rect=[0,-1149,68,-1072] window=1080x2400 visible=[0,0,0,0] culprit=DuoRiveView#0x6 (left=0, translationX=0, clip=true)
+    DuoRiveView#0x6 bounds=[0,-1149,68,-1072] vis=0 alpha=1 translationX=0 clip=true measured=68x77 lp=68x77 weight=0 clipToPadding=true padding=[0,0,0,0] content=[0,-1149,68,-1072]
+    FrameLayout#com.android.systemui:id/keyguard_translation_info bounds=[0,0,1080,2400] vis=0 alpha=1 translationX=0 clip=false measured=1080x2400 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,2400]
+    FrameLayout#com.android.systemui:id/keyguard_info_layer bounds=[0,0,1080,2400] vis=0 alpha=1 translationX=0 clip=false measured=1080x2400 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,2400]
+    NotificationPanelView#com.android.systemui:id/notification_panel bounds=[0,0,1080,2400] vis=0 alpha=1 translationX=0 clip=false measured=1080x2400 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,2400]
+    NotificationShadeWindowView#com.android.systemui:id/legacy_window_root bounds=[0,0,1080,2400] vis=0 alpha=1 translationX=0 clip=false measured=1080x2400 lp=matchxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,2400]
+  StatusBarWindowView id=- 1080x111 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 1080x111 vis=0 @0,0
+    FrameLayout id=status_bar_container 1080x111 vis=0 @0,0
+      MiuiPhoneStatusBarView id=status_bar 1080x111 vis=0 @0,0
+        LinearLayout id=privacy_area 58x111 vis=0 @1018,0
+          LinearLayout id=privacy_container 17x80 vis=0 @1026,14
+            ImageView id=privacy_dot_image 17x17 vis=4 @1026,45
+            ConstraintLayout id=privacy_chip_container 0x0 vis=0 @1043,54
+              LimitedSizeFrameLayout id=mini_state_container 0x0 vis=8 @1043,54
+              ImageView id=privacy_chip 0x0 vis=8 @1043,54
+        FrameLayout id=status_bar_icons 1080x111 vis=0 @0,0
+          BatteryIndicator id=battery_indicator 0x0 vis=8 @0,0
+          LinearLayout id=status_bar_contents 964x111 vis=0 @58,0
+            LinearLayout id=phone_status_bar_left_container 450x80 vis=0 @62,14
+              HeadsUpStatusBarView id=heads_up_status_bar_view 0x0 vis=8 @62,14
+                Space id=icon_placeholder 0x0 vis=4 @62,14
+                TextView id=text 0x0 vis=0 @62,14
+              LimitedSizeFrameLayout id=prompt_container 0x53 vis=0 @62,27
+              AlphaOptimizedFrameLayout id=operator_name_frame 0x80 vis=0 @62,14
+                OperatorNameView id=operator_name 0x0 vis=8 @62,14
+              MiuiClock id=clock 66x80 vis=0 @70,14
+              ViewStub id=pad_clock 0x0 vis=8 @62,14
+              AlphaOptimizedFrameLayout id=notification_icon_area 368x80 vis=0 @144,14
+                NotificationIconContainer id=notificationIcons 192x80 vis=0 @144,14
+                  StatusBarIconView id=- 48x111 vis=0 @144,-1
+                  StatusBarIconView id=- 48x111 vis=0 @192,-1
+                  StatusBarIconView id=- 48x111 vis=0 @240,-1
+                  StatusBarIconView id=- 48x111 vis=0 @288,-1
+                  StatusBarIconView id=- 48x111 vis=0 @318,-1
+                  StatusBarIconView id=- 48x111 vis=0 @318,-1
+            Space id=cutout_space_view 56x111 vis=0 @512,-1
+            MiuiNotificationStatusContainer id=system_icon_area 450x80 vis=0 @568,14
+              AlphaOptimizedFrameLayout id=fullscreen_notification_icon_area 0x0 vis=8 @568,14
+              StatusBarUserSwitcherContainer id=user_switcher_container 0x0 vis=8 @568,14
+                ImageView id=current_user_avatar 0x0 vis=0 @568,14
+                TextView id=current_user_name 0x0 vis=0 @568,14
+              MiuiStatusBatteryContainer id=system_icons 450x80 vis=0 @568,14
+                MiuiStatusIconContainer id=statusIcons 372x80 vis=0 @572,14
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  NetworkSpeedView id=fullscreen_network_speed_view 0x0 vis=8 @572,54
+                    FrameLayout id=network_speed_container 0x0 vis=4 @576,54
+                      TextView id=network_speed_number 0x0 vis=0 @576,42
+                      TextView id=network_speed_unit 0x0 vis=0 @576,64
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 1x53 vis=0 @877,27
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 44x53 vis=0 @889,27
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  ModernStatusBarMobileView id=mobile_combo 0x0 vis=8 @832,54
+                    MobileSignalAnimatorContainer id=mobile_group 112x53 vis=8 @832,54
+                      MobileSignalAnimatorImageView id=mobile_speech_hd 0x0 vis=8 @832,54
+                      MobileSignalAnimatorImageView id=mobile_roaming 0x0 vis=8 @832,54
+                      MobileSignalAnimatorImageView id=mobile_volte 0x0 vis=8 @832,54
+                      MobileSignalAnimatorImageView id=mobile_volte_no_service 0x0 vis=8 @832,54
+                      MobileSignalAnimatorTextView id=mobile_type_single 0x0 vis=8 @832,54
+                      MobileSignalAnimatorView id=mobile_signal_container 112x53 vis=8 @832,54
+                        AlphaOptimizedImageView id=mobile_type 0x1 vis=8 @896,67
+                        AlphaOptimizedImageView id=mobile_left_mobile_inout 64x53 vis=8 @832,54
+                        AlphaOptimizedImageView id=mobile_special_5G 0x0 vis=8 @832,54
+                        AlphaOptimizedImageView id=mobile_satellite 0x0 vis=8 @832,54
+                        AlphaOptimizedImageView id=mobile_small_roam 0x0 vis=8 @832,54
+                        AlphaOptimizedImageView id=mobile_signal 53x53 vis=8 @891,54
+                      MobileSignalAnimatorImageView id=mobile_vowifi 0x0 vis=8 @832,54
+                    StatusBarIconView id=status_bar_dot 0x0 vis=8 @832,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                  StatusBarIconView id=- 0x0 vis=8 @572,54
+                MiuiHomePrivacyView id=home_privacy_container 0x80 vis=0 @1018,14
+                  ImageView id=privacy_dot_image 0x0 vis=8 @1018,14
+                  ConstraintLayout id=privacy_chip_container 0x0 vis=0 @1018,54
+                    LimitedSizeFrameLayout id=mini_state_container 0x0 vis=8 @1018,54
+                    ImageView id=privacy_chip 0x0 vis=0 @1018,54
+                MiuiBatteryMeterView id=battery 74x80 vis=4 @944,14
+                  FrameLayout id=battery_icon_container 74x80 vis=0 @944,14
+                    MiuiBatteryMeterIconView id=battery_image 0x0 vis=8 @944,14
+                    MiuiHollowBatteryMeterIconView id=hollow_battery_image 74x53 vis=0 @944,27
+                  ImageView id=battery_charge_out_image 0x0 vis=8 @944,14
+                  LinearLayout id=battery_percentage_container 0x0 vis=8 @944,14
+                    TextView id=battery_percentage_view 0x0 vis=0 @944,14
+                    TextView id=battery_percentage_mark_view 0x0 vis=0 @944,14
+            FrameLayout id=status_bar_start_side_content 0x0 vis=8 @58,0
+            FrameLayout id=status_bar_end_side_content 0x0 vis=8 @58,0
+          LinearLayout id=focused_parent 454x111 vis=0 @58,0
+            View id=focused_notifi_start 66x3 vis=0 @69,52
+            DividerLine id=view_line 4x35 vis=4 @146,36
+            FocusedNotifPromptView id=focused_notif_view 87x43 vis=0 @150,32
+              FocusedNotifPromptImageView id=focused_notif_icon 42x42 vis=4 @166,32
+              FrameLayout id=focused_notif_content 21x43 vis=4 @216,32
+                FocusedTextView id=focused_notif_content_text 21x43 vis=0 @216,32
+                LimitedSizeFrameLayout id=focused_notif_content_remote 0x0 vis=8 @216,32
+          DuoRiveView id=0x4 68x77 vis=0 @1005,11
+            GuardedRiveView id=0x3 68x77 vis=0 @1005,11
