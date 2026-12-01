@@ -23,6 +23,10 @@ internal data class IosV3ProofData(
     val tintSource: String,
     val capsuleFollow: String,
     val reasserts: Int,
+    /** R29: whether the v3 beta opt-in produced this run, carried so a dump can tell the paths apart. */
+    val beta: Boolean = false,
+    /** R29: the number of blocks this engine created, proving a repeat attach did not rebuild one. */
+    val creations: Int = 0,
     val verdict: String
 )
 
@@ -53,6 +57,8 @@ internal object IosV3Proof {
         append(" tint=").append(p.tintSource)
         append(" capsule=").append(p.capsuleFollow)
         append(" reasserts=").append(p.reasserts)
+        append(" beta=").append(if (p.beta) "on" else "off")
+        append(" creations=").append(p.creations)
         append(" verdict=").append(p.verdict)
     }
 

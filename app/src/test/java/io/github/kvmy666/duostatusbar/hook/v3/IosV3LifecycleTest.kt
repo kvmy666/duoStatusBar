@@ -430,7 +430,7 @@ class IosV3LifecycleTest {
                 "index=1 route=row reason=attached " +
                 "hide=battery:view,wifi:-,mobile:-,data:- " +
                 "hideReason=battery:-,wifi:-,mobile:-,data:- tint=seed capsule=parent " +
-                "reasserts=0 verdict=ok",
+                "reasserts=0 beta=off creations=0 verdict=ok",
             IosV3Proof.line(proof)
         )
     }

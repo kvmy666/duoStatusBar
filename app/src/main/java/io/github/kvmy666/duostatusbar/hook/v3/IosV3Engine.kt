@@ -116,7 +116,7 @@ internal class IosV3Engine(
     private val clockViewProvider: () -> TextView? = { null },
     private val barRootProvider: () -> View? = { null },
     private val stockHeightProvider: () -> Int? = { null },
-    private val percentInside: Boolean = false,
+    private var percentInside: Boolean = false,
     private val lowThreshold: Int = IosMapping.FALLBACK_LOW_THRESHOLD,
     private val systemUiClassLoader: ClassLoader = context.classLoader,
     private val userListProvider: () -> Set<String>? = { null },
@@ -125,7 +125,9 @@ internal class IosV3Engine(
         XposedIosV3HideController(it) { hideUserValue() }
     },
     private val familyProvider: () -> String = { "unknown" },
-    private val capabilityGate: (String) -> Boolean = { IosV3Capabilities.enabled(it) }
+    private val capabilityGate: (String) -> Boolean = { IosV3Capabilities.enabled(it) },
+    /** R29: copied into the proof so a dump says whether the v3 beta opt-in produced this run. */
+    private val beta: () -> Boolean = { false }
 ) {
 
     private val appContext: Context = context.applicationContext ?: context
@@ -171,6 +173,12 @@ internal class IosV3Engine(
     private var hideActive: Boolean = false
     private var reason: String = "stopped"
 
+    /** R29: the stock battery height measured at attach, the first size source. */
+    private var measuredStockHeight: Int? = null
+
+    /** R29: how many blocks this engine ever created, carried on every proof line. */
+    private var creations: Int = 0
+
     /**
      * Builds the runtime only in [Mode.IOS]. Returns false (with one refusal line) in every other mode;
      * it never throws into System UI. A second call while active is a no-op success.
@@ -188,6 +196,7 @@ internal class IosV3Engine(
         val stateSource = source ?: IosV3StateSource(
             gatewayFactory(),
             surface,
+            lowThreshold = lowThreshold,
             executor = stateExecutor
         ).also { source = it }
         resolver()
@@ -242,6 +251,7 @@ internal class IosV3Engine(
         selectedSize = IosV3Size(IosV3SizeSource.NONE, 0f, "none")
         active = false
         attached = false
+        measuredStockHeight = null
         reason = "stopped"
     }
 
@@ -250,6 +260,94 @@ internal class IosV3Engine(
     fun setTint(tint: Int) {
         if (!active) return
         source?.updateTint(tint)
+    }
+
+    /**
+     * R29: records why a surface could not attach, without a finder call. The production runtime calls
+     * this for a QS root that is missing or shared with the shade, so the one-shot attach line still
+     * names the reason.
+     */
+    @Synchronized
+    internal fun noteUnavailable(reason: String) {
+        refuseAttach(surface, reason)
+    }
+
+    /**
+     * R29: applies the user's percent-inside choice to a live engine. An attached block is remeasured
+     * and redrawn with the same state; nothing is created and no surface is reattached.
+     */
+    @Synchronized
+    internal fun setPercentInside(value: Boolean) {
+        if (percentInside == value) return
+        percentInside = value
+        try {
+            val block = view ?: return
+            val state = lastState ?: return
+            val size = selectedSize
+            if (size.source == IosV3SizeSource.NONE) return
+            val metrics = IosBlockGeometry.measure(
+                state,
+                size.px,
+                density(),
+                layoutConfig,
+                percentInside
+            )
+            lastMetrics = metrics
+            val layoutParams = block.layoutParams as? ViewGroup.MarginLayoutParams
+            if (layoutParams != null) {
+                layoutParams.width = metrics.drawWidth
+                layoutParams.height = metrics.drawHeight
+                block.layoutParams = layoutParams
+            }
+            block.setBlock(state, metrics, lowThreshold, percentInside)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * R29: re-applies one placement/config to the already attached block in place. Returns false when
+     * there is nothing to update (inactive, unattached, no state or no size), so the runtime may attach.
+     * No view is created, removed or reparented.
+     */
+    @Synchronized
+    internal fun applyLayout(
+        placement: IosV3Placement,
+        config: IosV3LayoutConfig
+    ): Boolean {
+        if (!active || !attached) return false
+        val block = view ?: return false
+        val state = lastState ?: return false
+        val size = selectedSize
+        if (size.source == IosV3SizeSource.NONE) return false
+        return try {
+            layoutConfig = config
+            val metrics = IosBlockGeometry.measure(
+                state,
+                size.px,
+                density(),
+                config,
+                percentInside
+            )
+            lastMetrics = metrics
+            val layoutParams = block.layoutParams as? ViewGroup.MarginLayoutParams
+            if (layoutParams != null) {
+                layoutParams.width = metrics.drawWidth
+                layoutParams.height = metrics.drawHeight
+                block.layoutParams = layoutParams
+            }
+            block.setBlock(state, metrics, lowThreshold, percentInside)
+            val node = attachedNode ?: return false
+            placementApplier().apply(
+                block,
+                node.row,
+                placement,
+                endAligned(node.row),
+                node.row.height
+            )
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     /** Immutable current status, safe to read from the app/report thread. */
@@ -302,6 +400,8 @@ internal class IosV3Engine(
             is IosV3FindResult.Found -> result.node
             is IosV3FindResult.None -> return refuseAttach(surface, result.reason)
         }
+        // R29: the stock battery's own measured height is the first size source.
+        measuredStockHeight = node.view.height.takeIf { it > 0 }
 
         val state = lastState ?: try {
             ensureSource().snapshot().also { lastState = it }
@@ -688,6 +788,8 @@ internal class IosV3Engine(
             tintSource = tintSource,
             capsuleFollow = if (block?.parent === node.row) "parent" else "ancestor",
             reasserts = reasserts,
+            beta = beta(),
+            creations = creations,
             verdict = IosV3Proof.verdict(attachedNow, measured, failures)
         )
     }
@@ -708,6 +810,7 @@ internal class IosV3Engine(
     private fun hider(): IosV3ViewHider = hider ?: IosV3ViewHider().also { hider = it }
 
     private fun newBlock(): IosBlockView {
+        creations++
         val block = IosBlockView(appContext)
         val state = lastState
         val metrics = lastMetrics
@@ -733,11 +836,12 @@ internal class IosV3Engine(
     private fun ensureSource(): IosV3StateSource = source ?: IosV3StateSource(
         gatewayFactory(),
         surface,
+        lowThreshold = lowThreshold,
         executor = stateExecutor
     ).also { source = it }
 
     private fun resolver(): IosV3SizeResolver =
-        resolver ?: IosV3SizeResolver(systemUiPackage) { stockHeightProvider() }
+        resolver ?: IosV3SizeResolver(systemUiPackage) { measuredStockHeight ?: stockHeightProvider() }
             .also { resolver = it }
 
     private fun placementApplier(): IosV3PlacementApplier =

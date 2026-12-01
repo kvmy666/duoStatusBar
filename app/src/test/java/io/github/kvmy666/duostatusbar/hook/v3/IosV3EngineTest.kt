@@ -168,7 +168,9 @@ class IosV3EngineTest {
         userListProvider: () -> Set<String>? = { emptySet() },
         percentInside: Boolean = false,
         capabilityGate: (String) -> Boolean = { true },
-        familyProvider: () -> String = { "aosp" }
+        familyProvider: () -> String = { "aosp" },
+        lowThreshold: Int = IosMapping.FALLBACK_LOW_THRESHOLD,
+        beta: () -> Boolean = { false }
     ): IosV3Engine {
         var hideCreated = 0
         val engine = IosV3Engine(
@@ -180,9 +182,11 @@ class IosV3EngineTest {
             surfaceProver = prover,
             stockHeightProvider = { 44 },
             percentInside = percentInside,
+            lowThreshold = lowThreshold,
             userListProvider = userListProvider,
             familyProvider = familyProvider,
-            capabilityGate = capabilityGate
+            capabilityGate = capabilityGate,
+            beta = beta
         )
         engine.stateExecutor = direct
         this.engine = engine
@@ -910,6 +914,118 @@ class IosV3EngineTest {
         assertFalse(engine.snapshot().active)
         assertEquals(0, engine.listenerCountForTest())
         assertEquals(1, gateway.stopCount)
+    }
+
+    @Test
+    fun `applyLayout moves margins and scale without recreating the block`() {
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true })
+        enterIos()
+        val row = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+        val icons = StatusIconContainer(context)
+        val battery = BatteryMeterView(context)
+        val data = View(context).apply { tag = "mobile_type" }
+        row.addView(icons)
+        row.addView(battery)
+        row.addView(data)
+        row.layout(0, 0, 125, 53)
+        icons.layout(0, 0, 53, 53)
+        battery.layout(0, 0, 64, 53)
+        data.layout(0, 0, 8, 8)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+        val beforeWidth = block.layoutParams.width
+        val beforeEnd =
+            (block.layoutParams as android.view.ViewGroup.MarginLayoutParams).marginEnd
+
+        val changed = engine.applyLayout(
+            IosV3Placement(10f, 0f),
+            IosV3LayoutConfig(simple = true, blockScale = 1.5f)
+        )
+
+        assertTrue(changed)
+        assertSame(block, row.getChildAt(row.indexOfChild(battery) + 1))
+        assertTrue("scale must grow the block", block.layoutParams.width > beforeWidth)
+        val afterEnd =
+            (block.layoutParams as android.view.ViewGroup.MarginLayoutParams).marginEnd
+        assertTrue("x dp must move the end margin", afterEnd > beforeEnd)
+        assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
+    }
+
+    @Test
+    fun `noteUnavailable writes the one shot attach refusal line`() {
+        val engine = build()
+        enterIos()
+        assertTrue(engine.start())
+
+        L.clearRecentForTest()
+        engine.noteUnavailable("no_battery_row")
+
+        assertTrue(
+            L.recentText(),
+            L.recentText().contains("v3 attach: none surface=home reason=no_battery_row")
+        )
+    }
+
+    @Test
+    fun `the proof carries the beta flag and the creation count`() {
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true }, beta = { true })
+        enterIos()
+        val row = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+        val battery = BatteryMeterView(context)
+        val data = View(context).apply { tag = "mobile_type" }
+        row.addView(battery)
+        row.addView(data)
+        row.layout(0, 0, 125, 53)
+        battery.layout(0, 0, 64, 53)
+        data.layout(0, 0, 8, 8)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+
+        val log = L.recentText()
+        assertTrue(log, log.contains(" beta=on "))
+        assertTrue(log, log.contains("creations=1"))
+        assertTrue(log, log.contains("verdict="))
+    }
+
+    @Test
+    fun `repeated attach on the same root keeps exactly one block`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val row = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+        val battery = BatteryMeterView(context)
+        val data = View(context).apply { tag = "mobile_type" }
+        row.addView(battery)
+        row.addView(data)
+        row.layout(0, 0, 125, 53)
+        battery.layout(0, 0, 64, 53)
+        data.layout(0, 0, 8, 8)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+
+        assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
+    }
+
+    @Test
+    fun `the low threshold reaches the state source`() {
+        val gateway = FakeGateway(raw(level = 40, charging = false))
+        val engine = build(gateway, lowThreshold = 50)
+        enterIos()
+        val parent = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+
+        assertEquals(AttachResult.Attached, engine.attachForTest(parent))
+
+        val block = parent.getChildAt(0) as IosBlockView
+        assertTrue(
+            "a level at 40 with threshold 50 must read low: ${block.contentDescription}",
+            block.contentDescription?.toString()?.contains(", low") == true
+        )
     }
 
     @Test
