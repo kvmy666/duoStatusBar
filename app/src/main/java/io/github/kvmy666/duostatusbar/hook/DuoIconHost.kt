@@ -672,6 +672,27 @@ internal class DuoIconHost(
     private fun allElements(): List<DuoElement> =
         listOfNotNull(element, indicators) + extras.flatMap { listOfNotNull(it.element, it.indicators) }
 
+    /**
+     * R27-A1: the surface root whose tint [element] should follow - the home root for the main pair,
+     * the slot's own surface root for an extra bar, null when the surface has no registered root.
+     */
+    internal fun tintProbeFor(element: DuoElement): View? {
+        if (element === this.element || element === indicators) {
+            return surfaces.root(StatusSurface.HOME) as? View
+        }
+        for (slot in extras) {
+            if (slot.element === element || slot.indicators === element) {
+                return surfaces.root(surfaceForSlot(slot.name)) as? View
+            }
+        }
+        return null
+    }
+
+    /** R27-A1: force-seeds every registered surface (the panel edge can change the shade/QS tint). */
+    internal fun reseedSurfaceTints() {
+        BarTint.reseedRegisteredSurfaces()
+    }
+
     /** Views this module added, so a hiding pass never treats them as stock icons. */
     private fun ourViews(): List<View> = allElements().map { it.ui } + listOfNotNull(ringSpacer)
 
@@ -785,6 +806,9 @@ internal class DuoIconHost(
             }
             val target = found as? ViewGroup ?: return false
             if (target === host) return true // same strip as the main bar: nothing extra to do
+            // R27-A1: the keyguard/shade strip is its own surface; record and seed it from the stock
+            // icons it actually contains, so this bar never borrows the home bar's tint.
+            adoptSurfaceIfMissing(surfaceForSlot(name), target)
             // One Duo per surface: the main element may already draw here, or another slot may own this
             // keyguard/shade strip under a different name. Reuse it instead of adding a second element.
             if (target === hideStrip || element?.ui?.parent === target) {
@@ -1854,6 +1878,9 @@ internal class DuoIconHost(
             return true
         }
         if (cluster === host) return true
+        // R27-A1: the QS/shade cluster is its own surface; record and seed it from the stock icons it
+        // actually contains (the header route can see the QS cluster before the wide shade one).
+        adoptSurfaceIfMissing(surfaceForSlot(slotName), cluster)
         if (!shadeClusterReady(cluster.width, cluster.visibility, cluster.isAttachedToWindow, cluster.isShown)) {
             ShadeProbe.log(
                 "shadeProbe ${source ?: "shade"}: cluster not laid out " +
@@ -1915,6 +1942,9 @@ internal class DuoIconHost(
         source: String? = null
     ): Boolean {
         if (!surfaceEnabled(slotName)) return true
+        // R27-A1: the container this slot attaches into is the surface it owns; record and seed it so
+        // QS/shade never stays `missing` in the tint ledger.
+        adoptSurfaceIfMissing(surfaceForSlot(slotName), target)
         // The measured QS chain puts the cluster inside a custom `OplusQuickStatusBarHeader`; a
         // foreign child there measured 0 px wide. Draw in the nearest plain frame instead, while the
         // stock icons are still hidden inside the original container.
@@ -2064,6 +2094,9 @@ internal class DuoIconHost(
             )
             return false
         }
+        // R27-A1: the stock container is this slot's surface; record and seed it before the element
+        // exists, so a callback on its icons updates this bar and not the home one.
+        adoptSurfaceIfMissing(surfaceForSlot(name), stock)
         val slot = ExtraBar(name, center)
         val candidate = createElement(elementRoot, stage, ringPart())
         slot.container = target
@@ -3740,6 +3773,8 @@ internal class DuoIconHost(
         root: View,
         live: Boolean
     ): SurfaceRegistry.Adoption {
+        // R27-A1: every adopted surface also owns a tint fact, seeded from its own stock icons.
+        BarTint.registerSurface(root)
         val adoption = surfaces.adopt(surface, root, live)
         if (adoption.action != SurfaceRegistry.Action.SAME) {
             resetThrash()
@@ -3750,6 +3785,19 @@ internal class DuoIconHost(
             }
         }
         return adoption
+    }
+
+    /**
+     * R27-A1: fills a surface entry only when the hook has not already adopted a root for it, so a
+     * downstream attach cannot churn the root the hook recorded. The actual container is always
+     * registered and seeded for its tint.
+     */
+    private fun adoptSurfaceIfMissing(surface: StatusSurface, root: View) {
+        if (surfaces.root(surface) == null) {
+            adoptSurfaceRoot(surface, root, root.isAttachedToWindow)
+        }
+        BarTint.registerSurface(root)
+        BarTint.seedSurface(root)
     }
 
     /**
@@ -3793,6 +3841,9 @@ internal class DuoIconHost(
         // kept. The registry records every re-adoption and the caller re-arms the hide budget.
         val windowRoot = statusBarRoot.rootView
         adoptSurfaceRoot(StatusSurface.HOME, windowRoot, statusBarRoot.isAttachedToWindow)
+        // R27-A1: seed the home surface before the element is added, so the first frame already
+        // matches the icons that are on screen (never the day/night guess).
+        BarTint.seedSurface(windowRoot)
         val liveUi = element?.ui
         val sameWindow = liveUi != null && liveUi.isAttachedToWindow &&
             liveUi.rootView === windowRoot

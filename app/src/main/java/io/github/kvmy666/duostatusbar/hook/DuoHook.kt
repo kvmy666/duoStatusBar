@@ -1358,6 +1358,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             current.rootView === shade.rootView
         if (current != null && currentLive) {
             surfaces.adopt(StatusSurface.KEYGUARD, current, true)
+            // R27-A1: the keyguard bar owns its own tint fact, seeded from its own icons.
+            BarTint.registerSurface(current)
+            BarTint.seedSurface(current)
             return
         }
         val next = resolveKeyguardRoot(shade)
@@ -1370,6 +1373,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             return
         }
         val adoption = surfaces.adopt(StatusSurface.KEYGUARD, next, next.isAttachedToWindow)
+        // R27-A1: a new keyguard root gets its own surface fact, seeded from its own stock icons.
+        BarTint.registerSurface(next)
+        BarTint.seedSurface(next)
         val changed = next !== current
         keyguardRoot = next
         if (changed || adoption.action != SurfaceRegistry.Action.SAME) {
@@ -2144,6 +2150,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                             host?.onPanelCollapsed()
                                         }
                                     }
+                                    // R27-A1: a panel edge can change the shade/QS icon tint. Re-read
+                                    // every registered surface and redraw, so the home element follows
+                                    // even when the callback landed on another icon copy. Once per
+                                    // edge, never per frame.
+                                    if (covered != wasCovered) {
+                                        BarTint.reseedRegisteredSurfaces()
+                                        monitor?.onBarAppearanceChanged()
+                                    }
                                     val owner = when {
                                         // In full shade QS_PANEL can stay expanded; the
                                         // notification surface is the visible one then.
@@ -2353,6 +2367,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // cluster is still resolvable from the shade window, so never stop at "no header".
             val result = host.attachShadeWindow(shade)
             ShadeProbe.logOnce("shadeProbe:attachShadeWindow:$result", "attachShadeWindow result=$result")
+            // R27-A1: the just-attached extra surfaces may have a different tint from home.
+            host.reseedSurfaceTints()
+            monitor?.onBarAppearanceChanged()
             return
         }
         val result = host.attachShadeHeader(header, shade)
@@ -2371,6 +2388,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 "attachShadeWindow fallback (dead header) result=$windowResult"
             )
         }
+        // R27-A1: after the keyguard/shade attaches, re-read their own surface tints and redraw.
+        host.reseedSurfaceTints()
+        monitor?.onBarAppearanceChanged()
     }
 
     /**

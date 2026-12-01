@@ -753,7 +753,7 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
                     charging = charging,
                     saver = saver,
                     showPercent = host.showPercent,
-                    fgColor = fgColor(host.duo?.ui),
+                    fgColor = fgColor(host.duo?.let { host.tintProbeFor(it) } ?: host.duo?.ui),
                     wifiLevel = wifiLevel,
                     cellLevel = cellLevel,
                     airplane = airplane,
@@ -781,7 +781,9 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
                     eventType = liveEvents.active?.type?.riveId ?: 0,
                     eventVisible = liveEvents.active != null
                 )
-            host.render(visual) { element -> fgColor(element.ui) }
+            host.render(visual) { element ->
+                fgColor(host.tintProbeFor(element) ?: element.ui)
+            }
         } catch (t: Throwable) {
             L.e("render: ${t.javaClass.simpleName}: ${t.message}")
         }
