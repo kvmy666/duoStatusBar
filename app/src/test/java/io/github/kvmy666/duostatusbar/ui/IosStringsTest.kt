@@ -43,6 +43,42 @@ class IosStringsTest {
         R.string.settings_ios_piece_clock
     )
 
+    private val v3Ids = listOf(
+        R.string.settings_ios_v3_layout,
+        R.string.settings_ios_v3_mode,
+        R.string.settings_ios_v3_mode_detail,
+        R.string.settings_ios_v3_simple,
+        R.string.settings_ios_v3_advanced,
+        R.string.settings_ios_v3_open_preview,
+        R.string.settings_ios_v3_open_preview_detail,
+        R.string.settings_ios_v3_legacy_note,
+        R.string.ios_v3_preview_title,
+        R.string.ios_v3_preview_detail,
+        R.string.ios_v3_back,
+        R.string.ios_v3_surface_home,
+        R.string.ios_v3_surface_keyguard,
+        R.string.ios_v3_surface_shade,
+        R.string.ios_v3_surface_qs,
+        R.string.ios_v3_block_placement,
+        R.string.ios_v3_piece_placement,
+        R.string.ios_v3_axis_x,
+        R.string.ios_v3_axis_y,
+        R.string.ios_v3_value_dp,
+        R.string.ios_v3_block_size,
+        R.string.ios_v3_piece_size,
+        R.string.ios_v3_piece_cell,
+        R.string.ios_v3_piece_wifi,
+        R.string.ios_v3_piece_battery,
+        R.string.ios_v3_recommended,
+        R.string.ios_v3_back_to_recommended,
+        R.string.ios_v3_gap_value,
+        R.string.ios_v3_gap_measured,
+        R.string.ios_v3_background_placeholder,
+        R.string.ios_v3_background_placeholder_detail,
+        R.string.ios_v3_drag_hint,
+        R.string.ios_v3_drag_block
+    )
+
     @Test
     fun `english piece labels and the unsupported format resolve`() {
         pieceIds.forEach { id ->
@@ -64,5 +100,21 @@ class IosStringsTest {
             context.getString(R.string.settings_ios_unsupported_detail, "OxygenOS")
         )
         assertEquals("Not available on this UI", context.getString(R.string.settings_ios_unsupported))
+    }
+
+    @Test
+    fun `english v3 preview strings resolve and format values`() {
+        v3Ids.forEach { id ->
+            assertTrue("string resource $id is blank", context.getString(id).isNotBlank())
+        }
+        assertEquals("X: +12 dp", context.getString(R.string.ios_v3_value_dp, "X", 12))
+        assertEquals(
+            "Signal - Wi-Fi: 6.0 dp",
+            context.getString(R.string.ios_v3_gap_value, "Signal", "Wi-Fi", 6f)
+        )
+        assertEquals(
+            "Signal - Wi-Fi: measured on device",
+            context.getString(R.string.ios_v3_gap_measured, "Signal", "Wi-Fi")
+        )
     }
 }

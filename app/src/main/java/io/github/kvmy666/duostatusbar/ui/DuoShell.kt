@@ -560,6 +560,7 @@ fun CustomizationPage() {
     val iosAvailable = capability?.supported ?: true
     val iosFamily = capability?.family.orEmpty()
     val scroll = rememberScrollState()
+    var showIosPreview by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         settings = DuoPrefs.read(context)
         fallback = DuoPrefs.fallback(context)
@@ -585,6 +586,16 @@ fun CustomizationPage() {
 
     val search = SearchGate { true }
 
+    if (showIosPreview) {
+        IosV3LivePreviewScreen(
+            settings = settings,
+            moduleDump = DuoPrefs.dump(context),
+            onUpdate = { persist(it) },
+            onBack = { showIosPreview = false }
+        )
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -607,7 +618,8 @@ fun CustomizationPage() {
                     matches = search,
                     iosAvailable = iosAvailable,
                     iosFamily = iosFamily,
-                    iosPieces = capability?.pieces.orEmpty()
+                    iosPieces = capability?.pieces.orEmpty(),
+                    onOpenPreview = { showIosPreview = true }
                 )
 
                 // Engine selector card.

@@ -352,6 +352,40 @@
     <string name="settings_ios_piece_extras">Extra icons</string>
     <string name="settings_ios_piece_order">Icon order</string>
     <string name="settings_ios_piece_clock">Clock</string>
+    <!-- iOS v3 block layout and per-surface live preview -->
+    <string name="settings_ios_v3_layout">Layout mode</string>
+    <string name="settings_ios_v3_mode">Mode</string>
+    <string name="settings_ios_v3_mode_detail">Simple draws battery, Wi-Fi and signal as one block. Advanced positions each piece.</string>
+    <string name="settings_ios_v3_simple">Simple</string>
+    <string name="settings_ios_v3_advanced">Advanced</string>
+    <string name="settings_ios_v3_open_preview">Open live preview</string>
+    <string name="settings_ios_v3_open_preview_detail">Drag the block on a preview of each surface. Changes apply immediately.</string>
+    <string name="settings_ios_v3_legacy_note">These sliders tune the current iOS engine until the new layout replaces it.</string>
+    <string name="ios_v3_preview_title">iOS layout preview</string>
+    <string name="ios_v3_preview_detail">X and Y are offsets in dp from the recommended position. Changes apply immediately.</string>
+    <string name="ios_v3_back">Back</string>
+    <string name="ios_v3_surface_home">Home</string>
+    <string name="ios_v3_surface_keyguard">Lock screen</string>
+    <string name="ios_v3_surface_shade">Shade</string>
+    <string name="ios_v3_surface_qs">Quick Settings</string>
+    <string name="ios_v3_block_placement">Block placement</string>
+    <string name="ios_v3_piece_placement">Piece placement</string>
+    <string name="ios_v3_axis_x">X</string>
+    <string name="ios_v3_axis_y">Y</string>
+    <string name="ios_v3_value_dp">%1$s: %2$+d dp</string>
+    <string name="ios_v3_block_size">Block size</string>
+    <string name="ios_v3_piece_size">Piece size</string>
+    <string name="ios_v3_piece_cell">Signal</string>
+    <string name="ios_v3_piece_wifi">Wi-Fi</string>
+    <string name="ios_v3_piece_battery">Battery</string>
+    <string name="ios_v3_recommended">Recommended here</string>
+    <string name="ios_v3_back_to_recommended">Back to recommended</string>
+    <string name="ios_v3_gap_value">%1$s - %2$s: %3$.1f dp</string>
+    <string name="ios_v3_gap_measured">%1$s - %2$s: measured on device</string>
+    <string name="ios_v3_background_placeholder">Screenshot placeholder</string>
+    <string name="ios_v3_background_placeholder_detail">Owner screenshot pending</string>
+    <string name="ios_v3_drag_hint">Drag the block or use the sliders. Changes apply immediately.</string>
+    <string name="ios_v3_drag_block">Drag block</string>
 
     <!-- Automatic problem reports (on by default; opt-out) -->
     <string name="consent_title">Help fix bugs</string>
