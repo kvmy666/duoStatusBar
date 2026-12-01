@@ -3,23 +3,31 @@ package io.github.kvmy666.duostatusbar.settings
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
 import android.content.res.Configuration
 import android.database.MatrixCursor
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.DuoGuard
 import io.github.kvmy666.duostatusbar.hook.DuoSettingsClient
+import io.github.kvmy666.duostatusbar.hook.SettingsSource
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowContextImpl
+import org.robolectric.shadows.ShadowLooper
 import java.io.File
+import java.util.UUID
 
 /**
  * The app ↔ module channel is the newest surface and the one with the least device coverage, so its contract
@@ -1189,6 +1197,155 @@ class SettingsChannelTest {
         val cursor = MatrixCursor(DuoPrefs.COLUMNS).apply { addRow(row.toList()) }
         cursor.moveToFirst()
         assertFalse(DuoSettingsClient.fromCursor(cursor, Configuration.ORIENTATION_PORTRAIT).enabled)
+    }
+
+
+    // ---------------------------------------------------------------- R27 readResult / wire metadata
+
+    @Before
+    fun resetClientState() {
+        DuoSettingsClient.resetForTest()
+    }
+
+    private fun registerRow(
+        settings: DuoSettings,
+        revision: Long = 42L,
+        wireSchema: Int = DuoPrefs.WIRE_SCHEMA,
+        installId: String = ""
+    ) {
+        val provider = object : ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: Uri, projection: Array<out String>?, selection: String?,
+                selectionArgs: Array<out String>?, sortOrder: String?
+            ): Cursor? = MatrixCursor(DuoPrefs.COLUMNS).apply {
+                addRow(DuoSettingsProvider.rowFor(settings, revision, wireSchema = wireSchema, installId = installId))
+            }
+            override fun getType(uri: Uri): String? = null
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(
+                uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?
+            ): Int = 0
+        }
+        ShadowContentResolver.registerProviderInternal(DuoPrefs.AUTHORITY, provider)
+    }
+
+    private fun registerDeadProvider() {
+        val dead = object : ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: Uri, projection: Array<out String>?, selection: String?,
+                selectionArgs: Array<out String>?, sortOrder: String?
+            ): Cursor? = null
+            override fun getType(uri: Uri): String? = null
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(
+                uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?
+            ): Int = 0
+        }
+        ShadowContentResolver.registerProviderInternal(DuoPrefs.AUTHORITY, dead)
+    }
+
+    @Test
+    fun `readResult returns settings flags and provider metadata from one read`() {
+        val installId = UUID.randomUUID().toString()
+        registerRow(
+            DuoSettings(enabled = true, sizePercent = 130, offsetX = -7),
+            revision = 42L,
+            wireSchema = DuoPrefs.WIRE_SCHEMA,
+            installId = installId
+        )
+
+        val result = DuoSettingsClient.readResult(context)
+
+        assertEquals(130, result.settings.sizePercent)
+        assertEquals(-7, result.settings.offsetX)
+        assertEquals(42L, result.settings.revision)
+        assertFalse(result.unreachable)
+        assertFalse(result.fromBridge)
+        assertFalse(result.rejected)
+        assertEquals(DuoPrefs.WIRE_SCHEMA, result.wireSchema)
+        assertEquals(installId, result.installId)
+        // The legacy process-wide flags describe the same single read.
+        assertFalse(DuoSettingsClient.providerUnreachable)
+        assertFalse(DuoSettingsClient.servedFromBridge)
+    }
+
+    @Test
+    fun `readResult carries bridge wire metadata and is authoritative over a dead provider`() {
+        registerDeadProvider()
+        // Registers the bridge receiver; the provider is dead, so this first read is unreachable.
+        val unreachable = DuoSettingsClient.readResult(context)
+        assertTrue(unreachable.unreachable)
+        assertFalse(unreachable.fromBridge)
+
+        val installId = UUID.randomUUID().toString()
+        val values = DuoSettingsProvider.bridgeRowFor(
+            DuoSettings(enabled = true, sizePercent = 150),
+            51L,
+            wireSchema = DuoPrefs.WIRE_SCHEMA,
+            installId = installId
+        )
+        context.sendBroadcast(
+            Intent(SettingsBridge.ACTION_SETTINGS_PUSH)
+                .putExtra(SettingsBridge.EXTRA_VALUES, ArrayList<Any>(values.toList()))
+        )
+        ShadowLooper.idleMainLooper()
+
+        val result = DuoSettingsClient.readResult(context)
+
+        assertTrue("the bridge is the answer when the provider is unreachable", result.unreachable)
+        assertTrue(result.fromBridge)
+        assertFalse(result.rejected)
+        assertEquals(150, result.settings.sizePercent)
+        assertEquals(51L, result.settings.revision)
+        assertEquals(DuoPrefs.WIRE_SCHEMA, result.wireSchema)
+        assertEquals(installId, result.installId)
+        assertTrue(DuoSettingsClient.servedFromBridge)
+    }
+
+    @Test
+    fun `a newer wire schema is rejected with one closed reason and never becomes an off`() {
+        val newer = DuoPrefs.WIRE_SCHEMA + 1
+        registerRow(DuoSettings(enabled = true), revision = 42L, wireSchema = newer)
+        L.clearRecentForTest()
+
+        val first = DuoSettingsClient.readResult(context)
+        val second = DuoSettingsClient.readResult(context)
+
+        assertTrue(first.rejected)
+        assertTrue(second.rejected)
+        assertEquals(newer, first.wireSchema)
+
+        // The session refuses to turn the rejected row into an authoritative off.
+        DuoGuard.resetForTest()
+        val snap = DuoGuard(context).session(iosAvailable = false)
+        assertEquals(SettingsSource.REJECTED, snap.source)
+        assertNull(snap.settings)
+        assertEquals(DuoGuard.OFF, snap.stage)
+        assertFalse(snap.authoritative)
+
+        val line = "settings rejected: reason=wire_schema_newer schema=$newer supported=${DuoPrefs.WIRE_SCHEMA}"
+        val log = L.recentText()
+        assertEquals("the closed reason must be logged exactly once", 1, Regex(Regex.escape(line)).findAll(log).count())
+    }
+
+    @Test
+    fun `an old row without metadata reads schema one and a null install id`() {
+        val settings = DuoSettings(enabled = true, sizePercent = 123)
+        val full = DuoSettingsProvider.rowFor(settings, 7L)
+        val columns = DuoPrefs.COLUMNS.dropLast(2).toTypedArray()
+        val values = full.dropLast(2).toTypedArray()
+        val cursor = MatrixCursor(columns).apply { addRow(values) }
+        cursor.moveToFirst()
+
+        val row = DuoSettingsClient.rowFromCursor(cursor, Configuration.ORIENTATION_PORTRAIT)
+
+        assertEquals(123, row.settings.sizePercent)
+        assertEquals(DuoPrefs.WIRE_SCHEMA, row.wireSchema)
+        assertNull(row.installId)
     }
 
 }

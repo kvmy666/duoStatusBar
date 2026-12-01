@@ -14,22 +14,26 @@ import java.util.UUID
  * arrived over the broadcast when the provider could not be queried, not an outage). [ADB_OVERRIDE] is
  * the developer kill switch, which wins without asking the app. [LAST_GOOD] means the provider could
  * not be reached, so the previous authoritative settings are kept. [NONE] means no authoritative answer
- * has ever been read, so the caller must wait rather than decide the module is off.
+ * has ever been read, so the caller must wait rather than decide the module is off. [REJECTED] means the
+ * provider/bridge answered with a wire schema this build cannot read; it is deliberately never an
+ * authoritative "off".
  */
 internal enum class SettingsSource {
     PROVIDER,
     BRIDGE,
     ADB_OVERRIDE,
     LAST_GOOD,
-    NONE
+    NONE,
+    REJECTED
 }
 
 /**
  * One immutable settings decision per apply, so a bar cannot read half of one revision and half of the
  * next. Callers inspect [source] instead of inferring intent from a bare stage number.
  *
- * [settings] is null **only** when no authoritative answer was ever read ([SettingsSource.NONE]); it is
- * never [ModuleSettings.DEFAULT] used as a stand-in for "unreachable" (C11).
+ * [settings] is null **only** when no readable authoritative answer exists ([SettingsSource.NONE] or
+ * [SettingsSource.REJECTED]); it is never [ModuleSettings.DEFAULT] used as a stand-in for "unreachable"
+ * (C11).
  */
 internal data class SettingsSnapshot(
     val settings: ModuleSettings?,
@@ -37,7 +41,13 @@ internal data class SettingsSnapshot(
     val override: Int?,
     val source: SettingsSource,
     val unreachable: Boolean,
-    val revision: Long
+    val revision: Long,
+    /** The wire schema of the answer this snapshot came from; defaults to this build's schema. */
+    val wireSchema: Int = DuoPrefs.WIRE_SCHEMA,
+    /** The opaque install id resolved with this snapshot, if one is known. Never logged. */
+    val installId: String? = null,
+    /** The process/activation epoch this snapshot belongs to, for later counter lines. */
+    val epoch: String = ""
 ) {
     /** True when the app or adb actually answered, as opposed to keeping a stale/last-good value. */
     val authoritative: Boolean
@@ -50,17 +60,24 @@ internal data class SettingsSnapshot(
 }
 
 /**
- * One provider/bridge answer: the settings **and** the two flags that describe how they were obtained,
- * captured together. Passing this through a seam means `session()` never has to consult the client's
- * mutable globals after the fact and cannot mix an answer with a later read's flags.
+ * One provider/bridge answer: the settings **and** the flags/metadata that describe how they were
+ * obtained, captured together. Passing this through a seam means `session()` never has to consult the
+ * client's mutable globals after the fact and cannot mix an answer with a later read's flags.
+ *
+ * [wireSchema] defaults to this build's schema for a legacy 107-value push; [installId] is null when the
+ * row carried no metadata. [rejected] is true only for a schema newer than [DuoPrefs.WIRE_SCHEMA], and a
+ * rejected answer must never be treated as authoritative or as an off.
  */
 internal data class SettingsReadResult(
     val settings: ModuleSettings,
     val unreachable: Boolean,
-    val fromBridge: Boolean
+    val fromBridge: Boolean,
+    val wireSchema: Int = DuoPrefs.WIRE_SCHEMA,
+    val installId: String? = null,
+    val rejected: Boolean = false
 )
 
-/** The read seam behind [DuoGuard.session]; the default wraps [DuoSettingsClient.read]. */
+/** The read seam behind [DuoGuard.session]; the default wraps [DuoSettingsClient.readResult]. */
 internal fun interface SettingsReader {
     fun read(context: Context): SettingsReadResult
 }
@@ -132,22 +149,22 @@ internal class DuoGuard(private val context: Context) {
      * Only an authoritative answer replaces the process last-good (the latest observed one wins, whatever
      * its revision); an adb override never reads the provider and never overwrites it.
      *
-     * The read result carries the settings and the two flags together ([SettingsReadResult]), so the
+     * The read result carries the settings and the flags/metadata together ([SettingsReadResult]), so the
      * decision cannot mix one read's settings with another read's `unreachable`/`fromBridge` state. The
-     * default reader still has to read the client's two process-wide flags immediately after the one
-     * read; the truly atomic fix is a `DuoSettingsClient.readResult()` that returns all three (lane-2
-     * request below). The process last-good read→resolve→write is guarded by [lastGoodLock], so every
-     * `session()` caller shares one serialised owner; the existing production reads are on the main thread,
-     * where the client's flags cannot be overwritten mid-session by this module.
+     * default reader calls [DuoSettingsClient.readResult], which parses the provider/bridge row once.
+     * The process last-good read→resolve→write is guarded by [lastGoodLock], so every `session()` caller
+     * shares one serialised owner.
      *
      * [reader] is injectable for tests; [override] defaults to the live `Settings.Global` value and is
      * injectable so the "override never reads the provider" rule is testable without touching global
-     * settings.
+     * settings. [epoch] is the caller's process/activation epoch, carried into the snapshot for later
+     * counter lines.
      */
     fun session(
         iosAvailable: Boolean = IosAvailability.effective(),
         reader: SettingsReader = defaultReader,
-        override: Int? = globalStage()
+        override: Int? = globalStage(),
+        epoch: String = ""
     ): SettingsSnapshot {
         if (override != null) {
             // One owner decision: the override is fed through featureSetFor, exactly like the runtime.
@@ -155,7 +172,7 @@ internal class DuoGuard(private val context: Context) {
             // An override never reads the provider, and it must not replace the last authoritative
             // snapshot: turning the override back off must let the real settings reappear.
             val previous = synchronized(lastGoodLock) { lastGood }
-            return overrideSnapshot(previous, override, iosAvailable)
+            return overrideSnapshot(previous, override, iosAvailable, epoch)
         }
 
         val read = reader.read(context)
@@ -163,17 +180,35 @@ internal class DuoGuard(private val context: Context) {
         // longer lose each other's authoritative answer, so the latest observed authoritative answer
         // always wins. The revision is deliberately NOT compared: after an app data clear/reinstall the
         // provider legitimately returns revision 1, and keeping an older revision 50 last-good would make
-        // the next outage resurrect the previous install (the opposite of C11-safe). The remaining race is
-        // an external DuoSettingsClient.read() overwriting its process-wide flags mid-session; lane 2's
-        // readResult() removes it, and production will run one main-thread session per apply.
+        // the next outage resurrect the previous install (the opposite of C11-safe).
         val resolved = synchronized(lastGoodLock) {
             val previous = lastGood
+            if (read.rejected) {
+                // A newer wire schema is not an answer this build can read. Never let it become an
+                // authoritative off and never replace the last good snapshot.
+                return@synchronized rejectedSnapshot(read.wireSchema, cachedInstallId, epoch)
+            }
+            val authoritativeAnswer = !read.unreachable || read.fromBridge
+            // Adopt the provider's install id when the shared global is absent; materialise/generate
+            // only on an authoritative answer (never at load, and never from an outage).
+            val effectiveInstall = if (authoritativeAnswer) {
+                try {
+                    installId(read.installId)
+                } catch (_: Throwable) {
+                    read.installId
+                }
+            } else {
+                cachedInstallId
+            }
             val snapshot = resolveSnapshot(
                 previous = previous,
                 read = read.settings,
                 unreachable = read.unreachable,
                 fromBridge = read.fromBridge,
-                iosAvailable = iosAvailable
+                iosAvailable = iosAvailable,
+                wireSchema = read.wireSchema,
+                installId = effectiveInstall,
+                epoch = epoch
             )
             if (snapshot.authoritative) {
                 lastGood = snapshot
@@ -300,24 +335,22 @@ internal class DuoGuard(private val context: Context) {
     fun noteLoaded() {
         putLong(KEY_LAST_LOAD, System.currentTimeMillis())
         noteHeartbeat()
-        // Materialise the shared install id now so an app report can read the same global value later.
-        // The id is opaque and is never logged; it must never be derived from ANDROID_ID/serial/IMEI.
-        try {
-            installId()
-        } catch (_: Throwable) {
-            // A report key is not a status-bar dependency - never propagate.
-        }
+        // The install id is deliberately not generated here: the app may already own one, and the module
+        // only learns it from the first authoritative settings answer (session adopts it). Generating a
+        // second id at load made the app switch ids once. Materialise/generate happens in session()/
+        // installId() when no provider id was adopted.
     }
 
     /**
      * The stable, opaque install id shared with the app through `Settings.Global`.
      *
      * The app owns the report, but both sides must name the same install. This reads the global value,
-     * accepts it only when it is a real UUID, and otherwise generates one and writes it **once per
-     * process**. It is deliberately random: building it from `ANDROID_ID`, a serial or an IMEI would make
-     * it a stable device identifier instead of an opaque report key.
+     * accepts it only when it is a real UUID, and otherwise **adopts** a provider-supplied id ([adopt])
+     * when it is a real UUID, or generates one. It writes only when the global was absent/invalid, so a
+     * valid global id is never overwritten. It is deliberately random: building it from `ANDROID_ID`, a
+     * serial or an IMEI would make it a stable device identifier instead of an opaque report key.
      */
-    fun installId(): String {
+    fun installId(adopt: String? = null): String {
         cachedInstallId?.let { return it }
         synchronized(installIdLock) {
             cachedInstallId?.let { return it }
@@ -326,19 +359,22 @@ internal class DuoGuard(private val context: Context) {
             } catch (_: Throwable) {
                 null
             }
-            val id = if (existing != null && UUID_SHAPE.matches(existing)) {
-                existing
-            } else {
-                UUID.randomUUID().toString().also { generated ->
-                    try {
-                        Settings.Global.putString(context.contentResolver, DuoPrefs.KEY_INSTALL_ID, generated)
-                    } catch (_: Throwable) {
-                        // Losing the write only means a later process may generate its own id; never throw.
-                    }
-                }
+            val id = when {
+                existing != null && UUID_SHAPE.matches(existing) -> existing
+                adopt != null && UUID_SHAPE.matches(adopt) -> adopt.also { writeInstallId(it) }
+                else -> UUID.randomUUID().toString().also { writeInstallId(it) }
             }
             cachedInstallId = id
             return id
+        }
+    }
+
+    /** Writes the adopted/generated id once; losing the write only means a later process may differ. */
+    private fun writeInstallId(id: String) {
+        try {
+            Settings.Global.putString(context.contentResolver, DuoPrefs.KEY_INSTALL_ID, id)
+        } catch (_: Throwable) {
+            // Losing the write only means a later process may generate its own id; never throw.
         }
     }
 
@@ -421,26 +457,12 @@ internal class DuoGuard(private val context: Context) {
         private val settingsWarningLogged = java.util.concurrent.atomic.AtomicBoolean(false)
 
         /**
-         * The default read seam.
-         *
-         * [DuoSettingsClient.read] returns the settings and publishes `providerUnreachable`/
-         * `servedFromBridge` as process-wide fields. Reading them immediately after the one read is the
-         * best that can be done from this side; a truly atomic answer needs the client to return all
-         * three together.
-         *
-         * TODO(lane 2 request): add `DuoSettingsClient.readResult(): SettingsReadResult` (or an equivalent
-         * settings+flags return) and make this reader call it, so a concurrent read elsewhere cannot
-         * overwrite the flags between the settings read and the flag reads. Until then, the production
-         * read sites are on the main thread, and [session] still funnels every caller through one lock.
+         * The default read seam: one atomic provider/bridge read carrying settings, flags and wire
+         * metadata together, so a concurrent read elsewhere cannot overwrite the flags between the
+         * settings read and the flag reads.
          */
         internal val defaultReader: SettingsReader = SettingsReader { ctx ->
-            val settings = DuoSettingsClient.read(ctx)
-            val fromBridge = DuoSettingsClient.servedFromBridge
-            SettingsReadResult(
-                settings = settings,
-                unreachable = DuoSettingsClient.providerUnreachable && !fromBridge,
-                fromBridge = fromBridge
-            )
+            DuoSettingsClient.readResult(ctx)
         }
 
         private val installIdLock = Any()
@@ -474,7 +496,10 @@ internal class DuoGuard(private val context: Context) {
             read: ModuleSettings,
             unreachable: Boolean,
             fromBridge: Boolean,
-            iosAvailable: Boolean
+            iosAvailable: Boolean,
+            wireSchema: Int = DuoPrefs.WIRE_SCHEMA,
+            installId: String? = null,
+            epoch: String = ""
         ): SettingsSnapshot {
             if (!unreachable || fromBridge) {
                 return SettingsSnapshot(
@@ -483,7 +508,10 @@ internal class DuoGuard(private val context: Context) {
                     override = null,
                     source = if (fromBridge) SettingsSource.BRIDGE else SettingsSource.PROVIDER,
                     unreachable = false,
-                    revision = read.revision
+                    revision = read.revision,
+                    wireSchema = wireSchema,
+                    installId = installId,
+                    epoch = epoch
                 )
             }
             val lastGood = previous?.settings
@@ -494,7 +522,10 @@ internal class DuoGuard(private val context: Context) {
                     override = null,
                     source = SettingsSource.LAST_GOOD,
                     unreachable = true,
-                    revision = previous.revision
+                    revision = previous.revision,
+                    wireSchema = previous.wireSchema,
+                    installId = previous.installId,
+                    epoch = previous.epoch
                 )
             }
             return SettingsSnapshot(
@@ -503,9 +534,33 @@ internal class DuoGuard(private val context: Context) {
                 override = null,
                 source = SettingsSource.NONE,
                 unreachable = true,
-                revision = 0L
+                revision = 0L,
+                wireSchema = wireSchema,
+                installId = installId,
+                epoch = epoch
             )
         }
+
+        /**
+         * A newer wire schema is a closed answer: this build cannot read it, so it is never authoritative
+         * and never an off. Settings stay null so no caller applies a half-parsed row, and the stage is
+         * OFF only so a caller that ignores [SettingsSnapshot.authoritative] cannot accidentally enable.
+         */
+        internal fun rejectedSnapshot(
+            wireSchema: Int,
+            installId: String?,
+            epoch: String
+        ): SettingsSnapshot = SettingsSnapshot(
+            settings = null,
+            stage = OFF,
+            override = null,
+            source = SettingsSource.REJECTED,
+            unreachable = false,
+            revision = 0L,
+            wireSchema = wireSchema,
+            installId = installId,
+            epoch = epoch
+        )
 
         /**
          * What a refresh should re-apply: the resolved snapshot when it carries settings, otherwise the
@@ -516,18 +571,22 @@ internal class DuoGuard(private val context: Context) {
             snapshot: SettingsSnapshot
         ): ModuleSettings? = snapshot.settings ?: previous
 
-        /** The override snapshot: keeps the last authoritative settings/revision but applies the stage. */
+        /** The override snapshot: keeps the last authoritative settings/revision/metadata, applies the stage. */
         internal fun overrideSnapshot(
             previous: SettingsSnapshot?,
             override: Int,
-            iosAvailable: Boolean
+            iosAvailable: Boolean,
+            epoch: String = ""
         ): SettingsSnapshot = SettingsSnapshot(
             settings = previous?.settings,
             stage = stageOf(featureSetFor(null, override, iosAvailable, false)),
             override = override,
             source = SettingsSource.ADB_OVERRIDE,
             unreachable = false,
-            revision = previous?.revision ?: 0L
+            revision = previous?.revision ?: 0L,
+            wireSchema = previous?.wireSchema ?: DuoPrefs.WIRE_SCHEMA,
+            installId = previous?.installId,
+            epoch = previous?.epoch ?: epoch
         )
 
         /** The stable epoch shape `pid:activatedAtMs:generation`, pure for tests. */

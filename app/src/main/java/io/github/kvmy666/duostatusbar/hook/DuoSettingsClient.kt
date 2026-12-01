@@ -269,6 +269,23 @@ internal object DuoSettingsClient {
         return getString(index) ?: fallback
     }
 
+    /** A nullable string column: missing, null or empty means "not published" (null). */
+    private fun Cursor.optionalNullableString(column: String): String? {
+        val index = getColumnIndex(column)
+        if (index < 0 || isNull(index)) return null
+        return getString(index)?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * One parsed row: the settings plus the wire metadata that must travel with them. Reading both from
+     * the same cursor is what makes [readResult] atomic.
+     */
+    internal data class SettingsRow(
+        val settings: ModuleSettings,
+        val wireSchema: Int,
+        val installId: String?
+    )
+
     /** Sent by the app after a write, so the module re-reads without polling (NFR-2). */
     const val ACTION_SETTINGS_CHANGED = "io.github.kvmy666.duostatusbar.SETTINGS_CHANGED"
 
@@ -304,9 +321,12 @@ internal object DuoSettingsClient {
     // is parsed by name and projected back into [DuoPrefs.COLUMNS]; [fromCursor] itself is unchanged.
 
     @Volatile private var bridgeRegistered = false
-    @Volatile private var bridge: ModuleSettings? = null
-    @Volatile private var bridgeLandscape: ModuleSettings? = null
+    @Volatile private var bridge: SettingsRow? = null
+    @Volatile private var bridgeLandscape: SettingsRow? = null
     @Volatile private var lastRequestAt = 0L
+
+    /** One closed rejection line per process: a newer wire schema is visible but never noisy. */
+    private val wireSchemaRejectedLogged = AtomicBoolean(false)
 
     private val bridgeReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, intent: Intent?) {
@@ -323,15 +343,18 @@ internal object DuoSettingsClient {
                 val row = bridgeValuesToRow(values)
                 val cursor = MatrixCursor(DuoPrefs.COLUMNS).apply { addRow(row) }
                 cursor.moveToFirst()
-                bridge = fromCursor(cursor, Configuration.ORIENTATION_PORTRAIT)
-                bridgeLandscape = fromCursor(cursor, Configuration.ORIENTATION_LANDSCAPE)
-                lastReadSettings = if (c != null &&
+                val portrait = rowFromCursor(cursor, Configuration.ORIENTATION_PORTRAIT)
+                val landscape = rowFromCursor(cursor, Configuration.ORIENTATION_LANDSCAPE)
+                bridge = portrait
+                bridgeLandscape = landscape
+                val chosen = if (c != null &&
                     effectiveOrientation(c) == Configuration.ORIENTATION_LANDSCAPE
                 ) {
-                    bridgeLandscape
+                    landscape
                 } else {
-                    bridge
+                    portrait
                 }
+                if (chosen.wireSchema <= DuoPrefs.WIRE_SCHEMA) lastReadSettings = chosen.settings
                 providerUnreachable = false
                 L.i("settings bridge receive: values=${values.size} columns=${DuoPrefs.BRIDGE_COLUMNS.size} using=$count")
             } catch (t: Throwable) {
@@ -395,27 +418,70 @@ internal object DuoSettingsClient {
     }
 
     /**
-     * The settings for the current orientation. The provider is tried first; when it cannot be reached,
-     * the last bridge push is used, and the app is asked to push if the bridge is empty too.
+     * The settings for the current orientation, together with the flags and wire metadata that describe
+     * how they were obtained, captured from **one** cursor/read.
+     *
+     * The provider is tried first; when it cannot be reached, the last bridge push is used, and the app
+     * is asked to push if the bridge is empty too. A `wire_schema` newer than [DuoPrefs.WIRE_SCHEMA] is
+     * rejected: the result keeps the parsed values (for diagnostics) but sets [SettingsReadResult.rejected]
+     * so no caller may treat it as authoritative or as an off.
      */
-    fun read(context: Context): ModuleSettings {
+    fun readResult(context: Context): SettingsReadResult {
         ensureBridge(context)
         val orientation = effectiveOrientation(context)
         servedFromBridge = false
         val fromProvider = readProvider(context, orientation)
         if (fromProvider != null) {
             providerUnreachable = false
-            return fromProvider
+            val rejected = fromProvider.wireSchema > DuoPrefs.WIRE_SCHEMA
+            if (rejected) logWireSchemaRejected(fromProvider.wireSchema)
+            return SettingsReadResult(
+                settings = fromProvider.settings,
+                unreachable = false,
+                fromBridge = false,
+                wireSchema = fromProvider.wireSchema,
+                installId = fromProvider.installId,
+                rejected = rejected
+            )
         }
         providerUnreachable = true
         val bridged = if (orientation == Configuration.ORIENTATION_LANDSCAPE) bridgeLandscape else bridge
         if (bridged != null) {
-            L.i("settings via bridge (rev ${bridged.revision})")
+            L.i("settings via bridge (rev ${bridged.settings.revision})")
             servedFromBridge = true
-            return bridged
+            val rejected = bridged.wireSchema > DuoPrefs.WIRE_SCHEMA
+            if (rejected) logWireSchemaRejected(bridged.wireSchema)
+            return SettingsReadResult(
+                settings = bridged.settings,
+                unreachable = true,
+                fromBridge = true,
+                wireSchema = bridged.wireSchema,
+                installId = bridged.installId,
+                rejected = rejected
+            )
         }
         requestFromApp(context)
-        return ModuleSettings.DEFAULT
+        return SettingsReadResult(
+            settings = ModuleSettings.DEFAULT,
+            unreachable = true,
+            fromBridge = false
+        )
+    }
+
+    /**
+     * The settings for the current orientation. Thin wrapper over [readResult] kept for source
+     * compatibility; new callers should use the atomic result and inspect its metadata.
+     */
+    fun read(context: Context): ModuleSettings = readResult(context).settings
+
+    /** One closed line per process naming the unsupported schema; the install id is never logged. */
+    private fun logWireSchemaRejected(schema: Int) {
+        if (wireSchemaRejectedLogged.compareAndSet(false, true)) {
+            L.w(
+                "settings rejected: reason=wire_schema_newer schema=$schema " +
+                    "supported=${DuoPrefs.WIRE_SCHEMA}"
+            )
+        }
     }
 
     /**
@@ -426,7 +492,7 @@ internal object DuoSettingsClient {
     internal fun lastRead(): ModuleSettings? = lastReadSettings
 
     /** The provider read, or null when the provider could not be reached (as opposed to "off"). */
-    private fun readProvider(context: Context, orientation: Int): ModuleSettings? = try {
+    private fun readProvider(context: Context, orientation: Int): SettingsRow? = try {
         val started = android.os.SystemClock.elapsedRealtime()
         val cursor = context.contentResolver.query(uri, null, null, null, null)
         if (cursor == null) {
@@ -441,12 +507,12 @@ internal object DuoSettingsClient {
                     L.w("settings provider returned no row - trying the bridge")
                     null
                 } else {
-                    val result = fromCursor(c, orientation)
-                    lastReadSettings = result
+                    val result = rowFromCursor(c, orientation)
+                    if (result.wireSchema <= DuoPrefs.WIRE_SCHEMA) lastReadSettings = result.settings
                     // Logged because this is a synchronous binder call from System UI's boot path: if it
                     // is ever slow, it is slow there, and that deserves a number rather than a guess.
                     val which = if (orientation == Configuration.ORIENTATION_LANDSCAPE) "landscape" else "portrait"
-                    L.i("settings read in ${android.os.SystemClock.elapsedRealtime() - started} ms (rev ${result.revision}, $which)")
+                    L.i("settings read in ${android.os.SystemClock.elapsedRealtime() - started} ms (rev ${result.settings.revision}, $which)")
                     result
                 }
             }
@@ -479,7 +545,32 @@ internal object DuoSettingsClient {
             L.w("other orientation unreadable (${t.javaClass.simpleName}: ${t.message})")
         }
         val bridged = if (other == Configuration.ORIENTATION_LANDSCAPE) bridgeLandscape else bridge
-        return bridged?.enabled ?: false
+        return bridged?.settings?.enabled ?: false
+    }
+
+    /**
+     * Parses one cursor row into settings **and** wire metadata. Both come from the same cursor, so a
+     * caller can never pair one read's settings with another read's schema/install id.
+     */
+    internal fun rowFromCursor(cursor: Cursor, orientation: Int): SettingsRow = SettingsRow(
+        settings = fromCursor(cursor, orientation),
+        wireSchema = cursor.optionalInt(DuoPrefs.COL_WIRE_SCHEMA, DuoPrefs.WIRE_SCHEMA),
+        installId = cursor.optionalNullableString(DuoPrefs.COL_INSTALL_ID)
+    )
+
+    /** Test seam: forget the cached bridge row, flags and the one-shot rejection line. */
+    internal fun resetForTest() {
+        bridge = null
+        bridgeLandscape = null
+        providerUnreachable = false
+        servedFromBridge = false
+        lastReadSettings = null
+        lastRequestAt = 0L
+        forcedOrientation = Configuration.ORIENTATION_UNDEFINED
+        wireSchemaRejectedLogged.set(false)
+        // Robolectric builds a fresh context per test, so a receiver registered on the previous one
+        // must be re-registered (the real process registers it once and never calls this).
+        bridgeRegistered = false
     }
 
     /**
