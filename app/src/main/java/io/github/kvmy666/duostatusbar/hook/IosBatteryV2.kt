@@ -1152,7 +1152,13 @@ internal object IosBatteryV2 : IosDiagnosticSource {
         private var originalVisibility = View.VISIBLE
         private var reading: IosBatteryReading? = null
         private var saver = false
-        private var tint = BarTint.fgColor(context, view)
+        // R27-A1: seed the icon's own surface from its stock icons before reading the tint, so the
+        // battery follows the bar it lives in instead of the day/night fallback.
+        private var tint = run {
+            val probe = BarTint.nearestRegisteredRoot(view) ?: view
+            BarTint.seedSurface(probe)
+            BarTint.fgColor(context, view)
+        }
         private val boltVisibility = ArrayList<Pair<View, Int>>()
         private var installedFlag = false
 

@@ -5,6 +5,7 @@ import android.content.res.Resources
 import android.graphics.drawable.Drawable
 import android.util.LongSparseArray
 import android.util.TypedValue
+import android.view.View
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedHelpers
 import io.github.kvmy666.duostatusbar.L
@@ -292,6 +293,9 @@ internal object IosResourceEngine : IosDiagnosticSource {
      * A zero result leaves the day/night fallback in [defaultTintForBuild] in place.
      */
     fun primeTint(context: android.content.Context, owner: Any?) {
+        // R27-A1: seed the owner's own surface from its stock icons first, so the seed is the
+        // surface's observed tint rather than the day/night fallback.
+        if (owner is View) BarTint.seedSurface(owner)
         seedTint = BarTint.fgColor(context, owner)
     }
 
