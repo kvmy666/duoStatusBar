@@ -109,6 +109,9 @@ internal class IosV3Runtime(
                     .getOrDefault(false)
                 if (!applied) {
                     runCatching { engine.attach(surface, root, null, placement, config) }
+                } else {
+                    // Late vendor icons (Wi-Fi/mobile) can appear after the one-shot attach pass.
+                    runCatching { engine.rehideLatePieces() }
                 }
                 seedTint(engine, root)
             }

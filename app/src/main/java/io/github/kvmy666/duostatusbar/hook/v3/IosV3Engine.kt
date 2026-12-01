@@ -593,6 +593,7 @@ internal class IosV3Engine(
             }
 
             applyHide()?.let { addFailure(it) }
+            rehideLatePieces()
         } catch (_: Throwable) {
         }
     }
@@ -692,6 +693,47 @@ internal class IosV3Engine(
 
     private fun addFailure(failure: String) {
         if (failure !in hideFailuresSnapshot) hideFailuresSnapshot = hideFailuresSnapshot + failure
+    }
+
+    /**
+     * R29: hides icons the vendor adds *after* the block attached (on AOSP 17 the Wi-Fi/mobile views
+     * populate a second or two after System UI restarts). The battery anchor is already hidden by us,
+     * so it is not routed again (a GONE anchor would read as `no_visible_node`); only late pieces are
+     * re-evaluated. A piece that is still absent keeps its previous route/failure: absence is not a new
+     * failure here, and turning airplane on must not turn a proven hide into a failure.
+     */
+    @Synchronized
+    internal fun rehideLatePieces() {
+        if (!active || !attached) return
+        val root = attachedRoot ?: return
+        val node = attachedNode ?: return
+        // A vendor re-inflation (keyguard shown, theme change) can re-show a node we already hid; the
+        // hider owns that set, so re-assert it before looking for newly-arrived pieces.
+        runCatching { hider().reassertIfNeeded() }
+        val routes = LinkedHashMap(hideRoutesSnapshot)
+        val reasons = LinkedHashMap(hideReasonsSnapshot)
+        val failures = hideFailuresSnapshot.toMutableList()
+        var changed = false
+        for (piece in LATE_HIDE_PIECES) {
+            val decision = runCatching {
+                IosV3HideRouter.route(surface, root, piece, node, false)
+            }.getOrNull() ?: continue
+            if (decision.kind == IosV3HideRouteKind.NONE) continue
+            val outcome = runCatching { hider().hide(decision) }.getOrNull()
+            routes[piece] = decision.kind.name.lowercase()
+            reasons[piece] = decision.reason
+            failures.removeAll { it.startsWith("$piece:") }
+            if (outcome != null) failures += outcome.failures else failures += "$piece:hide_threw"
+            changed = true
+        }
+        if (!changed) return
+        hideRoutesSnapshot = routes
+        hideReasonsSnapshot = reasons
+        hideFailuresSnapshot = failures
+        val base = lastProof ?: return
+        val proof = buildProof(base, node, routes, reasons, failures, tintSourceSnapshot)
+        lastProof = proof
+        emitProof(proof)
     }
 
     /**
@@ -874,5 +916,8 @@ internal class IosV3Engine(
     private companion object {
         /** The slots the block replaces; airplane is deliberately absent (system-owned). */
         val HIDE_PIECES = listOf("battery", "wifi", "mobile", "data")
+
+        /** Re-evaluated after attach because these views can appear after the battery anchor. */
+        val LATE_HIDE_PIECES = listOf("wifi", "mobile", "data")
     }
 }
