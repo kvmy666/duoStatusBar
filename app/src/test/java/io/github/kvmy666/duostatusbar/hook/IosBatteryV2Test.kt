@@ -1,6 +1,7 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.os.BatteryManager
@@ -469,6 +470,27 @@ class IosBatteryV2Test {
         assertTrue(c.install(reading(level = 50), saver = false))
         assertEquals(BarTint.fgColor(context), c.visualForTest!!.tint)
         assertTrue(c.visualForTest!!.tint != BarTint.WHITE)
+    }
+
+    @Test
+    fun `a controller seeds its tint from its own icon surface`() {
+        // The battery container itself carries no tint; its surface root's stock icon does. The
+        // controller must seed that root and follow it, not the day/night fallback.
+        val surface = FrameLayout(context)
+        val surfaceIcon = ImageView(context).apply {
+            imageTintList = ColorStateList.valueOf(BarTint.WHITE)
+        }
+        surface.addView(surfaceIcon)
+        val battery = FrameLayout(context).also { surface.addView(it) }
+        val image = ImageView(context).also { battery.addView(it) }
+        image.setImageDrawable(stockDrawable())
+        BarTint.registerSurface(surface)
+
+        val controller = IosBatteryV2.Controller(battery, image, IntArray(0), context, false, 20)
+        assertTrue(controller.install(reading(level = 50), saver = false))
+
+        assertEquals(BarTint.WHITE, controller.visualForTest!!.tint)
+        assertTrue(controller.visualForTest!!.tint != BarTint.BLACK)
     }
 
     @Test

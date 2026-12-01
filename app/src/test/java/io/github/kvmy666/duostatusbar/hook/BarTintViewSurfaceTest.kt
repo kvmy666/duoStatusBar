@@ -2,8 +2,10 @@ package io.github.kvmy666.duostatusbar.hook
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.ColorStateList
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -179,5 +181,30 @@ class BarTintViewSurfaceTest {
 
         // A non-View owner cannot walk a tree: it keeps the global/day-night fallback (day = black).
         assertEquals(BarTint.BLACK, BarTint.fgColor(context, "unknown-surface"))
+    }
+
+    @Test
+    fun `the keyguard element in another window sees its own seed never the home record`() {
+        val homeRoot = root()
+        val homeIcon = ImageView(activity).apply {
+            imageTintList = ColorStateList.valueOf(BarTint.WHITE)
+        }
+        homeRoot.addView(homeIcon)
+        val homeProbe = View(activity).also { homeRoot.addView(it) }
+
+        val keyguardRoot = root()
+        val keyguardIcon = ImageView(activity).apply {
+            imageTintList = ColorStateList.valueOf(BarTint.BLACK)
+        }
+        keyguardRoot.addView(keyguardIcon)
+        val keyguardProbe = View(activity).also { keyguardRoot.addView(it) }
+
+        BarTint.registerSurface(homeRoot)
+        BarTint.registerSurface(keyguardRoot)
+
+        assertEquals(BarTint.WHITE, BarTint.fgColor(context, homeProbe))
+        assertEquals(BarTint.BLACK, BarTint.fgColor(context, keyguardProbe))
+        // The strict no-cross-bar rule still holds: a probe in an unrelated tree resolves nothing.
+        assertEquals(0, BarTint.resolveSurfaceForTest(View(activity)))
     }
 }

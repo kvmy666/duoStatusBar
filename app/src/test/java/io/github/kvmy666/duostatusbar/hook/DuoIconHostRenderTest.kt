@@ -1,13 +1,17 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import androidx.test.core.app.ApplicationProvider
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,6 +27,16 @@ import org.robolectric.annotation.Config
 class DuoIconHostRenderTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    @Before
+    fun setUp() {
+        BarTint.reset()
+    }
+
+    @After
+    fun tearDown() {
+        BarTint.reset()
+    }
 
     private class FakeElement(override val ui: View) : DuoElement {
         override var part: DuoPart = DuoPart.ALL
@@ -128,5 +142,83 @@ class DuoIconHostRenderTest {
         val same = visualForElement(v, main, null)
         assertSame("a null provider must not copy the snapshot", v, same)
         assertEquals(v.fgColor, same.fgColor)
+    }
+
+    @Test
+    fun `shade-open moves the home pair to black while the keyguard stays white`() {
+        val (homeRoot, homeIcon) = surfaceWithTint(BarTint.WHITE)
+        val (keyguardRoot, _) = surfaceWithTint(BarTint.WHITE)
+        val main = FakeElement(FrameLayout(context).also { homeRoot.addView(it) })
+        val keyguard = FakeElement(FrameLayout(context).also { keyguardRoot.addView(it) })
+        val provider: (DuoElement) -> Int = { element ->
+            if (element === main) {
+                BarTint.fgColor(context, homeRoot)
+            } else {
+                BarTint.fgColor(context, keyguardRoot)
+            }
+        }
+        val v = visual()
+
+        val before = visualForElement(v, main, provider)
+        assertEquals(Color.WHITE, before.fgColor)
+        assertEquals(Color.WHITE, before.tint)
+
+        // The shade opens and its own stock icons turn black; the keyguard icons stay white.
+        homeIcon.imageTintList = ColorStateList.valueOf(BarTint.BLACK)
+        BarTint.seedSurface(homeRoot, force = true)
+
+        val homeAfter = visualForElement(v, main, provider)
+        assertEquals(Color.BLACK, homeAfter.fgColor)
+        assertEquals("the percentage/dots (tint) follow the home foreground", Color.BLACK, homeAfter.tint)
+        val keyguardAfter = visualForElement(v, keyguard, provider)
+        assertEquals(Color.WHITE, keyguardAfter.fgColor)
+        assertEquals(Color.WHITE, keyguardAfter.tint)
+    }
+
+    @Test
+    fun `a light-to-dark sequence carries both fields per element`() {
+        val (homeRoot, homeIcon) = surfaceWithTint(BarTint.WHITE)
+        val (keyguardRoot, keyguardIcon) = surfaceWithTint(BarTint.WHITE)
+        val main = FakeElement(FrameLayout(context).also { homeRoot.addView(it) })
+        val keyguard = FakeElement(FrameLayout(context).also { keyguardRoot.addView(it) })
+        val provider: (DuoElement) -> Int = { element ->
+            if (element === main) {
+                BarTint.fgColor(context, homeRoot)
+            } else {
+                BarTint.fgColor(context, keyguardRoot)
+            }
+        }
+        val v = visual()
+
+        val light = listOf(
+            visualForElement(v, main, provider),
+            visualForElement(v, keyguard, provider)
+        )
+        light.forEach {
+            assertEquals(Color.WHITE, it.fgColor)
+            assertEquals(Color.WHITE, it.tint)
+        }
+
+        homeIcon.imageTintList = ColorStateList.valueOf(BarTint.BLACK)
+        keyguardIcon.imageTintList = ColorStateList.valueOf(BarTint.BLACK)
+        BarTint.seedSurface(homeRoot, force = true)
+        BarTint.seedSurface(keyguardRoot, force = true)
+
+        val dark = listOf(
+            visualForElement(v, main, provider),
+            visualForElement(v, keyguard, provider)
+        )
+        dark.forEach {
+            assertEquals(Color.BLACK, it.fgColor)
+            assertEquals(Color.BLACK, it.tint)
+        }
+    }
+
+    private fun surfaceWithTint(color: Int): Pair<FrameLayout, ImageView> {
+        val root = FrameLayout(context)
+        val icon = ImageView(context).apply { imageTintList = ColorStateList.valueOf(color) }
+        root.addView(icon)
+        BarTint.registerSurface(root)
+        return root to icon
     }
 }

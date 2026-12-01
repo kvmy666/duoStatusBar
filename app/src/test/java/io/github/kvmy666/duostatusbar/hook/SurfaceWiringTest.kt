@@ -46,6 +46,72 @@ class SurfaceWiringTest {
     }
 
     @Test
+    fun `the host adopts and seeds the surfaces it attaches`() {
+        val code = source("DuoIconHost.kt")
+        assertTrue(
+            "every adoption must also register a tint surface",
+            code.contains("BarTint.registerSurface(root)")
+        )
+        assertTrue("the home root is seeded before the element", code.contains("BarTint.seedSurface(windowRoot)"))
+        assertTrue(
+            "the keyguard strip is adopted from the actual target",
+            code.contains("adoptSurfaceIfMissing(surfaceForSlot(name), target)")
+        )
+        assertTrue(
+            "the QS/shade cluster is adopted from the actual cluster",
+            code.contains("adoptSurfaceIfMissing(surfaceForSlot(slotName), cluster)")
+        )
+        assertTrue(
+            "the shared attach body seeds the stock container",
+            code.contains("adoptSurfaceIfMissing(surfaceForSlot(name), stock)")
+        )
+        assertTrue(
+            "the helper registers and seeds every actual container",
+            code.contains("BarTint.registerSurface(root)") && code.contains("BarTint.seedSurface(root)")
+        )
+    }
+
+    @Test
+    fun `tintProbeFor is exposed and maps the main and extra elements`() {
+        val code = source("DuoIconHost.kt")
+        assertTrue(
+            "the monitor needs a per-element surface probe",
+            code.contains("internal fun tintProbeFor(element: DuoElement): View?")
+        )
+        assertTrue("the main pair probes the home root", code.contains("surfaces.root(StatusSurface.HOME)"))
+        assertTrue(
+            "an extra pair probes its own slot surface",
+            code.contains("surfaces.root(surfaceForSlot(slot.name))")
+        )
+        assertTrue("the host exposes a force reseed", code.contains("internal fun reseedSurfaceTints()"))
+    }
+
+    @Test
+    fun `the panel edge reseeds every surface and redraws`() {
+        val hook = source("DuoHook.kt")
+        assertTrue(
+            "a panel edge must force-seed the registered surfaces",
+            hook.contains("BarTint.reseedRegisteredSurfaces()")
+        )
+        assertTrue(
+            "attachExtraBars must reseed through the host",
+            hook.contains("host.reseedSurfaceTints()")
+        )
+        assertTrue(
+            "the home element must follow the new tint",
+            hook.contains("monitor?.onBarAppearanceChanged()")
+        )
+        assertTrue(
+            "a new keyguard root is registered",
+            hook.contains("BarTint.registerSurface(next)")
+        )
+        assertTrue(
+            "a new keyguard root is seeded",
+            hook.contains("BarTint.seedSurface(next)")
+        )
+    }
+
+    @Test
     fun `the battery has no process-global last tint`() {
         val code = source("IosBatteryV2.kt")
         assertFalse("lastTint must be gone", code.contains("lastTint ="))

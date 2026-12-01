@@ -32,11 +32,15 @@ class DuoStateMonitorTintTest {
     }
 
     @Test
-    fun `the base visual uses the main element's owner`() {
+    fun `the base visual uses the main element's surface probe`() {
         val code = monitorCode()
         assertTrue(
-            "the base visual must be built for the main element's bar",
-            code.contains("fgColor(host.duo?.ui)")
+            "the base visual must be built from the main element's surface root",
+            code.contains("host.tintProbeFor(it)")
+        )
+        assertTrue(
+            "the base visual must fall back to the main element's own view",
+            code.contains("host.duo?.let { host.tintProbeFor(it) } ?: host.duo?.ui")
         )
     }
 
@@ -44,9 +48,9 @@ class DuoStateMonitorTintTest {
     fun `render supplies a per-element colour provider`() {
         val code = monitorCode()
         assertTrue(
-            "every element must be tinted from its own view (report 20261130-122727)",
+            "every element must be tinted from its own surface root (report 20261130-122727)",
             Regex(
-                """host\.render\(visual\)\s*\{\s*element\s*->\s*fgColor\(element\.ui\)\s*\}"""
+                """host\.render\(visual\)\s*\{\s*element\s*->\s*fgColor\(host\.tintProbeFor\(element\)\s*\?:\s*element\.ui\)\s*\}"""
             ).containsMatchIn(code)
         )
     }
