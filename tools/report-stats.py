@@ -162,6 +162,7 @@ def parse_manifest(path: str) -> dict:
     return {
         "appVersion": m.get("appVersion") or "",
         "buildType": m.get("buildType") or "",
+        "installId": str(m.get("installId") or "").strip(),
         "device": {
             "manufacturer": dev.get("manufacturer") or "",
             "brand": dev.get("brand") or "",
@@ -450,7 +451,17 @@ def discover_pack_roots(evidence: str) -> list:
             for child in os.listdir(path)
         ):
             roots.append(name)
-    return roots
+    if roots:
+        return roots
+    # A single pack directory may be passed directly (e.g. .../evidence/u1201). The "." sentinel
+    # keeps the path join valid and is labelled with the directory name in collect_report_folders.
+    if any(
+        os.path.isdir(os.path.join(evidence, child))
+        and child.startswith(REPORT_PREFIXES)
+        for child in os.listdir(evidence)
+    ):
+        return ["."]
+    return []
 
 
 def collect_report_folders(evidence: str) -> list:
@@ -459,10 +470,11 @@ def collect_report_folders(evidence: str) -> list:
         pack_path = os.path.join(evidence, pack)
         if not os.path.isdir(pack_path):
             continue
+        label = os.path.basename(os.path.normpath(evidence)) if pack == "." else pack
         for folder in sorted(os.listdir(pack_path)):
             path = os.path.join(pack_path, folder)
             if os.path.isdir(path) and folder.startswith(REPORT_PREFIXES):
-                folders.append({"pack": pack, "folder": folder, "path": path})
+                folders.append({"pack": label, "folder": folder, "path": path})
     return folders
 
 
@@ -520,11 +532,17 @@ def build_report(entry: dict) -> dict:
         )
     )
 
-    install_ids = sorted(set(
+    # The manifest id is a fallback only: a module line (`install=`/`installId=`) always wins, because
+    # it is written by the process that produced the dump. The id is opaque (a random UUID).
+    line_install_ids = sorted(set(
         a or b for a, b in re.findall(
             r"\binstallId=([A-Za-z0-9_.:-]+)|\binstall=([A-Za-z0-9_.:-]+)", combined
         )
     ))
+    manifest_install_id = manifest["installId"]
+    install_ids = line_install_ids or (
+        [manifest_install_id] if manifest_install_id else []
+    )
 
     module_attached = diag_info["moduleAttached"]
     if module_attached is None:
@@ -536,6 +554,9 @@ def build_report(entry: dict) -> dict:
     gaps = {k: False for k in ("epoch", "installId") + GAP_FIELDS}
     if module_loaded:
         gaps.update(detect_evidence_lines(combined))
+        # A manifest id is evidence too when no module line carries one.
+        if not gaps["installId"] and install_ids:
+            gaps["installId"] = True
     gaps["verdictLine"] = strict["source"] != "none"
     gaps["epochOrInstall"] = gaps["epoch"] or gaps["installId"]
     gaps["doubledBlanks"] = bool(
@@ -1000,8 +1021,10 @@ def aggregate(reports: list, folder_stats: dict, duplicates: list) -> dict:
         "proxyKeyFullHash": "sha1(brand|model|device|sdk)",
         "proxyUnique": corpus["uniqueDeviceProxies"],
         "denominator": (
-            "unique installs where the module loaded; installId is absent in today's dumps, "
-            "so unique installs are UNVERIFIED and proxy keys are not used as installs"
+            "unique installs where the module loaded; the opaque id is taken from a module "
+            "`install=`/`installId=` line when present, otherwise from the report manifest "
+            "(manifest is a fallback only); a report with neither stays UNVERIFIED and proxy "
+            "keys are never used as installs"
         ),
     }
 
@@ -1084,6 +1107,7 @@ def serialise_report(r: dict) -> dict:
         "proxy": r["proxy"],
         "gaps": r["gaps"],
         "installIdPresent": bool(r["installIds"]),
+        "installIds": r["installIds"],
         "newLines": r["newLines"],
         "userMessagePresent": r["userMessagePresent"],
         "proxyKey": r["proxyKey"],
@@ -1338,6 +1362,12 @@ def compute(evidence: str) -> dict:
 SELFTEST_START = "/*SELFTEST_USER_MESSAGE_TEXT_DO_NOT_EMIT*/"
 SELFTEST_PATH = "/home/selftest/private/path"
 
+# Opaque install ids for the manifest/line precedence checks.
+MANIFEST_ONLY_ID = "11111111-1111-1111-1111-111111111111"
+LINE_WINS_ID = "22222222-2222-2222-2222-222222222222"
+MANIFEST_LOSES_ID = "33333333-3333-3333-3333-333333333333"
+EPOCH_ID = "44444444-4444-4444-4444-444444444444"
+
 
 def _write(path: str, text: str) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1346,14 +1376,17 @@ def _write(path: str, text: str) -> None:
 
 
 def _manifest(version: str, brand: str, model: str, device: str, sdk: str,
-              adapter: str) -> str:
-    return json.dumps({
+              adapter: str, install_id=None) -> str:
+    data = {
         "appVersion": version,
         "buildType": "release",
         "device": {"manufacturer": brand, "brand": brand, "model": model,
                    "device": device, "product": model, "sdk": sdk},
         "adapter": {"id": adapter, "measured": "false"},
-    })
+    }
+    if install_id is not None:
+        data["installId"] = install_id
+    return json.dumps(data)
 
 
 def _diag(state: str, ios: bool, owner: str, extra: str = "") -> str:
@@ -1435,9 +1468,11 @@ def run_self_test() -> int:
         _write(os.path.join(evidence, "p1", "duo-report-20260101-000001", "diagnostics-dump.txt"),
                _dump("v2", {"wifi": (5, 5), "cell": (9, 9), "label": (4, 4)},
                      {"installs": 3, "failures": 0}, {"family": "oxygenos"}))
-        # Pack p2: duplicate id with a larger dump -> chosen copy.
+        # Pack p2: duplicate id with a larger dump -> chosen copy. Its manifest carries an install id
+        # but its dump has no install line, so the manifest is the only source (manifest-only case).
         _write(os.path.join(evidence, "p2", "new-duo-report-20260101-000001", "manifest.json"),
-               _manifest("1.0.0 (code 10)", "OnePlus", "CPHX", "devx", "36", "oxygenos"))
+               _manifest("1.0.0 (code 10)", "OnePlus", "CPHX", "devx", "36", "oxygenos",
+                         install_id=MANIFEST_ONLY_ID))
         _write(os.path.join(evidence, "p2", "new-duo-report-20260101-000001", "diagnostics.txt"),
                _diag("OK", True, "ios"))
         _write(os.path.join(evidence, "p2", "new-duo-report-20260101-000001", "diagnostics-dump.txt"),
@@ -1445,9 +1480,10 @@ def run_self_test() -> int:
                      {"installs": 3, "failures": 0}, {"family": "oxygenos"},
                      extra="# duplicate copy with a larger dump #"))
 
-        # Verdict line present -> strict works, source module.
+        # Verdict line present -> strict works, source module. The manifest id must lose to the line id.
         _write(os.path.join(evidence, "p1", "duo-report-20260101-000002", "manifest.json"),
-               _manifest("1.0.0 (code 10)", "Samsung", "SM-X", "devx", "36", "samsung"))
+               _manifest("1.0.0 (code 10)", "Samsung", "SM-X", "devx", "36", "samsung",
+                         install_id=MANIFEST_LOSES_ID))
         _write(os.path.join(evidence, "p1", "duo-report-20260101-000002", "diagnostics.txt"),
                _diag("IOS_ACTIVE", True, "ios"))
         _write(os.path.join(evidence, "p1", "duo-report-20260101-000002", "diagnostics-dump.txt"),
@@ -1457,7 +1493,7 @@ def run_self_test() -> int:
                             "surfaces=home:ok,keyguard:ok,shade:ok,qs:na hide=proven "
                             "pieces=wifi:ok,cell:ok,label:ok,battery:ok doubled=none "
                             "blanks=none readers=wifi:ok,cell:ok,battery:ok,label:ok "
-                            "tint=ok reason=agree")))
+                            "tint=ok reason=agree install=" + LINE_WINS_ID)))
 
         # HyperOS requested, no route, vendor-static -> unsupported + family xiaomi.
         _write(os.path.join(evidence, "p1", "duo-report-20260101-000003", "manifest.json"),
@@ -1525,7 +1561,8 @@ def run_self_test() -> int:
                _manifest("2.0.0 (code 20)", "Samsung", "SM-X", "devx", "36", "samsung"))
         _write(os.path.join(evidence, "p1", "duo-report-20260101-000010", "diagnostics.txt"),
                _diag("IOS_ACTIVE", True, "ios",
-                     "ios epoch: pid=1 activatedAt=100 generation=1 build=2.0.0\n"
+                     "ios epoch: pid=1 activatedAt=100 generation=1 build=2.0.0 "
+                     "epoch=1:100:1 install=" + EPOCH_ID + "\n"
                      "ios surface roots: home=attached keyguard=attached shade=attached "
                      "header=attached qs=attached\n"
                      "ios slot: surface=home role=wifi slot=wifi\n"
@@ -1534,8 +1571,7 @@ def run_self_test() -> int:
                      "ios hide: surface=home slot=wifi state=proven\n"
                      "ios tint: surface=home source=onDarkChanged color=WHITE\n"
                      "ios state: piece=wifi source=api chosen=api disagree=0\n"
-                     "ios readers: wifi=live cell=live battery=live label=stock subs=1\n"
-                     "install=abc123\n"))
+                     "ios readers: wifi=live cell=live battery=live label=stock subs=1\n"))
         _write(os.path.join(evidence, "p1", "duo-report-20260101-000010", "diagnostics-dump.txt"),
                _dump("v2", {"wifi": (5, 5), "cell": (9, 9), "label": (4, 4)},
                      {"installs": 3, "failures": 0}, {"family": "samsung"}))
@@ -1657,6 +1693,30 @@ def run_self_test() -> int:
         check("newlines/slot_stock_hide_tint_state_readers",
               all(gaps[k] for k in ("iosSlot", "iosStock", "iosHide", "iosTint",
                                     "iosState", "iosReaders")), str(gaps))
+
+        # Install id sources: manifest-only counts, a module line always wins, and both the verdict
+        # `install=` and the epoch `install=` forms are parsed.
+        check("install/manifest_only",
+              by_id["20260101-000001"]["installIds"] == [MANIFEST_ONLY_ID]
+              and by_id["20260101-000001"]["gaps"]["installId"] is True
+              and by_id["20260101-000001"]["gaps"]["epochOrInstall"] is True,
+              str((by_id["20260101-000001"]["installIds"],
+                   by_id["20260101-000001"]["gaps"])))
+        check("install/line_wins_over_manifest",
+              by_id["20260101-000002"]["installIds"] == [LINE_WINS_ID]
+              and MANIFEST_LOSES_ID not in by_id["20260101-000002"]["installIds"],
+              str(by_id["20260101-000002"]["installIds"]))
+        check("install/verdict_install_parsed",
+              LINE_WINS_ID in by_id["20260101-000002"]["installIds"]
+              and by_id["20260101-000002"]["gaps"]["installId"] is True,
+              str(by_id["20260101-000002"]["installIds"]))
+        check("install/epoch_install_parsed",
+              new_lines["epoch"].get("install") == EPOCH_ID
+              and by_id["20260101-000010"]["installIds"] == [EPOCH_ID],
+              str((new_lines["epoch"], by_id["20260101-000010"]["installIds"])))
+        check("install/unique_installs",
+              stats["identity"]["uniqueInstalls"] == 3,
+              str(stats["identity"]["uniqueInstalls"]))
 
         check("corpus/proof_reports", stats["corpus"]["proofReports"] == 1,
               str(stats["corpus"]["proofReports"]))
