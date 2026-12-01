@@ -306,11 +306,14 @@ internal class IosV3Engine(
 
     /**
      * R29: re-applies one placement/config to the already attached block in place. Returns false when
-     * there is nothing to update (inactive, unattached, no state or no size), so the runtime may attach.
-     * No view is created, removed or reparented.
+     * there is nothing to update (inactive, unattached, no state or no size) or when [root] is a
+     * different surface root than the one this block was attached to, so the runtime re-attaches to
+     * the replaced root instead of poking a block that no longer belongs to it. No view is created,
+     * removed or reparented.
      */
     @Synchronized
     internal fun applyLayout(
+        root: ViewGroup?,
         placement: IosV3Placement,
         config: IosV3LayoutConfig
     ): Boolean {
@@ -319,6 +322,7 @@ internal class IosV3Engine(
         val state = lastState ?: return false
         val size = selectedSize
         if (size.source == IosV3SizeSource.NONE) return false
+        if (root != null && attachedRoot !== root) return false
         return try {
             layoutConfig = config
             val metrics = IosBlockGeometry.measure(

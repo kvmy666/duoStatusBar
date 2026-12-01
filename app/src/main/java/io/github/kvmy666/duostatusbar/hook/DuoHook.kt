@@ -366,10 +366,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             if (next.iosRuntime && iosSettings.iosV3Beta) {
                 commitFeatures(stage, snapshot, override, next, snap.revision)
                 logOnce.once("settings-ios-v3-on") { L.i("settings apply: iOS v3 beta on") }
-                // Mutual exclusivity: no V2 owner may survive beside the v3 block.
-                stopIosV2Owners()
-                iosRoute = IosRoute.NONE
-                IosRouteDiagnostics.update(iosRoute, rom.id)
+                // Mutual exclusivity: no V2 owner may survive beside the v3 block. A live drag that
+                // reaches this branch before V2 was ever live must not re-run the teardown and clobber
+                // the recorded route on every tick.
+                if (tearDownV2ForV3(iosLive, iosRoute)) {
+                    stopIosV2Owners()
+                    iosRoute = IosRoute.NONE
+                    IosRouteDiagnostics.update(iosRoute, rom.id)
+                }
                 IosAvailability.routeFailed = false
                 installHooksOnce()
                 if (ModeKeyController.current() != Mode.IOS) {
@@ -2905,6 +2909,16 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
  */
 internal fun keepIosOnUnreachable(owner: BarOwner, action: SettingsApplyAction): Boolean =
     owner == BarOwner.NONE && action == SettingsApplyAction.KEEP_UNREACHABLE
+
+/**
+ * R29: whether entering the iOS v3 beta branch must tear down the V2 owners. Only a V2 owner that is
+ * actually live (or a stale V2 route) needs the teardown; the beta branch runs on every settings tick,
+ * so gating it here keeps a drag before V2 was ever live from resetting the route and diagnostics.
+ *
+ * Pure, so the branch order is pinned without an Android/SystemUI seam.
+ */
+internal fun tearDownV2ForV3(iosLive: Boolean, route: IosRoute): Boolean =
+    iosLive || route == IosRoute.V2
 
 /**
  * R7 P4: the one additive dump line that names the live delivery route.

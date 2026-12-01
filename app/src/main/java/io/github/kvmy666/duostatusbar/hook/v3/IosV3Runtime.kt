@@ -105,7 +105,7 @@ internal class IosV3Runtime(
                     .getOrDefault(IosV3Placement.NONE)
                 val config = runCatching { current.iosV3LayoutConfig(surface) }
                     .getOrDefault(IosV3LayoutConfig())
-                val applied = runCatching { engine.applyLayout(placement, config) }
+                val applied = runCatching { engine.applyLayout(root, placement, config) }
                     .getOrDefault(false)
                 if (!applied) {
                     runCatching { engine.attach(surface, root, null, placement, config) }

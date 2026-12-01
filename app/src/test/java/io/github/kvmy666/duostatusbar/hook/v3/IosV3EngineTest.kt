@@ -941,6 +941,7 @@ class IosV3EngineTest {
             (block.layoutParams as android.view.ViewGroup.MarginLayoutParams).marginEnd
 
         val changed = engine.applyLayout(
+            row,
             IosV3Placement(10f, 0f),
             IosV3LayoutConfig(simple = true, blockScale = 1.5f)
         )
@@ -952,6 +953,53 @@ class IosV3EngineTest {
             (block.layoutParams as android.view.ViewGroup.MarginLayoutParams).marginEnd
         assertTrue("x dp must move the end margin", afterEnd > beforeEnd)
         assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
+    }
+
+    // A replaced surface root must not look like an in-place update: applyLayout returns false so the
+    // runtime re-attaches, and attach moves the single block from A to B.
+    @Test
+    fun `applyLayout refuses a replaced surface root and attach moves the block to it`() {
+        val engine = build(prover = { true })
+        enterIos()
+
+        val rootA = FrameLayout(context)
+        val rowA = LinearLayout(context)
+        val batteryA = BatteryMeterView(context)
+        rowA.addView(batteryA)
+        rootA.addView(rowA)
+        rootA.layout(0, 0, 300, 100)
+        rowA.layout(0, 0, 125, 53)
+        batteryA.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, rootA, batteryA))
+        val blocksA = mutableListOf<IosBlockView>()
+        collectBlocks(rootA, blocksA)
+        assertEquals(1, blocksA.size)
+
+        val rootB = FrameLayout(context)
+        val rowB = LinearLayout(context)
+        val batteryB = BatteryMeterView(context)
+        rowB.addView(batteryB)
+        rootB.addView(rowB)
+        rootB.layout(0, 0, 300, 100)
+        rowB.layout(0, 0, 125, 53)
+        batteryB.layout(0, 0, 64, 53)
+
+        assertFalse(engine.applyLayout(rootB, IosV3Placement.NONE, IosV3LayoutConfig()))
+        val stillOnA = mutableListOf<IosBlockView>()
+        collectBlocks(rootA, stillOnA)
+        assertEquals("a refused applyLayout leaves the old root untouched", 1, stillOnA.size)
+
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, rootB, batteryB))
+
+        val leftA = mutableListOf<IosBlockView>()
+        collectBlocks(rootA, leftA)
+        assertTrue("the old root no longer contains a block", leftA.isEmpty())
+        val movedB = mutableListOf<IosBlockView>()
+        collectBlocks(rootB, movedB)
+        assertEquals("exactly one block exists, on the new root", 1, movedB.size)
+        engine.stop()
     }
 
     @Test
