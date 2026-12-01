@@ -1,0 +1,13 @@
+# source: .pm/evidence/u1130/duo-report-20261130-011500/diagnostics-dump.txt lines 26,63-65
+# pack: u1130
+# report: duo-report-20261130-011500
+# dump-sha256: 560aa7af5c5cc18c01e0882796faa6ffeab87fdaeff2d9eb6f5750d9f7cf0cd4
+# version: 2.1.7 (code 117, debug=false)
+# family: motorola
+# proofs: 0
+# tree-lines: 3
+window:
+  attached=false size=0x0
+  StatusBarWindowView id=- 0x0 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 0x0 vis=0 @0,0
+    FrameLayout id=status_bar_container 0x0 vis=0 @0,0

@@ -1,0 +1,84 @@
+# source: .pm/evidence/u1130/duo-report-20261130-104835/diagnostics-dump.txt lines 26,59-132
+# pack: u1130
+# report: duo-report-20261130-104835
+# dump-sha256: db98e8b34ac1b420a8a1f67ca52bd911b4577dcd0074a0fe5f7a58ac8b7288f8
+# version: 2.1.7 (code 117, debug=false)
+# family: aosp
+# proofs: 0
+# tree-lines: 74
+window:
+  attached=true size=1080x63
+  StatusBarWindowView id=- 1080x63 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 1080x63 vis=0 @0,0
+    FrameLayout id=status_bar_container 1080x63 vis=0 @0,0
+      ComposeView id=- 1080x63 vis=0 @0,0
+        AndroidComposeView id=- 1080x63 vis=0 @0,0
+          View id=- 0x0 vis=0 @0,0
+          AndroidViewsHandler id=- 1080x63 vis=0 @0,0
+            ViewFactoryHolder id=- 1080x63 vis=0 @0,0
+              PhoneStatusBarView id=status_bar 1080x63 vis=0 @0,0
+                ImageView id=notification_lights_out 0x0 vis=8 @0,0
+                LinearLayout id=status_bar_contents 1027x63 vis=0 @0,0
+                  FrameLayout id=status_bar_start_side_container 487x63 vis=0 @39,0
+                    FrameLayout id=status_bar_start_side_content 120x63 vis=0 @28,0
+                      LinearLayout id=status_bar_start_side_except_heads_up 120x63 vis=0 @28,0
+                        AlphaOptimizedFrameLayout id=operator_name_frame 0x0 vis=8 @28,0
+                          OperatorNameView id=operator_name 0x0 vis=0 @28,0
+                        Clock id=clock 120x58 vis=0 @28,2
+                        ComposeView id=- 0x63 vis=0 @148,0
+                          AndroidComposeView id=- 0x63 vis=0 @148,0
+                            View id=- 0x0 vis=0 @148,0
+                        FrameLayout id=start_side_notif_and_chip_container 0x63 vis=0 @148,0
+                          AlphaOptimizedFrameLayout id=notification_icon_area 0x63 vis=0 @148,0
+                            NotificationIconContainer id=notificationIcons 0x63 vis=0 @148,0
+                  Space id=cutout_space_view 0x0 vis=8 @0,0
+                  FrameLayout id=status_bar_end_side_container 488x63 vis=0 @526,0
+                    AlphaOptimizedLinearLayout id=status_bar_end_side_content 240x63 vis=0 @763,0
+                      StatusBarUserSwitcherContainer id=user_switcher_container 0x0 vis=8 @763,0
+                        ImageView id=current_user_avatar 0x0 vis=0 @763,0
+                        TextView id=current_user_name 0x0 vis=0 @763,0
+                      LinearLayout id=system_icons 240x58 vis=0 @763,2
+                        AlphaOptimizedLinearLayout id=network_traffic_layout 10x58 vis=0 @771,2
+                          NetworkTrafficSB id=networkTraffic 0x58 vis=4 @776,2
+                        StatusIconContainer id=statusIcons 138x58 vis=0 @781,2
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          SingleBindableStatusBarIconView id=- 0x0 vis=0 @781,31
+                            ImageView id=icon_view 0x0 vis=4 @781,31
+                            StatusBarIconView id=status_bar_dot 0x0 vis=4 @781,31
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                          SingleBindableStatusBarComposeIconView id=- 0x0 vis=0 @781,31
+                            ComposeView id=compose_view 0x0 vis=4 @781,31
+                              AndroidComposeView id=- 0x0 vis=0 @781,31
+                            StatusBarIconView id=status_bar_dot 0x0 vis=4 @781,31
+                          ModernStatusBarMobileView id=mobile_combo 71x58 vis=0 @781,2
+                            AlphaOptimizedLinearLayout id=mobile_group 55x58 vis=0 @789,2
+                              FrameLayout id=inout_container 0x0 vis=8 @789,2
+                              FrameLayout id=mobile_type_container 0x0 vis=8 @789,2
+                              Space id=mobile_roaming_space 0x0 vis=8 @789,2
+                              FrameLayout id=- 55x32 vis=0 @789,15
+                              ImageView id=mobile_roaming_updated 0x0 vis=8 @789,2
+                            StatusBarIconView id=status_bar_dot 58x58 vis=8 @781,2
+                          ModernStatusBarWifiView id=wifi_combo 59x58 vis=0 @852,2
+                            AlphaOptimizedLinearLayout id=wifi_group 43x58 vis=0 @860,2
+                              FrameLayout id=inout_container 0x0 vis=8 @860,2
+                              FrameLayout id=wifi_combo 43x32 vis=0 @860,15
+                              View id=wifi_signal_spacer 0x0 vis=8 @860,2
+                              ViewStub id=connected_device_signals_stub 0x0 vis=8 @860,2
+                              View id=wifi_airplane_spacer 0x0 vis=8 @860,2
+                            StatusBarIconView id=status_bar_dot 58x58 vis=8 @852,2
+                          StatusBarIconView id=- 0x0 vis=8 @781,31
+                        ComposeView id=- 73x47 vis=0 @919,7
+                          AndroidComposeView id=- 73x47 vis=0 @919,7
+                            View id=- 0x0 vis=0 @919,7

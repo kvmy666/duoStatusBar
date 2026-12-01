@@ -1,0 +1,96 @@
+# source: .pm/evidence/u1130/duo-report-20261130-103421/diagnostics-dump.txt lines 26,59-144
+# pack: u1130
+# report: duo-report-20261130-103421
+# dump-sha256: c305b7bf295adbb9040ba3ccb800d4c55a7aadf16303ff13cbedbf647dcaafa2
+# version: 2.1.7 (code 117, debug=false)
+# family: coloros
+# proofs: 0
+# tree-lines: 86
+window:
+  attached=true size=1440x128
+  StatusBarWindowView id=- 1440x128 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 1440x128 vis=0 @0,0
+    FrameLayout id=status_bar_container 1440x128 vis=0 @0,0
+      PhoneStatusBarView id=status_bar 1440x128 vis=0 @0,0
+        CapsulePluginContainer id=seeding_card_container 1440x128 vis=0 @0,0
+        ImageView id=notification_lights_out 0x0 vis=8 @0,0
+        LinearLayout id=status_bar_contents 1440x128 vis=0 @0,0
+          FrameLayout id=status_bar_start_side_container 773x91 vis=0 @0,37
+            FrameLayout id=status_bar_start_side_content 543x91 vis=0 @230,37
+              HeadsUpStatusBarView id=heads_up_status_bar_view 0x0 vis=8 @230,37
+                Space id=icon_placeholder 0x0 vis=4 @230,37
+                TextView id=text 0x0 vis=0 @230,37
+              StartSideExceptHeadsUpLayout id=status_bar_start_side_except_heads_up 543x91 vis=0 @230,37
+                AlphaOptimizedFrameLayout id=operator_name_frame 0x0 vis=8 @230,37
+                  OperatorNameView id=operator_name 0x0 vis=0 @230,37
+                StatClock id=clock 159x91 vis=0 @230,37
+                HiddenReceiverFrameLayout id=prompt_view_group 0x0 vis=8 @230,37
+                  SystemPromptView id=system_prompt_view 0x0 vis=8 @230,37
+                FrameLayout id=ongoing_activity_chip 0x0 vis=8 @230,37
+                  ChipBackgroundContainer id=ongoing_activity_chip_background 0x0 vis=0 @230,37
+                    ImageView id=- 0x0 vis=0 @230,37
+                    ChipChronometer id=ongoing_activity_chip_time 0x0 vis=0 @230,37
+                AlphaOptimizedFrameLayout id=notification_icon_area 384x91 vis=0 @389,37
+                  AlphaOptimizedLinearLayout id=- 384x91 vis=0 @389,37
+                    NotificationBadgeView id=notification_num_view 0x0 vis=8 @389,37
+                    NotificationIconContainer id=notificationIcons 384x91 vis=0 @389,37
+          Space id=cutout_space_view 0x0 vis=8 @0,0
+          FrameLayout id=status_bar_end_side_container 667x91 vis=0 @773,37
+            EndSideContentLayout id=status_bar_end_side_content 406x91 vis=0 @926,37
+              LinearLayout id=system_icons 406x80 vis=0 @926,42
+                StatusIconContainer id=statusIcons 252x80 vis=0 @926,42
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  SingleBindableStatusBarIconView id=- 0x0 vis=0 @926,82
+                    ImageView id=icon_view 0x0 vis=4 @926,82
+                    StatusBarIconView id=status_bar_dot 0x0 vis=4 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 72x80 vis=0 @954,42
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 0x0 vis=8 @926,82
+                  StatIconView id=- 72x80 vis=0 @1026,42
+                  StatIconView id=- 80x80 vis=8 @990,42
+                  OplusModernStatusBarMobileView id=mobile_combo 108x80 vis=0 @1070,42
+                    AlphaOptimizedLinearLayout id=mobile_group 108x80 vis=0 @1070,42
+                      ImageView id=mobile_volte 0x0 vis=8 @1070,42
+                      FrameLayout id=inout_container 0x0 vis=8 @1070,42
+                        ImageView id=mobile_in 0x0 vis=8 @1070,42
+                        ImageView id=mobile_out 0x0 vis=8 @1070,42
+                      Space id=mobile_roaming_space 0x0 vis=8 @1070,42
+                      ImageView id=mobile_roaming_large 0x0 vis=8 @1070,42
+                      FrameLayout id=mobile_combo_real 108x80 vis=0 @1070,42
+                        AnimatedImageView id=mobile_signal 80x64 vis=0 @1098,50
+                        ImageView id=mobile_type 88x64 vis=0 @1090,50
+                        ImageView id=mobile_roaming 0x0 vis=8 @1070,42
+                        ImageView id=data_inout 108x64 vis=0 @1070,50
+                    StatusBarIconView id=status_bar_dot 80x80 vis=0 @1070,42
+                StatBatteryMeterView id=battery 154x80 vis=0 @1178,42
+                  ImageView id=battery_charge_reverse 0x0 vis=8 @1178,42
+                  FrameLayout id=battery_content 0x0 vis=8 @1178,42
+                    LinearLayout id=- 0x0 vis=0 @1178,42
+                      ProgressBar id=stat_battery_view 0x0 vis=0 @1178,42
+                    TextView id=battery_text 0x0 vis=8 @1178,42
+                  ImageView id=battery_icon_view 104x64 vis=0 @1182,50
+                  ImageView id=battery_charge_icon 44x80 vis=0 @1288,42
+                  TextView id=battery_percentage_view 0x0 vis=8 @1178,42
+                DuoCanvasView id=0x1e 0x0 vis=0 @1204,15
+        LinearLayout id=dynamic_icon_group 16x128 vis=0 @1348,0
+          DynamicContentLayout id=dynamic_icon_content 0x91 vis=0 @1348,37
+            AutoMarqueeTextView id=dynamic_icon_text 0x0 vis=8 @1348,37
+          LinearLayout id=privacy_chip_window 0x91 vis=0 @1364,37
+            LinearLayout id=privacy_chip_container 0x91 vis=0 @1364,37
+              OplusOngoingPrivacyChip id=privacy_chip 0x0 vis=8 @1364,37
+                FrameLayout id=privacy_icons 0x0 vis=0 @1364,37
+                  OplusPrivacyIconContainer id=icons_container 0x0 vis=0 @1364,37

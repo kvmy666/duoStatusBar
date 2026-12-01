@@ -1,0 +1,100 @@
+# source: .pm/evidence/u1201/duo-report-20261201-075423-5211918821641538905/diagnostics-dump.txt lines 26,59-148
+# pack: u1201
+# report: duo-report-20261201-075423-5211918821641538905
+# dump-sha256: d55f5d0e01c516ea4ddd1a6bb5559cffdc32ecfab5940200ee624387d36d4440
+# version: 2.1.8 (code 118, debug=false)
+# family: honor
+# proofs: 0
+# tree-lines: 90
+window:
+  attached=true size=720x78
+  StatusBarWindowView id=- 720x78 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 720x78 vis=0 @0,0
+    FrameLayout id=status_bar_container 720x78 vis=0 @0,0
+      HwPhoneStatusBarView id=status_bar 720x78 vis=0 @0,0
+        ImageView id=notification_lights_out 0x0 vis=8 @0,0
+        HwStatusbarContents id=status_bar_contents 720x78 vis=0 @0,0
+          HeadsUpStatusBarView id=heads_up_status_bar_view 0x0 vis=8 @0,0
+            Space id=icon_placeholder 0x0 vis=4 @0,0
+            TextView id=text 0x0 vis=0 @0,0
+          HwImageView id=colorring_start 0x0 vis=8 @0,0
+          HwOperatorNameParentView id=operator_name_container 125x36 vis=0 @38,26
+            LinearLayout id=msim_status_bar_operators_card_vsim_id 0x36 vis=8 @38,26
+              HwHorizontalScrollTextView id=operator_name 0x36 vis=8 @38,26
+            LinearLayout id=msim_status_bar_operators_card_one_id 125x36 vis=0 @38,26
+              HwHorizontalScrollTextView id=operator_name 125x36 vis=0 @38,26
+            LinearLayout id=msim_status_bar_operators_card_two_id 0x0 vis=8 @38,74
+              HwHorizontalScrollTextView id=operator_name 0x0 vis=8 @38,74
+            LinearLayout id=- 125x0 vis=0 @38,62
+              HwHorizontalScrollTextView id=operator_name 0x0 vis=8 @38,62
+          HwStatusBarClock id=clock 63x38 vis=0 @163,25
+          ViewStub id=hw_overlay_status_bar_clock_stub 0x0 vis=8 @0,0
+          ViewStub id=hn_promptview_stub 0x0 vis=8 @0,0
+          HwSystemIconParentView id=system_icon_unstable 102x48 vis=0 @226,20
+            HwSystemIconsMore id=statusIcons_more 0x48 vis=0 @226,20
+            HnNetWorkIconsMore id=network_area_more 0x48 vis=0 @226,20
+            StatusBarNotificationView id=notification_icon_area 102x48 vis=0 @226,20
+              AlphaOptimizedLinearLayout id=notification_icon_area_inner 102x48 vis=0 @226,20
+                HwNotificationIconNumParentView id=hw_notification_number_area 0x0 vis=8 @226,20
+                  HwImageView id=hw_notification_number_bg 0x0 vis=0 @226,20
+                  LinearLayout id=- 0x0 vis=0 @226,20
+                    HwTextView id=hw_notification_number 0x0 vis=0 @226,20
+                    HwTextView id=hw_notification_more 0x0 vis=8 @226,20
+                HwNotificationIconContainer id=notificationIcons 0x48 vis=0 @226,20
+                StatusBarIconView id=moreIcon 0x0 vis=8 @226,20
+          HwSystemIcons id=system_icon_area 354x48 vis=0 @328,20
+            LinearLayout id=system_icons 148x48 vis=0 @534,20
+              AlphaOptimizedLinearLayout id=statusIcons 34x48 vis=0 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 34x44 vis=0 @534,22
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+                StatusBarIconView id=- 0x0 vis=8 @534,20
+              AlphaOptimizedLinearLayout id=network_area_icons 41x48 vis=0 @568,20
+                NetworkSpeedView id=network_speed_view 41x48 vis=0 @568,20
+                  HwTextView id=speed 37x48 vis=0 @570,20
+                HwHotspotView id=hotspot_view 0x0 vis=8 @568,20
+                  TintImageView id=hotspot_icon 0x0 vis=8 @568,20
+                  HwTextView id=hotspot_num 0x0 vis=8 @568,20
+                HwVoWifiView id=vowifi_view 0x0 vis=8 @568,20
+                  TintImageView id=vowifi_icon 0x0 vis=8 @568,20
+              LinearLayout id=signalIcons 0x48 vis=0 @609,20
+                FrameLayout id=signal_cluster_container 0x0 vis=0 @609,44
+              HwStatusBarBatteryView id=battery 73x35 vis=0 @609,26
+                FrameLayout id=battery_container 59x34 vis=0 @609,26
+                  TintImageView id=battery_border 59x34 vis=0 @609,26
+                  BatteryTintView id=battery_inside_level 0x0 vis=8 @609,26
+                  BatteryTintView id=battery_inside_charge_level 59x34 vis=0 @609,26
+                  TintImageView id=battery_inside_charge 0x0 vis=8 @609,26
+                  HwTextView id=battery_inside_percent 57x33 vis=0 @609,26
+                  TintImageView id=battery_inside_save 0x0 vis=8 @609,26
+                  TintImageView id=battery_inside_warning_center 0x0 vis=8 @609,26
+                  TintImageView id=battery_inside_warning_left 0x0 vis=8 @609,26
+                FrameLayout id=- 14x35 vis=0 @668,26
+                  TintImageView id=battery_outside_charge 14x35 vis=0 @668,26
+                  TintImageView id=battery_outside_save 0x0 vis=8 @668,26
+                KgBlurTextView id=battery_outside_percent 0x0 vis=8 @609,26
+              DuoRiveView id=0x7a 0x0 vis=0 @615,11
+                GuardedRiveView id=0x79 0x0 vis=0 @615,11
+          HwImageView id=colorring_end 0x0 vis=8 @0,0
+        CapsuleParentView id=- 720x68 vis=0 @0,10
+          HnDynamicCapsuleSetLayout id=- 48x48 vis=0 @336,20
+            FrameLayout id=- 48x48 vis=0 @336,20
+              FrameLayout id=dynamic_capsule_expand 48x48 vis=0 @336,20
+                View id=bottom_stack 0x0 vis=8 @336,20
+                LinearLayout id=dynamic_capsule 48x48 vis=0 @336,20
+                  HnDynamicCapsuleLayout id=- 48x48 vis=4 @336,20
+              LinearLayout id=dynamic_capsule_collapse 0x0 vis=8 @336,20
+                HwImageView id=collapse_icon 0x0 vis=0 @336,20
+                HwImageView id=multi_collapse_icon_bg 0x0 vis=0 @336,20
+    FrameLayout id=background_hint 720x78 vis=4 @0,0

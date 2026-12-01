@@ -1,0 +1,107 @@
+# source: .pm/evidence/u1130/duo-report-20261130-075923/diagnostics-dump.txt lines 26,59-155
+# pack: u1130
+# report: duo-report-20261130-075923
+# dump-sha256: fb94face46f348fee5eb115105e770acb5079dff462e1d969e057ccb2c4ff030
+# version: 2.1.7 (code 117, debug=false)
+# family: vivo
+# proofs: 0
+# tree-lines: 97
+window:
+  attached=true size=1080x114
+  StatusBarWindowView id=- 1080x114 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 1080x114 vis=0 @0,0
+    FrameLayout id=status_bar_container 1080x114 vis=0 @0,0
+      PhoneStatusBarView id=status_bar 1080x114 vis=0 @0,0
+        ImageView id=notification_lights_out 0x0 vis=8 @0,0
+        LinearLayout id=status_bar_contents 960x114 vis=0 @60,0
+          FrameLayout id=status_bar_start_side_container 441x108 vis=0 @60,6
+            FrameLayout id=status_bar_start_side_content 441x108 vis=0 @60,6
+              HeadsUpStatusBarView id=heads_up_status_bar_view 441x108 vis=4 @60,6
+                Space id=icon_placeholder 66x66 vis=4 @60,27
+                TextView id=text 375x39 vis=0 @126,40
+              LinearLayout id=status_bar_start_side_except_heads_up 441x108 vis=0 @60,6
+                LinearLayout id=status_bar_start_side_except_capsule 441x108 vis=0 @60,6
+                  ViewStub id=operator_name 0x0 vis=8 @60,6
+                  Clock id=clock 104x42 vis=0 @60,39
+                  FrameLayout id=ongoing_activity_chip_primary 0x0 vis=8 @60,6
+                    ChipBackgroundContainer id=ongoing_activity_chip_background 0x0 vis=0 @60,6
+                      ImageView id=ongoing_activity_chip_icon 0x0 vis=0 @60,6
+                      ChipChronometer id=ongoing_activity_chip_time 0x0 vis=0 @60,6
+                      ChipTextView id=ongoing_activity_chip_text 0x0 vis=8 @60,6
+                      ChipDateTimeView id=ongoing_activity_chip_short_time_delta 0x0 vis=8 @60,6
+                  SecondaryOngoingActivityChip id=ongoing_activity_chip_secondary 0x0 vis=8 @60,6
+                    ChipBackgroundContainer id=ongoing_activity_chip_background 0x0 vis=0 @60,6
+                      ImageView id=ongoing_activity_chip_icon 0x0 vis=0 @60,6
+                      ChipChronometer id=ongoing_activity_chip_time 0x0 vis=0 @60,6
+                      ChipTextView id=ongoing_activity_chip_text 0x0 vis=8 @60,6
+                      ChipDateTimeView id=ongoing_activity_chip_short_time_delta 0x0 vis=8 @60,6
+                  AlphaOptimizedFrameLayout id=notification_icon_area 312x108 vis=0 @164,6
+                    VivoIconMerger id=notificationIcons 312x108 vis=0 @164,6
+                      StatusBarIconView id=- 35x51 vis=0 @164,34
+                      StatusBarIconView id=- 35x51 vis=0 @211,34
+                      StatusBarIconView id=- 35x51 vis=0 @257,34
+                      StatusBarIconView id=- 35x51 vis=0 @304,34
+          Space id=cutout_space_view 78x90 vis=0 @501,6
+          FrameLayout id=status_bar_end_side_container 441x108 vis=0 @579,6
+            AlphaOptimizedLinearLayout id=status_bar_end_side_content 441x108 vis=0 @579,6
+              StatusBarUserSwitcherContainer id=user_switcher_container 0x0 vis=8 @579,6
+                ImageView id=current_user_avatar 0x0 vis=0 @579,6
+                TextView id=current_user_name 0x0 vis=0 @579,6
+              RelativeLayout id=- 441x108 vis=0 @579,6
+                LinearLayout id=system_icons 441x108 vis=0 @579,6
+                  StatusIconContainer id=statusIcons 297x108 vis=0 @579,6
+                    SingleBindableStatusBarIconView id=- 0x0 vis=4 @579,60
+                      ImageView id=icon_view 0x0 vis=0 @579,60
+                      StatusBarIconView id=status_bar_dot 0x0 vis=8 @579,60
+                    StatusBarIconView id=- 37x78 vis=0 @647,21
+                    StatusBarIconView id=- 44x78 vis=0 @693,21
+                    ColoredStatusBarIconView id=- 36x36 vis=0 @746,42
+                    StatusBarIconView id=- 0x0 vis=4 @579,60
+                    VivoNetworkSpeedView id=- 58x42 vis=0 @791,39
+                      FrameLayout id=speed_container 58x42 vis=0 @791,39
+                        LinearLayout id=networkspeed_vertical 58x42 vis=0 @791,39
+                          NoPaddingTextView id=networkspeed_num 57x21 vis=0 @791,39
+                          NoPaddingTextView id=networkspeed_unit 57x20 vis=0 @791,61
+                        TextView id=networkspeed 0x0 vis=8 @791,39
+                    StatusBarIconView id=- 0x0 vis=4 @579,60
+                    ModernStatusBarMobileView id=mobile_combo 0x0 vis=8 @858,60
+                      AlphaOptimizedLinearLayout id=mobile_group 56x36 vis=8 @858,81
+                        FrameLayout id=- 0x36 vis=8 @858,81
+                          ImageView id=mobile_roaming 0x0 vis=8 @858,81
+                          Space id=mobile_roaming_space 0x0 vis=8 @858,81
+                        FrameLayout id=- 56x36 vis=8 @858,81
+                          ImageView id=mobile_type 24x14 vis=8 @858,81
+                          LinearLayout id=- 56x36 vis=8 @858,81
+                            FrameLayout id=inout_container 12x36 vis=8 @858,81
+                              ImageView id=mobile_in 12x36 vis=8 @858,81
+                              ImageView id=mobile_out 12x36 vis=8 @858,81
+                            VivoMobileSignal id=mobile_signal 44x36 vis=8 @870,81
+                          ImageView id=vivo_mobile_hd 0x0 vis=8 @858,81
+                    ModernStatusBarMobileView id=mobile_combo 0x0 vis=8 @867,60
+                      AlphaOptimizedLinearLayout id=mobile_group 56x36 vis=8 @867,81
+                        FrameLayout id=- 0x36 vis=8 @867,81
+                          ImageView id=mobile_roaming 0x0 vis=8 @867,81
+                          Space id=mobile_roaming_space 0x0 vis=8 @867,81
+                        FrameLayout id=- 56x36 vis=8 @867,81
+                          ImageView id=mobile_type 35x14 vis=8 @867,81
+                          LinearLayout id=- 56x36 vis=8 @867,81
+                            FrameLayout id=inout_container 12x36 vis=8 @867,81
+                              ImageView id=mobile_in 12x36 vis=8 @867,81
+                              ImageView id=mobile_out 12x36 vis=8 @867,81
+                            VivoMobileSignal id=mobile_signal 44x36 vis=8 @879,81
+                          ImageView id=vivo_mobile_hd 0x0 vis=8 @867,81
+                    StatusBarIconView id=- 0x0 vis=4 @579,60
+                    VivoDemoModeView id=- 0x0 vis=4 @579,60
+                      TextView id=vivo_demo_mode 0x0 vis=8 @579,60
+                  VivoBatteryMeterView id=battery 72x108 vis=4 @876,6
+                    VivoHorBatteryIconView id=- 72x30 vis=0 @876,45
+                  DuoRiveView id=0x8f 72x81 vis=0 @948,11
+                    GuardedRiveView id=0x8e 72x81 vis=0 @948,11
+    LinearLayout id=vivo_hood 0x0 vis=8 @0,0
+      ImageView id=vivo_hood_icon 0x0 vis=8 @0,0
+      FrameLayout id=- 0x0 vis=0 @0,0
+        MarqueeTextView id=vivo_hood_jump_tip 0x0 vis=8 @0,0
+        MarqueeTextView id=vivo_hood_state_tip 0x0 vis=8 @0,0
+        Chronometer id=vivo_hood_time 0x0 vis=8 @0,0
+    ViewStub id=vivo_hood_stub 0x0 vis=8 @0,0
+    VivoSplitBarContainer id=status_bar_center_location 0x0 vis=8 @0,0

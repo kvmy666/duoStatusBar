@@ -1,0 +1,96 @@
+# source: .pm/evidence/u1130/duo-report-20261129-195529/diagnostics-dump.txt lines 26,59-144
+# pack: u1130
+# report: duo-report-20261129-195529
+# dump-sha256: 0065d5c06205fe65e847a7cedb41dfa08398f571ca01f29ae93203a27ca65673
+# version: 2.1.7 (code 117, debug=false)
+# family: samsung
+# proofs: 0
+# tree-lines: 86
+window:
+  attached=true size=720x64
+  StatusBarWindowView id=- 720x64 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 720x64 vis=0 @0,0
+    FrameLayout id=status_bar_container 720x64 vis=0 @0,0
+      ComposeView id=- 720x64 vis=0 @0,0
+        AndroidComposeView id=- 720x64 vis=0 @0,0
+          View id=- 0x0 vis=0 @0,0
+          AndroidViewsHandler id=- 720x64 vis=0 @0,0
+            ViewFactoryHolder id=- 720x64 vis=0 @0,0
+              PhoneStatusBarView id=status_bar 720x64 vis=0 @0,0
+                ImageView id=notification_lights_out 0x0 vis=8 @0,0
+                RelativeLayout id=status_bar_contents 720x45 vis=0 @0,11
+                  IndicatorGardenMaxWidthFrameLayout id=status_bar_left_container 290x45 vis=0 @30,11
+                    FrameLayout id=status_bar_start_side_content 290x45 vis=0 @30,11
+                      LinearLayout id=status_bar_start_side_except_heads_up 290x45 vis=0 @30,11
+                        AlphaOptimizedFrameLayout id=operator_name_frame 0x0 vis=8 @30,11
+                          OperatorNameView id=operator_name 0x0 vis=0 @30,11
+                        bi2 id=- 0x0 vis=8 @30,11
+                        LinearLayout id=carrier_logo_container 0x45 vis=4 @30,11
+                          AlphaOptimizedFrameLayout id=carrier_logo_frame 0x0 vis=8 @30,11
+                            FrameLayout id=carrier_logo_wrap_for_hun 0x0 vis=0 @30,11
+                              CarrierLogoView id=carrier_logo 0x0 vis=0 @30,11
+                        LinearLayout id=left_clock_container 72x45 vis=0 @30,11
+                          FrameLayout id=ongoing_activity_chip_primary 0x0 vis=8 @30,11
+                            ChipBackgroundContainer id=ongoing_activity_chip_background 0x0 vis=0 @30,11
+                              ImageView id=ongoing_activity_chip_icon 0x0 vis=0 @30,11
+                              ChipChronometer id=ongoing_activity_chip_time 0x0 vis=0 @30,11
+                              ChipTextView id=ongoing_activity_chip_text 0x0 vis=8 @30,11
+                              ChipDateTimeView id=ongoing_activity_chip_short_time_delta 0x0 vis=8 @30,11
+                          SecondaryOngoingActivityChip id=ongoing_activity_chip_secondary 0x0 vis=8 @30,11
+                            ChipBackgroundContainer id=ongoing_activity_chip_background 0x0 vis=0 @30,11
+                              ImageView id=ongoing_activity_chip_icon 0x0 vis=0 @30,11
+                              ChipChronometer id=ongoing_activity_chip_time 0x0 vis=0 @30,11
+                              ChipTextView id=ongoing_activity_chip_text 0x0 vis=8 @30,11
+                              ChipDateTimeView id=ongoing_activity_chip_short_time_delta 0x0 vis=8 @30,11
+                          QSClockIndicatorView id=clock 72x45 vis=4 @30,11
+                        LinearLayout id=samsung_status_bar_chips_container 0x45 vis=0 @110,11
+                          TouchInterceptFrameLayout id=ongoing_call_chip 0x0 vis=8 @110,11
+                            SamsungOngoingCallBackgroundGuidingLightEffectContainer id=ongoing_call_chip_background_ai_effect_under 0x0 vis=8 @110,11
+                            OngoingCallBackgroundContainer id=ongoing_call_chip_background 0x0 vis=0 @110,11
+                              ImageView id=ongoing_call_chip_icon 0x0 vis=0 @110,11
+                              OngoingCallChronometer id=ongoing_call_chip_time 0x0 vis=0 @110,11
+                          TouchInterceptFrameLayout id=samsung_ongoing_cast_chip 0x0 vis=8 @110,11
+                            ChipBackgroundContainer id=samsung_ongoing_cast_chip_background 0x0 vis=0 @110,11
+                              ImageView id=samsung_ongoing_cast_chip_icon 0x0 vis=0 @110,11
+                        LinearLayout id=samsung_notification_indicator_container 210x45 vis=0 @110,11
+                          LinearLayout id=samsung_ongoing_activity_chip_container 8x38 vis=0 @110,14
+                            TouchInterceptFrameLayout id=ongoing_activity_capsule 8x38 vis=8 @110,14
+                              RecyclerView id=capsule_recyclerview 0x38 vis=0 @110,14
+                          FrameLayout id=start_side_notif_and_chip_container 0x45 vis=0 @118,11
+                            m43 id=- 0x0 vis=8 @118,11
+                              ImageView id=- 0x0 vis=0 @118,11
+                              ProgressBar id=- 0x0 vis=0 @118,11
+                            AlphaOptimizedFrameLayout id=notification_icon_area 0x45 vis=0 @118,11
+                              AlphaOptimizedLinearLayout id=notification_icon_area_inner 0x45 vis=0 @118,11
+                        ComposeView id=- 0x45 vis=0 @320,11
+                          AndroidComposeView id=- 0x45 vis=0 @320,11
+                            View id=- 0x0 vis=0 @320,11
+                  IndicatorGardenMaxWidthLinearLayout id=status_bar_center_container 0x45 vis=0 @360,11
+                    Space id=cutout_space_view 0x45 vis=4 @360,11
+                    LinearLayout id=middle_clock_container 0x0 vis=8 @360,11
+                  IndicatorGardenMaxWidthLinearLayout id=system_icon_area 45x45 vis=0 @645,11
+                    AlphaOptimizedLinearLayout id=status_bar_end_side_content 45x45 vis=4 @645,11
+                      StatusBarUserSwitcherContainer id=user_switcher_container 0x0 vis=8 @645,11
+                        ImageView id=current_user_avatar 0x0 vis=0 @645,11
+                        TextView id=current_user_name 0x0 vis=0 @645,11
+                      LinearLayout id=knox_status_bar_custom_text_container 0x45 vis=0 @645,11
+                        KnoxStatusBarTextView id=knox_custom_text 0x0 vis=8 @645,11
+                      FrameLayout id=- 45x45 vis=0 @645,11
+                        LinearLayout id=system_icons 45x45 vis=0 @645,11
+                          NetspeedView id=networkSpeed 0x0 vis=8 @645,11
+                            SwitchableDoubleShadowTextView id=network_speed_contentview 0x0 vis=0 @645,11
+                          StatusIconContainer id=statusIcons 0x0 vis=0 @645,33
+                          BatteryMeterView id=battery 0x0 vis=8 @645,11
+                            ImageView id=- 0x0 vis=0 @645,11
+                          ComposeView id=- 45x45 vis=0 @645,11
+                            AndroidComposeView id=- 45x45 vis=0 @645,11
+                              View id=- 0x0 vis=0 @645,11
+                          LinearLayout id=- 0x0 vis=8 @645,11
+                            ImageView id=- 0x0 vis=0 @645,11
+                            TextView id=- 0x0 vis=0 @645,11
+                            ImageView id=- 0x0 vis=0 @645,11
+                          DuoRiveView id=0x19 0x0 vis=0 @649,7
+                            GuardedRiveView id=0x18 0x0 vis=0 @649,7
+                      LinearLayout id=right_clock_container 0x0 vis=8 @645,11
+                      ci2 id=- 0x0 vis=8 @645,11
+                      TwoPhoneModeIconView id=- 0x0 vis=8 @645,11

@@ -1,0 +1,105 @@
+# source: .pm/evidence/u1130/duo-report-20261130-201205/diagnostics-dump.txt lines 25,58-152
+# pack: u1130
+# report: duo-report-20261130-201205
+# dump-sha256: 8247bdd4f73c45bbc0d4bb678295c01479666586709126d00303d507bccfe521
+# version: 2.1.7 (code 117, debug=false)
+# family: oxygenos
+# proofs: 0
+# tree-lines: 95
+window:
+  attached=true size=1272x141
+  StatusBarWindowView id=- 1272x141 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 1272x141 vis=0 @0,0
+    FrameLayout id=status_bar_container 1272x141 vis=0 @0,0
+      ComposeView id=- 1272x141 vis=0 @0,0
+        AndroidComposeView id=- 1272x141 vis=0 @0,0
+          View id=- 0x0 vis=0 @0,0
+          AndroidViewsHandler id=- 1272x141 vis=0 @0,0
+            ViewFactoryHolder id=- 1272x141 vis=0 @0,0
+              PhoneStatusBarView id=status_bar 1272x141 vis=0 @0,0
+                CapsulePluginContainer id=seeding_card_container 1272x141 vis=0 @0,0
+                  CapsuleContainerRoot id=seeding_capsule_container_root 1272x141 vis=0 @0,0
+                    CapsuleContainer id=seeding_capsule_container 0x0 vis=8 @0,0
+                      ImageView id=left_moon 0x0 vis=8 @0,0
+                      FrameLayout id=mimi_view 0x0 vis=8 @0,0
+                      ImageView id=right_moon 0x0 vis=8 @0,0
+                ImageView id=notification_lights_out 0x0 vis=8 @0,0
+                LinearLayout id=status_bar_contents 1272x141 vis=0 @-4,0
+                  FrameLayout id=status_bar_start_side_container 585x88 vis=0 @-4,39
+                    FrameLayout id=status_bar_start_side_content 202x88 vis=0 @70,39
+                      StartSideExceptHeadsUpLayout id=status_bar_start_side_except_heads_up 202x88 vis=0 @70,39
+                        AlphaOptimizedFrameLayout id=operator_name_frame 0x0 vis=8 @70,39
+                          OperatorNameView id=operator_name 0x0 vis=0 @70,39
+                        LinearLayout id=- 0x88 vis=0 @70,39
+                        FrameLayout id=clock_for_fake 106x88 vis=0 @70,39
+                          StatClock id=clock 106x88 vis=0 @70,39
+                        LinearLayout id=- 0x88 vis=0 @176,39
+                        LinearLayout id=status_bar_start_side_content_for_fake 96x88 vis=0 @176,39
+                          HiddenReceiverFrameLayout id=prompt_view_group 0x0 vis=8 @176,39
+                            SystemPromptView id=system_prompt_view 0x0 vis=8 @176,39
+                          FrameLayout id=ongoing_activity_chip_primary 0x0 vis=8 @176,39
+                            ChipBackgroundContainer id=ongoing_activity_chip_background 0x0 vis=0 @176,39
+                              ImageView id=ongoing_activity_chip_icon 0x0 vis=0 @176,39
+                              ChipChronometer id=ongoing_activity_chip_time 0x0 vis=0 @176,39
+                              ChipTextView id=ongoing_activity_chip_text 0x0 vis=8 @176,39
+                              ChipDateTimeView id=ongoing_activity_chip_short_time_delta 0x0 vis=8 @176,39
+                          SecondaryOngoingActivityChip id=ongoing_activity_chip_secondary 0x0 vis=8 @176,39
+                            ChipBackgroundContainer id=ongoing_activity_chip_background 0x0 vis=0 @176,39
+                              ImageView id=ongoing_activity_chip_icon 0x0 vis=0 @176,39
+                              ChipChronometer id=ongoing_activity_chip_time 0x0 vis=0 @176,39
+                              ChipTextView id=ongoing_activity_chip_text 0x0 vis=8 @176,39
+                              ChipDateTimeView id=ongoing_activity_chip_short_time_delta 0x0 vis=8 @176,39
+                          AlphaOptimizedFrameLayout id=notification_icon_area 96x88 vis=0 @176,39
+                            AlphaOptimizedLinearLayout id=- 96x88 vis=0 @176,39
+                              NotificationBadgeView id=notification_num_view 0x0 vis=8 @176,39
+                              NotificationIconContainer id=notificationIcons 96x88 vis=0 @176,39
+                        LinearLayout id=- 0x88 vis=0 @272,39
+                        ComposeView id=- 0x88 vis=0 @272,39
+                          AndroidComposeView id=- 0x88 vis=0 @272,39
+                            View id=- 0x0 vis=0 @272,39
+                            AndroidViewsHandler id=- 0x88 vis=0 @272,39
+                  Space id=cutout_space_view 102x141 vis=0 @581,39
+                  FrameLayout id=status_bar_end_side_container 585x88 vis=0 @683,39
+                    FrameLayout id=status_bar_end_side_container_for_fake 287x88 vis=0 @897,39
+                      EndSideContentLayout id=status_bar_end_side_content 287x88 vis=0 @897,39
+                        LinearLayout id=system_icons 287x60 vis=0 @897,53
+                          StatusIconContainer id=statusIcons 197x60 vis=0 @897,53
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            StatIconView id=- 0x0 vis=8 @897,83
+                            SingleBindableStatusBarIconView id=- 0x0 vis=0 @897,83
+                              ImageView id=icon_view 0x0 vis=4 @897,83
+                              StatusBarIconView id=status_bar_dot 0x0 vis=4 @897,83
+                            OplusSingleBindableStatusBarComposeIconView id=- 74x60 vis=0 @901,53
+                              ComposeView id=compose_view 74x48 vis=0 @901,59
+                              StatusBarIconView id=status_bar_dot 60x60 vis=8 @901,53
+                            StatIconView id=- 48x60 vis=8 @897,53
+                            StatIconView id=- 54x60 vis=0 @975,53
+                            NetworkSpeedView id=network_speed 65x60 vis=0 @1029,53
+                              TextView id=number 65x44 vis=0 @1029,53
+                              TextView id=unit 65x38 vis=0 @1029,75
+                            StatIconView id=- 0x0 vis=8 @897,83
+                          StatBatteryMeterView id=battery 90x60 vis=0 @1094,53
+                            ImageView id=battery_charge_reverse 0x0 vis=8 @1094,53
+                            FrameLayout id=battery_content 0x0 vis=8 @1094,53
+                              LinearLayout id=- 0x0 vis=0 @1094,53
+                              TextView id=battery_text 0x0 vis=8 @1094,53
+                            ImageView id=battery_icon_view 86x48 vis=0 @1097,59
+                            ImageView id=battery_charge_icon 0x0 vis=8 @1094,53
+                            TextView id=battery_percentage_view 0x0 vis=8 @1094,53
+                LinearLayout id=dynamic_icon_group 9x141 vis=0 @1196,0
+                  DynamicContentLayout id=dynamic_icon_content 0x88 vis=0 @1196,39
+                    AutoMarqueeTextView id=dynamic_icon_text 0x0 vis=8 @1196,39
+                  FrameLayout id=privacy_chip_window 0x88 vis=0 @1205,39
