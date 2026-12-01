@@ -11,6 +11,7 @@ import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.DeviceFacts
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.ProcessIdentity
+import io.github.kvmy666.duostatusbar.hook.diag.IosDiagBlock
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
@@ -145,6 +146,19 @@ internal object Diag {
     ): String = try {
         val profiles = RomProfiles.load(context)
         val rom = RomResolver.resolve(context)
+        // R26 logging upgrade: the new readers/module lines live inside the existing sections only.
+        // The gate is false on OxygenOS before any read, so the frozen dump stays byte-identical.
+        val iosSettings = settings ?: DuoSettingsClient.lastRead()
+        val iosEnabled = try {
+            IosDiagBlock.enabled(context, iosSettings, rom)
+        } catch (_: Throwable) {
+            false
+        }
+        val iosSurfaces = if (iosEnabled) {
+            IosDiagBlock.surfaces(context, root, extraRoots, rom)
+        } else {
+            emptyList()
+        }
         val fromAsset = profiles.any { it == rom }
         buildString {
             appendLine("Duo Status Bar diagnostic dump")
@@ -251,6 +265,11 @@ internal object Diag {
 
             appendLine("readers:")
             appendReaders(context, this, settings)
+            if (iosEnabled) {
+                for (line in IosDiagBlock.readersLines(context, iosSettings, iosSurfaces, rom)) {
+                    appendLine("  $line")
+                }
+            }
 
             appendLine("module:")
             appendLine("  stage=$stage attempts=${DuoGuard(context).attempts()}")
@@ -274,12 +293,15 @@ internal object Diag {
             // R22 rule 4: only a failed visibility proof writes here, so a healthy dump is unchanged.
             BoxProofReport.dumpLines().forEach { appendLine(it) }
             // Additive: the iOS Rive breaker is gone, so `iosAttempts` stays 0 for dump compatibility.
-            // Read the mode from the dump's settings when present, otherwise the last cached read;
-            // never an extra provider read.
-            val iosSettings = settings ?: DuoSettingsClient.lastRead()
+            // The mode comes from the settings resolved once above; never an extra provider read.
             appendLine("  iosMode=${iosSettings?.iosMode ?: false} iosAttempts=0")
             appendIosLines(this, iosLines)
             appendIosV2Block(this, context, settings, root, extraRoots)
+            if (iosEnabled) {
+                for (line in IosDiagBlock.moduleLines(context, iosSettings, iosSurfaces, rom)) {
+                    appendLine("  $line")
+                }
+            }
             settings?.let {
                 appendLine("  settings: enabled=${it.enabled} useRive=${it.useRive} showPercent=${it.showPercent}")
                 appendLine("    size=${it.sizePercent}% offset=${it.offsetX}dp live=${it.liveApply} rev=${it.revision}")

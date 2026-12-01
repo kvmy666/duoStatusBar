@@ -1,0 +1,824 @@
+package io.github.kvmy666.duostatusbar.hook.diag
+
+import android.content.Context
+import android.graphics.Rect
+import android.view.View
+import io.github.kvmy666.duostatusbar.hook.CellReader
+import io.github.kvmy666.duostatusbar.hook.IosBatteryV2
+import io.github.kvmy666.duostatusbar.hook.IosResourceEngine
+import io.github.kvmy666.duostatusbar.hook.ModuleSettings
+import io.github.kvmy666.duostatusbar.hook.SignalMapping
+import io.github.kvmy666.duostatusbar.hook.SystemReaders
+import io.github.kvmy666.duostatusbar.hook.WifiReader
+import io.github.kvmy666.duostatusbar.hook.readStickyBattery
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
+import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
+import java.lang.ref.WeakReference
+
+/** The live hide-proof facts for [view] (logging-upgrade.md §3.5, R26-REV D5). */
+internal fun iosHideFacts(view: View): IosHideFacts {
+    val attached = try {
+        view.isAttachedToWindow
+    } catch (_: Throwable) {
+        false
+    }
+    val visibility = try {
+        view.visibility
+    } catch (_: Throwable) {
+        View.VISIBLE
+    }
+    val alpha = try {
+        view.alpha
+    } catch (_: Throwable) {
+        1f
+    }
+    val width = try {
+        view.width
+    } catch (_: Throwable) {
+        0
+    }
+    val height = try {
+        view.height
+    } catch (_: Throwable) {
+        0
+    }
+    val shown = try {
+        view.isShown
+    } catch (_: Throwable) {
+        false
+    }
+    val global = try {
+        view.getGlobalVisibleRect(Rect())
+    } catch (_: Throwable) {
+        false
+    }
+    return IosHideFacts(attached, visibility, alpha, width, height, shown, global)
+}
+
+/** The stable per-slot key the hide and blacklist evidence use inside one process. */
+internal fun iosSlotKey(fact: IosSlotFact): String = "${fact.surface}:${fact.slot}#${fact.occ}"
+
+/**
+ * The R26 logging-upgrade assembler: the five-surface generation store, the readers/module line
+ * builders and the once-per-process record keys (logging-upgrade.md §2-§3, R26-REV D4/D5/D7/D14).
+ *
+ * Read-only by construction: the slot inventory is the same bounded walk as `StockIconKey`, the tint
+ * snapshot only reads [BarTint]'s weak map, and the hide proof only reads view state. A surface that
+ * is re-inflated gets a new generation and a fresh scan; the old scan is dropped from [IosDiagState]
+ * so a detached view is not retained (D14). Nothing is written to settings, no layout is requested
+ * and no line is emitted on a healthy OxygenOS dump, because [enabled] is false before any read.
+ */
+internal object IosDiagBlock {
+
+    private val ORDER = listOf("home", "keyguard", "shade", "header", "qs")
+
+    // The battery line interleaves other fields between `installs=` and `failures=`, so read each
+    // token independently (guarded by a word boundary) instead of requiring them to be adjacent.
+    private val BATTERY_INSTALLS = Regex("\\binstalls=(\\d+)")
+    private val BATTERY_FAILURES = Regex("\\bfailures=(\\d+)")
+
+    /** One surface's generation state; the weak root reference is why a bar tree is never leaked. */
+    private class SurfaceEntry {
+        var rootRef: WeakReference<View>? = null
+        var generation: Int = 0
+        var scannedGeneration: Int = -1
+        var attached: Boolean = false
+    }
+
+    private data class ScanResult(val generation: Int, val scan: IosScan?)
+
+    /** The readers fact plus the API tokens the `ios state` lines compare against stock. */
+    private data class ReaderData(
+        val fact: IosReadersFact,
+        val wifiApi: String?,
+        val cellApi: String?,
+        val batteryApi: String?,
+        val labelApi: String?
+    )
+
+    private val lock = Any()
+    private val entries = HashMap<String, SurfaceEntry>()
+
+    @Volatile
+    private var lastReaders: IosReadersFact? = null
+
+    // ---- gate / surfaces ------------------------------------------------------------------------
+
+    fun enabled(context: Context, settings: ModuleSettings?, rom: RomAdapter): Boolean = try {
+        IosDiagGate.enabled(
+            rom.id,
+            settings?.iosMode == true,
+            settings?.hideOtherIcons == true,
+            settings?.hiddenStockIcons.orEmpty(),
+            settings?.hideExtras == true
+        )
+    } catch (_: Throwable) {
+        false
+    }
+
+    fun surfaces(
+        context: Context,
+        home: View?,
+        extras: List<Pair<String, View?>>,
+        rom: RomAdapter
+    ): List<IosSurface> = try {
+        IosSurfaceRoots.resolve(context, home, extras, rom)
+    } catch (_: Throwable) {
+        ordered(emptyList())
+    }
+
+    // ---- readers section ------------------------------------------------------------------------
+
+    fun readersLines(
+        context: Context,
+        settings: ModuleSettings?,
+        surfaces: List<IosSurface>,
+        rom: RomAdapter
+    ): List<String> = try {
+        if (!enabled(context, settings, rom)) {
+            emptyList()
+        } else {
+            val ordered = ordered(surfaces)
+            val scans = ArrayList<IosScan>(ordered.size)
+            val stocks = ArrayList<IosStockFact>(8)
+            for (surface in ordered) {
+                val result = ensureScan(surface)
+                val scan = result.scan ?: continue
+                scans.add(scan)
+                recordInventory(scan, result.generation)
+                for (stock in safeStockFacts(context, scan)) {
+                    IosDiag.record(stockKey(stock), IosDiagFormat.stock(stock))
+                    stocks.add(stock)
+                }
+            }
+            val data = readerData(context, settings, scans, stocks)
+            lastReaders = data.fact
+            IosDiag.record("r:readers", IosDiagFormat.readers(data.fact))
+            recordStates(scans, data, stocks)
+            storedReaders()
+        }
+    } catch (_: Throwable) {
+        storedReaders()
+    }
+
+    // ---- module section -------------------------------------------------------------------------
+
+    fun moduleLines(
+        context: Context,
+        settings: ModuleSettings?,
+        surfaces: List<IosSurface>,
+        rom: RomAdapter
+    ): List<String> = try {
+        if (!enabled(context, settings, rom)) {
+            emptyList()
+        } else {
+            val ordered = ordered(surfaces)
+            val surfaceFacts = IosSurfaceRoots.facts(ordered)
+            val generations = HashMap<String, Int>()
+            val scans = ArrayList<IosScan>(ordered.size)
+            for (surface in ordered) {
+                val result = ensureScan(surface)
+                generations[surface.name] = result.generation
+                result.scan?.let { scans.add(it) }
+            }
+
+            // §3.1: one root line per surface/gen, recorded only when the surface is really attached.
+            for (fact in surfaceFacts) {
+                if (!fact.attached) continue
+                val generation = generations[fact.name] ?: 0
+                IosDiag.record(
+                    "m:root:${fact.name}:$generation",
+                    IosDiagFormat.surfaceRoot(fact.name, true, fact.rootClass)
+                )
+            }
+            IosDiag.note("m:roots", IosDiagFormat.surfaceRoots(surfaceFacts))
+
+            // §3.12: one compose line per host.
+            for (scan in scans) {
+                for (compose in scan.compose) {
+                    IosDiag.record(
+                        "m:compose:${compose.surface}:${compose.host}",
+                        IosDiagFormat.compose(compose)
+                    )
+                }
+            }
+
+            // §3.5/§3.6: one hide-request decision per slot, shared with the blacklist proof.
+            val requested = HashMap<String, Boolean>(32)
+            for (scan in scans) {
+                for (slot in scan.slots) {
+                    requested[iosSlotKey(slot.fact)] = hideRequestedFor(slot.fact, settings)
+                }
+            }
+            val blacklistRead = IosBlacklistDiag.read(context)
+            val honor = IosBlacklistDiag.honored(blacklistRead, scans) { key ->
+                requested[key] == true
+            }
+            val blacklistFact = blacklistRead.copy(honored = honor)
+            IosDiag.record("m:blacklist", IosDiagFormat.blacklist(blacklistFact))
+            val blacklistField = when {
+                !blacklistFact.readable -> "unknown"
+                blacklistFact.keys.isNotEmpty() -> "present"
+                else -> "absent"
+            }
+
+            val perSurfaceCore = HashMap<String, MutableList<String>>()
+            val coreStates = ArrayList<String>()
+            for (scan in scans) {
+                for (slot in scan.slots) {
+                    val wantsHide = requested[iosSlotKey(slot.fact)] == true
+                    val state = hideState(slot, wantsHide)
+                    if (isCore(slot.fact.role)) {
+                        perSurfaceCore.getOrPut(scan.surface) { ArrayList() }.add(state)
+                        coreStates.add(state)
+                    }
+                    val blacklistPresent = blacklistContains(blacklistFact, slot.fact.role)
+                    val hideFact = IosHideFact(
+                        surface = scan.surface,
+                        slot = slot.fact.slot,
+                        occ = slot.fact.occ,
+                        route = hideRoute(wantsHide, blacklistPresent),
+                        state = state,
+                        reason = if (state == "failed") "vendor_reshown" else "none",
+                        culprit = "none",
+                        reasserts = 0,
+                        blacklist = blacklistField,
+                        honored = honor
+                    )
+                    IosDiag.record(
+                        "m:hide:${scan.surface}:${slot.fact.slot}:${slot.fact.occ}",
+                        IosDiagFormat.hide(hideFact)
+                    )
+                    if (state == "failed") {
+                        IosDiag.record(
+                            "m:failed:${scan.surface}:${slot.fact.slot}",
+                            IosDiagFormat.hideFailed(
+                                scan.surface,
+                                slot.fact.slot,
+                                "vendor_reshown",
+                                culpritOf(slot.view)
+                            )
+                        )
+                    }
+                }
+            }
+
+            // §3.7: one tint fact per surface; the store re-emits the first observation.
+            val tints = IosTintSnapshot.lines(ordered)
+            for (tint in tints) {
+                IosDiag.record("m:tint:${tint.surface}", IosDiagFormat.tint(tint))
+            }
+
+            // §3.10: one surface line per surface.
+            for (fact in surfaceFacts) {
+                val hide = aggregate(perSurfaceCore[fact.name].orEmpty())
+                val reason = when {
+                    !fact.attached -> "surface_not_attached"
+                    !CapabilityTable.legacyGate(rom.id, "engine") -> "unsupported_family"
+                    else -> "none"
+                }
+                IosDiag.record(
+                    "m:surface:${fact.name}",
+                    IosDiagFormat.surface(
+                        IosSurfaceLineFact(
+                            surface = fact.name,
+                            root = fact.rootClass,
+                            attached = fact.attached,
+                            row = false,
+                            hide = hide,
+                            reason = reason
+                        )
+                    )
+                )
+            }
+
+            val verdict = buildVerdict(
+                context = context,
+                settings = settings,
+                rom = rom,
+                ordered = ordered,
+                surfaceFacts = surfaceFacts,
+                scans = scans,
+                tints = tints,
+                hideAggregate = aggregate(coreStates),
+                perSurfaceCore = perSurfaceCore
+            )
+
+            val out = ArrayList<String>()
+            out.addAll(IosDiag.snapshot("m:root:"))
+            out.addAll(IosDiag.snapshot("m:roots"))
+            out.addAll(IosDiag.snapshot("m:compose:"))
+            out.addAll(IosDiag.snapshot("m:blacklist"))
+            out.addAll(IosDiag.snapshot("m:hide:"))
+            out.addAll(IosDiag.snapshot("m:failed:"))
+            out.addAll(IosDiag.snapshot("m:tint:"))
+            out.addAll(IosDiag.snapshot("m:surface:"))
+            out.add(verdict)
+            out
+        }
+    } catch (_: Throwable) {
+        storedModule()
+    }
+
+    fun resetForTest() {
+        try {
+            IosDiag.resetForTest()
+            IosDiagState.resetForTest()
+            synchronized(lock) { entries.clear() }
+            lastReaders = null
+        } catch (_: Throwable) {
+            // A test reset that cannot clear must still not throw.
+        }
+    }
+
+    // ---- generation store (D14) -----------------------------------------------------------------
+
+    private fun ensureScan(surface: IosSurface): ScanResult = synchronized(lock) {
+        val name = surface.name
+        val root = surface.root
+        val entry = entries.getOrPut(name) { SurfaceEntry() }
+        if (root == null) {
+            // No surface means nothing was measured this pass: hand back no scan so the live hide and
+            // verdict builders cannot reuse the previous tree (D14). The recorded snapshot lines still
+            // re-emit through storedReaders/storedModule, so a missing surface stays honestly unmeasured.
+            entry.attached = false
+            return@synchronized ScanResult(entry.generation, null)
+        }
+        val previous = entry.rootRef?.get()
+        val attachedNow = try {
+            root.isAttachedToWindow
+        } catch (_: Throwable) {
+            false
+        }
+        // A new root identity, or a re-attach after a detach, is a new generation: rescan it (D14).
+        val changed = previous !== root || (attachedNow && !entry.attached)
+        if (changed) {
+            entry.rootRef = WeakReference(root)
+            entry.generation += 1
+            entry.scannedGeneration = -1
+            // Drop the old scan so its views (and the tree behind them) are not retained.
+            IosDiagState.remove(name)
+        }
+        entry.attached = attachedNow
+        var scan = IosDiagState.get(name)
+        if (scan == null || entry.scannedGeneration != entry.generation) {
+            scan = IosSlotInventory.scan(name, root)
+            IosDiagState.put(scan)
+            entry.scannedGeneration = entry.generation
+        }
+        ScanResult(entry.generation, scan)
+    }
+
+    // ---- inventory / stock / readers -----------------------------------------------------------
+
+    private fun recordInventory(scan: IosScan, generation: Int) {
+        var shown = 0
+        var trunc = scan.truncated
+        for (slot in scan.slots) {
+            if (shown >= IosDiag.MAX_SLOTS_PER_SURFACE ||
+                IosDiag.count("r:inv:") >= IosDiag.MAX_TOTAL_SLOTS) {
+                trunc = true
+                break
+            }
+            val key = "r:inv:${scan.surface}:$generation:${slot.fact.slot}:${slot.fact.occ}"
+            if (IosDiag.record(key, IosDiagFormat.slotInventory(slot.fact)) || IosDiag.has(key)) {
+                shown++
+            }
+        }
+        IosDiag.record(
+            "r:sum:${scan.surface}:$generation",
+            IosDiagFormat.slotSummary(scan.surface, scan.total, shown, trunc)
+        )
+    }
+
+    private fun stockKey(fact: IosStockFact): String =
+        "r:stock:${fact.surface}:${fact.slot}:${fact.occ}"
+
+    private fun safeStockFacts(context: Context, scan: IosScan): List<IosStockFact> = try {
+        IosStockState.facts(context, scan)
+    } catch (_: Throwable) {
+        emptyList()
+    }
+
+    private fun readerData(
+        context: Context,
+        settings: ModuleSettings?,
+        scans: List<IosScan>,
+        stocks: List<IosStockFact>
+    ): ReaderData {
+        val wifi = try {
+            WifiReader.sample(context, 0, false, false, false)
+        } catch (_: Throwable) {
+            null
+        }
+        val cells = try {
+            CellReader.read(context, SystemReaders.isAirplaneOn(context))
+        } catch (_: Throwable) {
+            null
+        }
+        val battery = try {
+            readStickyBattery(context)
+        } catch (_: Throwable) {
+            null
+        }
+        val generation = try {
+            CellReader.lastGenerationDetail()?.gen
+        } catch (_: Throwable) {
+            null
+        }
+        val stockLabel = stocks.firstOrNull { it.label != "none" }?.label
+        val wifiState = when (wifi?.source) {
+            "active", "connectionInfo" -> "live"
+            "stale" -> "stale"
+            else -> "none"
+        }
+        val cellState = when {
+            cells == null || cells.samples.isEmpty() -> "none"
+            cells.samples.any { it.src == SignalMapping.SRC_UNAVAILABLE } -> "partial"
+            else -> "live"
+        }
+        val batteryState = if (battery != null) "live" else "none"
+        val labelState = when {
+            stockLabel != null -> "stock"
+            !generation.isNullOrBlank() -> "api"
+            else -> "none"
+        }
+        val fact = IosReadersFact(
+            wifi = wifiState,
+            cell = cellState,
+            battery = batteryState,
+            label = labelState,
+            subs = cells?.samples?.size ?: 0
+        )
+        val wifiApi = if (wifi != null && wifi.source != "off") wifi.dots.toString() else null
+        val cellApi = if (cells != null && cells.samples.isNotEmpty()) {
+            val choice = settings?.simChoice ?: "auto"
+            try {
+                SignalMapping.selectCell(
+                    choice,
+                    cells.samples,
+                    cells.defaultDots,
+                    cells.defaultSub,
+                    cells.defaultSrc
+                ).dots.toString()
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+        return ReaderData(
+            fact = fact,
+            wifiApi = wifiApi,
+            cellApi = cellApi,
+            batteryApi = battery?.level?.toString(),
+            labelApi = generation?.takeIf { it.isNotBlank() }
+        )
+    }
+
+    private fun recordStates(scans: List<IosScan>, data: ReaderData, stocks: List<IosStockFact>) {
+        val wifiStock = firstScanned(scans, "wifi")?.let { barsOf(it.view) }
+        recordState("wifi", data.wifiApi, wifiStock, numeric = true)
+
+        val mobileStock = firstScanned(scans, "mobile")?.let { barsOf(it.view) }
+        recordState("cell", data.cellApi, mobileStock, numeric = true)
+
+        val labelStock = stocks.firstOrNull { it.label != "none" }?.label
+        recordState("label", data.labelApi, labelStock, numeric = false)
+
+        val batteryStock = stocks.firstOrNull { it.slot.equals("battery", ignoreCase = true) }
+            ?: stocks.firstOrNull { it.drawable.contains("Battery") }
+        val batteryValue = batteryStock?.level?.takeIf { it != "-" }
+            ?: firstScanned(scans, "battery")?.let { levelOf(it.view) }
+        recordState("battery", data.batteryApi, batteryValue, numeric = true)
+    }
+
+    private fun recordState(piece: String, api: String?, stock: String?, numeric: Boolean) {
+        val source = when {
+            api != null && stock != null -> "both"
+            api != null -> "api"
+            stock != null -> "stock"
+            else -> "none"
+        }
+        if (source == "none") return
+        val disagree = api != null && stock != null && !sameValue(piece, api, stock)
+        val chosen = if (numeric) {
+            if (api != null) "api" else "none"
+        } else {
+            when {
+                stock != null -> "stock"
+                api != null -> "api"
+                else -> "none"
+            }
+        }
+        val reason = when {
+            api == null || stock == null -> "none"
+            disagree -> "vendor_override"
+            else -> "agree"
+        }
+        IosDiag.record(
+            "r:state:$piece",
+            IosDiagFormat.state(
+                IosStateFact(
+                    piece = piece,
+                    source = source,
+                    api = api ?: "none",
+                    stock = stock ?: "none",
+                    chosen = chosen,
+                    disagree = disagree,
+                    reason = reason
+                )
+            )
+        )
+    }
+
+    private fun sameValue(piece: String, api: String, stock: String): Boolean =
+        if (piece == "label") {
+            IosSanitize.label(api) == IosSanitize.label(stock)
+        } else {
+            api == stock
+        }
+
+    private fun firstScanned(scans: List<IosScan>, role: String): IosScannedSlot? =
+        scans.firstNotNullOfOrNull { scan -> scan.slots.firstOrNull { it.fact.role == role } }
+
+    private fun barsOf(view: View): String? = try {
+        val raw = view.contentDescription
+        IosStockState.parseBars(raw).third.takeIf { it != "-" }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun levelOf(view: View): String? = try {
+        val raw = view.contentDescription
+        IosStockState.parseBars(raw).first.takeIf { it != "-" }
+    } catch (_: Throwable) {
+        null
+    }
+
+    // ---- hide -----------------------------------------------------------------------------------
+
+    internal fun hideRequestedFor(fact: IosSlotFact, settings: ModuleSettings?): Boolean {
+        val settingsHide = settings?.hideOtherIcons == true ||
+            matchesHidden(settings?.hiddenStockIcons, fact)
+        // v2 replaces the core icons in place and never view-hides them, so only a non-core role the
+        // settings ask for counts. Duo hides the replaced core kinds itself, so they always count there.
+        return if (settings?.iosMode == true) {
+            !isCore(fact.role) && settingsHide
+        } else {
+            isCore(fact.role) || settingsHide
+        }
+    }
+
+    private fun matchesHidden(csv: String?, fact: IosSlotFact): Boolean {
+        if (csv.isNullOrBlank()) return false
+        val wanted = setOf(fact.slot.lowercase(), fact.role.lowercase())
+        return csv.split(',')
+            .asSequence()
+            .map { it.trim().lowercase() }
+            .any { it.isNotEmpty() && it in wanted }
+    }
+
+    private fun hideState(
+        slot: IosScannedSlot,
+        requested: Boolean
+    ): String {
+        // Any hidden/detached proof means the stock is not drawn, so the slot is proven hidden
+        // regardless of who asked. A drawn slot is a failure only when a hide was requested.
+        return when (proofOf(slot.view)) {
+            IosHideState.HIDDEN, IosHideState.DETACHED -> "proven"
+            IosHideState.DRAWN -> if (requested) "failed" else "stock"
+        }
+    }
+
+    private fun proofOf(view: View): IosHideState = try {
+        IosHideProof.evaluate(iosHideFacts(view))
+    } catch (_: Throwable) {
+        IosHideState.DETACHED
+    }
+
+    private fun hideRoute(requested: Boolean, blacklist: Boolean): String = when {
+        requested && blacklist -> "both"
+        requested -> "view"
+        blacklist -> "blacklist"
+        else -> "none"
+    }
+
+    private fun blacklistContains(fact: IosBlacklistFact, role: String): Boolean {
+        if (!fact.readable) return false
+        val key = when (role) {
+            "wifi" -> "wifi"
+            "mobile" -> "mobile"
+            "battery" -> "battery"
+            else -> return false
+        }
+        return fact.keys.contains(key)
+    }
+
+    private fun isCore(role: String): Boolean =
+        role == "wifi" || role == "mobile" || role == "battery"
+
+    private fun aggregate(states: Collection<String>): String {
+        if (states.isEmpty()) return "none"
+        if (states.any { it == "failed" }) return "failed"
+        if (states.all { it == "proven" }) return "proven"
+        return "stock"
+    }
+
+    private fun culpritOf(view: View): String {
+        val name = try {
+            view.javaClass.simpleName
+        } catch (_: Throwable) {
+            ""
+        }
+        return "${name.ifBlank { "view" }}#${System.identityHashCode(view)}"
+    }
+
+    // ---- verdict --------------------------------------------------------------------------------
+
+    private fun buildVerdict(
+        context: Context,
+        settings: ModuleSettings?,
+        rom: RomAdapter,
+        ordered: List<IosSurface>,
+        surfaceFacts: List<IosSurfaceFact>,
+        scans: List<IosScan>,
+        tints: List<IosTintFact>,
+        hideAggregate: String,
+        perSurfaceCore: Map<String, List<String>>
+    ): String {
+        val family = rom.id
+        val activeFamily = try {
+            IosResourceEngine.activeFamilyForDiagnostics
+        } catch (_: Throwable) {
+            ""
+        }
+        val installed = try {
+            IosBatteryV2.installedFor(family)
+        } catch (_: Throwable) {
+            false
+        }
+        val route = if (activeFamily.isNotEmpty() && installed) "v2" else "none"
+        val supported = try {
+            CapabilityTable.legacyGate(family, "engine")
+        } catch (_: Throwable) {
+            false
+        }
+        val iosRequested = settings?.iosMode == true
+        val readers = lastReaders ?: run {
+            val stocks = if (scans.isEmpty()) {
+                emptyList()
+            } else {
+                scans.flatMap { safeStockFacts(context, it) }
+            }
+            readerData(context, settings, scans, stocks).fact
+        }
+
+        val coverage = try {
+            IosResourceEngine.coverageForDiagnostics
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val byPiece = coverage.associateBy { it.piece }
+        val visibleMobile = scans.sumOf { scan ->
+            scan.slots.count { it.fact.role == "mobile" && it.fact.drawable.contains("Ios") }
+        }
+        val pieces = listOf("wifi", "cell", "label", "battery").map { name ->
+            val cov = byPiece[name]
+            val visible = when (name) {
+                "wifi" -> anyIos(scans, "wifi")
+                "cell" -> visibleMobile > 0 && readers.subs <= visibleMobile
+                "label" -> anyIos(scans, "data")
+                "battery" -> anyIos(scans, "battery")
+                else -> false
+            }
+            val counts = if (name == "battery") batteryCounts() else 0 to 0
+            IosPieceFact(
+                piece = name,
+                resolved = cov?.resolved ?: 0,
+                total = cov?.total ?: 0,
+                visible = visible,
+                installed = name == "battery" && installed,
+                installs = counts.first,
+                failures = counts.second
+            )
+        }
+
+        val doubled = ArrayList<String>(2)
+        val blanks = ArrayList<String>(2)
+        for (scan in scans) {
+            for ((role, slots) in scan.slots.groupBy { it.fact.role }) {
+                if (role !in setOf("wifi", "mobile", "data", "battery")) continue
+                val visible = slots.filter { proofOf(it.view) == IosHideState.DRAWN }
+                val ios = visible.count { it.fact.drawable.contains("Ios") }
+                val stock = visible.count {
+                    !it.fact.drawable.contains("Ios") && it.fact.drawable != "none"
+                }
+                if (ios > 0 && stock > 0) doubled.add(role)
+            }
+            for (slot in scan.slots) {
+                // Only the three replaced core pieces can leave a blank; a hidden `data` row is the
+                // intentionally absent label leaf, not a blank (kept as label evidence instead).
+                if (slot.fact.role !in setOf("wifi", "mobile", "battery")) continue
+                if (proofOf(slot.view) == IosHideState.HIDDEN &&
+                    !slot.fact.drawable.contains("Ios")) {
+                    blanks.add(slot.fact.role)
+                }
+            }
+        }
+
+        val tint = when (route) {
+            "v2" -> "na"
+            "v3" -> if (ordered.all { surface ->
+                    tints.any { it.surface == surface.name && it.color != "none" }
+                }) {
+                "ok"
+            } else {
+                "missing"
+            }
+            else -> "na"
+        }
+
+        val surfaceStates = surfaceFacts.associate { fact ->
+            val coreStates = perSurfaceCore[fact.name].orEmpty()
+            val value = when {
+                !fact.attached -> "unmeasured"
+                aggregate(coreStates) == "failed" -> "failed"
+                // Attached but no core row measured yet: the surface is not ready, never "ok".
+                coreStates.isEmpty() -> "pending"
+                else -> "ok"
+            }
+            fact.name to value
+        }
+
+        val facts = IosVerdictFacts(
+            family = family,
+            route = route,
+            iosRequested = iosRequested,
+            supportedFamily = supported,
+            moduleLoaded = true,
+            surfaces = surfaceStates,
+            hide = hideAggregate,
+            pieces = pieces,
+            doubled = doubled.distinct(),
+            blanks = blanks.distinct(),
+            readers = readers,
+            tint = tint,
+            reason = "none"
+        )
+        return IosVerdict.evaluate(facts).line
+    }
+
+    private fun anyIos(scans: List<IosScan>, role: String): Boolean = scans.any { scan ->
+        scan.slots.any { it.fact.role == role && it.fact.drawable.contains("Ios") }
+    }
+
+    internal fun parseBatteryCounts(line: String?): Pair<Int, Int> {
+        if (line.isNullOrBlank()) return 0 to 0
+        val installs = BATTERY_INSTALLS.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val failures = BATTERY_FAILURES.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        return installs to failures
+    }
+
+    private fun batteryCounts(): Pair<Int, Int> = try {
+        val line = IosBatteryV2.diagnosticLines().firstOrNull { it.contains("installs=") }
+        parseBatteryCounts(line)
+    } catch (_: Throwable) {
+        0 to 0
+    }
+
+    // ---- stored snapshots -----------------------------------------------------------------------
+
+    private fun storedReaders(): List<String> {
+        val out = ArrayList<String>()
+        out.addAll(IosDiag.snapshot("r:inv:"))
+        out.addAll(IosDiag.snapshot("r:sum:"))
+        out.addAll(IosDiag.snapshot("r:stock:"))
+        out.addAll(IosDiag.snapshot("r:readers"))
+        out.addAll(IosDiag.snapshot("r:state:"))
+        return out
+    }
+
+    private fun storedModule(): List<String> {
+        val out = ArrayList<String>()
+        out.addAll(IosDiag.snapshot("m:root:"))
+        out.addAll(IosDiag.snapshot("m:roots"))
+        out.addAll(IosDiag.snapshot("m:compose:"))
+        out.addAll(IosDiag.snapshot("m:blacklist"))
+        out.addAll(IosDiag.snapshot("m:hide:"))
+        out.addAll(IosDiag.snapshot("m:failed:"))
+        out.addAll(IosDiag.snapshot("m:tint:"))
+        out.addAll(IosDiag.snapshot("m:surface:"))
+        return out
+    }
+
+    /** The five surfaces in the documented order, with a missing name kept as a null root. */
+    private fun ordered(surfaces: List<IosSurface>): List<IosSurface> {
+        val byName = try {
+            surfaces.associateBy { it.name }
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+        return ORDER.map { name -> byName[name] ?: IosSurface(name, null) }
+    }
+}
