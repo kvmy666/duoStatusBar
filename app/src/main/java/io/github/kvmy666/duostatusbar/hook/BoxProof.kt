@@ -21,7 +21,8 @@ internal const val DRAWN_VISIBLE_FRACTION = 0.75f
  * A closed set of reasons a view cannot be proven visible. [wire] is the stable report token.
  *
  * Priority (see [BoxProof.evaluate]): detached -> wrong-parent -> visibility (self/ancestor) ->
- * zero-size -> alpha0 -> window-unsized -> window-hidden -> offscreen -> clipped -> ok.
+ * zero-size -> alpha0 -> window-unsized -> window-hidden -> offscreen -> clipped -> ok. A keyguard
+ * surface whose box is off-window is [PENDING]: the lock screen is simply not shown (unlocked).
  */
 internal enum class BoxFailure(val wire: String) {
     OK("ok"),
@@ -35,7 +36,8 @@ internal enum class BoxFailure(val wire: String) {
     WINDOW_HIDDEN("window-hidden"),
     ZERO_SIZE("zero-size"),
     CLIPPED("clipped"),
-    OFFSCREEN("offscreen");
+    OFFSCREEN("offscreen"),
+    PENDING("pending");
 
     /** A position error is re-seated once; the renderer is never swapped for it. */
     val isPositionFault: Boolean get() = this == CLIPPED || this == OFFSCREEN
@@ -132,9 +134,10 @@ internal data class BoxProofResult(
 
     /**
      * The bar is attached where it belongs but is not shown (its own/ancestor visibility or the window
-     * is hidden). This is pending, not a failure: keep the element and leave the stock icons visible.
+     * is hidden), or it is a keyguard surface whose lock screen is not shown. This is pending, not a
+     * failure: keep the element and leave the stock icons visible.
      */
-    val pending: Boolean get() = !ok && BoxProof.isPending(facts)
+    val pending: Boolean get() = !ok && (failure == BoxFailure.PENDING || BoxProof.isPending(facts))
 
     val line: String
         get() = BoxProof.line(
@@ -169,6 +172,28 @@ internal object BoxProof {
         facts.clipped -> BoxFailure.CLIPPED
         else -> BoxFailure.OK
     }
+
+    /**
+     * A6/u1202: the keyguard bar is inflated in the shade window and, while the phone is unlocked,
+     * sits above the window (`rect=[0,-1144,...] visible=[0,0,0,0]`). An attached keyguard element in
+     * the right parent that is merely off-window is [BoxFailure.PENDING] only when the keyguard window
+     * itself is not shown/sized/visible; a visible keyguard window with a genuinely offscreen box stays
+     * [BoxFailure.OFFSCREEN]. The home bar, the shade header and the QS header keep the exact
+     * surface-free classification.
+     */
+    fun evaluate(facts: BoxFacts, surface: String): BoxFailure {
+        val failure = evaluate(facts)
+        if (!isKeyguardSurface(surface)) return failure
+        val keyguardWindowClosed = !facts.shown || !facts.windowSized || !facts.windowVisible
+        val windowFault = failure == BoxFailure.OFFSCREEN ||
+            failure == BoxFailure.WINDOW_HIDDEN ||
+            failure == BoxFailure.WINDOW_UNSIZED
+        return if (keyguardWindowClosed && windowFault) BoxFailure.PENDING else failure
+    }
+
+    /** True for every spelling the hosts use for the lock-screen surface (`keyguard`, `keyguard bar`). */
+    fun isKeyguardSurface(surface: String): Boolean =
+        surface.contains("keyguard", ignoreCase = true)
 
     /**
      * The box the ring's ink actually occupies inside an element view.

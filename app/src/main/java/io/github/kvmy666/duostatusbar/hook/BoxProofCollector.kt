@@ -86,7 +86,7 @@ internal object BoxProofCollector {
             clipped = clipped,
             drawnRect = drawnRect
         )
-        val failure = BoxProof.evaluate(facts)
+        val failure = BoxProof.evaluate(facts, surface)
         return BoxProofResult(
             surface = surface,
             failure = failure,

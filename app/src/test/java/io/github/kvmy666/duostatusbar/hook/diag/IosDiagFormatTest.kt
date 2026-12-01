@@ -201,7 +201,11 @@ class IosDiagFormatTest {
         val line = IosDiagFormat.blacklist(
             IosBlacklistFact(readable = true, keys = listOf("wifi", "mobile"), count = 2, honored = "no")
         )
-        assertEquals("ios blacklist: readable=yes value=wifi,mobile count=2 honored=no", line)
+        assertEquals(
+            "ios blacklist: readable=yes value=wifi,mobile count=2 owned=2 total=2 battery=no " +
+                "wifi=yes mobile=yes airplane=no honored=no",
+            line
+        )
         assertWellFormed(line, 240)
     }
 
@@ -210,7 +214,37 @@ class IosDiagFormatTest {
         val line = IosDiagFormat.blacklist(
             IosBlacklistFact(readable = false, keys = emptyList(), count = 0, honored = "unknown")
         )
-        assertEquals("ios blacklist: readable=no value=none count=0 honored=unknown", line)
+        assertEquals(
+            "ios blacklist: readable=no value=none count=0 owned=0 total=0 battery=no wifi=no " +
+                "mobile=no airplane=no honored=unknown",
+            line
+        )
+        assertWellFormed(line, 240)
+    }
+
+    @Test
+    fun `blacklist line reports owned slot names but never unknown tokens`() {
+        val line = IosDiagFormat.blacklist(
+            IosBlacklistFact(
+                readable = true,
+                keys = listOf("battery", "airplane"),
+                count = 5,
+                honored = "unknown"
+            )
+        )
+        assertEquals(
+            "ios blacklist: readable=yes value=battery,airplane count=2 owned=2 total=5 " +
+                "battery=yes wifi=no mobile=no airplane=yes honored=unknown",
+            line
+        )
+        // The reported count/owned must agree with `value=` and with the four booleans; the raw total
+        // exposes the two unknown tokens without ever printing them.
+        assertTrue("count is the owned key count: $line", line.contains("count=2"))
+        assertTrue("owned is the owned key count: $line", line.contains("owned=2"))
+        assertTrue("total is the raw parsed token count: $line", line.contains("total=5"))
+        assertEquals("2 of the 4 booleans are yes", 2,
+            listOf("battery", "wifi", "mobile", "airplane").count { line.contains("$it=yes") })
+        assertFalse("unknown tokens must never leak: $line", line.contains("unknown_token"))
         assertWellFormed(line, 240)
     }
 
@@ -348,6 +382,17 @@ class IosDiagFormatTest {
         val result = IosVerdict.evaluate(v2Facts().copy(moduleLoaded = false))
         assertEquals("no_evidence", result.device)
         assertWellFormed(result.line, 320)
+    }
+
+    @Test
+    fun `a Duo mode report renders n a instead of a failed hide`() {
+        val result = IosVerdict.evaluate(v2Facts().copy(iosRequested = false))
+        val expected =
+            "ios verdict: family=samsung route=n/a device=n/a " +
+                "surfaces=home:na,keyguard:na,shade:na,qs:na hide=n/a pieces=n/a doubled=none blanks=none " +
+                "readers=wifi:ok,cell:ok,battery:ok,label:ok tint=n/a reason=not_observed"
+        assertEquals(expected, result.line)
+        assertWellFormed(result.line, 360)
     }
 
     @Test

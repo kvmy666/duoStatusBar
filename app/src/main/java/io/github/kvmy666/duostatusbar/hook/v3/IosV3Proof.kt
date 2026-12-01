@@ -1,0 +1,61 @@
+package io.github.kvmy666.duostatusbar.hook.v3
+
+/**
+ * The one attach proof line per creation (`.pm/R28-report.md` "What the v3 engine must implement" /
+ * attach-points §10). Only class names, resource-entry ids and stable tokens are stored: no PII, no
+ * vendor/model/SDK/pixel literal.
+ *
+ * [verdict] is strict: `ok` only when the block is attached, measured and has no hide failure;
+ * otherwise `failed:<reason>`. Work that has not been proven on a device is written as
+ * `unverified`/`pending`, never as success.
+ */
+internal data class IosV3ProofData(
+    val surface: IosV3Surface,
+    val rowClass: String,
+    val batteryClass: String,
+    val batteryId: String,
+    val index: Int,
+    val attachRoute: String,
+    val attachReason: String,
+    val hideRoutes: Map<String, String>,
+    val hideReasons: Map<String, String> = emptyMap(),
+    val hideFailures: List<String>,
+    val tintSource: String,
+    val capsuleFollow: String,
+    val reasserts: Int,
+    val verdict: String
+)
+
+internal object IosV3Proof {
+
+    /** Stable piece order for the `hide=` and `hideReason=` fields. */
+    private val PIECES = listOf("battery", "wifi", "mobile", "data")
+
+    /** Strict verdict: no success without attachment, a measured block and a clean hide pass. */
+    fun verdict(attached: Boolean, measured: Boolean, hideFailures: List<String>): String {
+        if (!attached) return "failed:not_attached"
+        if (!measured) return "failed:unmeasured"
+        if (hideFailures.isNotEmpty()) return "failed:" + hideFailures.joinToString(",")
+        return "ok"
+    }
+
+    /** `v3 attach: surface=… row=… battery=… id=… index=… route=… reason=… hide=… hideReason=… tint=… capsule=… reasserts=… verdict=…` */
+    fun line(p: IosV3ProofData): String = buildString {
+        append("v3 attach: surface=").append(p.surface.name.lowercase())
+        append(" row=").append(p.rowClass)
+        append(" battery=").append(p.batteryClass)
+        append(" id=").append(p.batteryId)
+        append(" index=").append(p.index)
+        append(" route=").append(p.attachRoute)
+        append(" reason=").append(p.attachReason)
+        append(" hide=").append(field(PIECES, p.hideRoutes))
+        append(" hideReason=").append(field(PIECES, p.hideReasons))
+        append(" tint=").append(p.tintSource)
+        append(" capsule=").append(p.capsuleFollow)
+        append(" reasserts=").append(p.reasserts)
+        append(" verdict=").append(p.verdict)
+    }
+
+    private fun field(pieces: List<String>, values: Map<String, String>): String =
+        pieces.joinToString(",") { "$it:${values[it] ?: "-"}" }
+}

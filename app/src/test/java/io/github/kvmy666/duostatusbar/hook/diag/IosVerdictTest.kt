@@ -115,10 +115,15 @@ class IosVerdictTest {
     }
 
     @Test
-    fun `ios off is no evidence`() {
+    fun `ios off is a strict not applicable verdict`() {
         val result = IosVerdict.evaluate(baseV2().copy(iosRequested = false))
-        assertEquals("no_evidence", result.device)
+        assertEquals("n/a", result.device)
         assertEquals("not_observed", result.reason)
+        assertTrue("route must be n/a: ${result.line}", result.line.contains("route=n/a"))
+        assertTrue("hide must be n/a: ${result.line}", result.line.contains("hide=n/a"))
+        assertTrue("surfaces must be n/a: ${result.line}", result.line.contains("surfaces=home:na,keyguard:na,shade:na,qs:na"))
+        assertFalse("a Duo-mode verdict must not claim hide failed: ${result.line}", result.line.contains("hide=failed"))
+        assertFalse("a Duo-mode verdict must not claim no_evidence: ${result.line}", result.line.contains("device=no_evidence"))
     }
 
     @Test
@@ -126,6 +131,19 @@ class IosVerdictTest {
         val result = IosVerdict.evaluate(baseV2().copy(moduleLoaded = false))
         assertEquals("no_evidence", result.device)
         assertEquals("no_evidence", result.reason)
+    }
+
+    @Test
+    fun `ios off wins over an unloaded module and is never no evidence`() {
+        // Regression: the module-loaded check ran first, so a Duo pre-load dump said no_evidence.
+        val result = IosVerdict.evaluate(
+            baseV2().copy(iosRequested = false, moduleLoaded = false)
+        )
+        assertEquals("n/a", result.device)
+        assertEquals("not_observed", result.reason)
+        assertTrue("route must be n/a: ${result.line}", result.line.contains("route=n/a"))
+        assertFalse("a Duo pre-load dump must not claim no_evidence: ${result.line}",
+            result.line.contains("device=no_evidence"))
     }
 
     @Test

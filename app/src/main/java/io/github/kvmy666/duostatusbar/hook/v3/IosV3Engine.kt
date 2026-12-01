@@ -1,0 +1,770 @@
+package io.github.kvmy666.duostatusbar.hook.v3
+
+import android.content.Context
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
+import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.ActiveRegistry
+import io.github.kvmy666.duostatusbar.hook.IosMapping
+import io.github.kvmy666.duostatusbar.hook.LogOnce
+import io.github.kvmy666.duostatusbar.hook.Mode
+import io.github.kvmy666.duostatusbar.hook.ModeKeyController
+import io.github.kvmy666.duostatusbar.hook.ModeRuntime
+import java.util.concurrent.Executor
+
+/**
+ * The hide action the engine drives. The production adapter ([XposedIosV3HideController]) wraps the
+ * in-memory `icon_blacklist` augmenter; tests use a recording fake so no Xposed hook is installed.
+ */
+internal interface IosV3HideController {
+    val available: Boolean
+    fun activate(plan: IosV3HidePlan)
+    fun deactivate()
+}
+
+/**
+ * Production hide action: one blacklist augmenter, created only when the engine starts in iOS mode.
+ * Constructing it installs the vendor hook, so it is never built while iOS mode is inactive.
+ */
+internal class XposedIosV3HideController(
+    classLoader: ClassLoader,
+    userValue: () -> String?
+) : IosV3HideController {
+
+    private val augmenter = IosV3BlacklistAugmenter(classLoader, userValue)
+
+    override val available: Boolean get() = augmenter.available
+
+    override fun activate(plan: IosV3HidePlan) = augmenter.activate(plan)
+
+    override fun deactivate() = augmenter.deactivate()
+}
+
+/** One immutable view of the engine for the app/report; no listener or view is exposed. */
+internal data class IosV3EngineSnapshot(
+    val active: Boolean,
+    val surface: IosV3Surface,
+    val sizeSource: IosV3SizeSource,
+    val pieces: Int,
+    val hideAvailable: Boolean,
+    val hideActive: Boolean,
+    val attached: Boolean,
+    val reason: String
+)
+
+/** Closed outcome of an [IosV3Engine.attach] call. */
+internal sealed class AttachResult {
+    data object Attached : AttachResult()
+    data class Refused(val reason: String) : AttachResult()
+}
+
+/**
+ * [ModeRuntime] adapter so R28 can register `ModeFactory { reg -> IosV3ModeRuntime(engine, reg) }`
+ * without touching the engine. The engine's own `start()` reports assembly via a boolean; a refused
+ * start is surfaced as [IllegalStateException] so [ModeKey] records `factory_threw` and stays OFF.
+ */
+internal class IosV3ModeRuntime(
+    private val engine: IosV3Engine,
+    private val registry: ActiveRegistry
+) : ModeRuntime {
+
+    override val mode: Mode = Mode.IOS
+
+    private var removal: (() -> Unit)? = null
+
+    override fun start() {
+        if (!engine.start()) throw IllegalStateException("v3 refused")
+        removal = registry.register("ios-engine")
+    }
+
+    override fun stop() {
+        runCatching { engine.stop() }
+        removal?.invoke()
+        removal = null
+    }
+}
+
+/**
+ * Assembles the iOS v3 runtime: one [IosV3StateSource], one [IosV3SizeResolver], one
+ * [IosV3PlacementApplier], the hide controller and (lazily) one [IosBlockView] per surface.
+ *
+ * `start()` assembles only while [ModeKeyController] is in [Mode.IOS]; in any other mode it records a
+ * single refusal line and returns false without throwing into System UI. The runtime is not registered
+ * as a `ModeRuntime` here: R28 wraps it, because `ModeRuntime.start()` returns Unit while this
+ * `start()` reports whether it assembled.
+ *
+ * The state listener projects a pushed state, resolves the ink size once through
+ * [IosV3SizeResolver], measures [IosBlockGeometry] and updates the one view; it never polls and never
+ * schedules frames. The hide plan is activated only when [surfaceProver] proves the block on every
+ * surface that owns those slots; otherwise stock icons stay and the plan is recorded inactive.
+ *
+ * `attach()` refuses until R28 measures the vendor attach point. Its future contract: create exactly
+ * one block at the stock battery's birth as its sibling on that surface, reuse the size pinned for the
+ * main bar (only this bar's height caps it), and never reparent or resize it afterwards.
+ *
+ * UNVERIFIED: attach points, blacklist honour, keyguard/shade/QS surfaces and iPhone pixel parity.
+ */
+internal class IosV3Engine(
+    context: Context,
+    private val systemUiPackage: String,
+    private val surface: IosV3Surface = IosV3Surface.HOME,
+    private val gatewayFactory: () -> IosV3Gateway = { AndroidIosV3Gateway(context) },
+    private val surfaceProver: () -> Boolean = { false },
+    private val clockViewProvider: () -> TextView? = { null },
+    private val barRootProvider: () -> View? = { null },
+    private val stockHeightProvider: () -> Int? = { null },
+    private val percentInside: Boolean = false,
+    private val lowThreshold: Int = IosMapping.FALLBACK_LOW_THRESHOLD,
+    private val systemUiClassLoader: ClassLoader = context.classLoader,
+    private val userListProvider: () -> Set<String>? = { null },
+    private val hideUserValue: () -> String? = { null },
+    private val hideFactory: (ClassLoader) -> IosV3HideController = {
+        XposedIosV3HideController(it) { hideUserValue() }
+    },
+    private val familyProvider: () -> String = { "unknown" },
+    private val capabilityGate: (String) -> Boolean = { IosV3Capabilities.enabled(it) }
+) {
+
+    private val appContext: Context = context.applicationContext ?: context
+    private val refusalOnce = LogOnce()
+    private val attachOnce = LogOnce()
+    private val proofOnce = LogOnce()
+
+    /**
+     * Test seam: a direct executor makes the source dispatch synchronously. Production leaves this
+     * null and the source posts on the main looper.
+     */
+    internal var stateExecutor: Executor? = null
+
+    private var source: IosV3StateSource? = null
+    private var sourceHandle: IosV3StateSource.Handle? = null
+    private var resolver: IosV3SizeResolver? = null
+    private var applier: IosV3PlacementApplier? = null
+    private var hide: IosV3HideController? = null
+    private var view: IosBlockView? = null
+    private var lifecycle: IosV3SurfaceLifecycle? = null
+    private var hider: IosV3ViewHider? = null
+    private var rowWatcher: IosV3RowWatcher? = null
+    private var tintReceiver: IosV3TintReceiver? = null
+
+    private var layoutConfig: IosV3LayoutConfig = IosV3LayoutConfig()
+    private var lastState: IosV3BlockState? = null
+    private var lastMetrics: IosV3Metrics? = null
+    private var selectedSize: IosV3Size = IosV3Size(IosV3SizeSource.NONE, 0f, "none")
+    private var lastFollow: IosV3Follow? = null
+    private var lastProof: IosV3ProofData? = null
+
+    private var attachedSurface: IosV3Surface? = null
+    private var attachedRoot: ViewGroup? = null
+    private var attachedNode: IosV3BatteryNode? = null
+    private var hideRoutesSnapshot: Map<String, String> = emptyMap()
+    private var hideReasonsSnapshot: Map<String, String> = emptyMap()
+    private var hideFailuresSnapshot: List<String> = emptyList()
+    private var tintSourceSnapshot: String = "seed"
+
+    private var active: Boolean = false
+    private var attached: Boolean = false
+    private var hideAvailable: Boolean = false
+    private var hideActive: Boolean = false
+    private var reason: String = "stopped"
+
+    /**
+     * Builds the runtime only in [Mode.IOS]. Returns false (with one refusal line) in every other mode;
+     * it never throws into System UI. A second call while active is a no-op success.
+     */
+    @Synchronized
+    fun start(): Boolean {
+        if (active) return true
+        val mode = ModeKeyController.current()
+        if (mode != Mode.IOS) return refuse("mode_${mode.name.lowercase()}")
+
+        val family = runCatching { familyProvider() }.getOrDefault("unknown")
+        val allowed = runCatching { capabilityGate(family) }.getOrDefault(false)
+        if (!allowed) return refuse("capability_off:$family")
+
+        val stateSource = source ?: IosV3StateSource(
+            gatewayFactory(),
+            surface,
+            executor = stateExecutor
+        ).also { source = it }
+        resolver()
+        placementApplier()
+        if (hide == null) {
+            val created = hideFactory(systemUiClassLoader)
+            hide = created
+            hideAvailable = created.available
+        }
+
+        sourceHandle = stateSource.addListener(::onState)
+        try {
+            stateSource.start()
+        } catch (_: Throwable) {
+            // A source that cannot start must not leave the engine claiming to be active.
+            sourceHandle?.remove()
+            sourceHandle = null
+            stop()
+            return false
+        }
+        active = true
+        reason = "started"
+        return true
+    }
+
+    /**
+     * Removes the listener, stops the source/hide, restores placement and tears the view down. Clears
+     * every field so nothing (listener, view, hook) survives; safe to call twice.
+     */
+    @Synchronized
+    fun stop() {
+        // Every step is isolated: a throwing fingerprint/hook/view must never leave a listener, source
+        // or view alive, and the engine must always end inactive with its fields cleared.
+        val handle = sourceHandle
+        sourceHandle = null
+        runCatching { handle?.remove() }
+        val stateSource = source
+        source = null
+        runCatching { stateSource?.stop() }
+        runCatching { detachAttachment() }
+        val hideController = hide
+        hide = null
+        hideActive = false
+        hideAvailable = false
+        runCatching { hideController?.deactivate() }
+        applier = null
+        layoutConfig = IosV3LayoutConfig()
+        lastState = null
+        lastMetrics = null
+        lastFollow = null
+        lastProof = null
+        selectedSize = IosV3Size(IosV3SizeSource.NONE, 0f, "none")
+        active = false
+        attached = false
+        reason = "stopped"
+    }
+
+    /** Records the live bar tint; forwarded while active and ignored otherwise (no redraw). */
+    @Synchronized
+    fun setTint(tint: Int) {
+        if (!active) return
+        source?.updateTint(tint)
+    }
+
+    /** Immutable current status, safe to read from the app/report thread. */
+    @Synchronized
+    fun snapshot(): IosV3EngineSnapshot = IosV3EngineSnapshot(
+        active = active,
+        surface = surface,
+        sizeSource = selectedSize.source,
+        pieces = lastMetrics?.pieces?.size ?: 0,
+        hideAvailable = hideAvailable,
+        hideActive = hideActive,
+        attached = attached,
+        reason = reason
+    )
+
+    /**
+     * Attaches one block after the visible battery anchor on [parent], hides the stock occupants,
+     * seeds the tint and records the proof. Refuses without touching [parent] when the engine is not
+     * active, the family capability is off, the finder has no node, or no size can be resolved.
+     */
+    @Synchronized
+    fun attach(
+        surface: IosV3Surface,
+        parent: ViewGroup,
+        anchor: View?,
+        placement: IosV3Placement = IosV3Placement.NONE,
+        config: IosV3LayoutConfig = IosV3LayoutConfig()
+    ): AttachResult {
+        if (!active) return AttachResult.Refused("not_active")
+        // Idempotent only while the block is genuinely in the hierarchy on the same surface/root. A
+        // detached block must not report Attached while the stock battery stays hidden; tear down and
+        // attach for real. Any other target drops the old block first so a refused re-attach can never
+        // leave a block behind or keep the stock battery hidden.
+        if (view != null) {
+            if (attachedSurface == surface && attachedRoot === parent && view?.parent != null) {
+                return AttachResult.Attached
+            }
+            detachAttachment()
+        }
+        val family = runCatching { familyProvider() }.getOrDefault("unknown")
+        val allowed = runCatching { capabilityGate(family) }.getOrDefault(false)
+        if (!allowed) return AttachResult.Refused("capability_off")
+
+        val result = try {
+            IosV3BatteryFinder.find(surface, parent)
+        } catch (_: Throwable) {
+            return refuseAttach(surface, "find_threw")
+        }
+        val node = when (result) {
+            is IosV3FindResult.Found -> result.node
+            is IosV3FindResult.None -> return refuseAttach(surface, result.reason)
+        }
+
+        val state = lastState ?: try {
+            ensureSource().snapshot().also { lastState = it }
+        } catch (_: Throwable) {
+            return refuseAttach(surface, "state_unavailable")
+        }
+        val size = resolver().resolve(appContext, barRootProvider(), clockViewProvider())
+        resolver().logOnce(size, surface.name.lowercase())
+        selectedSize = size
+        if (size.source == IosV3SizeSource.NONE) return refuseAttach(surface, "size_none")
+
+        val metrics = IosBlockGeometry.measure(
+            state,
+            size.px,
+            density(),
+            config,
+            percentInside
+        )
+        lastMetrics = metrics
+        layoutConfig = config
+
+        val adoption = lifecycle().adopt(surface, parent)
+        val block: View
+        val baseProof: IosV3ProofData
+        when (adoption) {
+            is IosV3Adoption.Attached -> {
+                block = adoption.block
+                baseProof = adoption.proof
+            }
+            is IosV3Adoption.Same -> {
+                block = adoption.block
+                baseProof = adoption.proof
+            }
+            is IosV3Adoption.None -> return refuseAttach(surface, adoption.reason)
+        }
+        val blockView = block as? IosBlockView
+        blockView?.setBlock(state, metrics, lowThreshold, percentInside)
+        view = blockView
+        attached = true
+        attachedSurface = surface
+        attachedRoot = parent
+        attachedNode = node
+
+        placementApplier().apply(
+            block,
+            node.row,
+            placement,
+            endAligned(node.row),
+            node.row.height
+        )
+
+        bindWatchers(surface, node, block)
+
+        val pass = hidePass(surface, parent, node)
+        hideRoutesSnapshot = pass.routes
+        hideReasonsSnapshot = pass.reasons
+        hideFailuresSnapshot = pass.failures
+        lastProof = buildProof(
+            baseProof,
+            node,
+            pass.routes,
+            pass.reasons,
+            pass.failures,
+            tintSourceSnapshot
+        )
+        lastProof?.let { emitProof(it) }
+        return AttachResult.Attached
+    }
+
+    /**
+     * Test-only attach: creates the one block view, sizes it once from the current metrics, adds it to
+     * [parent] and applies [placement] once. A second call replaces the previous block without leaking.
+     */
+    internal fun attachForTest(
+        parent: ViewGroup,
+        anchor: View? = null,
+        placement: IosV3Placement = IosV3Placement.NONE,
+        config: IosV3LayoutConfig = IosV3LayoutConfig()
+    ): AttachResult {
+        removeView()
+        layoutConfig = config
+        val state = lastState ?: ensureSource().snapshot()
+        val size = resolver().resolve(appContext, barRootProvider(), clockViewProvider())
+        selectedSize = size
+        val metrics = if (size.source != IosV3SizeSource.NONE) {
+            IosBlockGeometry.measure(state, size.px, density(), config, percentInside)
+        } else {
+            null
+        }
+        val block = IosBlockView(appContext)
+        val width = metrics?.drawWidth ?: 0
+        val height = metrics?.drawHeight ?: 0
+        block.layoutParams = ViewGroup.MarginLayoutParams(width, height)
+        if (metrics != null) {
+            lastMetrics = metrics
+            block.setBlock(state, metrics, lowThreshold, percentInside)
+        }
+        parent.addView(block)
+        placementApplier().apply(
+            block,
+            parent,
+            placement,
+            endAligned(parent),
+            parent.height
+        )
+        view = block
+        attached = true
+        return AttachResult.Attached
+    }
+
+    /** Test-only: the source owns exactly the listener [start] registered, and none after [stop]. */
+    internal fun listenerCountForTest(): Int = source?.listenerCount ?: 0
+
+    @Synchronized
+    private fun onState(state: IosV3BlockState) {
+        // This runs on a SystemUI callback thread: nothing may escape from here.
+        try {
+            lastState = state
+            val resolver = resolver()
+            val size = resolver.resolve(appContext, barRootProvider(), clockViewProvider())
+            resolver.logOnce(size, surfaceKey())
+            selectedSize = size
+
+            if (size.source != IosV3SizeSource.NONE) {
+                val metrics = IosBlockGeometry.measure(
+                    state,
+                    size.px,
+                    density(),
+                    layoutConfig,
+                    percentInside
+                )
+                lastMetrics = metrics
+                view?.setBlock(state, metrics, lowThreshold, percentInside)
+            }
+
+            runCatching { hider?.reassertIfNeeded() }
+            val verifySurface = attachedSurface
+            if (attached && verifySurface != null && lifecycle != null) {
+                val root = attachedRoot
+                val verified = runCatching { lifecycle?.verify(verifySurface) }.getOrNull()
+                // A vendor row replacement returns a new block: rebind the node, watchers and hide pass
+                // to it and paint the current state before proving.
+                if (verified is IosV3Adoption.Attached) {
+                    rebindRow(verifySurface, verified.block)
+                }
+                val base = when (verified) {
+                    is IosV3Adoption.Attached -> verified.proof
+                    is IosV3Adoption.Same -> {
+                        // Only a *visible* node that differs from the attached one means the vendor
+                        // re-showed the battery under a new view; then the hide pass must follow it.
+                        // Our own hidden anchor has no visible node, so the existing hide snapshots stay.
+                        if (root != null) {
+                            val visible = foundNode(verifySurface, root)
+                            if (visible != null && visible.view !== attachedNode?.view) {
+                                bindWatchers(verifySurface, visible, view ?: verified.block)
+                                attachedNode = visible
+                                val pass = hidePass(verifySurface, root, visible)
+                                hideRoutesSnapshot = pass.routes
+                                hideReasonsSnapshot = pass.reasons
+                                hideFailuresSnapshot = pass.failures
+                            }
+                        }
+                        verified.proof
+                    }
+                    is IosV3Adoption.None -> {
+                        // A transient miss fails this proof; never rebuild an `ok` from the last one.
+                        addFailure("verify:${verified.reason}")
+                        lastProof
+                    }
+                    null -> lastProof
+                }
+                val node = attachedNode
+                if (base != null && node != null) {
+                    val proof = buildProof(
+                        base,
+                        node,
+                        hideRoutesSnapshot,
+                        hideReasonsSnapshot,
+                        hideFailuresSnapshot,
+                        tintSourceSnapshot
+                    )
+                    lastProof = proof
+                    emitProof(proof)
+                }
+            }
+
+            applyHide()?.let { addFailure(it) }
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** One row/block rebind after a vendor row replacement; every listener and the hide pass follow it. */
+    private fun rebindRow(surface: IosV3Surface, block: View) {
+        val updated = block as? IosBlockView
+        if (updated != null) {
+            view = updated
+            val currentState = lastState
+            val currentMetrics = lastMetrics
+            if (currentState != null && currentMetrics != null) {
+                updated.setBlock(currentState, currentMetrics, lowThreshold, percentInside)
+            }
+        }
+        val root = attachedRoot
+        if (root == null) {
+            addFailure("verify:no_root")
+            return
+        }
+        when (val found = findNode(surface, root)) {
+            is IosV3FindResult.Found -> {
+                attachedNode = found.node
+                bindWatchers(surface, found.node, block)
+                // Never restore the old row's hidden nodes: the whole-root hide pass hides the new
+                // node while the previously hidden ones stay GONE, so a surviving old row cannot
+                // re-show a second battery beside the block.
+                val pass = hidePass(surface, root, found.node)
+                hideRoutesSnapshot = pass.routes
+                hideReasonsSnapshot = pass.reasons
+                hideFailuresSnapshot = pass.failures
+            }
+            is IosV3FindResult.None -> addFailure("verify:${found.reason}")
+        }
+    }
+
+    private fun findNode(surface: IosV3Surface, root: View): IosV3FindResult =
+        runCatching { IosV3BatteryFinder.find(surface, root) }
+            .getOrElse { IosV3FindResult.None("find_threw") }
+
+    private fun foundNode(surface: IosV3Surface, root: View): IosV3BatteryNode? =
+        (findNode(surface, root) as? IosV3FindResult.Found)?.node
+
+    /** Rebinds the row watcher and tint receiver to the node/block that currently owns the slot. */
+    private fun bindWatchers(surface: IosV3Surface, node: IosV3BatteryNode, block: View) {
+        rowWatcher?.detach()
+        rowWatcher = IosV3RowWatcher(surface) { lastFollow = it }.also {
+            runCatching { it.attach(node.row, block) }
+        }
+
+        val seed = IosV3TintReader.seed(node.view)
+        tintReceiver?.detach()
+        val receiver = IosV3TintReceiver { setTint(it) }
+        val receiverAttached = runCatching { receiver.attach(node.view) }.getOrDefault(false)
+        tintReceiver = receiver
+        tintSourceSnapshot = if (receiverAttached) "receiver" else seed.source
+    }
+
+    /**
+     * Routes and applies every occupied slot for [node]. A blacklist complement for a piece that is not
+     * an IOS-owned slot (the `data` leaf) is a named failure, never a recorded success.
+     */
+    private fun hidePass(
+        surface: IosV3Surface,
+        parent: ViewGroup,
+        node: IosV3BatteryNode
+    ): IosV3HidePass {
+        val proven = runCatching { surfaceProver() }.getOrDefault(false)
+        val userKnown = runCatching { userListProvider() != null }.getOrDefault(false)
+        val blacklistUsable = proven && userKnown && hide?.available == true
+        val routes = LinkedHashMap<String, String>()
+        val reasons = LinkedHashMap<String, String>()
+        val failures = ArrayList<String>()
+        var blacklistNeeded = false
+        for (piece in HIDE_PIECES) {
+            val decision = IosV3HideRouter.route(surface, parent, piece, node, proven)
+            val outcome = runCatching { hider().hide(decision) }.getOrElse {
+                failures += "$piece:hide_threw"
+                null
+            }
+            routes[piece] = decision.kind.name.lowercase()
+            reasons[piece] = decision.reason
+            if (outcome != null) failures += outcome.failures
+            if (decision.kind == IosV3HideRouteKind.BLACKLIST) {
+                if (piece !in IosV3HidePlan.IOS_OWNED) {
+                    failures += "$piece:blacklist_no_slot"
+                } else if (blacklistUsable) {
+                    blacklistNeeded = true
+                } else {
+                    failures += "$piece:blacklist_unavailable"
+                }
+            }
+        }
+        if (blacklistNeeded) applyHide()?.let { failures += it }
+        return IosV3HidePass(routes, reasons, failures)
+    }
+
+    private fun addFailure(failure: String) {
+        if (failure !in hideFailuresSnapshot) hideFailuresSnapshot = hideFailuresSnapshot + failure
+    }
+
+    /**
+     * The list is global: only a proven block on every surface and a hide controller whose hook is
+     * actually installed may add the owned slots. A null user list means the owner is not wired, so hide
+     * stays inactive rather than restoring an empty list over the user's real `icon_blacklist`.
+     *
+     * Returns a named failure when activation was required but could not happen, so the proof records it.
+     */
+    private fun applyHide(): String? {
+        val hideController = hide ?: return "hide:unavailable"
+        if (!hideController.available) {
+            if (hideActive) {
+                runCatching { hideController.deactivate() }
+                hideActive = false
+            }
+            return "hide:unavailable"
+        }
+        val userList = userListProvider()
+        if (userList == null) {
+            if (hideActive) {
+                runCatching { hideController.deactivate() }
+                hideActive = false
+            }
+            return null
+        }
+        val plan = IosV3HidePlan(
+            userList = userList,
+            owned = IosV3HidePlan.IOS_OWNED.toSet(),
+            enabled = true,
+            provenOnAllSurfaces = surfaceProver()
+        )
+        if (plan.active) {
+            val activated = runCatching { hideController.activate(plan) }.isSuccess
+            hideActive = activated
+            return if (activated) null else "hide:unavailable"
+        } else if (hideActive) {
+            runCatching { hideController.deactivate() }
+            hideActive = false
+        }
+        return null
+    }
+
+    /**
+     * Drops the attached block and every listener without touching the source or the hide controller.
+     * Each step is isolated so one throwing field cannot block the rest of the teardown.
+     */
+    private fun detachAttachment() {
+        runCatching { rowWatcher?.detach() }
+        rowWatcher = null
+        runCatching { tintReceiver?.detach() }
+        tintReceiver = null
+        runCatching { lifecycle?.releaseAll() }
+        lifecycle = null
+        runCatching { hider?.restoreAll() }
+        hider = null
+        runCatching { removeView() }
+        attachedSurface = null
+        attachedRoot = null
+        attachedNode = null
+        lastProof = null
+        hideRoutesSnapshot = emptyMap()
+        hideReasonsSnapshot = emptyMap()
+        hideFailuresSnapshot = emptyList()
+        tintSourceSnapshot = "seed"
+    }
+
+    private fun refuse(reason: String): Boolean {
+        this.reason = reason
+        refusalOnce.once(reason) { L.i("v3 engine: refused reason=$reason") }
+        return false
+    }
+
+    private fun refuseAttach(surface: IosV3Surface, reason: String): AttachResult {
+        attachOnce.once("attach-none:${surface.name}:$reason") {
+            L.i("v3 attach: none surface=${surface.name.lowercase()} reason=$reason")
+        }
+        return AttachResult.Refused(reason)
+    }
+
+    private fun buildProof(
+        base: IosV3ProofData,
+        node: IosV3BatteryNode,
+        routes: Map<String, String>,
+        reasons: Map<String, String>,
+        failures: List<String>,
+        tintSource: String
+    ): IosV3ProofData {
+        val block = view
+        val attachedNow = block?.parent != null
+        val measured = (block?.width ?: 0) > 0 && (block?.height ?: 0) > 0
+        val reasserts =
+            (lifecycle?.reassertCountForTest(base.surface) ?: 0) + (hider?.reasserts() ?: 0)
+        return base.copy(
+            hideRoutes = routes,
+            hideReasons = reasons,
+            hideFailures = failures,
+            tintSource = tintSource,
+            capsuleFollow = if (block?.parent === node.row) "parent" else "ancestor",
+            reasserts = reasserts,
+            verdict = IosV3Proof.verdict(attachedNow, measured, failures)
+        )
+    }
+
+    private fun emitProof(proof: IosV3ProofData) {
+        val line = IosV3Proof.line(proof)
+        proofOnce.once(line) { L.i(line) }
+    }
+
+    private fun lifecycle(): IosV3SurfaceLifecycle =
+        lifecycle ?: IosV3SurfaceLifecycle(
+            createBlock = { newBlock() },
+            // The lifecycle proof is pending/false; the engine logs only the enriched proof after the
+            // measured hide/tint values are folded in.
+            onProof = { }
+        ).also { lifecycle = it }
+
+    private fun hider(): IosV3ViewHider = hider ?: IosV3ViewHider().also { hider = it }
+
+    private fun newBlock(): IosBlockView {
+        val block = IosBlockView(appContext)
+        val state = lastState
+        val metrics = lastMetrics
+        block.layoutParams = ViewGroup.MarginLayoutParams(
+            metrics?.drawWidth ?: 0,
+            metrics?.drawHeight ?: 0
+        )
+        if (state != null && metrics != null) {
+            block.setBlock(state, metrics, lowThreshold, percentInside)
+        }
+        return block
+    }
+
+    private fun removeView() {
+        val block = view ?: return
+        runCatching { applier?.restore() }
+        runCatching { (block.parent as? ViewGroup)?.removeView(block) }
+        runCatching { block.teardown() }
+        view = null
+        attached = false
+    }
+
+    private fun ensureSource(): IosV3StateSource = source ?: IosV3StateSource(
+        gatewayFactory(),
+        surface,
+        executor = stateExecutor
+    ).also { source = it }
+
+    private fun resolver(): IosV3SizeResolver =
+        resolver ?: IosV3SizeResolver(systemUiPackage) { stockHeightProvider() }
+            .also { resolver = it }
+
+    private fun placementApplier(): IosV3PlacementApplier =
+        applier ?: IosV3PlacementApplier(surfaceKey()).also { applier = it }
+
+    private fun density(): Float =
+        appContext.resources?.displayMetrics?.density?.takeIf { it.isFinite() && it > 0f } ?: 1f
+
+    private fun endAligned(parent: ViewGroup): Boolean {
+        val gravity = when (parent) {
+            is LinearLayout -> parent.gravity
+            else -> Gravity.RIGHT
+        }
+        return IosV3PlacementModel.endAligned(gravity)
+    }
+
+    private fun surfaceKey(): String = surface.name.lowercase()
+
+    /** One hide pass: each piece's route/reason plus every named refusal. */
+    private data class IosV3HidePass(
+        val routes: Map<String, String>,
+        val reasons: Map<String, String>,
+        val failures: List<String>
+    )
+
+    private companion object {
+        /** The slots the block replaces; airplane is deliberately absent (system-owned). */
+        val HIDE_PIECES = listOf("battery", "wifi", "mobile", "data")
+    }
+}

@@ -96,6 +96,21 @@ class IosBlacklistDiagTest {
     }
 
     @Test
+    fun `airplane is a reported slot name and unknown tokens stay unnamed`() {
+        Settings.Secure.putString(context.contentResolver, "icon_blacklist", "airplane,wifi,secret_ssid")
+
+        val read = IosBlacklistDiag.read(context)
+        assertEquals(listOf("airplane", "wifi"), read.keys)
+        assertEquals("every distinct parsed token is counted", 3, read.count)
+
+        val line = IosDiagFormat.blacklist(read)
+        assertTrue("airplane must be reported: $line", line.contains("airplane=yes"))
+        assertTrue("wifi must be reported: $line", line.contains("wifi=yes"))
+        assertTrue("an absent slot is no: $line", line.contains("battery=no"))
+        assertFalse("an unknown token must never be printed: $line", line.contains("secret_ssid"))
+    }
+
+    @Test
     fun `blank and literal null are readable with no keys`() {
         for (raw in listOf("", "  ", "null")) {
             Settings.Secure.putString(context.contentResolver, "icon_blacklist", raw)
@@ -127,6 +142,15 @@ class IosBlacklistDiagTest {
     @Test
     fun `honored yes when a keyed slot is hidden without a view hide`() {
         val read = IosBlacklistFact(true, listOf("wifi"), 1, "unknown")
+        val hidden = attached(alpha = 0f)
+        val scans = listOf(scan("home", fact(slot = "wifi", role = "wifi") to hidden))
+
+        assertEquals("yes", IosBlacklistDiag.honored(read, scans) { false })
+    }
+
+    @Test
+    fun `honored ignores the reported airplane key it does not own`() {
+        val read = IosBlacklistFact(true, listOf("airplane", "wifi"), 2, "unknown")
         val hidden = attached(alpha = 0f)
         val scans = listOf(scan("home", fact(slot = "wifi", role = "wifi") to hidden))
 
