@@ -28,8 +28,16 @@ import kotlin.math.roundToInt
  *   dxPx  = inkPx * (legacyOffset / 100)
  *   X dp  = round(dxPx / density), clamped to +/-240
  *
- * The reference visuals are the ones the legacy sliders were tuned against; `simDisplay = "auto"`
- * therefore migrates at the single-SIM reference (the cellular ink box is the single 4-bar block).
+ * The reference visuals are the ones the legacy sliders were tuned against. An explicit
+ * `simDisplay = "dual"` migrates at the stacked dual reference (data bars + other dots), whose ink
+ * box is wider than the single block; `simDisplay = "auto"` keeps the single-SIM reference (the
+ * 4-bar block) and is UNVERIFIED for a real dual phone, because auto cannot prove which block the
+ * runtime drew.
+ *
+ * A legacy slider is read with the same landscape→portrait key fallback as [DuoPrefs.readStored]:
+ * a saved landscape row that never wrote a `land_ios_*` column reads the portrait column, so a
+ * landscape element saved before the iOS columns existed migrates from the value the runtime used
+ * rather than from the defaults.
  *
  * Everything is best-effort: a corrupt legacy value falls back to its default and a failure to read
  * the display metrics still writes the defaults and the marker, so app start is never blocked and the
@@ -44,6 +52,13 @@ internal object IosV3Migration {
         cellMode = IosCellMode.SINGLE,
         cellRole = IosCellRole.DATA,
         cellBars = 4f
+    )
+    /** The stacked two-SIM block the legacy cell slider was applied to when `simDisplay = "dual"`. */
+    private val DUAL_CELL_REFERENCE = IosVisual(
+        cellMode = IosCellMode.DUAL,
+        cellRole = IosCellRole.BOTH,
+        cellBars = 2f,
+        cellDots = 3f
     )
     private val WIFI_REFERENCE = IosVisual(wifiLevel = 3f)
     private val BATTERY_REFERENCE = IosVisual(batteryLevel = 60f)
@@ -96,11 +111,29 @@ internal object IosV3Migration {
         } else {
             max(width, 1)
         }
-        val cell = piece(p, prefix, IosIconKind.CELL, CELL_REFERENCE, screenPx, density)
+        val cell = piece(p, prefix, IosIconKind.CELL, cellReference(p, prefix), screenPx, density)
         val wifi = piece(p, prefix, IosIconKind.WIFI, WIFI_REFERENCE, screenPx, density)
         val battery = piece(p, prefix, IosIconKind.BATTERY, BATTERY_REFERENCE, screenPx, density)
         return Placement(cell, wifi, battery)
     }
+
+    /**
+     * The cell ink reference for the stored SIM layout. `"dual"` draws the stacked bars+dots block;
+     * every other value (including `"auto"`) keeps the single 4-bar block.
+     */
+    private fun cellReference(p: SharedPreferences, prefix: String): IosVisual =
+        if (legacySimDisplay(p, prefix) == DuoPrefs.SIM_DISPLAY_DUAL) {
+            DUAL_CELL_REFERENCE
+        } else {
+            CELL_REFERENCE
+        }
+
+    private fun legacySimDisplay(p: SharedPreferences, prefix: String): String =
+        runCatching {
+            p.getString(legacyKey(p, prefix, DuoPrefs.COL_SIM_DISPLAY), DuoPrefs.SIM_DISPLAY_AUTO)
+        }.getOrNull()
+            ?.let { DuoPrefs.normalizeSimDisplay(it) }
+            ?: DuoPrefs.SIM_DISPLAY_AUTO
 
     private fun piece(
         p: SharedPreferences,
@@ -110,8 +143,8 @@ internal object IosV3Migration {
         screenPx: Int,
         density: Float
     ): Piece {
-        val offset = legacyInt(p, offsetColumn(kind, prefix), 0)
-        val scale = legacyInt(p, scaleColumn(kind, prefix), DuoPrefs.DEFAULT_IOS_V3_SCALE)
+        val offset = legacyInt(p, legacyKey(p, prefix, offsetColumn(kind)), 0)
+        val scale = legacyInt(p, legacyKey(p, prefix, scaleColumn(kind)), DuoPrefs.DEFAULT_IOS_V3_SCALE)
             .coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE)
         return Piece(
             x = offsetDp(kind, reference, offset, scale, screenPx, density),
@@ -141,13 +174,20 @@ internal object IosV3Migration {
     private fun legacyInt(p: SharedPreferences, key: String, default: Int): Int =
         runCatching { p.getInt(key, default) }.getOrDefault(default)
 
-    private fun offsetColumn(kind: IosIconKind, prefix: String): String = prefix + when (kind) {
+    /**
+     * Mirrors [DuoPrefs.readStored]'s landscape→portrait fallback: a `land_` column the saved
+     * landscape row never wrote reads the portrait column instead of the factory default.
+     */
+    private fun legacyKey(p: SharedPreferences, prefix: String, column: String): String =
+        if (prefix == DuoPrefs.LAND_PREFIX && !p.contains(prefix + column)) column else prefix + column
+
+    private fun offsetColumn(kind: IosIconKind): String = when (kind) {
         IosIconKind.CELL -> DuoPrefs.COL_IOS_CELL_OFFSET
         IosIconKind.WIFI -> DuoPrefs.COL_IOS_WIFI_OFFSET
         IosIconKind.BATTERY -> DuoPrefs.COL_IOS_BATTERY_OFFSET
     }
 
-    private fun scaleColumn(kind: IosIconKind, prefix: String): String = prefix + when (kind) {
+    private fun scaleColumn(kind: IosIconKind): String = when (kind) {
         IosIconKind.CELL -> DuoPrefs.COL_IOS_CELL_SCALE
         IosIconKind.WIFI -> DuoPrefs.COL_IOS_WIFI_SCALE
         IosIconKind.BATTERY -> DuoPrefs.COL_IOS_BATTERY_SCALE

@@ -185,6 +185,76 @@ class IosV3MigrationTest {
     }
 
     @Test
+    fun `landscape inherits portrait legacy sliders when it has no land ios keys`() {
+        existingStore(
+            mapOf(
+                DuoPrefs.COL_IOS_BATTERY_OFFSET to 10,
+                DuoPrefs.COL_IOS_BATTERY_SCALE to 150,
+                DuoPrefs.COL_IOS_CELL_OFFSET to -10
+            ),
+            landscapeSet = true
+        )
+
+        val portrait = DuoPrefs.read(context, DuoOrientation.PORTRAIT)
+        // Portrait screen = min(1272, 2400) = 1272 px, unit = 1272 * 0.03489 / 100 = 0.4438008:
+        //   battery 207.2 * 0.4438008 * 1.5 * 0.10 / 3 = 4.598 -> 5 dp
+        //   cell    142.9 * 0.4438008 * 1.00 * -0.10 / 3 = -2.114 -> -2 dp
+        assertEquals(5, portrait.iosV3BatteryX)
+        assertEquals(150, portrait.iosV3BatteryScale)
+        assertEquals(-2, portrait.iosV3CellX)
+
+        val landscape = DuoPrefs.read(context, DuoOrientation.LANDSCAPE)
+
+        assertEquals(DuoPrefs.IOS_V3_ADVANCED, landscape.iosV3Mode)
+        // The scale is the inherited portrait legacy value, never the 100 default.
+        assertEquals(150, landscape.iosV3BatteryScale)
+        assertTrue("landscape must not fall back to the default scale", landscape.iosV3BatteryScale != 100)
+        // The same inherited legacy value is evaluated at the landscape screen (max 2400 px),
+        // matching the explicit-land test above: unit = 2400 * 0.03489 / 100 = 0.83736:
+        //   battery 207.2 * 0.83736 * 1.5 * 0.10 / 3 = 8.675 -> 9 dp (portrait 5)
+        //   cell    142.9 * 0.83736 * 1.00 * -0.10 / 3 = -3.989 -> -4 dp (portrait -2)
+        // Before the fix both were 0 because the missing land keys read their defaults.
+        assertEquals(9, landscape.iosV3BatteryX)
+        assertEquals(-4, landscape.iosV3CellX)
+        assertTrue("landscape battery must not fall back to the default offset", landscape.iosV3BatteryX != 0)
+        assertTrue("landscape cell must not fall back to the default offset", landscape.iosV3CellX != 0)
+    }
+
+    @Test
+    fun `explicit dual sim migrates the cell offset from the dual ink box`() {
+        existingStore(
+            mapOf(
+                DuoPrefs.COL_SIM_DISPLAY to DuoPrefs.SIM_DISPLAY_DUAL,
+                DuoPrefs.COL_IOS_CELL_OFFSET to 10,
+                DuoPrefs.COL_IOS_CELL_SCALE to 100
+            )
+        )
+
+        val settings = DuoPrefs.read(context, DuoOrientation.PORTRAIT)
+
+        // Dual BOTH ink box = Cell.DUAL_BLOCK_W = 3 * 40.3 + 27 = 147.9 units (the single block is
+        // 142.9). Screen = min(1272, 2400) = 1272 px, unit = 1272 * 0.03489 / 100 = 0.4438008:
+        //   inkPx = 147.9 * 0.4438008 * 1.00 = 65.638 px
+        //   dxPx  = 65.638 * 0.10 = 6.564 px
+        //   X dp  = 6.564 / 3.0 = 2.188 -> 2 dp
+        assertEquals(2, settings.iosV3CellX)
+        assertEquals(100, settings.iosV3CellScale)
+
+        // At the pinned 10 % the single and dual references happen to round to the same integer, so
+        // pin one case where they differ: at 100 % the dual box is 22 dp, the single box 21 dp.
+        existingStore(
+            mapOf(
+                DuoPrefs.COL_SIM_DISPLAY to DuoPrefs.SIM_DISPLAY_DUAL,
+                DuoPrefs.COL_IOS_CELL_OFFSET to 100,
+                DuoPrefs.COL_IOS_CELL_SCALE to 100
+            )
+        )
+        val wide = DuoPrefs.read(context, DuoOrientation.PORTRAIT)
+        // 147.9 * 0.4438008 * 1.00 * 1.00 / 3 = 21.879 -> 22 (single: 142.9 -> 21.14 -> 21).
+        assertEquals(22, wide.iosV3CellX)
+    }
+
+    @Test
     fun `landscape that was never saved keeps the portrait fallback and writes no land v3 keys`() {
         existingStore(
             mapOf(
