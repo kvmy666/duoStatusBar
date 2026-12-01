@@ -1449,4 +1449,31 @@ class SettingsChannelTest {
         assertNull(row.installId)
     }
 
+    @Test
+    fun `an old 153 value bridge push keeps v3 beta off and a 155 value push round trips`() {
+        // The beta pair is the last portrait+landscape pair in BRIDGE_COLUMNS: a schema-2 build that
+        // predates it pushes 153 values, and the new column must fall back to off rather than shift.
+        val full = DuoSettingsProvider.bridgeRowFor(DuoSettings(iosV3Beta = true), 1L)
+        assertEquals("the bridge layout carries the beta pair", 155, full.size)
+        val old = full.toList().dropLast(2)
+        assertEquals(153, old.size)
+
+        val newCursor = MatrixCursor(DuoPrefs.COLUMNS).apply {
+            addRow(DuoSettingsClient.bridgeValuesToRow(full.toList()))
+        }
+        newCursor.moveToFirst()
+        assertTrue(
+            DuoSettingsClient.fromCursor(newCursor, Configuration.ORIENTATION_PORTRAIT).iosV3Beta
+        )
+
+        val oldCursor = MatrixCursor(DuoPrefs.COLUMNS).apply {
+            addRow(DuoSettingsClient.bridgeValuesToRow(old))
+        }
+        oldCursor.moveToFirst()
+        val oldRow = DuoSettingsClient.fromCursor(oldCursor, Configuration.ORIENTATION_PORTRAIT)
+        assertFalse("a missing beta column must keep v2", oldRow.iosV3Beta)
+        val oldLandscape = DuoSettingsClient.fromCursor(oldCursor, Configuration.ORIENTATION_LANDSCAPE)
+        assertFalse("a missing landscape beta column must keep v2", oldLandscape.iosV3Beta)
+    }
+
 }

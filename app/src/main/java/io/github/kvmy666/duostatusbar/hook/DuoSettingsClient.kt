@@ -147,7 +147,9 @@ internal data class ModuleSettings(
     val iosV3WifiScale: Int = DuoPrefs.DEFAULT_IOS_V3_SCALE,
     val iosV3BatteryX: Int = 0,
     val iosV3BatteryY: Int = 0,
-    val iosV3BatteryScale: Int = DuoPrefs.DEFAULT_IOS_V3_SCALE
+    val iosV3BatteryScale: Int = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+    /** R29: the opt-in that makes iOS mode use the v3 engine on a known family. Off keeps v2. */
+    val iosV3Beta: Boolean = false
 ) {
     /** Whether Do Not Disturb may take the middle of the ring. */
     val showDnd: Boolean get() = DuoPrefs.dndInMiddle(dndMode)
@@ -237,7 +239,8 @@ internal data class ModuleSettings(
             iosV3WifiScale = DuoPrefs.DEFAULT_IOS_V3_SCALE,
             iosV3BatteryX = 0,
             iosV3BatteryY = 0,
-            iosV3BatteryScale = DuoPrefs.DEFAULT_IOS_V3_SCALE
+            iosV3BatteryScale = DuoPrefs.DEFAULT_IOS_V3_SCALE,
+            iosV3Beta = false
         )
     }
 }
@@ -812,7 +815,9 @@ internal object DuoSettingsClient {
         iosV3BatteryScale = cursor.optionalInt(
             DuoPrefs.COL_IOS_V3_BATTERY_SCALE,
             DuoPrefs.DEFAULT_IOS_V3_SCALE
-        ).coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE)
+        ).coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+        // R29: optional, so an app that predates the beta opt-in keeps v2 (off).
+        iosV3Beta = cursor.optionalBool(DuoPrefs.COL_IOS_V3_BETA, false)
         )
     }
 
@@ -964,7 +969,8 @@ internal object DuoSettingsClient {
             iosV3BatteryY = int(DuoPrefs.COL_IOS_V3_BATTERY_Y, portrait.iosV3BatteryY)
                 .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
             iosV3BatteryScale = int(DuoPrefs.COL_IOS_V3_BATTERY_SCALE, portrait.iosV3BatteryScale)
-                .coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE)
+                .coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            iosV3Beta = bool(DuoPrefs.COL_IOS_V3_BETA, portrait.iosV3Beta)
         )
     }
 
