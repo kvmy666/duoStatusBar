@@ -13,7 +13,7 @@ interface ModeRuntime {
     fun stop()
 }
 
-interface ModeFactory {
+fun interface ModeFactory {
     /**
      * Builds the runtime for the mode being entered. The key passes its fresh [ActiveRegistry] so the
      * runtime can register every listener/hook it owns; a label still registered after [ModeRuntime.stop]

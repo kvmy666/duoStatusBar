@@ -19,6 +19,7 @@ import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,6 +89,7 @@ class IosDiagBlockTest {
         IosDiagBlock.resetForTest()
         DuoGuard.resetForTest()
         BarTint.reset()
+        IosV3Status.reset()
         IosResourceEngine.resetEvidenceForTest()
         IosResourceEngine.deactivate()
         IosBatteryV2.resetCountersForTest()
@@ -100,6 +102,7 @@ class IosDiagBlockTest {
         IosDiagBlock.resetForTest()
         DuoGuard.resetForTest()
         BarTint.reset()
+        IosV3Status.reset()
         IosBatteryV2.setOwnerHooksForTest(oplusHooked = false, aospHooked = false, oplusBinderHooked = false)
         Settings.Secure.putString(context.contentResolver, "icon_blacklist", "")
     }
@@ -189,6 +192,30 @@ class IosDiagBlockTest {
         assertTrue("verdict: $verdict", verdict!!.contains("device=broken") ||
             verdict.contains("device=degraded"))
         assertFalse("verdict: $verdict", verdict.contains("device=works"))
+    }
+
+    @Test
+    fun `an active v3 runtime names the v3 route and the beta flag`() {
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("samsung"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertTrue("verdict: $verdict", verdict!!.contains("route=v3"))
+        assertTrue("verdict: $verdict", verdict.contains("beta=on "))
+    }
+
+    @Test
+    fun `a beta off dump keeps the v2 route and beta off`() {
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("samsung"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertTrue("verdict: $verdict", verdict!!.contains("beta=off "))
+        assertFalse("verdict: $verdict", verdict.contains("route=v3"))
     }
 
     @Test

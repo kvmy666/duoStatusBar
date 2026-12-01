@@ -126,6 +126,8 @@ internal data class IosVerdictFacts(
     val readers: IosReadersFact,
     val tint: String,
     val reason: String,
+    /** R29: the persisted v3 beta opt-in, so the line says which engine path was requested. */
+    val beta: Boolean = false,
     /** The opaque install id (random UUID) carried on the gated verdict line; blank omits the field. */
     val install: String = ""
 )

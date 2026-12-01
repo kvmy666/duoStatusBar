@@ -18,6 +18,7 @@ import io.github.kvmy666.duostatusbar.hook.readStickyBattery
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import java.lang.ref.WeakReference
 
 /** The live hide-proof facts for [view], or null when any property read throws (unreadable). */
@@ -828,7 +829,16 @@ internal object IosDiagBlock {
         } catch (_: Throwable) {
             false
         }
-        val route = if (activeFamily.isNotEmpty() && installed) "v2" else "none"
+        val v3Active = try {
+            IosV3Status.active
+        } catch (_: Throwable) {
+            false
+        }
+        val route = when {
+            v3Active -> "v3"
+            activeFamily.isNotEmpty() && installed -> "v2"
+            else -> "none"
+        }
         val supported = try {
             CapabilityTable.legacyGate(family, "engine")
         } catch (_: Throwable) {
@@ -951,6 +961,11 @@ internal object IosDiagBlock {
             readers = readers,
             tint = tint,
             reason = "none",
+            beta = try {
+                IosV3Status.beta
+            } catch (_: Throwable) {
+                false
+            },
             install = install
         )
         return IosVerdict.evaluate(facts).line

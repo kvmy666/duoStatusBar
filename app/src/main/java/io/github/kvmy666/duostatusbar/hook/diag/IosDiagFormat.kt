@@ -305,6 +305,7 @@ internal object IosDiagFormat {
         val pieces = if (na) "n/a" else piecesField(facts)
         val tint = if (na) "n/a" else tintValue(facts)
         val line = "ios verdict: family=${token(facts.family)} route=$route " +
+            "beta=${if (facts.beta) "on" else "off"} " +
             "device=${pick(result.device, DEVICES, "no_evidence")} surfaces=$surfaces " +
             "hide=$hide pieces=$pieces " +
             "doubled=${listField(facts.doubled)} blanks=${listField(facts.blanks)} " +

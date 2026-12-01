@@ -359,7 +359,7 @@ class IosDiagFormatTest {
     fun `verdict line v2`() {
         val result = IosVerdict.evaluate(v2Facts())
         val expected =
-            "ios verdict: family=samsung route=v2 device=works surfaces=home:na,keyguard:na,shade:na," +
+            "ios verdict: family=samsung route=v2 beta=off device=works surfaces=home:na,keyguard:na,shade:na," +
                 "qs:na hide=proven pieces=wifi:ok,cell:ok,label:ok,battery:ok doubled=none blanks=none " +
                 "readers=wifi:ok,cell:ok,battery:ok,label:ok tint=na reason=none"
         assertEquals(expected, result.line)
@@ -370,11 +370,19 @@ class IosDiagFormatTest {
     fun `verdict line v3`() {
         val result = IosVerdict.evaluate(v3Facts())
         val expected =
-            "ios verdict: family=samsung route=v3 device=works surfaces=home:ok,keyguard:ok,shade:ok," +
+            "ios verdict: family=samsung route=v3 beta=off device=works surfaces=home:ok,keyguard:ok,shade:ok," +
                 "qs:na hide=proven pieces=wifi:ok,cell:ok,label:ok,battery:ok doubled=none blanks=none " +
                 "readers=wifi:ok,cell:ok,battery:ok,label:ok tint=ok reason=none"
         assertEquals(expected, result.line)
         assertWellFormed(result.line, 320)
+    }
+
+    @Test
+    fun `verdict line names the beta flag`() {
+        val off = IosVerdict.evaluate(v2Facts())
+        assertTrue("beta off: ${off.line}", off.line.contains("route=v2 beta=off device="))
+        val on = IosVerdict.evaluate(v3Facts().copy(beta = true))
+        assertTrue("beta on: ${on.line}", on.line.contains("route=v3 beta=on device="))
     }
 
     @Test
@@ -388,7 +396,7 @@ class IosDiagFormatTest {
     fun `a Duo mode report renders n a instead of a failed hide`() {
         val result = IosVerdict.evaluate(v2Facts().copy(iosRequested = false))
         val expected =
-            "ios verdict: family=samsung route=n/a device=n/a " +
+            "ios verdict: family=samsung route=n/a beta=off device=n/a " +
                 "surfaces=home:na,keyguard:na,shade:na,qs:na hide=n/a pieces=n/a doubled=none blanks=none " +
                 "readers=wifi:ok,cell:ok,battery:ok,label:ok tint=n/a reason=not_observed"
         assertEquals(expected, result.line)

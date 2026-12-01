@@ -1,60 +1,77 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
 /**
- * R29 lane 1 wiring gate: the master key is registered exactly once, at the top of `install()` right
- * after the install claim, and is never referenced anywhere else in DuoHook. The install body only runs
- * inside SystemUI, so this is a source-level check.
+ * R29 production wiring gate: inside `install()`, right after the install claim, the legacy Duo owner is
+ * wrapped once and then the IOS factory is registered once. The factory is inert at install (it builds
+ * the runtime only inside `create`), and DuoHook never constructs an engine directly. The install body
+ * only runs inside SystemUI, so this is a source-level check.
  */
 class ModeKeyWiringTest {
 
-    private val call = "ModeKeyController.attachLegacyDuo("
+    private val register = "ModeKeyController.register(Mode.IOS"
+    private val legacy = "ModeKeyController.attachLegacyDuo("
 
     @Test
-    fun `mode key is referenced exactly once in DuoHook`() {
-        assertEquals(1, countOccurrences(duoHookCode(), "ModeKey"))
-    }
-
-    @Test
-    fun `the key is registered at the top of install after the install claim`() {
+    fun `the ios factory is registered exactly once inside install after the install claim`() {
         val code = duoHookCode()
         val installAt = code.indexOf("fun install()")
         val claimAt = code.indexOf("installEntered.compareAndSet")
-        val keyAt = code.indexOf(call)
+        val registerAt = code.indexOf(register)
         val beginAt = code.indexOf("Breadcrumb.step(\"install:begin\")")
 
         assertTrue("install() must exist", installAt >= 0)
         assertTrue("the install claim must exist", claimAt >= 0)
-        assertTrue("the legacy Duo stop must be registered", keyAt >= 0)
-        assertTrue("the key must live inside install()", keyAt > installAt)
-        assertTrue("the key must come after the install claim", keyAt > claimAt)
-        assertTrue("the key must be before the first install step", keyAt < beginAt)
-        assertEquals("the registration must be this exact line", 1, countOccurrences(code, call))
+        assertTrue("the IOS factory must be registered", registerAt >= 0)
+        assertTrue("the factory must live inside install()", registerAt > installAt)
+        assertTrue("the factory must come after the install claim", registerAt > claimAt)
+        assertTrue("the factory must be before the first install step", registerAt < beginAt)
+        assertEquals("the factory must be registered once", 1, countOccurrences(code, register))
     }
 
     @Test
-    fun `the legacy duo wrap supplies the stop and the proof`() {
+    fun `the install site keeps one legacy duo wrap before the ios factory`() {
         val code = duoHookCode()
+        val claimAt = code.indexOf("installEntered.compareAndSet")
+        val registerAt = code.indexOf(register)
+        val window = code.substring(claimAt, registerAt)
+
+        assertEquals("the install site wraps the legacy Duo owner once", 1, countOccurrences(window, legacy))
         assertTrue(
             "the stop must cache the stopped feature set",
-            code.contains("stop = { stopDuoRuntime(features.stopped()) }")
+            window.contains("stop = { stopDuoRuntime(features.stopped()) }")
         )
         assertTrue(
             "the proof must confirm host, monitor and the Duo feature are gone",
-            code.contains("proof = { host == null && monitor == null && !features.duoRuntime }")
+            window.contains("proof = { host == null && monitor == null && !features.duoRuntime }")
         )
     }
 
     @Test
-    fun `the registration adds no logging and starts nothing`() {
+    fun `the factory constructs the runtime only on create and never the engine`() {
         val code = duoHookCode()
-        val line = code.lineSequence().first { it.contains("ModeKeyController.attachLegacyDuo") }
-        assertTrue("the registration must not log", !line.contains("L."))
-        assertTrue("the registration must not enter a mode", !line.contains(".enter("))
+        assertTrue("the factory must construct the runtime", code.contains("IosV3Runtime("))
+        assertFalse("DuoHook must not construct an engine", code.contains("IosV3Engine"))
+        val registerAt = code.indexOf(register)
+        val factoryWindow = code.substring(registerAt, code.indexOf("Breadcrumb.step(\"install:begin\")"))
+        assertTrue(
+            "the runtime must be built inside the ModeFactory lambda",
+            factoryWindow.contains("ModeFactory { reg ->")
+        )
+    }
+
+    @Test
+    fun `the registration adds no logging and enters no mode at install`() {
+        val code = duoHookCode()
+        val registerAt = code.indexOf(register)
+        val factoryWindow = code.substring(registerAt, code.indexOf("Breadcrumb.step(\"install:begin\")"))
+        assertFalse("the factory registration must not log", factoryWindow.contains("L."))
+        assertFalse("the factory registration must not enter a mode", factoryWindow.contains(".enter("))
     }
 
     private fun countOccurrences(text: String, needle: String): Int {

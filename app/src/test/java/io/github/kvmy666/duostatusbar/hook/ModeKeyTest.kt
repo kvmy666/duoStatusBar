@@ -293,10 +293,10 @@ class ModeKeyTest {
     }
 
     @Test
-    fun `production DuoHook never constructs the v3 engine or registers a key factory`() {
+    fun `production DuoHook registers the ios factory but never constructs the v3 engine`() {
         val code = duoHookSource().readText()
-        assertFalse(code.contains("IosV3Engine"))
-        assertFalse(code.contains("ModeKeyController.register"))
+        assertFalse("DuoHook must not construct an engine", code.contains("IosV3Engine"))
+        assertTrue("the IOS factory must be registered", code.contains("ModeKeyController.register(Mode.IOS"))
     }
 
     @Test

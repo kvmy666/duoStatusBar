@@ -36,6 +36,9 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomResources
 import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.SettingsBridge
 import io.github.kvmy666.duostatusbar.ui.RestartPolicy
@@ -229,6 +232,16 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     /** How many unreachable-provider re-reads have been scheduled since the last successful read. */
     private var settingsRereadAttempt = 0
 
+    /**
+     * R29: the v3 runtime built by the master key's IOS factory, and the settings it was started with.
+     * Both are null while the beta is off; the key owns their lifetime.
+     */
+    @Volatile private var v3: IosV3Runtime? = null
+    @Volatile private var v3Settings: ModuleSettings? = null
+
+    /** Re-entrancy guard for the v3 attach pass (the HOME root read adopts the bar and re-enters). */
+    @Volatile private var v3AttachRunning = false
+
     /** The one queued slow re-read while the boot gate waits for an unreachable provider. */
     private var gateRetry: Runnable? = null
 
@@ -342,6 +355,48 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 return@guard
             }
             val next = featureSetFor(snapshot, override, IosAvailability.effective(), false)
+
+            // R29: iOS mode + the persisted beta opt-in replaces V2 with the v3 engine on any known
+            // family. Every live settings change (a drag included) takes this branch without restarting
+            // the key or the engines. With the beta off this block is skipped and the V2 path below is
+            // byte-identical.
+            val iosSettings = snapshot ?: ModuleSettings.DEFAULT
+            v3Settings = iosSettings
+            IosV3Status.beta = iosSettings.iosV3Beta
+            if (next.iosRuntime && iosSettings.iosV3Beta) {
+                commitFeatures(stage, snapshot, override, next, snap.revision)
+                logOnce.once("settings-ios-v3-on") { L.i("settings apply: iOS v3 beta on") }
+                // Mutual exclusivity: no V2 owner may survive beside the v3 block.
+                stopIosV2Owners()
+                iosRoute = IosRoute.NONE
+                IosRouteDiagnostics.update(iosRoute, rom.id)
+                IosAvailability.routeFailed = false
+                installHooksOnce()
+                if (ModeKeyController.current() != Mode.IOS) {
+                    val proof = ModeKeyController.enter(Mode.IOS)
+                    if (!proof.built) {
+                        logOnce.once("settings-ios-v3-refused") {
+                            L.w("settings apply: iOS v3 refused - stock bar kept")
+                        }
+                    } else {
+                        // The key's legacy stop mutated `features`; re-commit the same answer so the
+                        // diagnostics line names the owner that is actually attached.
+                        commitFeatures(stage, snapshot, override, next, snap.revision)
+                    }
+                }
+                v3?.applySettings(iosSettings)
+                v3?.attachPass()
+                v3?.refreshTints()
+                applyDuoRegistrations()
+                settingsRereadAttempt = 0
+                reportIosCapability(ctx, iosSettings.revision)
+                reporter.report(ctx, stage, iosSettings, features.owner)
+                return@guard
+            }
+
+            // Leaving the beta (or iOS mode itself) while the key still reports IOS stops the v3 runtime
+            // and restores the legacy Duo wrapper before the existing V2/Duo/OFF path below.
+            if (ModeKeyController.current() == Mode.IOS) leaveV3()
 
             if (next.iosRuntime) {
                 commitFeatures(stage, snapshot, override, next, snap.revision)
@@ -671,6 +726,26 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 stop = { stopDuoRuntime(features.stopped()) },
                 proof = { host == null && monitor == null && !features.duoRuntime }
             )
+            // R29: the production iOS factory is registered, inert at install. It constructs the v3
+            // runtime only when the key actually enters IOS (iOS mode + the beta opt-in).
+            ModeKeyController.register(Mode.IOS, ModeFactory { reg ->
+                val ctx = app ?: throw IllegalStateException("v3:no_context")
+                val runtime = IosV3Runtime(
+                    context = ctx,
+                    registry = reg,
+                    classLoader = lp.classLoader,
+                    systemUiPackage = rom.systemUiPackage,
+                    family = { rom.id },
+                    rootFor = { s -> v3Root(s) },
+                    settings = { v3Settings },
+                    beta = { v3Settings?.iosV3Beta == true },
+                    clockId = runCatching {
+                        RomResources.id(ctx, rom, rom.clockId)
+                    }.getOrDefault(0)
+                )
+                v3 = runtime
+                runtime
+            })
             Breadcrumb.step("install:begin")
             // Earliest point the app can see: before any hook, Rive or ROM work below.
             val loadContext = AppContextResolver.resolveAppContext()
@@ -918,6 +993,54 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     }
 
     /**
+     * R29: the root the v3 engine attaches into for [surface]. Every lookup is guarded and returns null
+     * on failure; the engine then refuses that surface and keeps the stock bar.
+     */
+    private fun v3Root(surface: IosV3Surface): ViewGroup? = try {
+        val view = when (surface) {
+            IosV3Surface.HOME -> liveStatusBarRoot() ?: statusBarRoot
+            IosV3Surface.KEYGUARD -> keyguardRoot ?: shadeRoot?.let { resolveKeyguardRoot(it) }
+            IosV3Surface.SHADE -> shadeHeader ?: shadeRoot
+            IosV3Surface.QS -> app?.let { ctx ->
+                shadeRoot?.let { ContainerFinder(ctx, rom, LogOnce()).findVisibleQuickQsCluster(it) }
+            }
+        }
+        view as? ViewGroup
+    } catch (_: Throwable) {
+        null
+    }
+
+    /**
+     * R29: one v3 re-attach/refresh after an existing root callback. Gated on [IosV3Status.active] and
+     * guarded against re-entry: reading the HOME root can adopt the bar, whose callback calls this again.
+     * No polling and no new timer.
+     */
+    private fun v3Attach() {
+        if (!IosV3Status.active || v3AttachRunning) return
+        v3AttachRunning = true
+        try {
+            v3?.attachPass()
+        } catch (_: Throwable) {
+        } finally {
+            v3AttachRunning = false
+        }
+    }
+
+    /**
+     * R29: stops the v3 runtime and restores the legacy Duo ownership wrapper before the existing
+     * V2/Duo/OFF branch runs. Called only when the beta path is left while the key still reports IOS.
+     */
+    private fun leaveV3() {
+        ModeKeyController.enter(Mode.OFF)
+        IosV3Status.reset()
+        v3 = null
+        ModeKeyController.attachLegacyDuo(
+            stop = { stopDuoRuntime(features.stopped()) },
+            proof = { host == null && monitor == null && !features.duoRuntime }
+        )
+    }
+
+    /**
      * The one route decision per settings apply (R7 P4). Pure [iosRoute] plus the process-wide hook
      * flags; the diagnostics line is refreshed from here so a dump always names the live route.
      */
@@ -1152,7 +1275,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // L2: a per-surface tint commits through a coalesced settle pass, which only logs. The redraw
         // is registered here once, not cleared on a Duo teardown: install runs once per process, so a
         // later iOS -> Duo switch still has the listener and redraws on the next real transition.
-        BarTint.setSettledListener { if (features.duoRuntime) monitor?.onBarAppearanceChanged() }
+        BarTint.setSettledListener {
+            if (features.duoRuntime) monitor?.onBarAppearanceChanged()
+            if (IosV3Status.active) v3?.refreshTints()
+        }
         // The settings receiver is already registered in start(), before this gate, so a restart
         // request still arrives when the module reads as off. Orientation is installed here, once
         // we know a rotation might need to attach the other set.
@@ -1278,6 +1404,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 )
             }
             host?.resetThrash()
+            v3Attach()
             return true
         }
         return false
@@ -1300,6 +1427,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         if (previous === view) {
             // Same window: only the keyguard strip can have been re-inflated under it.
             refreshKeyguardRoot(view)
+            v3Attach()
             return
         }
         shadeRoot = view
@@ -1318,6 +1446,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // Resolve the keyguard strip now and ask for a reload after the field is set: the roots
         // provider is a lambda read at post time, so this pass sees it.
         refreshKeyguardRoot(view)
+        v3Attach()
         requestIconRefreshIfLive()
         if (monitor != null) {
             attachExtraBars(view)
@@ -1387,6 +1516,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             requestIconRefreshIfLive()
             host?.resetThrash()
         }
+        v3Attach()
     }
 
     /** R27: the keyguard root the hook resolved, for the diagnostics dump. */
@@ -1534,9 +1664,34 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // Shared boot hooks are installed for both owners; the Duo/iOS-only work is branched.
             installHooksOnce()
             if (features.iosRuntime) {
+                // R29: the persisted beta opt-in routes iOS mode to the v3 engine from boot. With it
+                // off nothing below changes and V2 stays byte-identical.
+                val iosSettings = settings ?: ModuleSettings.DEFAULT
+                v3Settings = iosSettings
+                IosV3Status.beta = iosSettings.iosV3Beta
+                if (iosSettings.iosV3Beta) {
+                    installHooksOnce()
+                    if (ModeKeyController.current() != Mode.IOS) {
+                        val proof = ModeKeyController.enter(Mode.IOS)
+                        if (!proof.built) {
+                            logOnce.once("boot-ios-v3-refused") {
+                                L.w("boot: iOS v3 refused - stock bar kept")
+                            }
+                            return@guard
+                        }
+                    }
+                    // The key's legacy stop mutated `features`; re-commit the same answer.
+                    val next = featureSetFor(settings, override, IosAvailability.effective(), false)
+                    commitFeatures(stage, settings, override, next, snap.revision)
+                    v3?.applySettings(iosSettings)
+                    v3?.attachPass()
+                    v3?.refreshTints()
+                    applyDuoRegistrations()
+                    reportIosCapability(ctx, iosSettings.revision)
+                    return@guard
+                }
                 // R7 P4: the native route is activated synchronously on the boot path so the very
                 // first inflation already sees our map; it installs no host or attach timer.
-                val iosSettings = settings ?: ModuleSettings.DEFAULT
                 iosRoute = resolveIosRoute(features)
                 reportIosCapability(ctx, iosSettings.revision)
                 if (iosRoute == IosRoute.V2 && activateIosV2(ctx, iosSettings, synchronous = true)) {
@@ -1846,8 +2001,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     // where the module is injected late the Application may never have been captured.
                     val ctx = app ?: root.context
                     if (features.iosRuntime) {
-                        // v2 has no host to attach; the native owners are already in place.
+                        // v2 has no host to attach; the native owners are already in place. With the
+                        // v3 beta on, this is the attach pass that seeds each surface instead.
                         attachPending = false
+                        v3Attach()
                         return@guard
                     }
                     // A6: nothing attaches while no owner is named (off, kill switch, unreachable).
@@ -2291,6 +2448,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     for (bar in listOfNotNull(shade, shadeHeader, keyguardRoot)) {
                         if (seen.add(bar)) IosStructuralBattery.apply(bar, bar.context, rom)
                     }
+                    v3Attach()
                 }
                 if (duo) {
                     // R3 A1/A6: every Duo call below is gated on a live host. While iOS owns the bar
@@ -2325,6 +2483,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 }
                             }
                         }
+                        v3Attach()
                     }
                 }
                 shadeSettle = settle
@@ -2667,6 +2826,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             shadeHeader = view
                             requestIconRefreshIfLive()
                             if (features.duoRuntime) armShadeHeaderTrigger(view)
+                            v3Attach()
                         }
                     }
                 })
@@ -2697,6 +2857,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 shadeHeader = view
                                 requestIconRefreshIfLive()
                                 if (features.duoRuntime) armShadeHeaderTrigger(view)
+                                v3Attach()
                             }
                         }
                     }
