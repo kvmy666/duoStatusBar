@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -150,6 +151,56 @@ class IosV3LivePreviewSettingsTest {
                 piecePlacement(reset, piece)
             )
         }
+    }
+
+    @Test
+    fun `recommended zone strictly contains the 100 percent block on all four sides`() {
+        val blockLeft = 120f
+        val blockTop = 24f
+        val blockWidth = 96f
+        val blockHeight = 20f
+
+        val zone = iosV3RecommendedZone(blockLeft, blockTop, blockWidth, blockHeight)
+
+        assertEquals(114f, zone.leftDp, 0.001f)
+        assertEquals(18f, zone.topDp, 0.001f)
+        assertEquals(108f, zone.widthDp, 0.001f)
+        assertEquals(32f, zone.heightDp, 0.001f)
+
+        assertTrue("zone starts left of the block", zone.leftDp < blockLeft)
+        assertTrue("zone starts above the block", zone.topDp < blockTop)
+        assertTrue(
+            "zone ends right of the block",
+            zone.leftDp + zone.widthDp > blockLeft + blockWidth
+        )
+        assertTrue(
+            "zone ends below the block",
+            zone.topDp + zone.heightDp > blockTop + blockHeight
+        )
+    }
+
+    @Test
+    fun `recommended zone stays non-negative for a zero or negative block size`() {
+        val sizes = listOf(0f to 0f, -20f to -5f)
+        for ((width, height) in sizes) {
+            val zone = iosV3RecommendedZone(10f, 10f, width, height)
+            assertTrue("zone width must be non-negative", zone.widthDp >= 0f)
+            assertTrue("zone height must be non-negative", zone.heightDp >= 0f)
+        }
+    }
+
+    @Test
+    fun `recommended zone label sits below the zone, not over it`() {
+        val blockTop = 24f
+        val blockHeight = 20f
+        val zone = iosV3RecommendedZone(120f, blockTop, 96f, blockHeight)
+        val labelTop = iosV3ZoneLabelTopDp(blockTop, blockHeight)
+
+        assertTrue("label is below the block", labelTop >= blockTop + blockHeight)
+        assertTrue(
+            "label is outside the zone fill",
+            labelTop >= zone.topDp + zone.heightDp
+        )
     }
 
     @Test

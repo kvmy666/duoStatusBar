@@ -78,6 +78,16 @@ class IosV3LivePreviewUiTest {
         assertTrue(compose.onAllNodesWithText("Signal", substring = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(compose.onAllNodesWithText("Wi-Fi", substring = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(compose.onAllNodesWithText("Battery", substring = true).fetchSemanticsNodes().isNotEmpty())
+
+        // Advanced sizes each piece; the whole-block size slider belongs to simple mode only.
+        assertTrue(
+            "advanced mode must not show the block-size slider",
+            compose.onAllNodesWithText("Block size", substring = true).fetchSemanticsNodes().isEmpty()
+        )
+        assertTrue(
+            "advanced mode must show the per-piece size slider",
+            compose.onAllNodesWithText("Piece size", substring = true).fetchSemanticsNodes().isNotEmpty()
+        )
     }
 
     @Test

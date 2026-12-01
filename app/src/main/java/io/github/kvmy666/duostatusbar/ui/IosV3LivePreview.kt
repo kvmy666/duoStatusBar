@@ -72,6 +72,37 @@ import kotlin.math.roundToInt
 /** One surface's block placement, as the preview and the sliders exchange it. */
 internal data class IosV3SurfacePlacement(val xDp: Int, val yDp: Int, val scalePercent: Int)
 
+/** The red "recommended" zone rectangle, in preview dp. */
+internal data class IosV3ZoneBounds(val leftDp: Float, val topDp: Float, val widthDp: Float, val heightDp: Float)
+
+/**
+ * The recommended zone around a 100 % block.
+ *
+ * The block itself stays at `blockLeft/blockTop` (so X/Y = 0 is still the recommended seat), and the
+ * zone is drawn [paddingDp] larger on every side. That keeps the zone and its label visible even when
+ * the block sits at the very anchor instead of hiding underneath the block.
+ */
+internal fun iosV3RecommendedZone(
+    blockLeftDp: Float,
+    blockTopDp: Float,
+    blockWidthDp: Float,
+    blockHeightDp: Float,
+    paddingDp: Float = 6f
+): IosV3ZoneBounds {
+    val width = blockWidthDp.coerceAtLeast(0f)
+    val height = blockHeightDp.coerceAtLeast(0f)
+    return IosV3ZoneBounds(
+        leftDp = blockLeftDp - paddingDp,
+        topDp = blockTopDp - paddingDp,
+        widthDp = width + 2f * paddingDp,
+        heightDp = height + 2f * paddingDp
+    )
+}
+
+/** Where the "recommended" label sits: below the block, outside the zone fill. */
+internal fun iosV3ZoneLabelTopDp(blockTopDp: Float, blockHeightDp: Float, gapDp: Float = 8f): Float =
+    blockTopDp + blockHeightDp.coerceAtLeast(0f) + gapDp
+
 /** The block placement stored for [surface]; values are clamped with the geometry helpers. */
 internal fun surfacePlacement(settings: DuoSettings, surface: IosV3PreviewSurface): IosV3SurfacePlacement {
     val raw = when (surface) {
@@ -414,22 +445,32 @@ private fun PreviewBox(
         val transform = IosV3PreviewTransform(previewWidthDp, screenWidthDp.toFloat())
         val blockLeft = (maxWidth - PreviewEndInset - previewBlockWidth.dp).coerceAtLeast(0.dp)
         val blockTop = ((PreviewStripHeight - previewBlockHeight.dp) / 2).coerceAtLeast(0.dp)
+        val zone = iosV3RecommendedZone(
+            blockLeftDp = blockLeft.value,
+            blockTopDp = blockTop.value,
+            blockWidthDp = previewBlockWidth,
+            blockHeightDp = previewBlockHeight
+        )
 
         Box(
             modifier = Modifier
-                .offset(x = blockLeft, y = blockTop)
-                .size(previewBlockWidth.dp, previewBlockHeight.dp)
+                .offset(x = zone.leftDp.dp, y = zone.topDp.dp)
+                .size(zone.widthDp.dp, zone.heightDp.dp)
                 .background(PreviewRed.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
                 .border(1.dp, PreviewRed, RoundedCornerShape(6.dp))
-        ) {
-            Text(
-                text = stringResource(R.string.ios_v3_recommended),
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-            )
-        }
+        )
+        Text(
+            text = stringResource(R.string.ios_v3_recommended),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            maxLines = 1,
+            modifier = Modifier
+                .offset(
+                    x = zone.leftDp.dp,
+                    y = iosV3ZoneLabelTopDp(blockTop.value, previewBlockHeight).dp
+                )
+                .padding(horizontal = 2.dp)
+        )
 
         PreviewBlock(
             settings = settings,
@@ -532,7 +573,8 @@ private fun PreviewBlock(
 
     val surfaceOffsetX = transform.dpToPreview(currentPlacement.xDp.toFloat()).dp
     val surfaceOffsetY = transform.dpToPreview(currentPlacement.yDp.toFloat()).dp
-    val blockScale = currentPlacement.scalePercent / 100f
+    // Advanced mode sizes each piece individually, so the block itself must not scale as well.
+    val blockScale = if (advanced) 1f else currentPlacement.scalePercent / 100f
 
     Box(modifier = modifier) {
         if (advanced) {
@@ -725,19 +767,21 @@ private fun PlacementControls(
             range = DuoPrefs.MIN_IOS_V3_OFFSET_DP.toFloat()..DuoPrefs.MAX_IOS_V3_OFFSET_DP.toFloat(),
             steps = 479
         ) { onUpdate(withSurfacePlacement(settings, surface, placement.copy(yDp = it.roundToInt()))) }
-        LabelledSlider(
-            label = "${stringResource(R.string.ios_v3_block_size)}: ${placement.scalePercent}%",
-            value = placement.scalePercent.toFloat(),
-            range = DuoPrefs.MIN_IOS_V3_SCALE.toFloat()..DuoPrefs.MAX_IOS_V3_SCALE.toFloat(),
-            steps = 149
-        ) {
-            onUpdate(
-                withSurfacePlacement(
-                    settings,
-                    surface,
-                    placement.copy(scalePercent = it.roundToInt())
+        if (!advanced) {
+            LabelledSlider(
+                label = "${stringResource(R.string.ios_v3_block_size)}: ${placement.scalePercent}%",
+                value = placement.scalePercent.toFloat(),
+                range = DuoPrefs.MIN_IOS_V3_SCALE.toFloat()..DuoPrefs.MAX_IOS_V3_SCALE.toFloat(),
+                steps = 149
+            ) {
+                onUpdate(
+                    withSurfacePlacement(
+                        settings,
+                        surface,
+                        placement.copy(scalePercent = it.roundToInt())
+                    )
                 )
-            )
+            }
         }
 
         if (advanced) {
