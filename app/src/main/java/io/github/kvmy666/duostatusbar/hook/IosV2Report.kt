@@ -2,6 +2,7 @@ package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
 import android.view.View
+import io.github.kvmy666.duostatusbar.hook.diag.IosDiagGate
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 
@@ -44,6 +45,8 @@ internal object IosV2Report {
             val body = if (slots.isEmpty()) "slots=none" else formatSlots(slots)
             out.add("  slots $surface: $body")
         }
+        // Resolve the family once; the counter/timing epoch suffix and the capability line share it.
+        val family = familyId(context)
         out.add("  clock " + clockField())
         out.add("  hooks engine=${IosResourceEngine.hookClassesForDiagnostics} " +
             "battery=${IosBatteryV2.hookClassesForDiagnostics}")
@@ -51,9 +54,9 @@ internal object IosV2Report {
             "placement=${IosMobileTypePlacement.hookClassesForDiagnostics} " +
             "extras=${IosExtras.hookClassesForDiagnostics} " +
             "order=${IosIconOrder.hookClassesForDiagnostics}")
-        out.add("  counters " + countersField())
+        out.add("  counters " + countersField() + epochInstallSuffix(context, family))
         out.add("  settings " + settingsField(settings))
-        appendEvidence(out, context, home)
+        appendEvidence(out, context, home, family)
         out
     } catch (t: Throwable) {
         IosV2Log.failureOnce("report.block", t)
@@ -95,6 +98,25 @@ internal object IosV2Report {
             if (resolved) "(0x${id.toString(16)})" else ""
     }
 
+    /**
+     * The gated ` epoch=<pid:activatedAt:generation> install=<uuid>` tail for the counters and timing
+     * dump lines. It is empty for a blank or OxygenOS family (whose dump is frozen) and never appears in
+     * the engine's own logcat timing line. A failure only drops the tail; it never drops the line.
+     */
+    private fun epochInstallSuffix(context: Context?, family: String): String {
+        if (context == null || family.isBlank() || IosDiagGate.isOxygenos(family)) return ""
+        return try {
+            val guard = DuoGuard(context)
+            val epoch = guard.epoch(
+                IosResourceEngine.activatedAtForDiagnostics,
+                IosResourceEngine.generationForDiagnostics
+            )
+            " epoch=$epoch install=${guard.installId()}"
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
     private fun countersField(): String {
         // The iOS Rive breaker is gone; the token stays 0 for dump compatibility.
         val guards = 0
@@ -120,10 +142,17 @@ internal object IosV2Report {
      * loader path was used" without changing any drawing. Bounded: at most four coverage lines, the
      * miss lines they imply, and one line each for battery/stacked/extras/delivery.
      */
-    private fun appendEvidence(out: ArrayList<String>, context: Context?, home: View?) {
-        out.add("ios v2 timing: " + IosResourceEngine.timingForDiagnostics)
+    private fun appendEvidence(
+        out: ArrayList<String>,
+        context: Context?,
+        home: View?,
+        family: String
+    ) {
+        out.add(
+            "ios v2 timing: " + IosResourceEngine.timingForDiagnostics +
+                epochInstallSuffix(context, family)
+        )
 
-        val family = familyId(context)
         // R20 M1: one additive per-piece line, non-OxygenOS only. OxygenOS keeps its frozen dump and a
         // blank family proves nothing, so neither writes a line.
         capabilityLine(family)?.let { out.add(it) }

@@ -50,11 +50,19 @@ internal fun settingsApplyAction(
     providerUnreachable: Boolean,
     servedFromBridge: Boolean,
     hasElement: Boolean,
-    iosLive: Boolean
+    iosLive: Boolean,
+    /**
+     * True only for a PROVIDER/BRIDGE/ADB_OVERRIDE snapshot. A LAST_GOOD/NONE/REJECTED snapshot is not
+     * an off answer, so it must never be actionable as a teardown. Defaults to true so the existing
+     * pure cases (which already distinguish unreachable/bridge) keep their meaning.
+     */
+    authoritative: Boolean = true
 ): SettingsApplyAction =
     if (stage == DuoGuard.OFF) {
         // C10: the adb kill switch is authoritative, so it is never treated as "unreachable".
-        val unreachable = providerUnreachable && !stageFromAdbOverride && !servedFromBridge
+        // A non-authoritative snapshot is always "unreachable" for this decision, whatever its flags.
+        val unreachable = !authoritative ||
+            (providerUnreachable && !stageFromAdbOverride && !servedFromBridge)
         when {
             // A live element is kept while the provider is unreachable (C-07 / I-2).
             unreachable && (hasElement || iosLive) -> SettingsApplyAction.KEEP_UNREACHABLE

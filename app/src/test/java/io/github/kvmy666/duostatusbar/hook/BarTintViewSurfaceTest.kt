@@ -2,8 +2,10 @@ package io.github.kvmy666.duostatusbar.hook
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.ColorStateList
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -122,10 +124,87 @@ class BarTintViewSurfaceTest {
     }
 
     @Test
+    fun `a lone surface in the window root is not another bar's colour`() {
+        val root = root()
+        val ownBar = FrameLayout(activity).also { root.addView(it) }
+        val recorded = View(activity).also { ownBar.addView(it) }
+        // The probe is in a different bar: only the window root is shared. This is the R7/D7 case
+        // where a single recorded surface used to answer for every bar in the window.
+        val otherBar = FrameLayout(activity).also { root.addView(it) }
+        val probe = View(activity).also { otherBar.addView(it) }
+
+        assertTrue(BarTint.update(BarTint.WHITE, recorded, 0L))
+
+        assertEquals(
+            "a surface in another bar must not be adopted through the window root",
+            0,
+            BarTint.resolveSurfaceForTest(probe)
+        )
+        assertEquals(BarTint.fgColor(context), BarTint.fgColor(context, probe))
+    }
+
+    @Test
+    fun `a bar root accepts the surface below it`() {
+        // `IosResourceEngine.primeTint` passes the status-bar window root; the recorded surface is a
+        // descendant of that probe, not a sibling bar, so the seed must still resolve.
+        val barRoot = root()
+        val recorded = View(activity).also { barRoot.addView(it) }
+        assertTrue(BarTint.update(BarTint.BLACK, recorded, 0L))
+
+        assertEquals(BarTint.BLACK, BarTint.resolveSurfaceForTest(barRoot))
+    }
+
+    @Test
+    fun `three bars keep three colours and an unrecorded bar inherits none`() {
+        val root = root()
+        fun bar(): Pair<FrameLayout, View> {
+            val bar = FrameLayout(activity).also { root.addView(it) }
+            val view = View(activity).also { bar.addView(it) }
+            return bar to view
+        }
+        val (_, first) = bar()
+        val (_, second) = bar()
+        val (_, third) = bar()
+
+        assertTrue(BarTint.update(BarTint.BLACK, first, 0L))
+        assertTrue(BarTint.update(BarTint.WHITE, second, 0L))
+
+        assertEquals(BarTint.BLACK, BarTint.fgColor(context, first))
+        assertEquals(BarTint.WHITE, BarTint.fgColor(context, second))
+        assertEquals(0, BarTint.resolveSurfaceForTest(third))
+        assertEquals(BarTint.fgColor(context), BarTint.fgColor(context, third))
+    }
+
+    @Test
     fun `a string owner behaves exactly as before`() {
         assertTrue(BarTint.update(BarTint.WHITE, "keyguard", 0L))
 
         // A non-View owner cannot walk a tree: it keeps the global/day-night fallback (day = black).
         assertEquals(BarTint.BLACK, BarTint.fgColor(context, "unknown-surface"))
+    }
+
+    @Test
+    fun `the keyguard element in another window sees its own seed never the home record`() {
+        val homeRoot = root()
+        val homeIcon = ImageView(activity).apply {
+            imageTintList = ColorStateList.valueOf(BarTint.WHITE)
+        }
+        homeRoot.addView(homeIcon)
+        val homeProbe = View(activity).also { homeRoot.addView(it) }
+
+        val keyguardRoot = root()
+        val keyguardIcon = ImageView(activity).apply {
+            imageTintList = ColorStateList.valueOf(BarTint.BLACK)
+        }
+        keyguardRoot.addView(keyguardIcon)
+        val keyguardProbe = View(activity).also { keyguardRoot.addView(it) }
+
+        BarTint.registerSurface(homeRoot)
+        BarTint.registerSurface(keyguardRoot)
+
+        assertEquals(BarTint.WHITE, BarTint.fgColor(context, homeProbe))
+        assertEquals(BarTint.BLACK, BarTint.fgColor(context, keyguardProbe))
+        // The strict no-cross-bar rule still holds: a probe in an unrelated tree resolves nothing.
+        assertEquals(0, BarTint.resolveSurfaceForTest(View(activity)))
     }
 }

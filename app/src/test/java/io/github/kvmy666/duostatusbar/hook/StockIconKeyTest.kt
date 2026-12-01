@@ -5,6 +5,7 @@ import android.view.View
 import android.widget.LinearLayout
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -47,6 +48,12 @@ class StockIconKeyTest {
 
     /** A generic Compose host (e.g. a centre clock) that must never be classed as an icon cluster. */
     private class ComposeView(context: Context) : View(context)
+
+    /** A bar that exposes the slot only through the declared `mSlot` field (the dump's `slotSrc=field`). */
+    private class FieldSlotIcon(context: Context) : View(context) {
+        @Suppress("unused")
+        private val mSlot: String = "airplane"
+    }
 
     @Test
     fun `key prefers slot, then resource id, then class`() {
@@ -215,5 +222,39 @@ class StockIconKeyTest {
         )
         assertEquals(listOf("Wi-Fi", "Cellular", "Cellular"), decoded.map { it.label })
         assertEquals(listOf("WIFI", "CELLULAR", "CELLULAR"), decoded.map { it.kind })
+    }
+
+    @Test
+    fun `airplane is its own kind and is not replaced`() {
+        val plane = FakeIcon(context, "airplane")
+
+        assertEquals("slot:airplane", StockIconKey.baseKey(plane))
+        assertEquals(StockIconKind.AIRPLANE, StockIconKey.kindOf(plane))
+        assertFalse("airplane is owned only when the renderer draws it", StockIconKind.AIRPLANE.replaced)
+        assertEquals("Airplane mode", StockIconKey.labelOf(plane))
+    }
+
+    @Test
+    fun `a view exposing only a private mSlot field is read as the airplane slot`() {
+        val plane = FieldSlotIcon(context)
+
+        assertEquals("slot:airplane", StockIconKey.baseKey(plane))
+        assertEquals(StockIconKind.AIRPLANE, StockIconKey.kindOf(plane))
+    }
+
+    @Test
+    fun `the inventory key is the key the hider records`() {
+        val strip = LinearLayout(context)
+        val plane = FieldSlotIcon(context)
+        strip.addView(plane)
+
+        val inventoryKey = StockIconKey.inventory(strip).single().key
+        assertEquals("slot:airplane", inventoryKey)
+
+        val hider = StockIconHider(surface = "home")
+        hider.hideReplaced(strip, keep = null, owned = setOf(StockIconKind.AIRPLANE))
+
+        assertEquals(View.GONE, plane.visibility)
+        assertEquals(inventoryKey, hider.diagnosticsSnapshot().single().slot)
     }
 }

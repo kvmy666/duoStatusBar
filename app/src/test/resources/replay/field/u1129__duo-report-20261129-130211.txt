@@ -1,0 +1,98 @@
+# source: .pm/evidence/u1129/duo-report-20261129-130211/diagnostics-dump.txt lines 25,58-145
+# pack: u1129
+# report: duo-report-20261129-130211
+# dump-sha256: e369ec82a9bdcddf7ddfbc64ae8634a5a6719b1f5ae55d2167cf71e9fcf8ce41
+# version: 2.1.6 (code 116, debug=false)
+# family: samsung
+# proofs: 0
+# tree-lines: 88
+window:
+  attached=true size=1080x80
+  StatusBarWindowView id=- 1080x80 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 1080x80 vis=0 @0,0
+    FrameLayout id=status_bar_container 1080x80 vis=0 @0,0
+      PhoneStatusBarView id=status_bar 1080x80 vis=0 @0,0
+        ImageView id=notification_lights_out 0x0 vis=8 @0,0
+        RelativeLayout id=status_bar_contents 1080x60 vis=0 @0,20
+          IndicatorGardenMaxWidthFrameLayout id=status_bar_left_container 444x60 vis=0 @59,20
+            FrameLayout id=status_bar_start_side_content 444x60 vis=0 @59,20
+              HeadsUpStatusBarView id=heads_up_status_bar_view 444x60 vis=8 @59,20
+                Space id=icon_placeholder 0x0 vis=4 @59,50
+                TextView id=text 444x51 vis=0 @59,24
+              LinearLayout id=status_bar_start_side_except_heads_up 444x60 vis=0 @59,20
+                ViewStub id=operator_name 0x0 vis=8 @59,20
+                ViewStub id=carrier_logo_container 0x0 vis=8 @59,20
+                LinearLayout id=left_clock_container 0x60 vis=0 @59,20
+                FrameLayout id=ongoing_call_chip 0x0 vis=8 @59,20
+                  OngoingCallBackgroundContainer id=ongoing_call_chip_background 0x0 vis=0 @59,20
+                    ImageView id=ongoing_call_chip_icon 0x0 vis=0 @59,20
+                    OngoingCallChronometer id=ongoing_call_chip_time 0x0 vis=0 @59,20
+                AlphaOptimizedFrameLayout id=notification_icon_area 436x60 vis=0 @67,20
+                  AlphaOptimizedLinearLayout id=notification_icon_area_inner 436x60 vis=4 @67,20
+                    TextView id=notificationCounts 0x0 vis=8 @67,20
+                    NotificationIconContainer id=notificationIcons 436x60 vis=0 @67,20
+                      StatusBarIconView id=- 47x80 vis=0 @67,10
+                      StatusBarIconView id=- 47x80 vis=0 @114,10
+                      StatusBarIconView id=- 47x80 vis=0 @161,10
+          IndicatorGardenMaxWidthLinearLayout id=status_bar_center_container 0x60 vis=0 @540,20
+            Space id=cutout_space_view 0x60 vis=4 @540,20
+            LinearLayout id=middle_clock_container 0x0 vis=8 @540,20
+          IndicatorGardenMaxWidthLinearLayout id=system_icon_area 171x60 vis=0 @850,20
+            AlphaOptimizedLinearLayout id=status_bar_end_side_content 171x60 vis=4 @850,20
+              StatusBarUserSwitcherContainer id=user_switcher_container 0x0 vis=8 @850,20
+                ImageView id=current_user_avatar 0x0 vis=0 @850,20
+                TextView id=current_user_name 0x0 vis=0 @850,20
+              LinearLayout id=knox_status_bar_custom_text_container 0x60 vis=0 @850,20
+                KnoxStatusBarTextView id=knox_custom_text 0x0 vis=8 @850,20
+              FrameLayout id=- 163x60 vis=0 @850,20
+                LinearLayout id=system_icons 163x60 vis=0 @850,20
+                  StatusIconContainer id=statusIcons 142x60 vis=0 @850,20
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 42x39 vis=0 @850,30
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                    ModernStatusBarWifiView id=wifi_combo 47x39 vis=0 @895,30
+                      AlphaOptimizedLinearLayout id=wifi_group 47x39 vis=0 @895,30
+                        FrameLayout id=inout_container 0x45 vis=0 @895,27
+                          ImageView id=wifi_in 0x0 vis=8 @895,27
+                          ImageView id=wifi_out 0x0 vis=8 @895,27
+                        FrameLayout id=wifi_iconset 47x37 vis=0 @895,31
+                          AnimatedImageView id=wifi_signal 47x37 vis=0 @895,31
+                          ImageView id=wifi_activity 47x37 vis=0 @895,31
+                        View id=wifi_signal_spacer 0x0 vis=8 @895,30
+                        View id=wifi_airplane_spacer 0x0 vis=8 @895,30
+                      StatusBarIconView id=status_bar_dot 0x0 vis=8 @895,30
+                    ModernStatusBarMobileView id=mobile_combo 42x39 vis=0 @942,30
+                      AlphaOptimizedLinearLayout id=mobile_group 42x39 vis=0 @942,30
+                        FrameLayout id=inout_container 0x0 vis=8 @942,30
+                          ImageView id=mobile_in 0x0 vis=8 @942,30
+                          ImageView id=mobile_out 0x0 vis=8 @942,30
+                        FrameLayout id=- 0x0 vis=0 @942,49
+                          ImageView id=mobile_type 0x0 vis=8 @942,49
+                          AnimatedImageView id=data_activity 0x0 vis=0 @942,49
+                        ImageView id=voice_no_service 0x0 vis=8 @942,30
+                        Space id=mobile_roaming_space 0x0 vis=8 @942,30
+                        FrameLayout id=- 42x39 vis=0 @942,30
+                          AnimatedImageView id=mobile_signal 42x39 vis=0 @942,30
+                          ImageView id=mobile_roaming 0x0 vis=8 @942,30
+                        ImageView id=mobile_roaming_large 0x0 vis=8 @942,30
+                      StatusBarIconView id=status_bar_dot 58x58 vis=8 @942,21
+                    StatusBarIconView id=- 0x0 vis=8 @850,50
+                  BatteryMeterView id=battery 21x60 vis=0 @992,20
+                    ImageView id=- 21x37 vis=0 @992,31
+              LinearLayout id=right_clock_container 0x60 vis=0 @1021,20
+                QSClockIndicatorView id=clock 99x60 vis=8 @1021,20
+    FrameLayout id=container 1080x80 vis=0 @0,0

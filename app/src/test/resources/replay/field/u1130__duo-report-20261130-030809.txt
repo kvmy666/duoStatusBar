@@ -1,0 +1,109 @@
+# source: .pm/evidence/u1130/duo-report-20261130-030809/diagnostics-dump.txt lines 26,59-146,1669-1678
+# pack: u1130
+# report: duo-report-20261130-030809
+# dump-sha256: 6d2bd6c09c6fdea243deb0bfdcb638fb250c2329b3792696d84c8962d5ed739a
+# version: 2.1.7 (code 117, debug=false)
+# family: samsung
+# proofs: 1
+# tree-lines: 88
+# expect: ok
+window:
+  attached=true size=1080x66
+  visibility proof failed surface=main reason=offscreen rect=[955,-8,1021,66] window=1080x66 visible=[955,0,1021,66] culprit=DuoRiveView#0x6c (left=284, translationX=0, clip=true)
+    DuoRiveView#0x6c bounds=[955,-8,1021,66] vis=0 alpha=1 translationX=0 clip=true measured=66x74 lp=66x74 weight=0 clipToPadding=true padding=[0,0,0,0] content=[955,-8,1021,66]
+    LinearLayout#com.android.systemui:id/system_icons bounds=[671,8,1021,66] vis=0 alpha=1 translationX=0 clip=false measured=350x58 lp=wrapxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[671,8,1021,66]
+    FrameLayout#none bounds=[671,8,1021,66] vis=0 alpha=1 translationX=0 clip=false measured=350x58 lp=0xmatch weight=1 clipToPadding=false padding=[0,0,0,0] content=[671,8,1021,66]
+    AlphaOptimizedLinearLayout#com.android.systemui:id/status_bar_end_side_content bounds=[671,8,1021,66] vis=0 alpha=1 translationX=0 clip=false measured=350x58 lp=wrapxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[671,8,1021,66]
+    IndicatorGardenMaxWidthLinearLayout#com.android.systemui:id/system_icon_area bounds=[671,8,1021,66] vis=0 alpha=1 translationX=0 clip=false measured=350x58 lp=wrapxmatch weight=0 clipToPadding=false padding=[0,0,0,0] content=[671,8,1021,66]
+    RelativeLayout#com.android.systemui:id/status_bar_contents bounds=[0,8,1080,66] vis=0 alpha=1 translationX=0 clip=false measured=1080x58 lp=matchx58 weight=0 clipToPadding=false padding=[59,0,59,0] content=[59,8,1021,66]
+    PhoneStatusBarView#com.android.systemui:id/status_bar bounds=[0,0,1080,66] vis=0 alpha=1 translationX=0 clip=false measured=1080x66 lp=matchx66 weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,66]
+    FrameLayout#com.android.systemui:id/status_bar_container bounds=[0,0,1080,66] vis=0 alpha=1 translationX=0 clip=false measured=1080x66 lp=matchxwrap weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,66]
+    StatusBarWindowView#none bounds=[0,0,1080,66] vis=0 alpha=1 translationX=0 clip=false measured=1080x66 lp=matchx66 weight=0 clipToPadding=false padding=[0,0,0,0] content=[0,0,1080,66]
+  StatusBarWindowView id=- 1080x66 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 1080x66 vis=0 @0,0
+    FrameLayout id=status_bar_container 1080x66 vis=0 @0,0
+      PhoneStatusBarView id=status_bar 1080x66 vis=0 @0,0
+        ImageView id=notification_lights_out 0x0 vis=8 @0,0
+        RelativeLayout id=status_bar_contents 1080x58 vis=0 @0,8
+          IndicatorGardenMaxWidthFrameLayout id=status_bar_left_container 409x58 vis=0 @59,8
+            FrameLayout id=status_bar_start_side_content 409x58 vis=0 @59,8
+              HeadsUpStatusBarView id=heads_up_status_bar_view 409x58 vis=4 @59,8
+                Space id=icon_placeholder 0x0 vis=4 @59,37
+                TextView id=text 409x38 vis=0 @59,18
+              LinearLayout id=status_bar_start_side_except_heads_up 409x58 vis=0 @59,8
+                ViewStub id=operator_name 0x0 vis=8 @59,8
+                ViewStub id=carrier_logo_container 0x0 vis=8 @59,8
+                LinearLayout id=left_clock_container 0x58 vis=0 @59,8
+                  QSClockIndicatorView id=clock 0x0 vis=8 @59,8
+                FrameLayout id=ongoing_call_chip 0x0 vis=8 @59,8
+                  OngoingCallBackgroundContainer id=ongoing_call_chip_background 0x0 vis=0 @59,8
+                    ImageView id=ongoing_call_chip_icon 0x0 vis=0 @59,8
+                    OngoingCallChronometer id=ongoing_call_chip_time 0x0 vis=0 @59,8
+                AlphaOptimizedFrameLayout id=notification_icon_area 401x58 vis=0 @67,8
+                  AlphaOptimizedLinearLayout id=notification_icon_area_inner 401x58 vis=4 @67,8
+                    TextView id=notificationCounts 0x0 vis=8 @67,8
+                    NotificationIconContainer id=notificationIcons 0x0 vis=8 @67,8
+          IndicatorGardenMaxWidthLinearLayout id=status_bar_center_container 0x58 vis=0 @540,8
+            Space id=cutout_space_view 0x58 vis=4 @540,8
+            LinearLayout id=middle_clock_container 0x0 vis=8 @540,8
+          IndicatorGardenMaxWidthLinearLayout id=system_icon_area 90x58 vis=0 @931,8
+            AlphaOptimizedLinearLayout id=status_bar_end_side_content 90x58 vis=0 @931,8
+              StatusBarUserSwitcherContainer id=user_switcher_container 0x0 vis=8 @931,8
+                ImageView id=current_user_avatar 0x0 vis=0 @931,8
+                TextView id=current_user_name 0x0 vis=0 @931,8
+              LinearLayout id=knox_status_bar_custom_text_container 0x58 vis=0 @931,8
+                KnoxStatusBarTextView id=knox_custom_text 0x0 vis=8 @931,8
+              FrameLayout id=- 90x58 vis=0 @931,8
+                LinearLayout id=system_icons 90x58 vis=0 @931,8
+                  StatusIconContainer id=statusIcons 90x58 vis=0 @931,8
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 45x39 vis=0 @931,17
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                    ModernStatusBarWifiView id=wifi_combo 0x0 vis=8 @931,37
+                      AlphaOptimizedLinearLayout id=wifi_group 0x0 vis=8 @931,37
+                        FrameLayout id=inout_container 0x0 vis=0 @931,37
+                          ImageView id=wifi_in 0x0 vis=8 @931,37
+                          ImageView id=wifi_out 0x0 vis=8 @931,37
+                        FrameLayout id=wifi_iconset 0x0 vis=0 @931,37
+                          AnimatedImageView id=wifi_signal 0x0 vis=0 @931,37
+                          ImageView id=wifi_activity 0x0 vis=0 @931,37
+                        View id=wifi_signal_spacer 0x0 vis=8 @931,37
+                        View id=wifi_airplane_spacer 0x0 vis=8 @931,37
+                      StatusBarIconView id=status_bar_dot 0x0 vis=8 @931,37
+                    StatusBarIconView id=- 35x39 vis=0 @979,17
+                    ModernStatusBarMobileView id=mobile_combo 0x0 vis=8 @931,37
+                      AlphaOptimizedLinearLayout id=mobile_group 0x0 vis=4 @931,37
+                        FrameLayout id=inout_container 0x0 vis=8 @931,37
+                          ImageView id=mobile_in 0x0 vis=8 @931,37
+                          ImageView id=mobile_out 0x0 vis=8 @931,37
+                        FrameLayout id=- 0x0 vis=0 @931,37
+                          ImageView id=mobile_type 0x0 vis=8 @931,37
+                          AnimatedImageView id=data_activity 0x0 vis=0 @931,37
+                        ImageView id=voice_no_service 0x0 vis=8 @931,37
+                        Space id=mobile_roaming_space 0x0 vis=8 @931,37
+                        FrameLayout id=- 0x0 vis=0 @931,37
+                          AnimatedImageView id=mobile_signal 0x0 vis=0 @931,37
+                          ImageView id=mobile_roaming 0x0 vis=8 @931,37
+                        ImageView id=mobile_roaming_large 0x0 vis=8 @931,37
+                      StatusBarIconView id=status_bar_dot 0x0 vis=4 @931,37
+                    StatusBarIconView id=- 0x0 vis=8 @931,37
+                  BatteryMeterView id=battery 0x0 vis=8 @931,8
+                    SwitchableDoubleShadowTextView id=battery_percentage_view 0x0 vis=0 @931,8
+                    ImageView id=- 0x0 vis=0 @931,8
+              LinearLayout id=right_clock_container 0x0 vis=8 @931,8
+    FrameLayout id=container 1080x66 vis=0 @0,0

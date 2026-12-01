@@ -25,6 +25,7 @@ import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import io.github.kvmy666.duostatusbar.settings.ModuleHealthCheck
 import io.github.kvmy666.duostatusbar.settings.ModuleLoadDiagnosis
+import io.github.kvmy666.duostatusbar.settings.ModuleLoadReport
 import io.github.kvmy666.duostatusbar.settings.ModuleState
 import io.github.kvmy666.duostatusbar.settings.ReportDefaults
 import io.github.kvmy666.duostatusbar.settings.SettingsHistory
@@ -317,6 +318,20 @@ internal fun buildDiagnostics(
         }
         appendLine("settings: $settings")
         appendLine("module load: $loadLine")
+        // App-side companion to the module's own dump: the one line a never-loaded device can still
+        // report. Always present, exact-token vocabulary, never throws.
+        appendLine(
+            ModuleLoadReport.of(
+                context = context,
+                health = health,
+                capture = capture,
+                captureText = captureText,
+                captureFailure = captureFailure,
+                moduleLoadAt = moduleLoadAt,
+                heartbeatAt = heartbeatAt,
+                now = now
+            )
+        )
         // Only a never-loaded module needs an explanation; every other state keeps the old header.
         // This is guidance for the reader, not an automatic-report trigger.
         if (health?.state == ModuleState.NEVER_LOADED) {
@@ -717,6 +732,8 @@ internal fun writeReportZip(
             generatedAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date()),
             appVersion = "${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
             buildType = BuildConfig.BUILD_TYPE,
+            // An id-read failure must never lose the ZIP: the manifest simply carries no id then.
+            installId = runCatching { DuoPrefs.installId(context) }.getOrDefault(""),
             device = device,
             adapter = adapter,
             diagnostics = report,

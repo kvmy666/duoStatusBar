@@ -14,14 +14,32 @@ import org.robolectric.annotation.Config
 class SettingsBridgeSkewTest {
 
     @Test
-    fun `81 values into 73 columns uses 73`() {
-        assertEquals(73, DuoSettingsClient.bridgeColumnCount(81, 73))
+    fun `a newer 109-value push into an old 107-column module uses 107`() {
+        assertEquals(107, DuoSettingsClient.bridgeColumnCount(109, 107))
     }
 
     @Test
-    fun `73 values into 81 columns uses 73 and defaults`() {
+    fun `a 107-value push into a 109-column module uses 107 and defaults the metadata`() {
+        assertEquals(107, DuoSettingsClient.bridgeColumnCount(107, 109))
+        // The current pre-metadata row: portrait 54 + landscape 53, without the two metadata columns.
+        val columns = DuoPrefs.COLUMNS.take(107).toTypedArray()
+        val full = DuoSettingsProvider.rowFor(DuoSettings(), 1L)
+        val values = full.take(107)
+        val cursor = MatrixCursor(columns).apply { addRow(values.toTypedArray()) }
+        cursor.moveToFirst()
+        val read = DuoSettingsClient.fromCursor(cursor, Configuration.ORIENTATION_PORTRAIT)
+        // No throw; missing tail columns fall back to defaults.
+        assertEquals(DuoPrefs.DEFAULT_EDGE_PADDING, read.edgePadding)
+        assertEquals(true, read.downloadProgressEnabled)
+        assertEquals(false, read.burnInEnabled)
+        assertEquals("", read.hiddenStockIcons)
+    }
+
+    @Test
+    fun `the legacy 73-column skew still truncates without throwing`() {
+        assertEquals(73, DuoSettingsClient.bridgeColumnCount(81, 73))
         assertEquals(73, DuoSettingsClient.bridgeColumnCount(73, 81))
-        val columns = DuoPrefs.COLUMNS.copyOf(73)
+        val columns = DuoPrefs.COLUMNS.take(73).toTypedArray()
         val full = DuoSettingsProvider.rowFor(DuoSettings(), 1L)
         val values = full.take(73)
         val cursor = MatrixCursor(columns).apply { addRow(values.toTypedArray()) }
@@ -29,10 +47,6 @@ class SettingsBridgeSkewTest {
         val read = DuoSettingsClient.fromCursor(cursor, Configuration.ORIENTATION_PORTRAIT)
         // No throw; missing tail columns fall back to defaults.
         assertEquals(DuoPrefs.DEFAULT_EDGE_PADDING, read.edgePadding)
-        // The newest columns are beyond the truncated row, so they fall back to their defaults.
-        assertEquals(true, read.downloadProgressEnabled)
-        assertEquals(false, read.burnInEnabled)
-        assertEquals("", read.hiddenStockIcons)
     }
 
     @Test

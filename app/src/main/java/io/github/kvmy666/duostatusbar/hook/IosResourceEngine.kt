@@ -5,6 +5,7 @@ import android.content.res.Resources
 import android.graphics.drawable.Drawable
 import android.util.LongSparseArray
 import android.util.TypedValue
+import android.view.View
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedHelpers
 import io.github.kvmy666.duostatusbar.L
@@ -225,6 +226,13 @@ internal object IosResourceEngine : IosDiagnosticSource {
     internal val callsBeforeMapForDiagnostics: Long get() = callsBeforeMap.get()
     internal val activeFamilyForDiagnostics: String get() = activeFamily
     internal val coverageForDiagnostics: List<IosPieceCoverage> get() = lastCoverage
+
+    /** Report-time only: when this process last activated the engine (0 = never), for the epoch line. */
+    internal val activatedAtForDiagnostics: Long get() = activatedAtMs
+
+    /** Report-time only: the activation generation (0 = never activated), for the epoch line. */
+    internal val generationForDiagnostics: Int get() = generation.toInt()
+
     internal val timingForDiagnostics: String
         get() = "activatedAt=$activatedAtMs mapReadyAt=$mapReadyAtMs buildMs=$lastBuildMs " +
             "callsBeforeMap=${callsBeforeMap.get()} calls=$calls hits=$hits misses=$misses"
@@ -285,6 +293,9 @@ internal object IosResourceEngine : IosDiagnosticSource {
      * A zero result leaves the day/night fallback in [defaultTintForBuild] in place.
      */
     fun primeTint(context: android.content.Context, owner: Any?) {
+        // R27-A1: seed the owner's own surface from its stock icons first, so the seed is the
+        // surface's observed tint rather than the day/night fallback.
+        if (owner is View) BarTint.seedSurface(owner)
         seedTint = BarTint.fgColor(context, owner)
     }
 

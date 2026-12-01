@@ -88,7 +88,7 @@ class HideExtrasSettingsTest {
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDE_EXTRAS,
-            DuoPrefs.COLUMNS.last()
+            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 2]
         )
         assertEquals(1, row[DuoPrefs.COLUMNS.indexOf(DuoPrefs.COL_HIDE_EXTRAS)])
         assertEquals(

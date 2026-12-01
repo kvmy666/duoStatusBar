@@ -63,6 +63,12 @@ internal class DuoRiveView(
 
     internal val designStyle: String = DuoPrefs.normalizeDesignStyle(designStyle)
 
+    /**
+     * The stage this view was created for, supplied by the host. Used only to label the diagnostic
+     * failure line; it never changes behaviour. Avoids a provider read from inside the view.
+     */
+    internal var diagnosticStage: Int = DuoGuard.RIVE
+
     private var rive: RiveAnimationView? = null
     private var viewModelInstance: ViewModelInstance? = null
 
@@ -146,6 +152,12 @@ internal class DuoRiveView(
 
     /** True once the drawing is live; the host uses this to decide whether it may hide stock icons. */
     override val isReady: Boolean get() = viewModelInstance != null
+
+    /**
+     * Both `duo.riv` and `duo_old.riv` contain the middle airplane, so a live Rive view can draw it.
+     * The host still checks [part]: a RING-only split view does not draw the middle.
+     */
+    override val drawsMiddleAirplane: Boolean get() = true
 
     /**
      * Builds the view and returns true when the *runtime* is usable. It deliberately does **not** require
@@ -383,11 +395,7 @@ internal class DuoRiveView(
             RiveBindReport.record(reason, detail)
             if (!failureLogged.compareAndSet(false, true)) return
             val failure = RiveBindReport.last() ?: return
-            val stage = try {
-                DuoGuard(context).stage()
-            } catch (_: Throwable) {
-                -1
-            }
+            val stage = diagnosticStage
             L.w(
                 riveFailureLogLine(
                     failure,

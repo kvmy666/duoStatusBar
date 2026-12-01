@@ -11,10 +11,12 @@ import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.DeviceFacts
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.ProcessIdentity
+import io.github.kvmy666.duostatusbar.hook.diag.IosDiagBlock
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
+import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 
 
 /** One attached iOS surface that can describe what it did without another tree walk (R3 A5.3). */
@@ -141,10 +143,33 @@ internal object Diag {
          * True while an attach is still queued/retrying. Appends exactly one `attachPending=true`
          * line inside `module:`; false keeps every existing dump byte-identical.
          */
-        attachPending: Boolean = false
+        attachPending: Boolean = false,
+        /**
+         * R27: the hook's directly adopted keyguard root. Preferred over the shade-derived fallback;
+         * null keeps the structural resolution and every existing dump byte-identical.
+         */
+        keyguardRoot: View? = null,
+        /** R27: the hider's recorded facts for `ios hide` route/reasserts/culprit. */
+        hideFacts: List<HideSlotFact> = emptyList(),
+        /** R27: the hook-owned and host-owned surface registry snapshots (gated `ios surface registry`). */
+        hookSurfaces: List<SurfaceSnapshot> = emptyList(),
+        hostSurfaces: List<SurfaceSnapshot> = emptyList()
     ): String = try {
         val profiles = RomProfiles.load(context)
         val rom = RomResolver.resolve(context)
+        // R26 logging upgrade: the new readers/module lines live inside the existing sections only.
+        // The gate is false on OxygenOS before any read, so the frozen dump stays byte-identical.
+        val iosSettings = settings ?: DuoSettingsClient.lastRead()
+        val iosEnabled = try {
+            IosDiagBlock.enabled(context, iosSettings, rom)
+        } catch (_: Throwable) {
+            false
+        }
+        val iosSurfaces = if (iosEnabled) {
+            IosDiagBlock.surfaces(context, root, extraRoots, rom, keyguardRoot)
+        } else {
+            emptyList()
+        }
         val fromAsset = profiles.any { it == rom }
         buildString {
             appendLine("Duo Status Bar diagnostic dump")
@@ -251,6 +276,11 @@ internal object Diag {
 
             appendLine("readers:")
             appendReaders(context, this, settings)
+            if (iosEnabled) {
+                for (line in IosDiagBlock.readersLines(context, iosSettings, iosSurfaces, rom)) {
+                    appendLine("  $line")
+                }
+            }
 
             appendLine("module:")
             appendLine("  stage=$stage attempts=${DuoGuard(context).attempts()}")
@@ -274,9 +304,7 @@ internal object Diag {
             // R22 rule 4: only a failed visibility proof writes here, so a healthy dump is unchanged.
             BoxProofReport.dumpLines().forEach { appendLine(it) }
             // Additive: the iOS Rive breaker is gone, so `iosAttempts` stays 0 for dump compatibility.
-            // Read the mode from the dump's settings when present, otherwise the last cached read;
-            // never an extra provider read.
-            val iosSettings = settings ?: DuoSettingsClient.lastRead()
+            // The mode comes from the settings resolved once above; never an extra provider read.
             appendLine("  iosMode=${iosSettings?.iosMode ?: false} iosAttempts=0")
             appendIosLines(this, iosLines)
             appendIosV2Block(this, context, settings, root, extraRoots)
@@ -289,6 +317,19 @@ internal object Diag {
                         "departure=${it.departureEnabled} charging=${it.chargingEnabled}")
                 appendLine("    clockFont=${it.systemClockFont} revealMs=${it.revealMs} " +
                         "showAirplane=${it.showAirplane} dndMode=${it.dndMode} wifiDots=${it.wifiDots}")
+            }
+            if (iosEnabled) {
+                for (line in IosDiagBlock.moduleLines(
+                    context,
+                    iosSettings,
+                    iosSurfaces,
+                    rom,
+                    hideFacts,
+                    hookSurfaces,
+                    hostSurfaces
+                )) {
+                    appendLine("  $line")
+                }
             }
         }
     } catch (t: Throwable) {

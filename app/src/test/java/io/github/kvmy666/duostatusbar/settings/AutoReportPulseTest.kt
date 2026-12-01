@@ -45,7 +45,8 @@ class AutoReportPulseTest {
         var freshness: BaselineFreshness = BaselineFreshness.FRESH,
         var evidenceComplete: Boolean = true,
         var failure: Throwable? = null,
-        var deferDetail: String = ""
+        var deferDetail: String = "",
+        var settleReason: String = ""
     ) {
         var calls = 0
         fun collect(): AutoReportCollected {
@@ -60,7 +61,8 @@ class AutoReportPulseTest {
                 problems = problems,
                 baselineFreshness = freshness,
                 evidenceComplete = evidenceComplete,
-                deferDetail = deferDetail
+                deferDetail = deferDetail,
+                settleReason = settleReason
             )
         }
     }
@@ -93,7 +95,8 @@ class AutoReportPulseTest {
         sender: FakeSender = FakeSender(),
         maxPerDay: Int = AutoReportLedger.MAX_SENDS_PER_DAY,
         now: Long = 10L * AutoReportLedger.DAY_MS,
-        onByDefault: Boolean = ReportDefaults.ON_BY_DEFAULT
+        onByDefault: Boolean = ReportDefaults.ON_BY_DEFAULT,
+        baseline: BaselineTarget? = null
     ) = AutoReportPulse(
         store = store,
         clock = { now },
@@ -103,6 +106,7 @@ class AutoReportPulseTest {
         zipper = { zipper.zip(it) },
         sender = sender,
         maxPerDay = maxPerDay,
+        baseline = baseline,
         onByDefault = onByDefault
     )
 
@@ -867,6 +871,48 @@ class AutoReportPulseTest {
                 assertFalse("$name leaked the serial", text.contains("ABC123456"))
                 assertFalse("$name leaked the view text", text.contains("Alice sent a message"))
             }
+        }
+    }
+
+    @Test
+    fun `the baseline caption and why-sent name the settle reason`() {
+        val store = FakeStore()
+        val zipper = FakeZipper()
+        val sender = FakeSender()
+        val collector = FakeCollector(settleReason = "surface_not_observed")
+
+        val result = pulse(
+            store,
+            collector,
+            zipper,
+            sender,
+            baseline = BaselineTarget(117, 0L)
+        ).run()
+
+        assertEquals(PulseAction.BASELINE_SENT, result.action)
+        val caption = sender.zipCaptions.last()
+        assertTrue(caption, caption.contains("baseline for 2.1.2 (117) settle=surface_not_observed"))
+        assertTrue(zipper.collected.last().report.contains("settle=surface_not_observed"))
+    }
+
+    @Test
+    fun `an empty or none settle reason adds no token to the baseline`() {
+        listOf("", "none").forEach { reason ->
+            val store = FakeStore()
+            val sender = FakeSender()
+            val zipper = FakeZipper()
+
+            val result = pulse(
+                store,
+                FakeCollector(settleReason = reason),
+                zipper,
+                sender,
+                baseline = BaselineTarget(117, 0L)
+            ).run()
+
+            assertEquals(PulseAction.BASELINE_SENT, result.action)
+            assertFalse("reason='$reason'", sender.zipCaptions.last().contains("settle="))
+            assertFalse("reason='$reason'", zipper.collected.last().report.contains("settle="))
         }
     }
 }

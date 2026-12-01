@@ -19,6 +19,8 @@ internal data class DuoReportInputs(
     val generatedAt: String,
     val appVersion: String,
     val buildType: String,
+    /** The opaque install id (a random UUID), so reports can be grouped by install without a device id. */
+    val installId: String = "",
     val device: Map<String, String>,
     val adapter: Map<String, String>,
     val diagnostics: String,
@@ -138,6 +140,7 @@ internal object DuoReport {
                 manifest.put("generatedAt", manifestValue(inputs.generatedAt))
                 manifest.put("appVersion", manifestValue(inputs.appVersion))
                 manifest.put("buildType", manifestValue(inputs.buildType))
+                manifest.put("installId", manifestValue(inputs.installId))
                 val device = JSONObject()
                 for ((k, v) in inputs.device) device.put(k, manifestValue(v))
                 manifest.put("device", device)

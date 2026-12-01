@@ -140,15 +140,22 @@ internal object AutoReportManager {
         val app = context.applicationContext
         val identity = identity(app)
         val now = System.currentTimeMillis()
+        // R27/D11: only a baseline that is actually owed waits for the module to settle; a problem
+        // ZIP is not delayed. The same target/state feed the pulse, so the two reads cannot disagree.
+        val target: BaselineTarget? = baselineTarget(app)
+        val state = AutoReportStore.open(app).load()
+        val baselineOwed = target != null &&
+            ConsentGate.enabled(state.consent, ReportDefaults.ON_BY_DEFAULT) &&
+            state.baselineSentVersion != target.versionCode
         AutoReportPulse(
             store = AutoReportStore.open(app),
             clock = { now },
             elapsedClock = { System.nanoTime() / 1_000_000L },
             identity = identity,
-            collector = { collect(app) },
+            collector = { collect(app, waitForSettle = baselineOwed) },
             zipper = { zip(app, it) },
             sender = RelaySender(),
-            baseline = baselineTarget(app)
+            baseline = target
         ).run()
     }
 
@@ -266,7 +273,7 @@ internal object AutoReportManager {
      * The one collector for manual and automatic reports: the same shared capture, the same diagnostics
      * builder. The automatic path adds no module work and no continuous collection.
      */
-    private fun collect(context: Context): AutoReportCollected {
+    private fun collect(context: Context, waitForSettle: Boolean = false): AutoReportCollected {
         // R24 addendum A: no report before activation. Health is read before every other input because
         // it decides whether the module has really run this build. A never-loaded, restart-pending,
         // unreadable or not-reporting module returns a thin result the pulse defers without building a
@@ -279,25 +286,25 @@ internal object AutoReportManager {
         }
         // R24 finding 1: a loaded module is refreshed FIRST. A stored dump that still names the previous
         // build must not be classified STALE and returned thin before the refresh can replace it.
-        val snapshot = collectorRead("snapshot", failures) {
+        var snapshot = collectorRead("snapshot", failures) {
             SnapshotRefresh.refresh(context)
         } ?: SnapshotRefresh.stored(context)
         // Re-read health after the refresh, so the classification and every downstream fact use the
         // state that actually answered the request (manual reports already read health after refresh).
-        val health = collectorRead("health", failures) { ModuleHealthCheck.of(context) } ?: healthBefore
-        val status = snapshot.status
-        val dump = snapshot.dump
-        val dumpBuild = dumpVersion(snapshot.dump)?.trim()?.takeIf { it.isNotEmpty() }
-        val baselineFreshness = AutoReportEligibility.freshnessFor(
+        var health = collectorRead("health", failures) { ModuleHealthCheck.of(context) } ?: healthBefore
+        var status = snapshot.status
+        var dump = snapshot.dump
+        var dumpBuild = dumpVersion(snapshot.dump)?.trim()?.takeIf { it.isNotEmpty() }
+        var baselineFreshness = AutoReportEligibility.freshnessFor(
             health,
             dumpBuild,
             BuildConfig.VERSION_NAME
         )
-        val updatePending = health?.state == ModuleState.NEEDS_RESTART
-        val evidenceLive = SnapshotRefresh.evidenceUsable(snapshot, health?.state)
+        var updatePending = health?.state == ModuleState.NEEDS_RESTART
+        var evidenceLive = SnapshotRefresh.evidenceUsable(snapshot, health?.state)
         // R24 addendum B: the report must carry this build's status and full dump. A FRESH module with
         // a missing/blank/previous-build dump is thin, so the pulse defers it and asks again next pulse.
-        val evidenceComplete = AutoReportEligibility.evidenceComplete(
+        var evidenceComplete = AutoReportEligibility.evidenceComplete(
             evidenceLive = evidenceLive,
             status = status,
             dump = dump,
@@ -306,17 +313,60 @@ internal object AutoReportManager {
             updatePending = updatePending
         )
         if (!evidenceComplete) {
-            // R24 finding 4: name the specific reason a FRESH snapshot is thin, in the order the
-            // evidence checks fail. Only these causes are reachable: a differing dump is classified
-            // STALE and a pending update never passes `shouldRefresh`, so both are rejected before
-            // this FRESH-only cause list.
-            val deferCause = when {
-                !evidenceLive -> "dead-evidence"
-                status.isBlank() -> "status-blank"
-                dump.isBlank() -> "dump-blank"
-                else -> ""
+            return thinCollected(
+                baselineFreshness,
+                failures,
+                status,
+                dump,
+                evidenceLive,
+                thinCause(evidenceLive, status, dump)
+            )
+        }
+        // R27/D11: a baseline that is owed waits for attach + first draw + (iOS) a surface sample, then
+        // sends anyway with the reason. Bounded by MAX_WAIT_MS and a 1.2 s refresh timeout per step.
+        var settleReason = ""
+        if (waitForSettle) {
+            val startedAt = System.nanoTime() / 1_000_000L
+            while (true) {
+                val waited = (System.nanoTime() / 1_000_000L - startedAt).coerceAtLeast(0L)
+                val decision = AutoReportSettle.decide(
+                    AutoReportSettle.facts(status, dump).copy(waitedMs = waited)
+                )
+                settleReason = decision.reason.token
+                if (decision.ready || waited >= AutoReportSettle.MAX_WAIT_MS) break
+                snapshot = collectorRead("snapshot", failures) {
+                    SnapshotRefresh.refresh(context, timeoutMs = 1_200L)
+                } ?: snapshot
+                health = collectorRead("health", failures) { ModuleHealthCheck.of(context) } ?: health
+                status = snapshot.status
+                dump = snapshot.dump
+                dumpBuild = dumpVersion(snapshot.dump)?.trim()?.takeIf { it.isNotEmpty() }
+                baselineFreshness = AutoReportEligibility.freshnessFor(
+                    health,
+                    dumpBuild,
+                    BuildConfig.VERSION_NAME
+                )
+                updatePending = health?.state == ModuleState.NEEDS_RESTART
+                evidenceLive = SnapshotRefresh.evidenceUsable(snapshot, health?.state)
+                evidenceComplete = AutoReportEligibility.evidenceComplete(
+                    evidenceLive = evidenceLive,
+                    status = status,
+                    dump = dump,
+                    dumpBuild = dumpBuild,
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    updatePending = updatePending
+                )
+                if (!evidenceComplete) {
+                    return thinCollected(
+                        baselineFreshness,
+                        failures,
+                        status,
+                        dump,
+                        evidenceLive,
+                        thinCause(evidenceLive, status, dump)
+                    )
+                }
             }
-            return thinCollected(baselineFreshness, failures, status, dump, evidenceLive, deferCause)
         }
         val captureAttempt = runCatching { RootLogs.collectSections(context, background = true) }
         val capture = captureAttempt.getOrNull()
@@ -389,8 +439,21 @@ internal object AutoReportManager {
             sections = capture?.sections?.size ?: 0,
             problems = problems,
             evidenceLive = evidenceLive,
-            baselineFreshness = baselineFreshness
+            baselineFreshness = baselineFreshness,
+            settleReason = settleReason
         )
+    }
+
+    /**
+     * R24 finding 4: the specific reason a FRESH snapshot is thin, in the order the evidence checks
+     * fail. Only these causes are reachable: a differing dump is classified STALE and a pending update
+     * never passes `shouldRefresh`, so both are rejected before this FRESH-only cause list.
+     */
+    private fun thinCause(evidenceLive: Boolean, status: String, dump: String): String = when {
+        !evidenceLive -> "dead-evidence"
+        status.isBlank() -> "status-blank"
+        dump.isBlank() -> "dump-blank"
+        else -> ""
     }
 
     /** The class of the first guarded read that failed, so a thin detail names the real cause. */

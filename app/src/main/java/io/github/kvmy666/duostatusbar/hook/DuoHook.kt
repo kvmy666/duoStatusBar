@@ -33,6 +33,9 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomDetection
 import io.github.kvmy666.duostatusbar.hook.rom.RomMarkers
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
+import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
+import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
+import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.SettingsBridge
 import io.github.kvmy666.duostatusbar.ui.RestartPolicy
@@ -118,7 +121,14 @@ internal class ShadeHeaderTrigger(
 class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
 
     private val handler = Handler(Looper.getMainLooper())
-    private val attaching = AtomicBoolean(false)
+
+    /**
+     * R4/D8: the one owner of every surface root. The old fields below stay as the view references the
+     * rest of the hook needs, but every replacement is recorded here so a rotation, a second shade
+     * window or a re-inflated keyguard strip is a real re-adoption (and re-arms the hide budget), not a
+     * silently ignored callback.
+     */
+    private val surfaces = SurfaceRegistry()
 
     /**
      * True while an [scheduleAttach] callback is queued or retrying. A status sampled inside the first
@@ -259,7 +269,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // reaches; their tree is what shows where the shade element actually sits (Issue #1).
         { listOf("shade window" to shadeRoot, "shade header" to shadeHeader) },
         // Read live: a status sampled during the attach delay must say `pending`, not `false`.
-        { attachPending }
+        { attachPending },
+        // R27: the directly adopted keyguard root is more reliable than the structural fallback.
+        { keyguardRootForDiagnostics() },
+        // R27: the hide ledger and both surface registries feed the gated iOS dump. The host may be
+        // null (iOS mode tears the Duo host down), in which case the dump keeps the live inference.
+        { host?.hideFactsForDiagnostics().orEmpty() },
+        { surfaceSnapshotForDiagnostics() },
+        { host?.surfaceSnapshotForDiagnostics().orEmpty() }
     )
 
     /**
@@ -296,26 +313,45 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         L.guard("DuoHook settings changed") {
             val applySavedSize = orientationPending.getAndSet(false)
             val guard = DuoGuard(ctx)
-            val stage = guard.stage()
-            val override = guard.override()
-            // One fresh snapshot per apply: the owner decision, the feature diff and the monitor
-            // registration all come from the same settings revision, never from different reads.
-            val snapshot = DuoSettingsClient.read(ctx)
+            // One immutable session per apply: stage, settings, override, revision and authority all
+            // come from the same read. There is deliberately no second provider read here.
+            val snap = guard.session(IosAvailability.effective())
+            val stage = snap.stage
+            val override = snap.override
+            val snapshot = snap.settings
             // R6/D13/D14: an explicit iOS-off is a turn-off even when no iOS owner is live (for
             // example after an activation failure fell back to Duo), so it clears the refusal and a
-            // later request can try the route again.
-            if (!snapshot.iosMode) IosAvailability.routeFailed = false
+            // later request can try the route again. Only an authoritative answer may do that: a
+            // LAST_GOOD/NONE snapshot must not erase a recorded route failure.
+            if (snap.authoritative && snapshot != null && !snapshot.iosMode) {
+                IosAvailability.routeFailed = false
+            }
+            // C11: a live iOS owner counts as an element for the unreachable keep decision, so an
+            // outage cannot silently release the resource map/battery.
+            val iosLive = IosIconOrder.isActive ||
+                IosResourceEngine.isActive || IosBatteryV2.isActive ||
+                IosMobileTypePlacement.isActive
+            if (snapshot == null && !snap.authoritative) {
+                // NONE or REJECTED: there is no settings answer to apply. That is not an off, so keep
+                // the live element and re-read instead of tearing anything down (C11). With an element
+                // the fast budget is used, exactly like the old KEEP/WAIT split; without one the slow
+                // boot re-read is used.
+                if (applySavedSize) orientationPending.set(true)
+                if (host?.duo != null || iosLive) scheduleSettingsReread() else scheduleGateRetry(ctx)
+                reporter.report(ctx, stage, null, features.owner)
+                return@guard
+            }
             val next = featureSetFor(snapshot, override, IosAvailability.effective(), false)
 
             if (next.iosRuntime) {
-                commitFeatures(stage, snapshot, override, next)
+                commitFeatures(stage, snapshot, override, next, snap.revision)
                 logOnce.once("settings-ios-on") {
                     L.i("settings apply: iOS mode on - Duo element suppressed")
                 }
                 // Mutual exclusivity (rule 7, A6): no Duo host, monitor, hook or listener survives.
                 stopDuoRuntime()
                 installHooksOnce()
-                val iosSettings = snapshot
+                val iosSettings = snapshot ?: ModuleSettings.DEFAULT
                 val previousRoute = iosRoute
                 iosRoute = resolveIosRoute(next)
                 reportIosCapability(ctx, iosSettings.revision)
@@ -359,25 +395,22 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             }
             // C11: decide the action before touching the live iOS attachment. An unreachable provider
             // reads as DEFAULT (owner NONE), and the old order tore iOS down for that - exactly the
-            // "unreachable looks like off" regression. A live iOS owner counts as an element here, so
-            // an unreachable read cannot silently release the resource map/battery.
-            val iosLive = IosIconOrder.isActive ||
-                IosResourceEngine.isActive || IosBatteryV2.isActive ||
-                IosMobileTypePlacement.isActive
+            // "unreachable looks like off" regression.
             val action = settingsApplyAction(
                 stage,
                 override != null,
-                DuoSettingsClient.providerUnreachable,
-                DuoSettingsClient.servedFromBridge,
+                snap.unreachable,
+                snap.source == SettingsSource.BRIDGE,
                 // BUG D: only a real Duo element counts. A live iOS host made this true, so switching
                 // iOS off for Duo read as REFRESH and the never-recreated Duo host stayed absent.
                 host?.duo != null,
-                iosLive
+                iosLive,
+                snap.authoritative
             )
             if (next.owner == BarOwner.NONE && action == SettingsApplyAction.KEEP_UNREACHABLE) {
-                // The unreachable read is ModuleSettings.DEFAULT; applying it would visually reset the
-                // live element, so keep the current settings until a read succeeds. Do not consume a
-                // pending rotation apply either - the next successful read still has to draw it.
+                // A non-authoritative snapshot must never be applied as an off; keep the current
+                // settings until a read succeeds. Do not consume a pending rotation apply either -
+                // the next successful read still has to draw it.
                 if (applySavedSize) orientationPending.set(true)
                 scheduleSettingsReread()
                 reporter.report(ctx, stage, null, features.owner)
@@ -400,8 +433,16 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // BUG-4: the renderer the live element was created with, before either commit below moves
             // the cached feature set to the newly read stage.
             val liveRenderer = features.renderer
-            commitFeatures(stage, snapshot, override, next)
+            commitFeatures(stage, snapshot, override, next, snap.revision)
             if (!next.duoRuntime) {
+                if (!snap.authoritative) {
+                    // C11: a LAST_GOOD/NONE/REJECTED snapshot is not an off answer. Never tear the
+                    // live element down for it.
+                    if (applySavedSize) orientationPending.set(true)
+                    scheduleSettingsReread()
+                    reporter.report(ctx, stage, snapshot, features.owner)
+                    return@guard
+                }
                 settingsRereadAttempt = 0
                 logOnce.once("settings-off-teardown") {
                     L.i("settings apply: stage OFF from the settings source - tearing down (stock icons restored)")
@@ -412,12 +453,19 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 return@guard
             }
             settingsRereadAttempt = 0
-            val settings = host?.refreshSettings(applySavedSize) ?: snapshot
-            // refreshSettings reads the provider itself; trust its owner when it differs from the
-            // snapshot above (a live toggle can land between the two reads).
+            // Reuse the same session; refreshSettings must not perform another provider read.
+            val settings = host?.refreshSettings(applySavedSize, snap) ?: snapshot
+            // Trust the resolved owner when it differs from the snapshot above (a live settings write
+            // can land between the session and the refresh, and the host keeps the latest applied one).
             val refreshed = featureSetFor(settings, override, IosAvailability.effective(), false)
-            commitFeatures(stage, settings, override, refreshed)
+            commitFeatures(stage, settings, override, refreshed, snap.revision)
             if (!refreshed.duoRuntime) {
+                if (!snap.authoritative) {
+                    if (applySavedSize) orientationPending.set(true)
+                    scheduleSettingsReread()
+                    reporter.report(ctx, stage, settings, features.owner)
+                    return@guard
+                }
                 stopDuoRuntime()
                 applyDuoRegistrations()
                 reporter.report(ctx, stage, settings, features.owner)
@@ -454,7 +502,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     return@guard
                 }
                 L.i("renderer change: stage=$stage ${liveRenderer.tag} -> ${refreshed.renderer.tag}")
-                if (!duoHost.rebuildForLiveSettings(root, LiveRebuild.ENGINE)) {
+                if (!duoHost.rebuildForLiveSettings(root, LiveRebuild.ENGINE, snap)) {
                     L.w("renderer rebuild failed - retrying the attach (no restart)")
                     scheduleAttach(attempt = 0)
                     reporter.report(ctx, stage, settings, features.owner)
@@ -471,8 +519,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             }
             when (action) {
                 // B: a teardown must diff the stopped set, not the DUO set that triggered it, or it
-                // re-installs the very hooks whose host has just been torn down.
-                SettingsApplyAction.TEARDOWN -> stopDuoRuntime(features.stopped())
+                // re-installs the very hooks whose host has just been torn down. Only an authoritative
+                // off may reach here; a stale/none/rejected snapshot keeps the live element.
+                SettingsApplyAction.TEARDOWN ->
+                    if (snap.authoritative) stopDuoRuntime(features.stopped()) else Unit
                 // Switched on live: install the shared boot hook set first, then attach. enable()
                 // installs them behind its one-shot guard and schedules the attach itself.
                 SettingsApplyAction.ENABLE -> enable(ctx, attempt = 0)
@@ -491,7 +541,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             reporter.report(ctx, stage, settings, features.owner)
                             return@guard
                         }
-                        if (!liveHost.rebuildForLiveSettings(root)) {
+                        if (!liveHost.rebuildForLiveSettings(root, snapshot = snap)) {
                             L.w("live settings rebuild failed - retrying the attach (no restart)")
                             scheduleAttach(attempt = 0)
                             reporter.report(ctx, stage, settings, features.owner)
@@ -711,7 +761,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     /** The single host for this process, created on first use. */
     private fun ensureHost(ctx: Context): DuoIconHost {
         host?.let { return it }
-        return DuoIconHost(ctx).also { host = it }
+        return DuoIconHost(ctx, surfaces).also { host = it }
     }
 
     /**
@@ -724,7 +774,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         stage: Int,
         settings: ModuleSettings?,
         override: Int?,
-        next: FeatureSet
+        next: FeatureSet,
+        /** The session revision, so a null-settings (NONE/REJECTED) snapshot still reports rev 0. */
+        revision: Long? = null
     ) {
         // Capture the previous owner before assigning, so exactly one mode line describes the switch.
         val previous = features
@@ -739,21 +791,28 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         }
         // R6/D13/D14: the app's owner/support verdict follows every committed feature set. The
         // reporter de-duplicates (ignoring `at`), so a repeated apply writes nothing.
-        app?.let { reportIosCapability(it, settings?.revision) }
-        val revision = settings?.revision ?: -1L
-        if (revision == loggedFeatureRevision && next.owner == loggedFeatureOwner) return
-        loggedFeatureRevision = revision
+        val effectiveRevision = revision ?: settings?.revision
+        app?.let { reportIosCapability(it, effectiveRevision) }
+        val loggedRevision = effectiveRevision ?: -1L
+        if (loggedRevision == loggedFeatureRevision && next.owner == loggedFeatureOwner) return
+        loggedFeatureRevision = loggedRevision
         loggedFeatureOwner = next.owner
-        L.i(featureLogLine(next, stage, revision, override))
+        L.i(featureLogLine(next, stage, loggedRevision, override))
     }
 
     /** Re-resolves the cached features from the last settings snapshot and the current override. */
-    private fun refreshFeatures(stage: Int, override: Int?, settings: ModuleSettings?) {
+    private fun refreshFeatures(
+        stage: Int,
+        override: Int?,
+        settings: ModuleSettings?,
+        revision: Long? = null
+    ) {
         commitFeatures(
             stage,
             settings,
             override,
-            featureSetFor(settings, override, IosAvailability.effective(), false)
+            featureSetFor(settings, override, IosAvailability.effective(), false),
+            revision
         )
     }
 
@@ -782,7 +841,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         host = null
         shadeHeaderTrigger?.detach()
         shadeHeaderTrigger = null
-        attaching.set(false)
         // No attach callback may still describe the runtime that is being torn down.
         attachPending = false
         // `panelHookInstalled` is owned by hookShadeExpansion and its unhook, not by this teardown:
@@ -1149,6 +1207,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 val found = AppContextResolver.findExistingWindow(AppContextResolver.TYPE_STATUS_BAR)
                     ?: return@guard
                 statusBarRoot = found
+                adoptHomeRoot(found)
                 L.i("existing status bar window found: ${found.javaClass.name}")
                 requestIconRefreshIfLive()
                 scheduleAttach(attempt = 0)
@@ -1173,9 +1232,13 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      */
     private fun liveStatusBarRoot(): View? {
         val cached = statusBarRoot
-        if (cached != null && cached.isAttachedToWindow) return cached
+        if (cached != null && cached.isAttachedToWindow) {
+            adoptHomeRoot(cached)
+            return cached
+        }
         val found = AppContextResolver.findExistingWindow(AppContextResolver.TYPE_STATUS_BAR)
         if (found != null && found.isAttachedToWindow) {
+            adoptHomeRoot(found)
             if (found !== cached) {
                 statusBarRoot = found
                 L.i("existing status bar window adopted: ${found.javaClass.name}")
@@ -1187,19 +1250,69 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     }
 
     /**
+     * R4/A1: records the home window identity and a re-adoption returns true.
+     *
+     * A re-adoption is a rotation, a recreated status bar or a second display window: the element and
+     * every extra bar belong to the old tree, and the hide/re-assert budget must start fresh (D9).
+     */
+    private fun adoptHomeRoot(view: View): Boolean {
+        val adoption = surfaces.adopt(
+            StatusSurface.HOME,
+            view.rootView,
+            view.isAttachedToWindow
+        )
+        if (adoption.action == SurfaceRegistry.Action.CHANGED ||
+            adoption.action == SurfaceRegistry.Action.RENEWED
+        ) {
+            // A liveness transition (not attached yet) is a boot detail; only a real root change is
+            // worth a line, so a healthy steady OxygenOS session gains no new log.
+            if (adoption.action == SurfaceRegistry.Action.CHANGED) {
+                L.i(
+                    "status-bar surface root changed " +
+                        "(generation ${adoption.generation})"
+                )
+            }
+            host?.resetThrash()
+            return true
+        }
+        return false
+    }
+
+    /**
      * Captures the shade/keyguard window.
      *
      * Its layout listener is the trigger for [attachExtraBars]. When this window is captured after the
      * main bar attached, that listener was installed before the window was known and would never run:
      * attach the extra bars and add the listener now instead of waiting for a restart.
+     *
+     * R4/A2: a **later** shade window replaces the first one. The old code returned whenever
+     * `shadeRoot != null`, so a rotation/re-inflate left the listener and every extra element on the
+     * dead tree. A replacement now re-resolves the keyguard strip, invalidates the header/trigger from
+     * the old tree, and re-arms the hide budget.
      */
     private fun adoptShadeWindow(view: View) {
-        if (shadeRoot != null) return
+        val previous = shadeRoot
+        if (previous === view) {
+            // Same window: only the keyguard strip can have been re-inflated under it.
+            refreshKeyguardRoot(view)
+            return
+        }
         shadeRoot = view
-        L.i("keyguard/shade window found: ${view.javaClass.name} (FR-03b)")
+        L.i(
+            "keyguard/shade window ${if (previous == null) "found" else "replaced"}: " +
+                "${view.javaClass.name} (FR-03b)"
+        )
+        if (previous != null) {
+            shadeHeaderTrigger?.detach()
+            shadeHeaderTrigger = null
+            shadeHeader = null
+            // The new window must get its extras now, not after the old window's throttle expires.
+            lastDuoExtraAttachAt = 0L
+            host?.resetThrash()
+        }
         // Resolve the keyguard strip now and ask for a reload after the field is set: the roots
         // provider is a lambda read at post time, so this pass sees it.
-        keyguardRoot = resolveKeyguardRoot(view)
+        refreshKeyguardRoot(view)
         requestIconRefreshIfLive()
         if (monitor != null) {
             attachExtraBars(view)
@@ -1227,6 +1340,55 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         L.w("keyguard root: ${t.javaClass.simpleName}: ${t.message}")
         null
     }
+
+    /**
+     * R4/A2: re-resolves the keyguard strip instead of freezing the first one for the process.
+     *
+     * The strip is inflated into the shade window, so it can appear after the window was adopted and can
+     * be re-inflated while the window stays the same. The cached root is kept only while it is attached
+     * to this window; otherwise the adapter's own id/structural rule resolves the current strip, the
+     * registry records the re-adoption and the hide budget is re-armed. Visibility is deliberately not
+     * part of the test: the keyguard bar is legitimately GONE while the phone is unlocked, and
+     * re-resolving that would walk the tree on every layout pass.
+     */
+    private fun refreshKeyguardRoot(shade: View) {
+        val current = keyguardRoot
+        val currentLive = current != null &&
+            current.isAttachedToWindow &&
+            current.rootView === shade.rootView
+        if (current != null && currentLive) {
+            surfaces.adopt(StatusSurface.KEYGUARD, current, true)
+            // R27-A1: the keyguard bar owns its own tint fact, seeded from its own icons.
+            BarTint.registerSurface(current)
+            BarTint.seedSurface(current)
+            return
+        }
+        val next = resolveKeyguardRoot(shade)
+        if (next == null) {
+            if (current != null) {
+                keyguardRoot = null
+                surfaces.release(StatusSurface.KEYGUARD)
+                requestIconRefreshIfLive()
+            }
+            return
+        }
+        val adoption = surfaces.adopt(StatusSurface.KEYGUARD, next, next.isAttachedToWindow)
+        // R27-A1: a new keyguard root gets its own surface fact, seeded from its own stock icons.
+        BarTint.registerSurface(next)
+        BarTint.seedSurface(next)
+        val changed = next !== current
+        keyguardRoot = next
+        if (changed || adoption.action != SurfaceRegistry.Action.SAME) {
+            requestIconRefreshIfLive()
+            host?.resetThrash()
+        }
+    }
+
+    /** R27: the keyguard root the hook resolved, for the diagnostics dump. */
+    internal fun keyguardRootForDiagnostics(): View? = keyguardRoot
+
+    /** R27: the hook-owned surface registry snapshot, for the diagnostics dump. */
+    internal fun surfaceSnapshotForDiagnostics(): List<SurfaceSnapshot> = surfaces.snapshot()
 
     /**
      * R17C: asks for one coalesced Samsung reload pass when the engine is live and a root was just
@@ -1291,10 +1453,16 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private fun enable(ctx: Context, attempt: Int) {
         L.guard("DuoHook enable #$attempt") {
             val guard = DuoGuard(ctx)
-            val stage = guard.stage()
-            val override = guard.override()
-            val settings = DuoSettingsClient.read(ctx)
-            refreshFeatures(stage, override, settings)
+            // One session per boot/retry: stage, settings, override and authority from one read.
+            val snap = guard.session(IosAvailability.effective())
+            val stage = snap.stage
+            val override = snap.override
+            val settings = snap.settings
+            // A rejected schema is not an authoritative off: treat it like an unreachable answer so the
+            // boot gate waits/re-reads instead of latching the module off.
+            val gateUnreachable = snap.unreachable ||
+                snap.source == SettingsSource.REJECTED
+            refreshFeatures(stage, override, settings, snap.revision)
             if (attempt == 0) {
                 // Heartbeat before the gate: it is how the app tells "LSPosed never injected the module"
                 // apart from "the module ran but is switched off". Two signals: a Settings.Global stamp,
@@ -1306,7 +1474,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     // active/shared fields as the L boot line, not a reduced fragment.
                     DuoSettingsClient.report(ctx, hookStatusPrefix(features.owner.tag) +
                         "loaded · " +
-                        featureStatus(features, stage, settings.revision, override))
+                        featureStatus(features, stage, snap.revision, override))
                     DuoSettingsClient.reportFallback(ctx, "")
                 }
             }
@@ -1314,7 +1482,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 // Retry only while the provider itself was unreachable; a real "off" answer is final.
                 // An unreachable read looks like "off", so it must not be treated as the other
                 // orientation being off too — that would skip the hooks and never retry.
-                if (DuoSettingsClient.providerUnreachable && attempt < StageRetry.retryCount) {
+                if (snap.unreachable && attempt < StageRetry.retryCount) {
                     val delay = StageRetry.delayFor(attempt)
                     if (delay != null) {
                         L.w("settings provider unreachable (attempt ${attempt + 1}/${StageRetry.retryCount}) - retrying")
@@ -1328,14 +1496,15 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 // Off in only this orientation still installs the hooks: rotating has to be able to attach
                 // the other set without a System UI restart. An unreachable provider is not an off answer,
                 // so the gate waits and re-reads instead of latching the module off.
+                // The one intentional targeted read: this column is not in the session's orientation row.
                 val otherOrientationEnabled = DuoSettingsClient.otherOrientationEnabled(ctx)
                 when (bootGate(
                     features.duoRuntime,
                     features.iosRuntime,
                     otherOrientationEnabled,
-                    DuoSettingsClient.providerUnreachable,
+                    gateUnreachable,
                     override != null,
-                    DuoSettingsClient.servedFromBridge
+                    snap.source == SettingsSource.BRIDGE
                 )) {
                     BootGate.PROCEED -> cancelGateRetry()
                     BootGate.WAIT_REREAD -> {
@@ -1362,11 +1531,12 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             if (features.iosRuntime) {
                 // R7 P4: the native route is activated synchronously on the boot path so the very
                 // first inflation already sees our map; it installs no host or attach timer.
+                val iosSettings = settings ?: ModuleSettings.DEFAULT
                 iosRoute = resolveIosRoute(features)
-                reportIosCapability(ctx, settings.revision)
-                if (iosRoute == IosRoute.V2 && activateIosV2(ctx, settings, synchronous = true)) {
+                reportIosCapability(ctx, iosSettings.revision)
+                if (iosRoute == IosRoute.V2 && activateIosV2(ctx, iosSettings, synchronous = true)) {
                     applyDuoRegistrations()
-                    reportIosCapability(ctx, settings.revision)
+                    reportIosCapability(ctx, iosSettings.revision)
                     return@guard
                 }
                 // iOS on but v2 cannot take the bar. Name the missing piece once, record the
@@ -1378,13 +1548,13 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 IosAvailability.routeFailed = true
                 IosRouteDiagnostics.update(iosRoute, rom.id)
                 val fallback =
-                    featureSetFor(settings, override, false, otherOrientationEnabled = false)
+                    featureSetFor(iosSettings, override, false, otherOrientationEnabled = false)
                 // Diagnostics-only: the `features:` line must name the Duo stage that is actually
                 // attached, not the stale iOS stage read before the failure. The attach decision
                 // below still uses `features` (unchanged).
-                commitFeatures(DuoGuard.stageOf(fallback), settings, override, fallback)
+                commitFeatures(DuoGuard.stageOf(fallback), iosSettings, override, fallback, snap.revision)
                 applyDuoRegistrations()
-                reportIosCapability(ctx, settings.revision)
+                reportIosCapability(ctx, iosSettings.revision)
             }
             // A: the Duo host is created only when Duo owns the bar. An off orientation keeps no host:
             // the next enable for the on orientation attaches it, so a vendor shade callback can never
@@ -1469,10 +1639,12 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         if (ctxNow != null) {
                             // The report needs both halves fresh: the status names the live
                             // process/owner/stage, then report() writes the dump the app waits for.
+                            // One session supplies both, so the status and the dump cannot disagree.
+                            val snap = DuoGuard(ctxNow).session(IosAvailability.effective())
                             reporter.report(
                                 ctxNow,
-                                DuoGuard(ctxNow).stage(),
-                                DuoSettingsClient.read(ctxNow),
+                                snap.stage,
+                                snap.settings,
                                 features.owner
                             )
                             L.i("diagnostic dump refreshed on app request")
@@ -1588,6 +1760,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         appliedOrientation = next
         DuoSettingsClient.useOrientation(next)
         orientationPending.set(true)
+        // A configuration change is a new attach cycle: re-arm the suppress/restore budget (D9).
+        host?.resetThrash()
         L.i(
             "orientation is now " +
                 "${if (next == Configuration.ORIENTATION_LANDSCAPE) "landscape" else "portrait"}" +
@@ -1610,6 +1784,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             val existing = statusBarRoot
                             if (existing != null && existing.isAttachedToWindow) return
                             statusBarRoot = view
+                            adoptHomeRoot(view)
                             L.i("status bar window found: ${view.javaClass.name}")
                             requestIconRefreshIfLive()
                             scheduleAttach(attempt = 0)
@@ -1640,7 +1815,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 L.guard("DuoHook attach failed report") {
                     DuoSettingsClient.report(ctx, hookStatusPrefix(features.owner.tag) +
                         "attach failed after $MAX_ATTEMPTS attempts - see the diagnostic dump")
-                    reporter.reportDiagnostics(ctx, DuoGuard(ctx).stage(), null, host?.duo)
+                    // No provider read on the failure path: the applied stage is already cached.
+                    reporter.reportDiagnostics(ctx, host?.appliedStage ?: DuoGuard.OFF, null, host?.duo)
                 }
             }
             return
@@ -1674,15 +1850,15 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         attachPending = false
                         return@guard
                     }
-                    val attached = ensureHost(ctx).attach(root)
+                    // One session supplies both the attach gate and the post-attach features, so the
+                    // monitor and the registrations cannot disagree with what was actually attached.
+                    val snap = DuoGuard(ctx).session(IosAvailability.effective())
+                    val attached = ensureHost(ctx).attach(root, snap)
                     if (attached) {
                         attachPending = false
-                        // attach() re-reads the settings; take the same snapshot for the monitor and the
-                        // Duo-only registrations so a live toggle during attach cannot leave a stale set.
-                        val appliedSettings =
-                            DuoSettingsClient.lastRead() ?: DuoSettingsClient.read(ctx)
-                        val guard = DuoGuard(ctx)
-                        refreshFeatures(guard.stage(), guard.override(), appliedSettings)
+                        // attach() applied this same snapshot; reuse it for the monitor and the
+                        // Duo-only registrations instead of performing another provider read.
+                        refreshFeatures(snap.stage, snap.override, snap.settings, snap.revision)
                         if (monitor == null) {
                             monitor = DuoStateMonitor(ctx, host!!).also { it.start(features) }
                         } else {
@@ -1690,10 +1866,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         }
                         // Installs the Duo-only layout listener and touch hook through the same diff.
                         applyDuoRegistrations()
-                        if (!attaching.compareAndSet(false, true)) return@guard
-                        // The keyguard and the shade header may already be on screen (the element
-                        // attaches at boot, they come later, but a re-attach after rotation can land
-                        // either way).
+                        // R4/A2: this used to be a process-lifetime latch, so the second attach after a
+                        // rotation skipped the extras and the new bar stayed stock. The host reuses a
+                        // live slot and drops a stale one, so re-running the pass is idempotent.
                         val shadeWindow = shadeRoot
                         ShadeProbe.logOnce(
                             "shadeProbe:scheduleAttach:shadeRoot:${shadeWindow != null}",
@@ -1705,7 +1880,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             host?.setPanelOwner(if (qsExpanded) "qs header" else "shade header")
                         }
                         L.i("Duo attached on attempt $attempt")
-                        reporter.report(ctx, guard.stage(), null, features.owner)
+                        reporter.report(ctx, snap.stage, null, features.owner)
                     } else {
                         // Keeps attachPending true: the next callback is still a pending attach.
                         scheduleAttach(attempt + 1)
@@ -1975,6 +2150,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                             host?.onPanelCollapsed()
                                         }
                                     }
+                                    // R27-A1: a panel edge can change the shade/QS icon tint. Re-read
+                                    // every registered surface and redraw, so the home element follows
+                                    // even when the callback landed on another icon copy. Once per
+                                    // edge, never per frame.
+                                    if (covered != wasCovered) {
+                                        BarTint.reseedRegisteredSurfaces()
+                                        monitor?.onBarAppearanceChanged()
+                                    }
                                     val owner = when {
                                         // In full shade QS_PANEL can stay expanded; the
                                         // notification surface is the visible one then.
@@ -2088,12 +2271,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 val duo = features.duoRuntime
                 val ios = features.iosRuntime
                 if (!duo && !ios) return@guard
-                // The keyguard strip can be inflated after the shade window was adopted; resolve it
-                // lazily until it exists so the roots provider (read at post time) picks it up.
-                if (keyguardRoot == null) {
-                    keyguardRoot = resolveKeyguardRoot(shade)
-                    if (keyguardRoot != null) requestIconRefreshIfLive()
-                }
+                // The keyguard strip can be inflated after the shade window was adopted, and it can be
+                // re-inflated while the window stays the same. Re-resolve the stale root instead of
+                // freezing the first one (A2); the roots provider reads the field at post time.
+                refreshKeyguardRoot(shade)
                 attachExtraBars(shade)
                 if (ios) {
                     // L1 merge note (report 20261130-010945): the keyguard/shade bar draws its stock
@@ -2186,6 +2367,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // cluster is still resolvable from the shade window, so never stop at "no header".
             val result = host.attachShadeWindow(shade)
             ShadeProbe.logOnce("shadeProbe:attachShadeWindow:$result", "attachShadeWindow result=$result")
+            // R27-A1: the just-attached extra surfaces may have a different tint from home.
+            host.reseedSurfaceTints()
+            monitor?.onBarAppearanceChanged()
             return
         }
         val result = host.attachShadeHeader(header, shade)
@@ -2204,6 +2388,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 "attachShadeWindow fallback (dead header) result=$windowResult"
             )
         }
+        // R27-A1: after the keyguard/shade attaches, re-read their own surface tints and redraw.
+        host.reseedSurfaceTints()
+        monitor?.onBarAppearanceChanged()
     }
 
     /**
@@ -2290,12 +2477,17 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         // `onDarkChanged` carries a float `darkIntensity` and an int `tint`; some OEM
                         // builds pass the intensity as an int too. [BarTint.pickTint] keeps only the
                         // int(s) that can be a resolved colour, so an intensity is never read as one.
-                        val color = BarTint.pickTint(param.args)
+                        // R27: the source is the hooked method's own name, observed per callback.
+                        val observation =
+                            BarTint.observationOf(param.args, param.method.name)
+                        val color = observation.rawColor
                         // The shared work (remember the bar colour) always runs; only the owning
                         // mode's redraw is branched. The StatusBarIconView is the per-surface owner:
                         // report 20261130-122727 measured three independent bars in one process, so a
                         // single global capture let the last callback win for all of them.
-                        if (color != 0 && BarTint.update(color, param.thisObject)) {
+                        if (color != 0 &&
+                            BarTint.update(color, param.thisObject, observation = observation)
+                        ) {
                             if (features.duoRuntime) monitor?.onBarAppearanceChanged()
                         }
                     } catch (t: Throwable) {

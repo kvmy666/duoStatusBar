@@ -128,6 +128,18 @@ class BarTintSurfaceTest {
     }
 
     @Test
+    fun `a non-monochrome callback is reduced to the nearer extreme`() {
+        BarTint.reset()
+        // The contract is monochrome (class KDoc, evidence 20261130-122727). A themed ARGB callback is
+        // not claimed as "mirrored": the element uses black/white, and semantic states stay separate.
+        assertEquals(BarTint.BLACK, BarTint.monochrome(0xFF3366CC.toInt()))
+        assertEquals(BarTint.WHITE, BarTint.monochrome(0xFFFFEE00.toInt()))
+
+        assertTrue(BarTint.update(0xFF3366CC.toInt(), "main", 0L))
+        assertEquals(BarTint.BLACK, BarTint.fgColor(context(), "main"))
+    }
+
+    @Test
     fun `reset clears every surface and the global colour`() {
         BarTint.reset()
         BarTint.update(BarTint.WHITE)

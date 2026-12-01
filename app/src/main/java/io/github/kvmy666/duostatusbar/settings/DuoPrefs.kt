@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.provider.Settings
 import java.io.File
+import java.util.UUID
 
 /**
  * The user's settings, and the contract that carries them into System UI (FR-03/16/17).
@@ -431,6 +432,35 @@ object DuoPrefs {
     /** Whether the iOS icons hide the Wi-Fi 6 badge and the data arrows; appended in R8, never reordered. */
     const val COL_HIDE_EXTRAS = "hide_extras"
 
+    /**
+     * The positional settings wire schema (R26 review R10/A5, `.pm/R26-REV-report.md`). Appended after
+     * [COL_HIDE_EXTRAS] in [COLUMNS] and [BRIDGE_COLUMNS]; never inserted or reordered (see the
+     * append-only invariant on [BRIDGE_COLUMNS]).
+     *
+     * This is the schema **of the wire**, not of the backup file ([BackupCodec]). It stays 1 until the row
+     * layout changes incompatibly. A newer value must not be silently misread: a consumer that sees
+     * `wire_schema > WIRE_SCHEMA` (a future build) should reject or handle it before parsing by position.
+     * The consumer is [io.github.kvmy666.duostatusbar.hook.DuoSettingsClient] (lane-2 request); this
+     * workstream only publishes the value.
+     */
+    const val WIRE_SCHEMA = 1
+    const val COL_WIRE_SCHEMA = "wire_schema"
+
+    /**
+     * An opaque per-install id, so the app and the module can recognise each other without deriving it
+     * from a hardware or account identifier (R26 review R10/A5). Appended after [COL_WIRE_SCHEMA]. It is
+     * metadata, not a setting: it is not in [PORTRAIT_COLUMNS]/[LANDSCAPE_COLUMNS] and never exported by
+     * a backup.
+     */
+    const val COL_INSTALL_ID = "install_id"
+
+    /**
+     * The `Settings.Global` key the module writes at load (`hook/DuoGuard.kt`) so the app and the module
+     * share one install id. The app only reads it; a missing or malformed value is ignored and an id is
+     * generated locally instead (the app cannot write `Settings.Global`).
+     */
+    const val KEY_INSTALL_ID = "duo_statusbar_install_id"
+
     const val SIM_DISPLAY_AUTO = "auto"
     const val SIM_DISPLAY_SINGLE = "single"
     const val SIM_DISPLAY_DUAL = "dual"
@@ -488,8 +518,15 @@ object DuoPrefs {
         .map { LAND_PREFIX + it }
         .toTypedArray()
 
-    /** The column set the module expects; kept in one place so both sides cannot drift. */
-    val COLUMNS: Array<String> = PORTRAIT_COLUMNS + LANDSCAPE_COLUMNS
+    /**
+     * The column set the module expects; kept in one place so both sides cannot drift.
+     *
+     * The two wire-metadata columns are appended after the landscape tail, in [COLUMNS] order. They are
+     * deliberately **not** part of [PORTRAIT_COLUMNS]/[LANDSCAPE_COLUMNS]: portrait stays 54 and landscape
+     * 53, so the per-orientation read/fallback logic and the backup export are unchanged.
+     */
+    val COLUMNS: Array<String> = PORTRAIT_COLUMNS + LANDSCAPE_COLUMNS +
+        arrayOf(COL_WIRE_SCHEMA, COL_INSTALL_ID)
 
     /** The pre-R2 row prefix: 45 portrait columns (including revision) + 44 landscape columns. */
     const val LEGACY_PORTRAIT_COUNT = 45
@@ -525,17 +562,24 @@ object DuoPrefs {
      * Any future setting must append a new portrait+landscape pair at the end (portrait first); never
      * insert one, because every older module reads by position.
      *
+     * The wire metadata (R26 review R10/A5, `.pm/R26-REV-report.md`) is appended **after** those pairs:
+     * 107 is [COL_WIRE_SCHEMA] and 108 is [COL_INSTALL_ID]. They are not a portrait+landscape pair — they
+     * describe the row itself — so they sit at the very end, keeping the existing 107 values byte-identical.
+     * A consumer must reject/handle a future [COL_WIRE_SCHEMA] greater than [WIRE_SCHEMA] rather than
+     * read the newer layout by position.
+     *
      * Only [SettingsBridge] uses this order. The provider row keeps [COLUMNS], and rearranging here
      * means an older module receiving a newer push still finds every old value where it expects it.
      */
     val BRIDGE_COLUMNS: Array<String> =
-        (PORTRAIT_COLUMNS.take(LEGACY_PORTRAIT_COUNT) +
+        ((PORTRAIT_COLUMNS.take(LEGACY_PORTRAIT_COUNT) +
             LANDSCAPE_COLUMNS.take(LEGACY_LANDSCAPE_COUNT) +
             PORTRAIT_COLUMNS.slice(LEGACY_PORTRAIT_COUNT until POST_R2_PORTRAIT_START) +
             LANDSCAPE_COLUMNS.slice(LEGACY_LANDSCAPE_COUNT until POST_R2_LANDSCAPE_START) +
             PORTRAIT_COLUMNS.drop(POST_R2_PORTRAIT_START)
                 .zip(LANDSCAPE_COLUMNS.drop(POST_R2_LANDSCAPE_START))
-                .flatMap { (portrait, landscape) -> listOf(portrait, landscape) }).toTypedArray()
+                .flatMap { (portrait, landscape) -> listOf(portrait, landscape) }).toTypedArray() +
+            arrayOf(COL_WIRE_SCHEMA, COL_INSTALL_ID))
 
     private const val PREFS = "duo_settings"
     private const val KEY_REVISION = "revision"
@@ -554,6 +598,11 @@ object DuoPrefs {
     private const val KEY_ROOT_OUTCOME = "root_outcome"
     /** Set the first time landscape is saved. Until then landscape reads as a copy of portrait. */
     private const val KEY_LANDSCAPE_SET = "landscape_set"
+    /** Private-store key for the opaque install id. Not a settings column; never exported by a backup. */
+    private const val PREF_INSTALL_ID = "install_id"
+    /** Only the UUID shape is accepted for an install id; anything else is regenerated locally. */
+    private val UUID_PATTERN =
+        Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
     private const val HISTORY_LIMIT = 20
 
     /**
@@ -848,6 +897,41 @@ object DuoPrefs {
 
     fun revision(context: Context): Long =
         prefs(context).getLong(KEY_REVISION, 0L)
+
+    /**
+     * The opaque, stable per-install id (R26 review R10/A5, `.pm/R26-REV-report.md`). It is a random UUID,
+     * never derived from `ANDROID_ID`, the serial, an IMEI or an account, so it identifies an install and
+     * not a person or a device.
+     *
+     * Resolution order:
+     *  1. [KEY_INSTALL_ID] in `Settings.Global`, written by the module at load, so both processes share one
+     *     id. Only a value with the UUID shape is accepted; junk is ignored and an id is generated locally
+     *     (the app cannot write `Settings.Global`, and the module's value is not overwritten).
+     *  2. [PREF_INSTALL_ID] in the private settings store.
+     *  3. Generate a fresh UUID and persist it with `commit()`.
+     *
+     * Not user activity: it does not bump [KEY_REVISION], record [SettingsHistory], or broadcast. Synchronised
+     * so two callers cannot race and generate two different ids.
+     */
+    @Synchronized
+    fun installId(context: Context): String {
+        val fromGlobal = runCatching {
+            Settings.Global.getString(context.contentResolver, KEY_INSTALL_ID)
+        }.getOrNull()
+        if (fromGlobal != null && isUuid(fromGlobal)) return fromGlobal
+
+        val p = prefs(context)
+        val stored = p.getString(PREF_INSTALL_ID, null)
+        if (stored != null && isUuid(stored)) return stored
+
+        val generated = UUID.randomUUID().toString()
+        p.edit().putString(PREF_INSTALL_ID, generated).commit()
+        return generated
+    }
+
+    /** Only the UUID shape is validated: the id's provenance is opaque by design. */
+    private fun isUuid(value: String): Boolean =
+        UUID_PATTERN.matches(value) && runCatching { UUID.fromString(value) }.isSuccess
 
     /**
      * Issue #4: whether the user asked Shizuku to hide the phone's own Wi-Fi/cellular/battery icons

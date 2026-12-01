@@ -1,3 +1,16 @@
+# Duo Status Bar 2.1.9
+
+Version 2.1.9 (119) makes diagnostic reports more complete and waits for the module to settle before sending one, keeps every bar attached after a window change, and reads the settings once.
+
+## Changes
+
+- Diagnostic reports wait, within a bounded time, until the module has settled: a report captured while the element is still attaching is held back and states why.
+- Reports on interfaces other than OxygenOS now include the per-surface slot inventory, the stock state of each icon, the hide proof, the tint of each bar, the live readers, and one verdict. OxygenOS reports are unchanged.
+- The lock screen, shade and Quick Settings re-attach after their window is replaced or re-inflated, and a rotation re-arms the attach budget.
+- Every bar keeps its own icon colour; a bar never borrows another bar's tint.
+- Settings are read once per apply, and an unreachable settings provider is no longer mistaken for the user switching the module off.
+- Restart the phone once after updating so System UI loads the new version.
+
 # Duo Status Bar 2.1.8
 
 Version 2.1.8 (118) fixes the problems reported in the field diagnostics and makes the module behave the same across interfaces.

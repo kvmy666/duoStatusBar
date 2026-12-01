@@ -1,0 +1,14 @@
+# source: .pm/evidence/u1201/duo-report-20261130-230709/diagnostics-dump.txt lines 26,63-66
+# pack: u1201
+# report: duo-report-20261130-230709
+# dump-sha256: 6fdf49a26e66f9c68960b836bc262f8e8a2e2fa561ecb663f666c7a1acc4d6bc
+# version: 2.1.7 (code 117, debug=false)
+# family: samsung
+# proofs: 0
+# tree-lines: 4
+window:
+  attached=false size=0x0
+  StatusBarWindowView id=- 0x0 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 0x0 vis=0 @0,0
+    FrameLayout id=status_bar_container 0x0 vis=0 @0,0
+    FrameLayout id=container 0x0 vis=0 @0,0

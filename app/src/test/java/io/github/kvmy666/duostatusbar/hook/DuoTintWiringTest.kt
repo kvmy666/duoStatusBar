@@ -19,11 +19,39 @@ class DuoTintWiringTest {
         val code = duoHookCode()
         assertTrue(
             "the hook must pass the StatusBarIconView as the surface owner",
-            code.contains("BarTint.update(color, param.thisObject)")
+            code.contains("BarTint.update(color, param.thisObject")
         )
         assertFalse(
             "the ownerless global capture must be gone (report 20261130-122727)",
             code.contains("BarTint.update(color)")
+        )
+    }
+
+    @Test
+    fun `the tint hook observes the callback source instead of hardcoding it`() {
+        val code = duoHookCode()
+        assertTrue(
+            "the source must be the hooked method's own name",
+            code.contains("BarTint.observationOf(param.args, param.method.name)")
+        )
+        assertTrue(
+            "the observation must reach the commit record",
+            code.contains("BarTint.update(color, param.thisObject, observation = observation)")
+        )
+    }
+
+    @Test
+    fun `the keyguard root and surface snapshot are exposed for diagnostics`() {
+        val code = duoHookCode()
+        assertTrue(
+            "the dump needs the keyguard root the hook resolved",
+            code.contains("internal fun keyguardRootForDiagnostics(): View? = keyguardRoot")
+        )
+        assertTrue(
+            "the dump needs the hook-owned registry snapshot",
+            code.contains(
+                "internal fun surfaceSnapshotForDiagnostics(): List<SurfaceSnapshot> = surfaces.snapshot()"
+            )
         )
     }
 

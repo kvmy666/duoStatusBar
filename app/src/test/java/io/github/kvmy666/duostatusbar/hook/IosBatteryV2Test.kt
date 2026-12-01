@@ -1,6 +1,7 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.os.BatteryManager
@@ -12,6 +13,7 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -471,6 +473,77 @@ class IosBatteryV2Test {
     }
 
     @Test
+    fun `a controller seeds its tint from its own icon surface`() {
+        // The battery container itself carries no tint; its surface root's stock icon does. The
+        // controller must seed that root and follow it, not the day/night fallback.
+        val surface = FrameLayout(context)
+        val surfaceIcon = ImageView(context).apply {
+            imageTintList = ColorStateList.valueOf(BarTint.WHITE)
+        }
+        surface.addView(surfaceIcon)
+        val battery = FrameLayout(context).also { surface.addView(it) }
+        val image = ImageView(context).also { battery.addView(it) }
+        image.setImageDrawable(stockDrawable())
+        BarTint.registerSurface(surface)
+
+        val controller = IosBatteryV2.Controller(battery, image, IntArray(0), context, false, 20)
+        assertTrue(controller.install(reading(level = 50), saver = false))
+
+        assertEquals(BarTint.WHITE, controller.visualForTest!!.tint)
+        assertTrue(controller.visualForTest!!.tint != BarTint.BLACK)
+    }
+
+    @Test
+    fun `a later controller does not inherit another bar's last callback`() {
+        IosBatteryV2.resetCountersForTest()
+        val fA = fixture()
+        val fB = fixture()
+        val fC = fixture()
+        // Three independent bars in one process (report 20261130-122727). The old process-global
+        // `lastTint` gave the controller created for bar C the last callback from bar B.
+        FrameLayout(context).addView(fA.root)
+        FrameLayout(context).addView(fB.root)
+        FrameLayout(context).addView(fC.root)
+
+        IosBatteryV2.activateForTest(context, rom("oxygenos"), reading(level = 50))
+        try {
+            IosBatteryV2.onDarkForTest(BarTint.BLACK, fA.root)
+            IosBatteryV2.onDarkForTest(BarTint.WHITE, fB.root)
+
+            val a = IosBatteryV2.controllerForTest(fA.root)!!
+            val b = IosBatteryV2.controllerForTest(fB.root)!!
+            val c = IosBatteryV2.controllerForTest(fC.root)!!
+            assertEquals(BarTint.BLACK, a.visualForTest!!.tint)
+            assertEquals(BarTint.WHITE, b.visualForTest!!.tint)
+            assertEquals(
+                "bar C must keep its own day/night fallback, not bar B's last tint",
+                BarTint.fgColor(context),
+                c.visualForTest!!.tint
+            )
+            assertTrue(c.visualForTest!!.tint != BarTint.WHITE)
+        } finally {
+            IosBatteryV2.deactivate()
+            IosBatteryV2.resetCountersForTest()
+        }
+    }
+
+    @Test
+    fun `a themed callback reaches the battery as the monochrome extreme`() {
+        IosBatteryV2.resetCountersForTest()
+        val f = fixture()
+        IosBatteryV2.activateForTest(context, rom("oxygenos"), reading(level = 50))
+        try {
+            val controller = IosBatteryV2.controllerForTest(f.root)!!
+            // A raw dark theme colour is not applied verbatim: the element contract is black/white.
+            IosBatteryV2.onDarkForTest(0xFF3366CC.toInt(), f.root)
+            assertEquals(BarTint.BLACK, controller.visualForTest!!.tint)
+        } finally {
+            IosBatteryV2.deactivate()
+            IosBatteryV2.resetCountersForTest()
+        }
+    }
+
+    @Test
     fun `setTint ignores a zero-alpha int and applies a resolved colour`() {
         val f = fixture()
         val controller = f.controller()
@@ -645,6 +718,25 @@ class IosBatteryV2Test {
                 "level=-?\\d+ state=[A-Z_]+$"
         )
         assertTrue("unexpected line: $line", pattern.matches(line))
+    }
+
+    @Test
+    fun `the counter getters match the diagnostic line`() {
+        IosBatteryV2.resetCountersForTest()
+        val f = fixture()
+        IosBatteryV2.activateForTest(context, rom("oxygenos"), reading(level = 50))
+        try {
+            assertNotNull(IosBatteryV2.controllerForTest(f.root))
+            assertEquals(1, IosBatteryV2.installsForDiagnostics)
+            assertEquals(0, IosBatteryV2.failuresForDiagnostics)
+
+            val line = IosBatteryV2.diagnosticLines().single()
+            assertTrue(line.contains("installs=${IosBatteryV2.installsForDiagnostics}"))
+            assertTrue(line.contains("failures=${IosBatteryV2.failuresForDiagnostics}"))
+        } finally {
+            IosBatteryV2.deactivate()
+            IosBatteryV2.resetCountersForTest()
+        }
     }
 
     @Test

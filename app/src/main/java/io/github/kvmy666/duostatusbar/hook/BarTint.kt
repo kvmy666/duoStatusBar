@@ -1,13 +1,44 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.PorterDuffColorFilter
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.TextView
 import io.github.kvmy666.duostatusbar.L
 import java.util.Collections
 import java.util.WeakHashMap
+
+/** One tint callback exactly as it arrived: the hooked method and the values it carried. */
+internal data class TintObservation(
+    val source: String,
+    val rawColor: Int,
+    val intensity: String,
+    val areas: Int
+)
+
+/**
+ * The committed tint facts for one surface owner, for the diagnostics dump.
+ *
+ * [source]/[rawColor]/[intensity]/[areas] belong to the observation that produced the last commit;
+ * [commits] is a real commit counter, not the number of owners with a captured colour.
+ */
+internal data class TintFact(
+    val owner: Any,
+    val source: String,
+    val rawColor: Int,
+    val color: Int,
+    val intensity: String,
+    val areas: Int,
+    val commits: Int,
+    val lastAtMs: Long
+)
 
 /**
  * What colour the status bar's own icons are right now, so the Duo element can match them like a
@@ -21,6 +52,14 @@ import java.util.WeakHashMap
  * One UI 9 runs at least three independent `StatusBarIconView` bars - the main strip, the shade header
  * and the keyguard container (report 20261130-122727) - so each surface keeps its own state. The
  * owner-less path stays the legacy single global capture, which is what OxygenOS was measured with.
+ *
+ * **Tint contract: monochrome.** The element draws in the nearer extreme of the colour its own surface
+ * dispatcher delivered ([BLACK] or [WHITE]); semantic colours (charging green, saver yellow, critical
+ * red) are separate piece states, never a bar tint. Evidence: the measured three-bar burst in
+ * `u1130/duo-report-20261130-122727/module-log.txt:103,120,125-163` commits only `black`/`white` for
+ * every surface, and every consumer ([DuoStateMonitor.fgColor], the iOS battery controller) already
+ * branches on those two values. A non-black/white ARGB callback is reduced to the nearer extreme and is
+ * not claimed as "mirrored"; v3's verdict must report `tint=missing` if that is ever observed.
  */
 internal object BarTint {
 
@@ -29,6 +68,10 @@ internal object BarTint {
 
     /** Bound on any view-tree walk, so a broken parent chain can never spin the main thread. */
     private const val MAX_TREE_DEPTH = 512
+
+    /** Bounds on the seed reader's own walk (a status-bar surface is a shallow icon strip). */
+    private const val MAX_SURFACE_DEPTH = 64
+    private const val MAX_SURFACE_VIEWS = 128
 
     /**
      * The owner-less path. It keeps the pre-L2-2 two-reading rule exactly (no pairing gap, no quiet
@@ -45,7 +88,48 @@ internal object BarTint {
     private val surfaceStore = WeakHashMap<Any, TintStabilizer>()
     private val surfaces: MutableMap<Any, TintStabilizer> = Collections.synchronizedMap(surfaceStore)
 
+    /**
+     * R27-A1: the roots that own a surface, kept separately from [surfaces] so a callback owner (a
+     * `StatusBarIconView`) is never force-reseeded as if it were a surface. Weak keys for the same
+     * reason as [surfaces].
+     */
+    private val surfaceRootStore = WeakHashMap<View, Boolean>()
+    private val surfaceRoots: MutableSet<View> =
+        Collections.synchronizedSet(Collections.newSetFromMap(surfaceRootStore))
+
+    /**
+     * R27: per-owner commit facts. Weak keys for the same reason as [surfaces]: a detached bar tree must
+     * not be kept alive by diagnostics. The observation is the last one delivered, so a settle commit
+     * (which has no callback of its own) reports the reading that produced it.
+     */
+    private val records = WeakHashMap<Any, TintRecord>()
+    private val recordMap: MutableMap<Any, TintRecord> = Collections.synchronizedMap(records)
+
     private val logOnce = LogOnce()
+
+    /**
+     * `PorterDuffColorFilter.getColor()` is `@hide`; the captured colour is read from the framework's
+     * private `mColor` field (the same route as `IosDrawables`). A missing field disables only the
+     * drawable-filter probe and the seed reader keeps its other getters.
+     */
+    private val porterDuffColorField: java.lang.reflect.Field? by lazy {
+        try {
+            PorterDuffColorFilter::class.java.getDeclaredField("mColor").apply { isAccessible = true }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private class TintRecord {
+        /** The last callback delivered, kept for a settle commit that has no callback of its own. */
+        var lastObservation = TintObservation("-", 0, "-", 0)
+
+        /** The observation that produced the last commit; this is what [TintFact] reports. */
+        var committedObservation = TintObservation("-", 0, "-", 0)
+        var color = 0
+        var commits = 0
+        var lastAtMs = 0L
+    }
 
     /** Monotonic milliseconds; the settle handler and the callbacks share it. */
     @Volatile
@@ -79,9 +163,14 @@ internal object BarTint {
      * [owner] is the surface that delivered the callback. When it is null the old global capture runs
      * unchanged; otherwise that surface gets its own stabiliser and the global colour is left alone.
      */
-    fun update(color: Int, owner: Any? = null, nowMs: Long = clock()): Boolean {
+    fun update(
+        color: Int,
+        owner: Any? = null,
+        nowMs: Long = clock(),
+        observation: TintObservation? = null
+    ): Boolean {
         if (color == 0) return false
-        val next = if (isDark(color)) BLACK else WHITE
+        val next = monochrome(color)
         if (owner == null) {
             val decision = global.reading(next, nowMs)
             if (decision is TintStabilizer.TintDecision.Commit) {
@@ -90,12 +179,15 @@ internal object BarTint {
             }
             return false
         }
+        val record = recordFor(owner)
+        if (observation != null) record.lastObservation = observation
         val stabilizer = synchronized(surfaces) {
             surfaces[owner] ?: TintStabilizer().also { surfaces[owner] = it }
         }
-        return when (val decision = stabilizer.reading(next, nowMs)) {
+        var committed = when (val decision = stabilizer.reading(next, nowMs)) {
             is TintStabilizer.TintDecision.Commit -> {
                 log(owner, decision.color)
+                commit(record, decision.color, nowMs)
                 true
             }
             is TintStabilizer.TintDecision.Schedule -> {
@@ -104,12 +196,40 @@ internal object BarTint {
             }
             TintStabilizer.TintDecision.None -> false
         }
+        // R27-A1: a callback on any icon under a registered surface also updates that surface's own
+        // fact, so the element can follow a bar even when the callback landed on another icon copy.
+        // The owner === root case was already fed above; never double-feed it.
+        if (owner is View) {
+            val root = nearestRegisteredRoot(owner)
+            if (root != null && root !== owner) {
+                val rootRecord = recordFor(root)
+                if (observation != null) rootRecord.lastObservation = observation
+                val rootStabilizer = synchronized(surfaces) {
+                    surfaces[root] ?: TintStabilizer().also { surfaces[root] = it }
+                }
+                committed = when (val decision = rootStabilizer.reading(next, nowMs)) {
+                    is TintStabilizer.TintDecision.Commit -> {
+                        log(root, decision.color)
+                        commit(rootRecord, decision.color, nowMs)
+                        true
+                    }
+                    is TintStabilizer.TintDecision.Schedule -> {
+                        scheduleSettle(decision.delayMs)
+                        false
+                    }
+                    TintStabilizer.TintDecision.None -> false
+                } || committed
+            }
+        }
+        return committed
     }
 
     /** Forgets every captured colour, surface and pending settle (teardown / tests). */
     fun reset() {
         global.reset()
         synchronized(surfaces) { surfaces.clear() }
+        synchronized(surfaceRoots) { surfaceRoots.clear() }
+        synchronized(recordMap) { recordMap.clear() }
         settledListener = null
         try {
             settleHandler?.removeCallbacks(settleRunnable)
@@ -137,9 +257,223 @@ internal object BarTint {
     }
 
     /**
+     * R27: what a hook callback actually delivered, so diagnostics report the observed source instead
+     * of inferring it. [source] is the hooked method name (`onDarkChanged` / `setIconColor`).
+     *
+     * The AOSP shape is `onDarkChanged(areas, darkIntensity, tint)`: areas is a Collection/array, the
+     * intensity is a float (some OEMs pass an int), and the tint is the opaque int [pickTint] resolves.
+     * Anything else yields `0` areas and `"-"` intensity rather than a guess.
+     */
+    internal fun observationOf(arguments: Array<Any?>, source: String): TintObservation {
+        val first = arguments.getOrNull(0)
+        val areas = when (first) {
+            is Collection<*> -> first.size
+            is Array<*> -> first.size
+            else -> if (first != null && first.javaClass.isArray) {
+                try {
+                    java.lang.reflect.Array.getLength(first)
+                } catch (_: Throwable) {
+                    0
+                }
+            } else {
+                0
+            }
+        }
+        val intensity = when (val second = arguments.getOrNull(1)) {
+            is Float -> second.toString()
+            is Int -> second.toString()
+            else -> "-"
+        }
+        return TintObservation(source, pickTint(arguments), intensity, areas)
+    }
+
+    /**
+     * R27: a synchronized copy of the per-owner committed facts, for the diagnostics dump. It never
+     * mutates the capture (the caller may modify the returned list), and it does not read private
+     * fields by reflection.
+     */
+    internal fun diagnosticSnapshot(): List<TintFact> = synchronized(recordMap) {
+        recordMap.entries.map { (owner, record) ->
+            TintFact(
+                owner = owner,
+                source = record.committedObservation.source,
+                rawColor = record.committedObservation.rawColor,
+                color = record.color,
+                intensity = record.committedObservation.intensity,
+                areas = record.committedObservation.areas,
+                commits = record.commits,
+                lastAtMs = record.lastAtMs
+            )
+        }
+    }
+
+    /**
+     * R27-A1: records [root] as a surface owner and seeds it from its own stock icons. Called on every
+     * surface adoption, so a surface that never delivers a callback still gets its own fact.
+     */
+    internal fun registerSurface(root: View) {
+        synchronized(surfaceRoots) { surfaceRoots.add(root) }
+        ensureSurface(root)
+        seedSurface(root)
+    }
+
+    /**
+     * R27-A1: sets [root]'s colour directly from the tint its own stock icon views carry, as a `seed`
+     * commit (no 40 ms/150 ms delay). An already-seeded surface is left alone unless [force]; an
+     * unreadable strip is left unseeded so [fgColor] keeps its day/night fallback.
+     */
+    internal fun seedSurface(root: View, force: Boolean = false) {
+        // "If unregistered, register": the root becomes a surface owner even when it was only seeded.
+        synchronized(surfaceRoots) { surfaceRoots.add(root) }
+        val stabilizer = ensureSurface(root)
+        if (!force && stabilizer.currentColor() != 0) return
+        val read = readSurfaceTint(root)
+        if (read == 0) return
+        val now = clock()
+        stabilizer.seed(read, now)
+        val record = recordFor(root)
+        record.lastObservation = TintObservation("seed", read, "-", 0)
+        commit(record, read, now)
+    }
+
+    /** R27-A1: force-seeds every registered surface (a panel edge can change the shade/QS tint). */
+    internal fun reseedRegisteredSurfaces() {
+        val roots = synchronized(surfaceRoots) { surfaceRoots.toList() }
+        for (root in roots) seedSurface(root, force = true)
+    }
+
+    /**
+     * R27-A1: the nearest registered surface root at or above [view], or null. Bounded, so a broken
+     * parent chain can never spin the main thread.
+     */
+    internal fun nearestRegisteredRoot(view: View): View? {
+        return try {
+            var current: View? = view
+            var steps = 0
+            while (current != null && steps < MAX_TREE_DEPTH) {
+                if (surfaceRoots.contains(current)) return current
+                current = current.parent as? View
+                steps++
+            }
+            null
+        } catch (t: Throwable) {
+            L.w("bar surface ancestor: ${t.javaClass.simpleName}: ${t.message}")
+            null
+        }
+    }
+
+    /**
+     * R27-A1: the tint carried by the stock icon views under [root], read with generic getters only.
+     *
+     * A hidden stock icon still carries the tint, so visibility is deliberately ignored. Opaque ARGB
+     * values are reduced with [monochrome] and the majority wins (first readable on a tie); 0 means the
+     * strip carries no readable tint and the caller keeps the day/night fallback.
+     */
+    internal fun readSurfaceTint(root: View): Int {
+        val readable = ArrayList<Int>(4)
+        val stack = ArrayDeque<Pair<View, Int>>()
+        stack.addLast(root to 0)
+        var visited = 0
+        while (stack.isNotEmpty() && visited < MAX_SURFACE_VIEWS) {
+            val (view, depth) = stack.removeLast()
+            visited++
+            readViewTint(view)?.let { readable.add(it) }
+            if (depth >= MAX_SURFACE_DEPTH) continue
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    val child = view.getChildAt(index) ?: continue
+                    stack.addLast(child to depth + 1)
+                }
+            }
+        }
+        if (readable.isEmpty()) return 0
+        // Majority; a tie keeps the first readable colour (deterministic for one strip).
+        var best = readable[0]
+        var bestCount = 0
+        val counts = HashMap<Int, Int>()
+        for (color in readable) {
+            val count = (counts[color] ?: 0) + 1
+            counts[color] = count
+            if (count > bestCount) {
+                best = color
+                bestCount = count
+            }
+        }
+        return best
+    }
+
+    /** One view's readable tint, reduced to black/white, or null when it carries none. */
+    private fun readViewTint(view: View): Int? {
+        iconColor(view)?.let { if (isOpaque(it)) return monochrome(it) }
+        if (view is ImageView) {
+            tintListColor(view.imageTintList)?.let { return monochrome(it) }
+            filterColor(view.drawable)?.let { return monochrome(it) }
+        }
+        if (view is TextView) {
+            val text = view.currentTextColor
+            if (isOpaque(text)) return monochrome(text)
+        }
+        filterColor(view.background)?.let { return monochrome(it) }
+        return null
+    }
+
+    /** `StatusBarIconView.getIconColor()` (or any view's same-named getter), by reflection. */
+    private fun iconColor(view: View): Int? {
+        var type: Class<*>? = view.javaClass
+        while (type != null && type != View::class.java) {
+            try {
+                val method = type.getDeclaredMethod("getIconColor")
+                if (method.parameterCount == 0 &&
+                    method.returnType == Int::class.javaPrimitiveType
+                ) {
+                    method.isAccessible = true
+                    return method.invoke(view) as? Int
+                }
+            } catch (_: NoSuchMethodException) {
+                // Try the superclass.
+            } catch (_: Throwable) {
+                return null
+            }
+            type = type.superclass
+        }
+        return null
+    }
+
+    private fun tintListColor(list: ColorStateList?): Int? {
+        val color = try {
+            list?.defaultColor
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        return color.takeIf { isOpaque(it) }
+    }
+
+    /** `Drawable.getColorFilter()` -> the `PorterDuffColorFilter`'s resolved ARGB colour. */
+    private fun filterColor(drawable: Drawable?): Int? {
+        val filter = try {
+            drawable?.colorFilter
+        } catch (_: Throwable) {
+            null
+        } as? PorterDuffColorFilter ?: return null
+        val color = try {
+            porterDuffColorField?.getInt(filter)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        return color.takeIf { isOpaque(it) }
+    }
+
+    /** A resolved ARGB colour is opaque; a `darkIntensity` 0..255 is not (M17). */
+    private fun isOpaque(color: Int): Boolean = (color ushr 24) != 0
+
+    private fun ensureSurface(root: View): TintStabilizer = synchronized(surfaces) {
+        surfaces[root] ?: TintStabilizer().also { surfaces[root] = it }
+    }
+
+    /**
      * Black or white to draw the element in. [owner]'s captured colour first, then the nearest
-     * recorded surface in the same bar (see [resolveSurfaceColor]), then the global capture, then the
-     * system day/night setting.
+     * registered surface root, then the nearest recorded surface in the same bar (see
+     * [resolveSurfaceColor]), then the global capture, then the system day/night setting.
      *
      * A view owner usually has no capture of its own: the hook records the `StatusBarIconView` that
      * delivered the callback, while the element asks from its own view. The tree walk bridges the two
@@ -151,6 +485,11 @@ internal object BarTint {
             if (surface != 0) return surface
         }
         if (owner is View) {
+            val root = nearestRegisteredRoot(owner)
+            if (root != null && root !== owner) {
+                val seeded = synchronized(surfaces) { surfaces[root]?.currentColor() } ?: 0
+                if (seeded != 0) return seeded
+            }
             val resolved = resolveSurfaceColor(owner)
             if (resolved != 0) return resolved
         }
@@ -214,14 +553,33 @@ internal object BarTint {
                 }
             }
             if (best.isEmpty()) return 0
-            // Only the window root is common: accept a colour only when the whole bar agrees.
-            val candidates = if (bestDepth == 0) sameRoot else best
+            // R7/D7: only the window root is common. A sibling bar must never answer for the probe,
+            // but a probe that IS the bar/window root owns every surface below it (IosResourceEngine
+            // primes the tint with the status-bar window root). Accept only those, never the siblings.
+            val candidates = if (bestDepth == 0) {
+                best.filter { isDescendantOrSelf(it.first, probe) }
+            } else {
+                best
+            }
+            if (candidates.isEmpty()) return 0
             val colors = candidates.map { it.second }.toSet()
             if (colors.size == 1) colors.first() else 0
         } catch (t: Throwable) {
             L.w("bar colour resolve: ${t.javaClass.simpleName}: ${t.message}")
             0
         }
+    }
+
+    /** True when [view] is [ancestor] or one of its descendants; bounded against a broken tree. */
+    private fun isDescendantOrSelf(view: View, ancestor: View): Boolean {
+        var current: View? = view
+        var steps = 0
+        while (current != null && steps < MAX_TREE_DEPTH) {
+            if (current === ancestor) return true
+            current = current.parent as? View
+            steps++
+        }
+        return false
     }
 
     /** The topmost ancestor of [view], bounded so a broken tree cannot loop forever. */
@@ -298,6 +656,9 @@ internal object BarTint {
             when (val decision = stabilizer.settle(now)) {
                 is TintStabilizer.TintDecision.Commit -> {
                     log(owner, decision.color)
+                    // A settle has no callback of its own: the record keeps the last observation
+                    // delivered by that surface, which is the reading that produced this colour.
+                    commit(recordFor(owner), decision.color, now)
                     committed = true
                 }
                 is TintStabilizer.TintDecision.Schedule ->
@@ -345,12 +706,32 @@ internal object BarTint {
         }
     }
 
+    /** The facts record for [owner]; synchronized so a callback and a settle cannot race the map. */
+    private fun recordFor(owner: Any): TintRecord = synchronized(recordMap) {
+        recordMap[owner] ?: TintRecord().also { recordMap[owner] = it }
+    }
+
+    /** One stabilizer Commit: the only place the per-owner commit counter moves. */
+    private fun commit(record: TintRecord, color: Int, nowMs: Long) {
+        record.committedObservation = record.lastObservation
+        record.color = color
+        record.commits++
+        record.lastAtMs = nowMs
+    }
+
     private fun log(owner: Any?, color: Int) {
         val key = if (owner == null) "bar" else "bar:${System.identityHashCode(owner)}"
         logOnce.once(key) {
             L.i("status bar icons are ${if (color == BLACK) "dark" else "light"} - matching them")
         }
     }
+
+    /**
+     * The element's monochrome tint for a resolved callback colour. A callback can be any opaque ARGB
+     * value (a Samsung/Good Lock theme); the element contract is black/white, so the nearer extreme is
+     * used. This is deliberately not "mirroring" an arbitrary theme colour (see the class KDoc).
+     */
+    fun monochrome(color: Int): Int = if (isDark(color)) BLACK else WHITE
 
     /** Perceived brightness, so a mid-grey tint still picks the better extreme. */
     private fun isDark(color: Int): Boolean {
@@ -457,6 +838,22 @@ internal class TintStabilizer(
 
     @Synchronized
     fun currentColor(): Int = if (captured) current else 0
+
+    /**
+     * R27-A1: commits [color] immediately, without waiting for a second confirmation or the quiet
+     * window. Used by the surface seeder, which reads the already-applied tint off the stock icons.
+     */
+    @Synchronized
+    fun seed(color: Int, nowMs: Long): Int {
+        current = color
+        captured = true
+        pending = 0
+        pendingCount = 0
+        lastColor = color
+        lastReading = nowMs
+        hasReading = true
+        return color
+    }
 
     @Synchronized
     fun reset() {

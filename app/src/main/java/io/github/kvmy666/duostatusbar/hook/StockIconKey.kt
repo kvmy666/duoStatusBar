@@ -20,6 +20,11 @@ internal enum class StockIconKind {
     CELLULAR,
     COMBINED,
     COMPOSE,
+    /**
+     * The stock airplane glyph. It is **not** [replaced]: the renderer only owns it while it actually
+     * draws the middle airplane (Rive). Canvas/fallback keeps the stock icon so no indicator is lost.
+     */
+    AIRPLANE,
     OTHER,
     IGNORED;
 
@@ -74,7 +79,7 @@ internal object StockIconKey {
         "statusbaricon", "statusicon", "status_bar_icon", "combinedstatus",
         "clock", "alarm", "volume", "ringer", "silent", "vibrate", "bluetooth",
         "dnd", "zen", "headset", "hotspot", "location", "microphone", "mic",
-        "camera", "rotation", "airplane", "vowifi", "volte", "signal"
+        "camera", "rotation", "vowifi", "volte", "signal"
     )
 
     /** Fixed, plain-language labels; unknown tokens fall back to a prettified id/class name. */
@@ -248,6 +253,9 @@ internal object StockIconKey {
             token.contains("wifi") -> StockIconKind.WIFI
             token.contains("mobile") || token.contains("cellular") || token.contains("signal") ->
                 StockIconKind.CELLULAR
+            // The airplane is its own kind, not a generic OTHER icon: it is owned only while the
+            // renderer draws the middle airplane, so the hider must be able to tell it apart.
+            token.contains("airplane") -> StockIconKind.AIRPLANE
             ICON_HINTS.any { token.contains(it) } -> StockIconKind.OTHER
             else -> StockIconKind.IGNORED
         }
@@ -329,8 +337,29 @@ internal object StockIconKey {
         try {
             view.javaClass.getMethod("getSlotTag").invoke(view) as? String
         } catch (_: Throwable) {
-            null
+            // The measured dump reports `slotSrc=field`: some bars expose the slot only through the
+            // declared `mSlot` field. Read it last, bounded and guarded, exactly like the diagnostic.
+            fieldSlot(view)
         }
+    }
+
+    /** The declared `mSlot` field, walking at most 8 classes; null when it is not readable. */
+    private fun fieldSlot(view: View): String? {
+        var cls: Class<*>? = view.javaClass
+        var guard = 0
+        while (cls != null && guard < 8) {
+            try {
+                val field = cls.getDeclaredField("mSlot")
+                field.isAccessible = true
+                return field.get(view) as? String
+            } catch (_: NoSuchFieldException) {
+                cls = cls.superclass
+                guard++
+            } catch (_: Throwable) {
+                return null
+            }
+        }
+        return null
     }
 
     /** The resource entry name, or null when the id is missing or belongs to another package. */

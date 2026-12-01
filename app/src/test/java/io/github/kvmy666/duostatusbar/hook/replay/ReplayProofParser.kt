@@ -114,6 +114,10 @@ internal object ReplayProofParser {
                 return@forEachIndexed
             }
 
+            // A corpus fixture also carries the status-bar tree that [parseTree] consumes; it is a
+            // known section, so its node lines are not malformed here.
+            if (TREE.matchEntire(line) != null) return@forEachIndexed
+
             throw malformed(source, lineNumber, line, "unrecognised line")
         }
         current?.let { proofs += it.build() }
@@ -127,6 +131,8 @@ internal object ReplayProofParser {
             val line = raw.trimEnd()
             if (line.isEmpty() || line.startsWith("#") || line == "window:") return@forEachIndexed
             if (WINDOW_ATTACHED.matchEntire(line) != null) return@forEachIndexed
+            // Proof blocks share the fixture with the tree; they are not tree nodes.
+            if (PROOF.matchEntire(line) != null || CHAIN.matchEntire(line) != null) return@forEachIndexed
 
             val match = TREE.matchEntire(line)
                 ?: throw malformed(source, lineNumber, line, "unrecognised tree line")

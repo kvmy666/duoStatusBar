@@ -1,0 +1,78 @@
+# source: .pm/evidence/u1201/duo-report-20261201-040148-31295219771449469/diagnostics-dump.txt lines 26,59-126
+# pack: u1201
+# report: duo-report-20261201-040148-31295219771449469
+# dump-sha256: 6906b309ce1c20f3bebd9a1be3d3c023e0b9be439650a290859410f4e4663ace
+# version: 2.1.8 (code 118, debug=false)
+# family: aosp
+# proofs: 0
+# tree-lines: 68
+window:
+  attached=true size=1080x108
+  StatusBarWindowView id=- 1080x108 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 1080x108 vis=0 @0,0
+    FrameLayout id=status_bar_container 1080x108 vis=0 @0,0
+      TrPhoneStatusBarView id=status_bar 1056x108 vis=0 @12,0
+        ImageView id=notification_lights_out 0x0 vis=8 @12,0
+        RelativeLayout id=status_bar_contents 1032x108 vis=0 @24,0
+          FrameLayout id=status_bar_start_side_container 453x108 vis=0 @48,0
+            FrameLayout id=status_bar_start_side_content 45x108 vis=0 @48,0
+              HeadsUpStatusBarView id=heads_up_status_bar_view 45x108 vis=4 @48,0
+                Space id=icon_placeholder 45x45 vis=4 @48,31
+                TextView id=text 0x0 vis=8 @48,0
+              StatusBarStartSideLayout id=status_bar_start_side_except_heads_up 45x108 vis=0 @48,0
+                ViewStub id=operator_name 0x0 vis=8 @48,0
+                StatusBarFrameLayout id=- 0x108 vis=0 @48,0
+                  ImageView id=tip_icon 0x0 vis=8 @48,0
+                StatusbarClock id=clock 164x108 vis=8 @48,0
+                ProtoTypeModeTextView id=prototype_mode_text 0x0 vis=8 @48,0
+                StatusBarFrameLayout id=ongoing_call_chip 0x0 vis=8 @48,0
+                  OngoingCallBackgroundContainer id=ongoing_call_chip_background 0x0 vis=0 @48,0
+                    ImageView id=- 0x0 vis=0 @48,0
+                    OngoingCallChronometer id=ongoing_call_chip_time 0x0 vis=0 @48,0
+                AlphaOptimizedFrameLayout id=notification_icon_area 0x108 vis=0 @48,0
+                  TrNotificationIconContainer id=notificationIcons 0x108 vis=4 @48,0
+                StatusBarNotificationsLayout id=notification_number_area 0x0 vis=8 @48,0
+                  NotificationNumberContainer id=notificationNumbers 0x0 vis=4 @48,0
+          Space id=cutout_space_view 78x108 vis=0 @501,0
+          FrameLayout id=status_bar_end_side_container 453x108 vis=0 @579,0
+            AlphaOptimizedLinearLayout id=status_bar_end_side_content 318x108 vis=4 @714,0
+              StatusBarUserSwitcherContainer id=user_switcher_container 0x0 vis=8 @714,0
+                ImageView id=current_user_avatar 0x0 vis=0 @714,0
+                TextView id=current_user_name 0x0 vis=0 @714,0
+              LinearLayout id=system_icons 318x108 vis=0 @714,0
+                FrameLayout id=- 252x108 vis=0 @714,0
+                  StatusIconContainer id=statusIcons 252x108 vis=0 @714,0
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarIconView id=- 0x0 vis=8 @714,54
+                    StatusBarNetworkRateView id=network_rate 48x66 vis=0 @861,21
+                      NetworkRateView id=network_rate_view 42x24 vis=0 @867,32
+                      NetworkRateUnitView id=network_rate_unit_view 42x20 vis=0 @867,56
+                    ModernStatusBarWifiView id=wifi_combo 45x66 vis=0 @915,21
+                      AlphaOptimizedLinearLayout id=wifi_group 42x66 vis=0 @918,21
+                        FrameLayout id=- 42x42 vis=0 @918,33
+                          AlphaOptimizedImageView id=wifi_signal 42x42 vis=0 @918,33
+                          FrameLayout id=inout_container 0x0 vis=8 @918,33
+                            ImageView id=wifi_in 0x0 vis=8 @918,33
+                            ImageView id=wifi_out 0x0 vis=8 @918,33
+                        View id=wifi_signal_spacer 0x0 vis=8 @918,21
+                        ViewStub id=connected_device_signals_stub 0x0 vis=8 @918,21
+                        View id=wifi_airplane_spacer 0x0 vis=8 @918,21
+                      StatusBarIconView id=status_bar_dot 66x66 vis=8 @915,21
+                  FakeAirplaneViewContainer id=airplane_container 252x108 vis=0 @714,0
+                    StatusBarIconView id=- 42x66 vis=4 @714,21
+                TrBatteryMeterView id=battery 63x108 vis=0 @969,0
+                  ImageView id=- 63x36 vis=0 @969,36
+                DuoRiveView id=0x2c 0x0 vis=0 @974,-4
+                  GuardedRiveView id=0x2b 0x0 vis=0 @974,-4
