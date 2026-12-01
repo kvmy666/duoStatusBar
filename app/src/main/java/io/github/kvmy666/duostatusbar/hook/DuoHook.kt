@@ -666,6 +666,11 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 L.i("install already ran on this host - skipping duplicate call")
                 return@guard
             }
+            // R29 master key: registered, inert while mode=DUO; v3 attach lane owns enter(IOS).
+            ModeKeyController.attachLegacyDuo(
+                stop = { stopDuoRuntime(features.stopped()) },
+                proof = { host == null && monitor == null && !features.duoRuntime }
+            )
             Breadcrumb.step("install:begin")
             // Earliest point the app can see: before any hook, Rive or ROM work below.
             val loadContext = AppContextResolver.resolveAppContext()

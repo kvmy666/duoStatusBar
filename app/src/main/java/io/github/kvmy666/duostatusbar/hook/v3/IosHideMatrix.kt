@@ -1,0 +1,239 @@
+package io.github.kvmy666.duostatusbar.hook.v3
+
+/**
+ * One cell of the hide-test matrix (design.md §3 A.2b:164-198).
+ *
+ * [route] is the planned hide route (`stock`, `slot`, `view`, `both`, `struct`, `compose`),
+ * [expected] is the result the harness expects (`stock` or `hidden`), [tier] is the family's evidence
+ * tier, and [reason] cites the design line the row came from. The matrix says what is planned; the tier
+ * says whether the corpus proved it.
+ */
+internal data class IosHideCell(
+    val family: String,
+    val surface: String,
+    val piece: String,
+    val route: String,
+    val expected: String,
+    val tier: String,
+    val reason: String
+)
+
+/**
+ * The family x surface x piece table behind the hide replay (design.md §3 A.2b).
+ *
+ * OxygenOS stays on the frozen V2 path, so every piece is `stock` there. On AOSP the Wi-Fi, cell and
+ * data label are one Compose cluster that must be hidden whole and the battery is a structural host;
+ * every other family plans slot-or-view for Wi-Fi/cell, a leaf view for the data label, and a structural
+ * battery. An iOS airplane is always the system's own icon, on every family and surface. Keyguard, shade
+ * and QS are `unverified` everywhere because no report covers them yet.
+ */
+internal object IosHideMatrix {
+
+    val FAMILIES = listOf(
+        "oxygenos", "coloros", "samsung", "hyperos", "vivo",
+        "honor", "motorola", "nothing", "aosp"
+    )
+    val SURFACES = listOf("home", "keyguard", "shade", "qs")
+    val PIECES = listOf("wifi", "mobile", "data", "battery", "airplane")
+    val ROUTES = setOf("stock", "slot", "view", "both", "struct", "compose")
+
+    private val designLine = mapOf(
+        "oxygenos" to 172,
+        "coloros" to 173,
+        "samsung" to 174,
+        "hyperos" to 175,
+        "vivo" to 176,
+        "honor" to 177,
+        "motorola" to 178,
+        "nothing" to 179,
+        "aosp" to 180
+    )
+
+    private val homeTier = mapOf(
+        "oxygenos" to "measured",
+        "coloros" to "vendor-static",
+        "samsung" to "vendor-static+field",
+        "hyperos" to "vendor-static",
+        "vivo" to "vendor-static",
+        "honor" to "vendor-static",
+        "motorola" to "vendor-static",
+        "nothing" to "vendor-static",
+        "aosp" to "emulator"
+    )
+
+    private val cells: List<IosHideCell> = buildList {
+        for (family in FAMILIES) {
+            for (surface in SURFACES) {
+                for (piece in PIECES) {
+                    val route = routeOf(family, piece)
+                    val tier = if (surface == "home") homeTier.getValue(family) else "unverified"
+                    add(
+                        IosHideCell(
+                            family = family,
+                            surface = surface,
+                            piece = piece,
+                            route = route,
+                            expected = when {
+                                tier == "unverified" -> "unverified"
+                                route == "stock" -> "stock"
+                                else -> "hidden"
+                            },
+                            tier = tier,
+                            reason = reasonOf(family, surface)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /** Every cell, in family/surface/piece order. */
+    fun coverage(): List<IosHideCell> = cells
+
+    /** The cell for a family/surface/piece, or null when any token is unknown. */
+    fun expected(family: String, surface: String, piece: String): IosHideCell? =
+        cells.firstOrNull {
+            it.family == family && it.surface == surface && it.piece == piece
+        }
+
+    private fun routeOf(family: String, piece: String): String = when {
+        family == "oxygenos" || piece == "airplane" -> "stock"
+        family == "aosp" && piece != "battery" -> "compose"
+        piece == "battery" -> "struct"
+        piece == "data" -> "view"
+        else -> "both"
+    }
+
+    private fun reasonOf(family: String, surface: String): String {
+        val line = designLine.getValue(family)
+        val caveat = if (surface == "home") "" else " ($surface unverified, no report)"
+        return "design.md §3 A.2b:$line$caveat"
+    }
+}
+
+/** One observed `ios hide:` line, with the slot already mapped to a matrix piece when it names one. */
+internal data class IosHideLine(
+    val surface: String,
+    val slot: String,
+    val route: String,
+    val state: String,
+    val piece: String?
+)
+
+/** One observed `ios slot inventory:` line, used to corroborate a hide by role. */
+internal data class IosSlotLine(
+    val surface: String,
+    val slot: String,
+    val role: String,
+    val piece: String?
+)
+
+/** The `doubled=`/`blanks=` fields of one `ios verdict:` line. */
+internal data class IosVerdictLine(
+    val doubled: String,
+    val blanks: String
+)
+
+/** Everything the replay harness reads from one diagnostics dump. */
+internal data class IosReplay(
+    val family: String,
+    val hides: List<IosHideLine>,
+    val slots: List<IosSlotLine>,
+    val blacklists: List<String>,
+    val verdicts: List<IosVerdictLine>
+)
+
+/**
+ * The line parser for the hide harness (design.md §12 logging contract). It reads only the stable
+ * `key=value` tokens, normalises the ROM adapter id to a matrix family, and maps the stock slot names
+ * (`mobile_type`, `stacked_mobile`, `mobile_carrier_shade_group`) to the matrix pieces. Unknown slots
+ * stay `piece = null` so they cannot fail the table check.
+ */
+internal object IosHideReplay {
+
+    private val adapter = Regex("(?m)^rom adapter:\\R\\s+id=(\\S+)")
+
+    fun parse(text: String): IosReplay {
+        val family = normalizeFamily(adapter.find(text)?.groupValues?.get(1))
+        val hides = ArrayList<IosHideLine>()
+        val slots = ArrayList<IosSlotLine>()
+        val blacklists = ArrayList<String>()
+        val verdicts = ArrayList<IosVerdictLine>()
+
+        for (raw in text.lineSequence()) {
+            when {
+                raw.contains("ios hide:") -> {
+                    val body = raw.substringAfter("ios hide:")
+                    val slot = field(body, "slot") ?: continue
+                    hides += IosHideLine(
+                        surface = field(body, "surface") ?: "unknown",
+                        slot = slot,
+                        route = field(body, "route") ?: "none",
+                        state = field(body, "state") ?: "stock",
+                        piece = pieceOfSlot(slot)
+                    )
+                }
+                raw.contains("ios slot inventory:") -> {
+                    val body = raw.substringAfter("ios slot inventory:")
+                    val slot = field(body, "slot") ?: continue
+                    val role = field(body, "role") ?: "other"
+                    slots += IosSlotLine(
+                        surface = field(body, "surface") ?: "unknown",
+                        slot = slot,
+                        role = role,
+                        piece = pieceOfRole(role) ?: pieceOfSlot(slot)
+                    )
+                }
+                raw.contains("ios blacklist:") -> {
+                    val body = raw.substringAfter("ios blacklist:")
+                    val value = field(body, "value") ?: "none"
+                    if (value != "none" && value != "null") {
+                        blacklists += value.split(',').filter { it.isNotBlank() }
+                    }
+                }
+                raw.contains("ios verdict:") -> {
+                    val body = raw.substringAfter("ios verdict:")
+                    verdicts += IosVerdictLine(
+                        doubled = field(body, "doubled") ?: "none",
+                        blanks = field(body, "blanks") ?: "none"
+                    )
+                }
+            }
+        }
+        return IosReplay(family, hides, slots, blacklists, verdicts)
+    }
+
+    private fun field(line: String, name: String): String? =
+        Regex("(?:^|\\s)" + Regex.escape(name) + "=(\\S+)").find(line)?.groupValues?.get(1)
+
+    private fun pieceOfRole(role: String): String? = when (role) {
+        "wifi", "mobile", "data", "battery", "airplane" -> role
+        else -> null
+    }
+
+    private fun pieceOfSlot(slot: String): String? = when {
+        slot == "wifi" || slot == "wifi_combo" -> "wifi"
+        slot == "mobile" || slot == "stacked_mobile" || slot == "mobile_carrier_shade_group" ||
+            slot == "mobile_combo" || slot == "mobile_group" || slot == "mobile_signal" -> "mobile"
+        slot == "mobile_type" || slot == "data" || slot == "data_type" -> "data"
+        slot == "battery" || slot == "battery_type" || slot == "battery_combo" -> "battery"
+        slot == "airplane" -> "airplane"
+        else -> null
+    }
+
+    private fun normalizeFamily(raw: String?): String {
+        val token = raw?.trim()?.lowercase() ?: return "unknown"
+        return when (token) {
+            "oxygenos", "oneplus", "oxygen" -> "oxygenos"
+            "coloros", "realme", "oppo" -> "coloros"
+            "samsung", "oneui" -> "samsung"
+            "hyperos", "xiaomi", "redmi", "poco", "miui" -> "hyperos"
+            "vivo" -> "vivo"
+            "honor", "huawei" -> "honor"
+            "motorola", "moto" -> "motorola"
+            "nothing" -> "nothing"
+            "aosp", "pixel" -> "aosp"
+            else -> token
+        }
+    }
+}
