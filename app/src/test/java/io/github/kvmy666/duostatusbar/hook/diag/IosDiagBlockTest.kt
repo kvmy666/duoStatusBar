@@ -59,6 +59,10 @@ class IosDiagBlockTest {
         fun getSlot(): String = "battery"
     }
 
+    class FakeAirplaneView(context: Context) : View(context) {
+        fun getSlot(): String = "airplane"
+    }
+
     class FakeSingleBindableStatusBarComposeIconView(context: Context) : View(context) {
         fun getSlot(): String = "wifi"
     }
@@ -396,9 +400,65 @@ class IosDiagBlockTest {
             module.none { it.startsWith("hide failed slot=wifi") })
     }
 
+    /** An attached, laid-out home strip holding one airplane view, before its visibility is chosen. */
+    private fun airplaneHome(): Pair<Activity, Pair<FrameLayout, FakeAirplaneView>> {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val airplane = FakeAirplaneView(activity)
+        root.addView(airplane, FrameLayout.LayoutParams(47, 58))
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(58, View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, 200, 58)
+        return activity to (root to airplane)
+    }
+
     @Test
-    fun `a recorded applied hide plus the blacklist is the both route`() {
-        Settings.Secure.putString(context.contentResolver, "icon_blacklist", "wifi")
+    fun `a GONE airplane with an applied hide fact is proven and takes the view route`() {
+        val (activity, pair) = airplaneHome()
+        val (root, airplane) = pair
+        // The real dump has a laid-out box (47x58) left behind by a GONE + 0x0 hide; the inventory
+        // still reports vis=8 for the same view the proof reads.
+        airplane.visibility = View.GONE
+        val fact = HideSlotFact("home", "slot:airplane", "gone", applied = true, reasserts = 0,
+            culprit = "none", atMs = 1000L)
+
+        val module = IosDiagBlock.moduleLines(
+            activity,
+            ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = false),
+            listOf(IosSurface("home", root)),
+            rom("samsung"),
+            hideFacts = listOf(fact)
+        )
+
+        val hide = module.firstOrNull { it.startsWith("ios hide:") && it.contains("slot=airplane") }
+        assertNotNull("a hide row must be emitted: $module", hide)
+        assertTrue("a GONE view is proven, never stock: $hide", hide!!.contains("state=proven"))
+        assertTrue("an applied hide fact is the view route: $hide", hide.contains("route=view"))
+    }
+
+    @Test
+    fun `a visible airplane with no hide fact is stock with no route`() {
+        val (activity, pair) = airplaneHome()
+        val (root, _) = pair
+
+        val module = IosDiagBlock.moduleLines(
+            activity,
+            ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = false),
+            listOf(IosSurface("home", root)),
+            rom("samsung")
+        )
+
+        val hide = module.firstOrNull { it.startsWith("ios hide:") && it.contains("slot=airplane") }
+        assertNotNull("a hide row must be emitted: $module", hide)
+        assertTrue("a drawn airplane is stock: $hide", hide!!.contains("state=stock"))
+        assertTrue("with no applied hide there is no route: $hide", hide.contains("route=none"))
+    }
+
+    @Test
+    fun `a recorded applied hide plus the blacklist is the both route`() {        Settings.Secure.putString(context.contentResolver, "icon_blacklist", "wifi")
         val (activity, pair) = attachedHome()
         val (root, wifi) = pair
         wifi.alpha = 0f

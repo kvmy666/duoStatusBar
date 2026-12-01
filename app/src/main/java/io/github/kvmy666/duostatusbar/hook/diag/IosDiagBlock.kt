@@ -231,9 +231,13 @@ internal object IosDiagBlock {
                     }
                     val blacklistPresent = blacklistContains(blacklistFact, slot.fact.role)
                     val recorded = recordedHideFor(recordedHides, slot.fact)
-                    val route = when {
-                        recorded != null -> recordedRoute(recorded, blacklistPresent)
-                        else -> hideRoute(wantsHide, blacklistPresent)
+                    // The route is the recorded hide fact only: a request or a blacklist entry that no
+                    // hider applied is not a route this process took. A hide fact present without a
+                    // request is still the view route (the ownership hide), never `none`.
+                    val route = if (recorded != null) {
+                        recordedRoute(recorded, blacklistPresent)
+                    } else {
+                        "none"
                     }
                     // `vendor_reshown` needs both the DRAWN proof and a recorded applied hide; a
                     // recorded non-applied fact is not a vendor re-show and keeps `reason=none`.
@@ -612,6 +616,10 @@ internal object IosDiagBlock {
         slot: IosScannedSlot,
         requested: Boolean
     ): String {
+        // The inventory's read of the SAME view is part of the live proof. A GONE view is not drawn,
+        // even when a stale global rect still reports visible (D5): the two reads can disagree inside
+        // one dump, and the hide line must never call a GONE slot `stock`.
+        if (slot.fact.vis == View.GONE) return "proven"
         // Any hidden/detached proof means the stock is not drawn, so the slot is proven hidden
         // regardless of who asked. A drawn slot is a failure only when a hide was requested. A proof
         // that could not be read is never treated as proven: it falls back to stock.
@@ -629,13 +637,6 @@ internal object IosDiagBlock {
         } catch (_: Throwable) {
             null
         }
-    }
-
-    private fun hideRoute(requested: Boolean, blacklist: Boolean): String = when {
-        requested && blacklist -> "both"
-        requested -> "view"
-        blacklist -> "blacklist"
-        else -> "none"
     }
 
     private fun blacklistContains(fact: IosBlacklistFact, role: String): Boolean {
