@@ -78,17 +78,19 @@ class HideExtrasSettingsTest {
     fun `the provider appends the column after ios percent inside`() {
         val row = DuoSettingsProvider.rowFor(DuoSettings(), 1L)
 
+        // hideExtras is the last pre-v3 portrait column; the v3 block starts at V3_PORTRAIT_START.
         assertEquals(
-            DuoPrefs.PORTRAIT_COLUMNS.size - 1,
+            DuoPrefs.V3_PORTRAIT_START - 1,
             DuoPrefs.PORTRAIT_COLUMNS.indexOf(DuoPrefs.COL_HIDE_EXTRAS)
         )
         assertEquals(
-            DuoPrefs.PORTRAIT_COLUMNS.size - 2,
+            DuoPrefs.V3_PORTRAIT_START - 2,
             DuoPrefs.PORTRAIT_COLUMNS.indexOf(DuoPrefs.COL_IOS_PERCENT_INSIDE)
         )
+        // The v3 block follows the pre-v3 block, so hideExtras never becomes the last row column.
         assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDE_EXTRAS,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 2]
+            DuoPrefs.V3_PORTRAIT_START,
+            DuoPrefs.PORTRAIT_COLUMNS.indexOf(DuoPrefs.COL_IOS_V3_MODE)
         )
         assertEquals(1, row[DuoPrefs.COLUMNS.indexOf(DuoPrefs.COL_HIDE_EXTRAS)])
         assertEquals(

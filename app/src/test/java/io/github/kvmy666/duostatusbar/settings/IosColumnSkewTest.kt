@@ -82,89 +82,52 @@ class IosColumnSkewTest {
     }
 
     @Test
-    fun `the row has the declared columns with the ios columns appended last`() {
+    fun `the row has the declared columns with the v3 block appended after the iOS block`() {
         val row = DuoSettingsProvider.rowFor(DuoSettings(), 1L)
         assertEquals(DuoPrefs.COLUMNS.size, row.size)
-        assertEquals(109, DuoPrefs.COLUMNS.size)
-        assertEquals(54, DuoPrefs.PORTRAIT_COLUMNS.size)
-        assertEquals(53, DuoPrefs.LANDSCAPE_COLUMNS.size)
-        // Portrait ends with the R8 append; COLUMNS additionally carries its landscape copy.
-        assertEquals(DuoPrefs.COL_HIDE_EXTRAS, DuoPrefs.PORTRAIT_COLUMNS.last())
+        assertEquals(153, DuoPrefs.COLUMNS.size)
+        assertEquals(76, DuoPrefs.PORTRAIT_COLUMNS.size)
+        assertEquals(75, DuoPrefs.LANDSCAPE_COLUMNS.size)
+        // The pre-v3 portrait block ends with the R8 append at 53; the v3 block starts at 54.
+        assertEquals(
+            DuoPrefs.COL_HIDE_EXTRAS,
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 1]
+        )
         assertEquals(
             DuoPrefs.COL_IOS_PERCENT_INSIDE,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 1]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 2]
         )
         assertEquals(
             DuoPrefs.COL_SIM_DISPLAY,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 2]
-        )
-        assertEquals(
-            DuoPrefs.COL_IOS_CELL_SCALE,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 3]
-        )
-        assertEquals(
-            DuoPrefs.COL_IOS_CELL_OFFSET,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 4]
-        )
-        assertEquals(
-            DuoPrefs.COL_IOS_WIFI_SCALE,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 5]
-        )
-        assertEquals(
-            DuoPrefs.COL_IOS_WIFI_OFFSET,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 6]
-        )
-        assertEquals(
-            DuoPrefs.COL_IOS_BATTERY_SCALE,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 7]
-        )
-        assertEquals(
-            DuoPrefs.COL_IOS_BATTERY_OFFSET,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 8]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 3]
         )
         assertEquals(
             DuoPrefs.COL_IOS_MODE,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 9]
-        )
-        assertEquals(
-            DuoPrefs.COL_DESIGN_STYLE,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 10]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 10]
         )
         assertEquals(
             DuoPrefs.COL_HIDDEN_STOCK_ICONS,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 11]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 12]
         )
-        // The wire metadata is appended after the landscape tail, so the landscape copy ends two places
-        // earlier than the row does.
+        assertEquals(DuoPrefs.COL_IOS_V3_MODE, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START])
+        assertEquals(DuoPrefs.COL_IOS_V3_BATTERY_SCALE, DuoPrefs.PORTRAIT_COLUMNS.last())
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDE_EXTRAS,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 2]
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_PERCENT_INSIDE,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 3]
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_SIM_DISPLAY,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 4]
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_CELL_SCALE,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 5]
+            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 2]
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_MODE,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 11]
+            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 11]
         )
         assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_DESIGN_STYLE,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 12]
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_MODE,
+            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 1]
         )
         assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDDEN_STOCK_ICONS,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 13]
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_BATTERY_SCALE,
+            DuoPrefs.LANDSCAPE_COLUMNS.last()
         )
-        // The two metadata columns are last, schema then install id.
+        // The two provider metadata columns stay last, schema then install id.
         assertEquals(DuoPrefs.COL_WIRE_SCHEMA, DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 1])
         assertEquals(DuoPrefs.COL_INSTALL_ID, DuoPrefs.COLUMNS.last())
     }

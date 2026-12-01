@@ -184,18 +184,18 @@ class IosIconSettingsTest {
             DuoPrefs.SIM_DISPLAY_AUTO,
             row[DuoPrefs.COLUMNS.indexOf(DuoPrefs.COL_SIM_DISPLAY)]
         )
-        // The landscape copy is the tail of the settings values; the wire metadata follows it.
+        // The pre-v3 iOS landscape block ends at hideExtras; the v3 block and metadata follow it.
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDE_EXTRAS,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 2]
+            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 2]
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_PERCENT_INSIDE,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 3]
+            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 3]
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_SIM_DISPLAY,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 4]
+            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 4]
         )
         assertEquals(
             DuoPrefs.SIM_DISPLAY_AUTO,
