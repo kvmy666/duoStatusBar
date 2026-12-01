@@ -20,6 +20,7 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3SurfaceStatus
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -90,6 +91,9 @@ class IosDiagBlockTest {
         DuoGuard.resetForTest()
         BarTint.reset()
         IosV3Status.reset()
+        // reset() keeps the persisted beta; the fixture must still start beta-off with no surfaces.
+        IosV3Status.beta = false
+        IosV3Status.publish(emptyMap())
         IosResourceEngine.resetEvidenceForTest()
         IosResourceEngine.deactivate()
         IosBatteryV2.resetCountersForTest()
@@ -103,6 +107,8 @@ class IosDiagBlockTest {
         DuoGuard.resetForTest()
         BarTint.reset()
         IosV3Status.reset()
+        IosV3Status.beta = false
+        IosV3Status.publish(emptyMap())
         IosBatteryV2.setOwnerHooksForTest(oplusHooked = false, aospHooked = false, oplusBinderHooked = false)
         Settings.Secure.putString(context.contentResolver, "icon_blacklist", "")
     }
@@ -205,6 +211,42 @@ class IosDiagBlockTest {
         assertNotNull("a verdict line must be emitted: $module", verdict)
         assertTrue("verdict: $verdict", verdict!!.contains("route=v3"))
         assertTrue("verdict: $verdict", verdict.contains("beta=on "))
+    }
+
+    @Test
+    fun `a v3 verdict builds surfaces from the published v3 status map`() {
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        IosV3Status.publish(
+            mapOf(
+                "home" to IosV3SurfaceStatus(attached = true, reason = "attached", creations = 1),
+                "keyguard" to IosV3SurfaceStatus(
+                    attached = false,
+                    reason = "no_battery_node",
+                    creations = 0
+                ),
+                "shade" to IosV3SurfaceStatus(
+                    attached = false,
+                    reason = "unsupported_root",
+                    creations = 0
+                ),
+                "qs" to IosV3SurfaceStatus(
+                    attached = false,
+                    reason = "shared_with_shade",
+                    creations = 0
+                )
+            )
+        )
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("samsung"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertTrue("verdict: $verdict", verdict!!.contains("route=v3"))
+        assertTrue(
+            "the v3 statuses must drive the surfaces field, not the v2 facts: $verdict",
+            verdict.contains("surfaces=home:ok,keyguard:unmeasured,shade:failed,qs:unmeasured")
+        )
     }
 
     @Test

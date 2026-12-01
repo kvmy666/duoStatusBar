@@ -75,6 +75,8 @@ internal class IosV3Runtime(
     @Synchronized
     override fun stop() {
         for (engine in engines.values) runCatching { engine.stop() }
+        // Publish the stopped state before dropping the engines so the last status is not a stale attach.
+        publishSurfaces()
         engines = emptyMap()
         removal?.invoke()
         removal = null
@@ -87,7 +89,9 @@ internal class IosV3Runtime(
     fun attachPass() {
         if (!started) return
         try {
-            val shade = runCatching { rootFor(IosV3Surface.SHADE) }.getOrNull()
+            // The SHADE engine is processed before QS below; its attached row is the only row a QS root
+            // may not duplicate. A QS root that merely sits under the shade still attaches its own row.
+            val shadeEngine = engines[IosV3Surface.SHADE]
             for (surface in SURFACES) {
                 val engine = engines[surface] ?: continue
                 val root = runCatching { rootFor(surface) }.getOrNull()
@@ -97,9 +101,12 @@ internal class IosV3Runtime(
                     }
                     continue
                 }
-                if (surface == IosV3Surface.QS && shade != null && isDescendant(root, shade)) {
-                    runCatching { engine.noteUnavailable("shared_with_shade") }
-                    continue
+                if (surface == IosV3Surface.QS) {
+                    val shadeRow = runCatching { shadeEngine?.attachedRow() }.getOrNull()
+                    if (shadeRow != null && isDescendant(shadeRow, root)) {
+                        runCatching { engine.noteUnavailable("shared_with_shade") }
+                        continue
+                    }
                 }
                 val placement = runCatching { current.iosV3Placement(surface) }
                     .getOrDefault(IosV3Placement.NONE)
@@ -116,6 +123,8 @@ internal class IosV3Runtime(
                 seedTint(engine, root)
             }
         } catch (_: Throwable) {
+        } finally {
+            publishSurfaces()
         }
     }
 
@@ -147,6 +156,20 @@ internal class IosV3Runtime(
 
     /** Test seam: the engine that owns [surface] while the runtime is started. */
     internal fun engineForTest(surface: IosV3Surface): IosV3Engine? = engines[surface]
+
+    /** Publishes the last per-surface status so the diagnostics verdict can report the real v3 states. */
+    private fun publishSurfaces() {
+        val published = LinkedHashMap<String, IosV3SurfaceStatus>(engines.size)
+        for ((surface, engine) in engines) {
+            val snapshot = runCatching { engine.snapshot() }.getOrNull() ?: continue
+            published[surface.name.lowercase()] = IosV3SurfaceStatus(
+                attached = snapshot.attached,
+                reason = snapshot.reason,
+                creations = snapshot.creations
+            )
+        }
+        IosV3Status.publish(published)
+    }
 
     private fun buildEngine(surface: IosV3Surface): IosV3Engine = IosV3Engine(
         context = context,

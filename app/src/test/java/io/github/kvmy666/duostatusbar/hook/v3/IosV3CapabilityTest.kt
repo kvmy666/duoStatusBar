@@ -22,7 +22,7 @@ class IosV3CapabilityTest {
         assertEquals(
             listOf(
                 "oxygenos", "coloros", "samsung", "hyperos", "vivo",
-                "honor", "motorola", "nothing", "aosp"
+                "honor", "motorola", "nothing", "aosp", "lineage"
             ),
             IosV3Capabilities.TABLE.map { it.family }
         )
@@ -50,10 +50,14 @@ class IosV3CapabilityTest {
     fun `enabled follows the table unless an override is given`() {
         assertFalse(IosV3Capabilities.enabled("samsung"))
         assertFalse(IosV3Capabilities.enabled("unknown"))
+        assertFalse(IosV3Capabilities.enabled("lineage"))
         assertTrue(IosV3Capabilities.enabled("samsung", override = true))
         assertFalse(IosV3Capabilities.enabled("samsung", override = false))
-        // An unknown family is disabled no matter the override: there is no row to turn on.
-        assertFalse(IosV3Capabilities.enabled("unknown", override = true))
+        // Owner decision: the explicit beta opt-in wins for any non-blank family, even one with no row
+        // (or a family emitted as `lineage`). Only a null override consults the table.
+        assertTrue(IosV3Capabilities.enabled("unknown", override = true))
+        assertTrue(IosV3Capabilities.enabled("lineage", override = true))
+        assertFalse(IosV3Capabilities.enabled("lineage", override = false))
     }
 
     @Test

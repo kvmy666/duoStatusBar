@@ -52,7 +52,9 @@ internal data class IosV3EngineSnapshot(
     val hideAvailable: Boolean,
     val hideActive: Boolean,
     val attached: Boolean,
-    val reason: String
+    val reason: String,
+    /** R29: the number of blocks this engine created, surfaced to the diagnostics verdict. */
+    val creations: Int
 )
 
 /** Closed outcome of an [IosV3Engine.attach] call. */
@@ -364,8 +366,16 @@ internal class IosV3Engine(
         hideAvailable = hideAvailable,
         hideActive = hideActive,
         attached = attached,
-        reason = reason
+        reason = reason,
+        creations = creations
     )
+
+    /**
+     * R29: the node row this engine's block lives in while it is attached, or null. The runtime uses it
+     * to tell a genuinely shared QS/shade row from a separate QS battery row, without re-finding.
+     */
+    @Synchronized
+    internal fun attachedRow(): ViewGroup? = if (attached) attachedNode?.row else null
 
     /**
      * Attaches one block after the visible battery anchor on [parent], hides the stock occupants,
@@ -448,6 +458,7 @@ internal class IosV3Engine(
         attachedSurface = surface
         attachedRoot = parent
         attachedNode = node
+        reason = "attached"
 
         placementApplier().apply(
             block,
@@ -808,6 +819,9 @@ internal class IosV3Engine(
     }
 
     private fun refuseAttach(surface: IosV3Surface, reason: String): AttachResult {
+        // Carry the refusal in the snapshot too: the diagnostics status publishes this reason, and a
+        // `no_battery_row`/`no_battery_node`/`shared_with_shade` refusal must not read as `started`.
+        this.reason = reason
         attachOnce.once("attach-none:${surface.name}:$reason") {
             L.i("v3 attach: none surface=${surface.name.lowercase()} reason=$reason")
         }

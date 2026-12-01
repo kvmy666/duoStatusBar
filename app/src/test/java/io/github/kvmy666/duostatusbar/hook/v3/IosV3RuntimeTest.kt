@@ -43,6 +43,9 @@ class IosV3RuntimeTest {
         runtime = null
         registry = null
         IosV3Status.reset()
+        // reset() deliberately keeps the persisted beta; tests must not leak it into the next one.
+        IosV3Status.beta = false
+        IosV3Status.publish(emptyMap())
         ModeKeyController.resetForTest()
         L.clearRecentForTest()
     }
@@ -138,6 +141,10 @@ class IosV3RuntimeTest {
         }
         assertTrue(IosV3Status.active)
         assertTrue(hasBlock(home))
+        // The runtime publishes the real per-surface status for the diagnostics verdict.
+        assertTrue("home must be published as attached", IosV3Status.surfaces["home"]?.attached == true)
+        assertEquals(1, IosV3Status.surfaces["home"]?.creations)
+        assertTrue("a null root is published unattached", IosV3Status.surfaces["qs"]?.attached == false)
 
         ModeKeyController.enter(Mode.OFF)
 
@@ -165,30 +172,59 @@ class IosV3RuntimeTest {
     }
 
     @Test
-    fun `a qs root under the shade is never attached twice`() {
+    fun `a separate qs root attaches even when the shade attached`() {
         val shadeRoot = FrameLayout(context)
         val shadeRow = row()
-        val qsHolder = FrameLayout(context)
-        val qsRow = row()
-        qsHolder.addView(qsRow)
         shadeRoot.addView(shadeRow)
-        shadeRoot.addView(qsHolder)
+        val qsRoot = FrameLayout(context)
+        val qsRow = row()
+        qsRoot.addView(qsRow)
 
         enterIos(
             mapOf(
                 IosV3Surface.HOME to null,
                 IosV3Surface.KEYGUARD to null,
                 IosV3Surface.SHADE to shadeRoot,
-                IosV3Surface.QS to qsRow
+                IosV3Surface.QS to qsRoot
             )
         )
 
+        assertEquals("the shade row owns one block", 1, countBlocks(shadeRow))
         assertEquals(
-            "the shade row owns exactly one block (total=${countBlocks(shadeRoot)} qs=${countBlocks(qsRow)})",
+            "a QS root with a different battery row must attach normally",
             1,
-            countBlocks(shadeRow)
+            countBlocks(qsRow)
         )
-        assertEquals("the shared QS row must not be duplicated", 0, countBlocks(qsRow))
+        assertTrue(
+            "the QS surface is attached, not shared",
+            IosV3Status.surfaces["qs"]?.attached == true
+        )
+    }
+
+    @Test
+    fun `a qs root containing the shade row is skipped as shared`() {
+        val shadeRoot = FrameLayout(context)
+        val shadeRow = row()
+        shadeRoot.addView(shadeRow)
+        L.clearRecentForTest()
+
+        enterIos(
+            mapOf(
+                IosV3Surface.HOME to null,
+                IosV3Surface.KEYGUARD to null,
+                IosV3Surface.SHADE to shadeRoot,
+                // The QS root is the very tree that holds the shade row: the one row is shared.
+                IosV3Surface.QS to shadeRoot
+            )
+        )
+
+        assertEquals("the shared row must not be doubled", 1, countBlocks(shadeRow))
+        val qs = runtime!!.engineForTest(IosV3Surface.QS)!!
+        assertEquals("shared_with_shade", qs.snapshot().reason)
+        assertTrue(
+            L.recentText(),
+            L.recentText().contains("v3 attach: none surface=qs reason=shared_with_shade")
+        )
     }
 
     @Test

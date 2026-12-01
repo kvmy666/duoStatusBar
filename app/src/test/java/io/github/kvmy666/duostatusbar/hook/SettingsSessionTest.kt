@@ -555,6 +555,38 @@ class SettingsSessionTest {
     }
 
     @Test
+    fun `a refused v3 enter stops the feature set before any v3 call`() {
+        val code = hookSource("DuoHook.kt")
+        val starts = Regex("if \\(!proof\\.built\\) \\{").findAll(code)
+            .map { it.range.first }
+            .toList()
+        assertEquals("both v3 beta branches must handle a refused enter", 2, starts.size)
+
+        for (start in starts) {
+            val end = code.indexOf("return@guard", start)
+            assertTrue("a refusal must return from the apply/boot guard", end > start)
+            val branch = code.substring(start, end)
+            assertTrue("the stale runtime must be dropped: $branch", branch.contains("v3 = null"))
+            assertTrue(
+                "the live status must stop claiming v3: $branch",
+                branch.contains("IosV3Status.active = false")
+            )
+            assertTrue(
+                "the committed features must be stopped, not IOS: $branch",
+                branch.contains(".stopped()")
+            )
+            assertFalse("no v3 method may run after a refusal: $branch", branch.contains("v3?."))
+        }
+
+        // applySettings already runs the attach pass; the beta branches must not attach a second time.
+        assertEquals(
+            "only v3Attach may call attachPass directly",
+            1,
+            Regex("v3\\?\\.attachPass\\(\\)").findAll(code).count()
+        )
+    }
+
+    @Test
     fun `refreshSettings keeps the applied settings for a LAST_GOOD or NONE snapshot`() {
         val host = DuoIconHost(context)
         val appliedSettings = enabled(revision = 11L)

@@ -19,6 +19,7 @@ import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3SurfaceStatus
 import java.lang.ref.WeakReference
 
 /** The live hide-proof facts for [view], or null when any property read throws (unreadable). */
@@ -54,6 +55,9 @@ internal fun iosSlotKey(fact: IosSlotFact): String = "${fact.surface}:${fact.slo
 internal object IosDiagBlock {
 
     private val ORDER = listOf("home", "keyguard", "shade", "header", "qs")
+
+    /** The surfaces the v3 verdict reports; the v3 status map uses the same names. */
+    private val V3_SURFACES = listOf("home", "keyguard", "shade", "qs")
 
     /** One surface's generation state; the weak root reference is why a bar tree is never leaked. */
     private class SurfaceEntry {
@@ -661,6 +665,20 @@ internal object IosDiagBlock {
         return "stock"
     }
 
+    /**
+     * Maps one published v3 surface status onto the verdict vocabulary. A missing status was never
+     * published (unmeasured); a missing battery row/node or a row shared with the shade is an expected
+     * refusal on this image (unmeasured); every other refusal is a real failure.
+     */
+    private fun v3SurfaceState(status: IosV3SurfaceStatus?): String {
+        if (status == null) return "unmeasured"
+        if (status.attached) return "ok"
+        return when (status.reason) {
+            "no_battery_row", "no_battery_node", "shared_with_shade" -> "unmeasured"
+            else -> "failed"
+        }
+    }
+
     private fun culpritOf(view: View): String {
         val name = try {
             view.javaClass.simpleName
@@ -927,16 +945,27 @@ internal object IosDiagBlock {
             else -> "na"
         }
 
-        val surfaceStates = surfaceFacts.associate { fact ->
-            val coreStates = perSurfaceCore[fact.name].orEmpty()
-            val value = when {
-                !fact.attached -> "unmeasured"
-                aggregate(coreStates) == "failed" -> "failed"
-                // Attached but no core row measured yet: the surface is not ready, never "ok".
-                coreStates.isEmpty() -> "pending"
-                else -> "ok"
+        // A v3 report must use the engine's own per-surface outcome, not the v2 inventory: a surface
+        // that refused before attaching has no v2 core row to prove it either way.
+        val v3SurfaceStatuses = try {
+            IosV3Status.surfaces
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+        val surfaceStates = if (route == "v3") {
+            V3_SURFACES.associateWith { name -> v3SurfaceState(v3SurfaceStatuses[name]) }
+        } else {
+            surfaceFacts.associate { fact ->
+                val coreStates = perSurfaceCore[fact.name].orEmpty()
+                val value = when {
+                    !fact.attached -> "unmeasured"
+                    aggregate(coreStates) == "failed" -> "failed"
+                    // Attached but no core row measured yet: the surface is not ready, never "ok".
+                    coreStates.isEmpty() -> "pending"
+                    else -> "ok"
+                }
+                fact.name to value
             }
-            fact.name to value
         }
 
         // The verdict carries the same opaque install id as the epoch line. A read failure only omits

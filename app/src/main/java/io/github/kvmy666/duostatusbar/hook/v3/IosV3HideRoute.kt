@@ -175,13 +175,16 @@ internal object IosV3HideRouter {
                 true
             )
         } else {
+            // An absent piece is not a failure: AOSP 17 has no separate `data` leaf, and Wi-Fi/mobile
+            // can be absent on a Wi-Fi-only or airplane image. Only `no_visible_node` proves that
+            // absence; any other NONE reason is still a named refusal.
             IosV3HideDecision(
                 surface,
                 piece,
                 IosV3HideRouteKind.NONE,
                 emptyList(),
                 reason,
-                false
+                reason == "no_visible_node"
             )
         }
 

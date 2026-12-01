@@ -175,8 +175,42 @@ class IosV3HideRouteTest {
             assertEquals(IosV3HideRouteKind.NONE, decision.kind)
             assertEquals("no_visible_node", decision.reason)
             assertTrue(decision.nodes.isEmpty())
-            assertFalse(decision.proven)
+            // An absent piece is not a failure: nothing is drawn, so the slot is proven absent.
+            assertTrue(decision.proven)
         }
+    }
+
+    @Test
+    fun `an absent data label on a wifi root is not a failure`() {
+        // AOSP 17 renders no separate `data` leaf; the strict proof must not fail every attach on it.
+        val wifi = laid(ModernStatusBarWifiView(context))
+        val root = root().apply { addView(wifi) }
+        val decision = route(root = root, piece = "data")
+        assertEquals(IosV3HideRouteKind.NONE, decision.kind)
+        assertEquals("no_visible_node", decision.reason)
+        assertTrue("absence is not a hide failure", decision.proven)
+        assertTrue(decision.nodes.isEmpty())
+
+        val outcome = IosV3ViewHider().hide(decision)
+        assertTrue("an absent piece must not add a failure: ${outcome.failures}", outcome.failures.isEmpty())
+    }
+
+    @Test
+    fun `a genuine none refusal still fails`() {
+        // Only `no_visible_node` means absent; any other NONE reason is a real refusal and must fail.
+        val forced = IosV3HideDecision(
+            surface = IosV3Surface.HOME,
+            piece = "wifi",
+            kind = IosV3HideRouteKind.NONE,
+            nodes = emptyList(),
+            reason = "capability_refused",
+            proven = false
+        )
+        val outcome = IosV3ViewHider().hide(forced)
+        assertTrue(
+            "a genuine refusal must stay a failure: ${outcome.failures}",
+            outcome.failures.contains("wifi:capability_refused")
+        )
     }
 
     @Test

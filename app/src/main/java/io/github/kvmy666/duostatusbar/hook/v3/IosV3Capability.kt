@@ -28,7 +28,8 @@ internal object IosV3Capabilities {
         IosV3Capability("honor", false, "no lane proof"),
         IosV3Capability("motorola", false, "no lane proof"),
         IosV3Capability("nothing", false, "no lane proof"),
-        IosV3Capability("aosp", false, "A17 emulator proof pending")
+        IosV3Capability("aosp", false, "A17 emulator proof pending"),
+        IosV3Capability("lineage", false, "no lane proof")
     )
 
     private val byFamily: Map<String, IosV3Capability> = TABLE.associateBy { it.family }
@@ -55,12 +56,14 @@ internal object IosV3Capabilities {
     }
 
     /**
-     * Table value unless an explicit override is supplied. An unknown family is disabled no matter the
-     * override, because there is no row to turn on.
+     * Table value unless an explicit override is supplied. The override is the owner's beta opt-in and
+     * therefore wins for any non-blank normalized family, including one with no table row (the beta is
+     * enabled on any family). Only a `null` override consults the table, and an unknown family without
+     * an override stays disabled because there is no row to turn on.
      */
     fun enabled(family: String, override: Boolean? = null): Boolean {
-        val row = byFamily[normalize(family)] ?: return false
-        if (override != null) return override
-        return row.enabled
+        val normalized = normalize(family)
+        if (normalized.isNotBlank() && override != null) return override
+        return byFamily[normalized]?.enabled ?: false
     }
 }

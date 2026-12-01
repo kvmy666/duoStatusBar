@@ -379,17 +379,24 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 if (ModeKeyController.current() != Mode.IOS) {
                     val proof = ModeKeyController.enter(Mode.IOS)
                     if (!proof.built) {
+                        // Honest refusal: no block exists, so nothing may claim IOS. The persisted beta
+                        // setting stays; only the live owner is stopped and reported as such.
+                        v3 = null
+                        IosV3Status.active = false
                         logOnce.once("settings-ios-v3-refused") {
                             L.w("settings apply: iOS v3 refused - stock bar kept")
                         }
-                    } else {
-                        // The key's legacy stop mutated `features`; re-commit the same answer so the
-                        // diagnostics line names the owner that is actually attached.
-                        commitFeatures(stage, snapshot, override, next, snap.revision)
+                        commitFeatures(stage, snapshot, override, next.stopped(), snap.revision)
+                        reportIosCapability(ctx, iosSettings.revision)
+                        reporter.report(ctx, stage, iosSettings, features.owner)
+                        return@guard
                     }
+                    // The key's legacy stop mutated `features`; re-commit the same answer so the
+                    // diagnostics line names the owner that is actually attached.
+                    commitFeatures(stage, snapshot, override, next, snap.revision)
                 }
+                // applySettings re-runs the attach pass itself; a second attach here is a duplicate.
                 v3?.applySettings(iosSettings)
-                v3?.attachPass()
                 v3?.refreshTints()
                 applyDuoRegistrations()
                 settingsRereadAttempt = 0
@@ -1016,7 +1023,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         val view = when (surface) {
             IosV3Surface.HOME -> liveStatusBarRoot() ?: statusBarRoot
             IosV3Surface.KEYGUARD -> keyguardRoot ?: shadeRoot?.let { resolveKeyguardRoot(it) }
-            IosV3Surface.SHADE -> shadeHeader ?: shadeRoot
+            // Prefer the whole shade window: on AOSP 17 the header battery is GONE (vis=4) while the
+            // visible shade battery lives in the window as `battery_meter_composable_view`.
+            IosV3Surface.SHADE -> shadeRoot ?: shadeHeader
             IosV3Surface.QS -> app?.let { ctx ->
                 shadeRoot?.let { ContainerFinder(ctx, rom, LogOnce()).findVisibleQuickQsCluster(it) }
             }
@@ -1690,17 +1699,27 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     if (ModeKeyController.current() != Mode.IOS) {
                         val proof = ModeKeyController.enter(Mode.IOS)
                         if (!proof.built) {
+                            // Honest refusal: the beta setting stays persisted, but no live owner may
+                            // claim IOS while no block exists.
+                            v3 = null
+                            IosV3Status.active = false
                             logOnce.once("boot-ios-v3-refused") {
                                 L.w("boot: iOS v3 refused - stock bar kept")
                             }
+                            val refused =
+                                featureSetFor(settings, override, iosReady(iosSettings), false)
+                                    .stopped()
+                            commitFeatures(stage, settings, override, refused, snap.revision)
+                            reportIosCapability(ctx, iosSettings.revision)
+                            reporter.report(ctx, stage, iosSettings, features.owner)
                             return@guard
                         }
                     }
                     // The key's legacy stop mutated `features`; re-commit the same answer.
                     val next = featureSetFor(settings, override, iosReady(iosSettings), false)
                     commitFeatures(stage, settings, override, next, snap.revision)
+                    // applySettings re-runs the attach pass itself; a second attach here is a duplicate.
                     v3?.applySettings(iosSettings)
-                    v3?.attachPass()
                     v3?.refreshTints()
                     applyDuoRegistrations()
                     reportIosCapability(ctx, iosSettings.revision)
