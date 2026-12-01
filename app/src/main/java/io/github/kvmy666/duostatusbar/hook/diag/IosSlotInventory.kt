@@ -48,7 +48,7 @@ internal object IosSlotInventory {
                 val fact = factOf(surface, entry)
                 expanded.add(IosScannedSlot(fact, entry.view))
                 if (fact.compose) compose.add(composeOf(fact, entry.view))
-                if (fact.role == "mobile") {
+                if (fact.role == "mobile" || fact.compose) {
                     val leaf = findMobileType(entry.view, depth = 0)
                     if (leaf != null) {
                         expanded.add(IosScannedSlot(dataFactOf(surface, fact.occ, leaf), leaf))
@@ -195,8 +195,12 @@ internal object IosSlotInventory {
         StockIconKind.COMPOSE, StockIconKind.OTHER, StockIconKind.IGNORED -> "other"
     }
 
-    private fun isCompose(view: View, kind: StockIconKind): Boolean =
-        kind == StockIconKind.COMPOSE || simpleName(view).contains("StatusBarComposeIconView")
+    private fun isCompose(view: View, kind: StockIconKind): Boolean {
+        val name = simpleName(view)
+        return kind == StockIconKind.COMPOSE ||
+            name.contains("ComposeView") ||
+            name.contains("StatusBarComposeIconView")
+    }
 
     private fun findMobileType(view: View, depth: Int): View? {
         if (depth > MAX_MOBILE_DEPTH) return null

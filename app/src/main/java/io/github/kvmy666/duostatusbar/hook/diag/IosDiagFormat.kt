@@ -197,7 +197,8 @@ internal object IosDiagFormat {
         if (p.piece.equals("battery", ignoreCase = true)) {
             return when {
                 p.failures > 0 -> "failed"
-                p.installed && p.installs > 0 -> "ok"
+                hideFailed && p.visible -> "failed"
+                p.visible && p.installed && p.installs > 0 -> "ok"
                 else -> "stock"
             }
         }

@@ -2,12 +2,15 @@ package io.github.kvmy666.duostatusbar.hook.diag
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.provider.Settings
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.hook.BarTint
+import io.github.kvmy666.duostatusbar.hook.DuoMapping
 import io.github.kvmy666.duostatusbar.hook.IosBatteryV2
 import io.github.kvmy666.duostatusbar.hook.IosResourceEngine
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
@@ -23,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * The readers/module assembler (R26 logging-upgrade §3). A home tree with the measured slot shapes
@@ -51,6 +55,22 @@ class IosDiagBlockTest {
     }
 
     class FakeSingleBindableStatusBarComposeIconView(context: Context) : View(context) {
+        fun getSlot(): String = "wifi"
+    }
+
+    /** A stock Wi-Fi slot whose visibility can be made unreadable after it is added to the tree. */
+    class ThrowingWifiView(context: Context) : View(context) {
+        @Volatile
+        var unreadable = false
+
+        fun getSlot(): String = "wifi"
+
+        override fun getVisibility(): Int =
+            if (unreadable) throw IllegalStateException("unreadable") else super.getVisibility()
+    }
+
+    /** A stock Wi-Fi icon with a real (non-Ios) drawable. */
+    class FakeStockImageView(context: Context) : ImageView(context) {
         fun getSlot(): String = "wifi"
     }
 
@@ -230,6 +250,112 @@ class IosDiagBlockTest {
         assertTrue(
             "the core wifi hide row must be stock, not failed: $module",
             module.none { it.startsWith("ios hide:") && it.contains("slot=wifi") && it.contains("state=failed") }
+        )
+    }
+
+    @Test
+    fun `an unreadable hide proof is stock and never proven`() {
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val root = FrameLayout(context)
+        val view = ThrowingWifiView(context)
+        root.addView(view)
+        view.unreadable = true
+
+        val module = IosDiagBlock.moduleLines(
+            context,
+            settings,
+            listOf(IosSurface("home", root)),
+            rom("samsung")
+        )
+
+        val hide = module.firstOrNull { it.startsWith("ios hide:") && it.contains("slot=wifi") }
+        assertNotNull("a hide row must be emitted: $module", hide)
+        assertTrue("an unreadable proof must be stock: $hide", hide!!.contains("state=stock"))
+        assertFalse("an unreadable proof must never be proven: $hide", hide.contains("state=proven"))
+    }
+
+    @Test
+    fun `a hidden stock slot is not a blank outside the v2 route`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val wifi = FakeStockImageView(activity).apply {
+            setImageDrawable(ColorDrawable(Color.WHITE))
+            alpha = 0f
+        }
+        root.addView(wifi, FrameLayout.LayoutParams(20, 20))
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(40, View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, 100, 40)
+
+        val module = IosDiagBlock.moduleLines(
+            activity,
+            ModuleSettings.DEFAULT.copy(iosMode = true),
+            listOf(IosSurface("home", root)),
+            rom("samsung")
+        )
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertTrue("a non-v2 route owns no blanks: $verdict", verdict!!.contains("blanks=none"))
+        assertFalse("a hidden stock slot must not become a blank: $verdict", verdict.contains("blanks=wifi"))
+    }
+
+    @Test
+    fun `a second dump re-emits the first tint after the bar colour changes`() {
+        BarTint.reset()
+        BarTint.setClockForTest { 1000L }
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val root = FrameLayout(context)
+        val owner = View(context)
+        root.addView(owner)
+        assertTrue(BarTint.update(DuoMapping.BLACK, owner, 1000L))
+
+        val first = IosDiagBlock.moduleLines(
+            context,
+            settings,
+            listOf(IosSurface("home", root)),
+            rom("samsung")
+        )
+        val firstTint = first.firstOrNull { it.startsWith("ios tint:") && it.contains("surface=home") }
+        assertNotNull("the first dump must record a tint: $first", firstTint)
+        assertTrue("the first tint must be black: $firstTint", firstTint!!.contains("color=BLACK"))
+
+        // Move the live bar to white (two readings at least the confirm gap apart commit it).
+        assertFalse(BarTint.update(DuoMapping.WHITE, owner, 5000L))
+        assertTrue(BarTint.update(DuoMapping.WHITE, owner, 6000L))
+
+        val second = IosDiagBlock.moduleLines(
+            context,
+            settings,
+            listOf(IosSurface("home", root)),
+            rom("samsung")
+        )
+        val secondTint = second.firstOrNull { it.startsWith("ios tint:") && it.contains("surface=home") }
+        assertNotNull("the second dump must re-emit a tint: $second", secondTint)
+        assertTrue(
+            "the stored first observation must survive a later colour change: $secondTint",
+            secondTint!!.contains("color=BLACK")
+        )
+    }
+
+    @Test
+    fun `the ios module lines trail the existing settings block`() {
+        val rel = "src/main/java/io/github/kvmy666/duostatusbar/hook/Diag.kt"
+        val file = listOf(File(rel), File("app/$rel"), File("../$rel")).firstOrNull { it.isFile }
+            ?: throw AssertionError("Diag.kt not found from ${File(".").absolutePath}")
+        val code = file.readText().lineSequence()
+            .map { it.substringBefore("//") }
+            .joinToString("\n")
+        val settings = code.indexOf("settings?.let {")
+        val ios = code.indexOf("IosDiagBlock.moduleLines(")
+        assertTrue("the settings block must exist", settings >= 0)
+        assertTrue("the ios module block must exist", ios >= 0)
+        assertTrue(
+            "the ios module lines must follow the settings block (settings=$settings ios=$ios)",
+            ios > settings
         )
     }
 }

@@ -177,6 +177,42 @@ class IosVerdictTest {
     }
 
     @Test
+    fun `v3 with battery installed but not visible is degraded and never works`() {
+        val facts = withPiece(baseV3(), "battery", IosPieceFact("battery", 1, 1, false, true, 2, 0))
+        val result = IosVerdict.evaluate(facts)
+        assertEquals("degraded", result.device)
+        assertFalse("a hidden battery must not be works: ${result.line}", result.device == "works")
+    }
+
+    @Test
+    fun `v3 with battery installs zero is degraded`() {
+        val facts = withPiece(baseV3(), "battery", IosPieceFact("battery", 1, 1, true, true, 0, 0))
+        val result = IosVerdict.evaluate(facts)
+        assertEquals("degraded", result.device)
+        assertEquals("stock_unreadable", result.reason)
+    }
+
+    @Test
+    fun `v3 battery visible with a successful install contributes ok`() {
+        val battery = IosPieceFact("battery", 1, 1, true, true, 2, 0)
+        assertEquals("ok", IosDiagFormat.pieceValue(battery, hideFailed = false))
+        assertEquals("works", IosVerdict.evaluate(withPiece(baseV3(), "battery", battery)).device)
+    }
+
+    @Test
+    fun `a battery that is visible but whose hide failed is failed`() {
+        val battery = IosPieceFact("battery", 1, 1, true, true, 2, 0)
+        assertEquals("failed", IosDiagFormat.pieceValue(battery, hideFailed = true))
+    }
+
+    @Test
+    fun `v3 with a blank piece is broken proof failed`() {
+        val result = IosVerdict.evaluate(baseV3().copy(blanks = listOf("battery")))
+        assertEquals("broken", result.device)
+        assertEquals("proof_failed", result.reason)
+    }
+
+    @Test
     fun `v3 requires qs when qs is not na`() {
         val facts = baseV3().copy(
             surfaces = mapOf("home" to "ok", "keyguard" to "ok", "shade" to "ok", "qs" to "pending")

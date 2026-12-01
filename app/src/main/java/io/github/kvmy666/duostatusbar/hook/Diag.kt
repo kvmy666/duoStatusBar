@@ -297,11 +297,6 @@ internal object Diag {
             appendLine("  iosMode=${iosSettings?.iosMode ?: false} iosAttempts=0")
             appendIosLines(this, iosLines)
             appendIosV2Block(this, context, settings, root, extraRoots)
-            if (iosEnabled) {
-                for (line in IosDiagBlock.moduleLines(context, iosSettings, iosSurfaces, rom)) {
-                    appendLine("  $line")
-                }
-            }
             settings?.let {
                 appendLine("  settings: enabled=${it.enabled} useRive=${it.useRive} showPercent=${it.showPercent}")
                 appendLine("    size=${it.sizePercent}% offset=${it.offsetX}dp live=${it.liveApply} rev=${it.revision}")
@@ -311,6 +306,11 @@ internal object Diag {
                         "departure=${it.departureEnabled} charging=${it.chargingEnabled}")
                 appendLine("    clockFont=${it.systemClockFont} revealMs=${it.revealMs} " +
                         "showAirplane=${it.showAirplane} dndMode=${it.dndMode} wifiDots=${it.wifiDots}")
+            }
+            if (iosEnabled) {
+                for (line in IosDiagBlock.moduleLines(context, iosSettings, iosSurfaces, rom)) {
+                    appendLine("  $line")
+                }
             }
         }
     } catch (t: Throwable) {

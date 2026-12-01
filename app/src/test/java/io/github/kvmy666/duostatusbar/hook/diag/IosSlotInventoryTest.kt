@@ -56,6 +56,11 @@ class IosSlotInventoryTest {
 
     class Fake_mobile_type_View(context: Context) : ImageView(context)
 
+    /** A generic Compose host (no SingleBindable/StatusBarCompose token), so `whole` must stay no. */
+    class FakeComposeViewHost(context: Context) : FrameLayout(context) {
+        fun getSlot(): String = "wifi"
+    }
+
     /** A drawable named like our glyph, wrapped by the vendor's scaling wrapper on Samsung. */
     class IosWifiDrawable : Drawable() {
         override fun draw(canvas: Canvas) = Unit
@@ -157,6 +162,29 @@ class IosSlotInventoryTest {
         assertEquals("mobile_type", data.slot)
         assertEquals("id", data.slotSrc)
         assertEquals(1, data.occ)
+    }
+
+    @Test
+    fun `a generic ComposeView host is compose but not whole`() {
+        val root = FrameLayout(context)
+        root.addView(FakeComposeViewHost(context))
+        val scan = IosSlotInventory.scan("home", root)
+        assertEquals(1, scan.slots.size)
+        assertTrue(scan.slots[0].fact.compose)
+        assertEquals(1, scan.compose.size)
+        assertFalse("a generic ComposeView is not the whole status-bar cluster", scan.compose[0].whole)
+    }
+
+    @Test
+    fun `a Compose host with a mobile_type child adds the data row`() {
+        val root = FrameLayout(context)
+        val host = FakeComposeViewHost(context)
+        host.addView(Fake_mobile_type_View(context))
+        root.addView(host)
+        val scan = IosSlotInventory.scan("home", root)
+        assertEquals(2, scan.total)
+        assertEquals(listOf("wifi", "data"), scan.slots.map { it.fact.role })
+        assertEquals("mobile_type", scan.slots[1].fact.slot)
     }
 
     @Test

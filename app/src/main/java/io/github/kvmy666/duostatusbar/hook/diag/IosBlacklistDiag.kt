@@ -73,12 +73,17 @@ internal object IosBlacklistDiag {
         var allHiddenWithoutHide = true
         for (slot in matched) {
             try {
-                when (IosHideProof.evaluate(iosHideFacts(slot.view))) {
-                    IosHideState.DRAWN -> drawn = true
-                    IosHideState.HIDDEN -> if (hideRequested(iosSlotKey(slot.fact))) {
-                        allHiddenWithoutHide = false
+                val facts = iosHideFacts(slot.view)
+                if (facts == null) {
+                    unknown = true
+                } else {
+                    when (IosHideProof.evaluate(facts)) {
+                        IosHideState.DRAWN -> drawn = true
+                        IosHideState.HIDDEN -> if (hideRequested(iosSlotKey(slot.fact))) {
+                            allHiddenWithoutHide = false
+                        }
+                        IosHideState.DETACHED -> unknown = true
                     }
-                    IosHideState.DETACHED -> unknown = true
                 }
             } catch (_: Throwable) {
                 unknown = true

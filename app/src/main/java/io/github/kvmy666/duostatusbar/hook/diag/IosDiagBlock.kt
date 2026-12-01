@@ -15,44 +15,19 @@ import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import java.lang.ref.WeakReference
 
-/** The live hide-proof facts for [view] (logging-upgrade.md §3.5, R26-REV D5). */
-internal fun iosHideFacts(view: View): IosHideFacts {
-    val attached = try {
-        view.isAttachedToWindow
-    } catch (_: Throwable) {
-        false
-    }
-    val visibility = try {
-        view.visibility
-    } catch (_: Throwable) {
-        View.VISIBLE
-    }
-    val alpha = try {
-        view.alpha
-    } catch (_: Throwable) {
-        1f
-    }
-    val width = try {
-        view.width
-    } catch (_: Throwable) {
-        0
-    }
-    val height = try {
-        view.height
-    } catch (_: Throwable) {
-        0
-    }
-    val shown = try {
-        view.isShown
-    } catch (_: Throwable) {
-        false
-    }
-    val global = try {
-        view.getGlobalVisibleRect(Rect())
-    } catch (_: Throwable) {
-        false
-    }
-    return IosHideFacts(attached, visibility, alpha, width, height, shown, global)
+/** The live hide-proof facts for [view], or null when any property read throws (unreadable). */
+internal fun iosHideFacts(view: View): IosHideFacts? = try {
+    IosHideFacts(
+        attached = view.isAttachedToWindow,
+        visibility = view.visibility,
+        alpha = view.alpha,
+        width = view.width,
+        height = view.height,
+        isShown = view.isShown,
+        globalVisible = view.getGlobalVisibleRect(Rect())
+    )
+} catch (_: Throwable) {
+    null
 }
 
 /** The stable per-slot key the hide and blacklist evidence use inside one process. */
@@ -101,6 +76,13 @@ internal object IosDiagBlock {
 
     @Volatile
     private var lastReaders: IosReadersFact? = null
+
+    /**
+     * The first tint observed for each surface in this process. The reflection over [BarTint] runs only
+     * for a surface that has not been recorded yet, and the verdict reads this store so a later dump
+     * re-emits the first observation even if the live bar colour has changed since.
+     */
+    private val lastTints = HashMap<String, IosTintFact>()
 
     // ---- gate / surfaces ------------------------------------------------------------------------
 
@@ -243,7 +225,11 @@ internal object IosDiagBlock {
                         culprit = "none",
                         reasserts = 0,
                         blacklist = blacklistField,
-                        honored = honor
+                        honored = if (blacklistContains(blacklistFact, slot.fact.role)) {
+                            honor
+                        } else {
+                            "unknown"
+                        }
                     )
                     IosDiag.record(
                         "m:hide:${scan.surface}:${slot.fact.slot}:${slot.fact.occ}",
@@ -263,11 +249,16 @@ internal object IosDiagBlock {
                 }
             }
 
-            // §3.7: one tint fact per surface; the store re-emits the first observation.
-            val tints = IosTintSnapshot.lines(ordered)
-            for (tint in tints) {
-                IosDiag.record("m:tint:${tint.surface}", IosDiagFormat.tint(tint))
+            // §3.7: one tint fact per surface; the store re-emits the first observation and the
+            // reflection runs only for a surface that has not been recorded in this process yet.
+            val pendingTints = ordered.filter { !IosDiag.has("m:tint:${it.name}") }
+            val freshTints = IosTintSnapshot.lines(pendingTints)
+            for (tint in freshTints) {
+                if (IosDiag.record("m:tint:${tint.surface}", IosDiagFormat.tint(tint))) {
+                    synchronized(lock) { lastTints[tint.surface] = tint }
+                }
             }
+            val tints = synchronized(lock) { ordered.mapNotNull { lastTints[it.name] } }
 
             // §3.10: one surface line per surface.
             for (fact in surfaceFacts) {
@@ -324,7 +315,10 @@ internal object IosDiagBlock {
         try {
             IosDiag.resetForTest()
             IosDiagState.resetForTest()
-            synchronized(lock) { entries.clear() }
+            synchronized(lock) {
+                entries.clear()
+                lastTints.clear()
+            }
             lastReaders = null
         } catch (_: Throwable) {
             // A test reset that cannot clear must still not throw.
@@ -584,17 +578,22 @@ internal object IosDiagBlock {
         requested: Boolean
     ): String {
         // Any hidden/detached proof means the stock is not drawn, so the slot is proven hidden
-        // regardless of who asked. A drawn slot is a failure only when a hide was requested.
+        // regardless of who asked. A drawn slot is a failure only when a hide was requested. A proof
+        // that could not be read is never treated as proven: it falls back to stock.
         return when (proofOf(slot.view)) {
             IosHideState.HIDDEN, IosHideState.DETACHED -> "proven"
             IosHideState.DRAWN -> if (requested) "failed" else "stock"
+            null -> "stock"
         }
     }
 
-    private fun proofOf(view: View): IosHideState = try {
-        IosHideProof.evaluate(iosHideFacts(view))
-    } catch (_: Throwable) {
-        IosHideState.DETACHED
+    private fun proofOf(view: View): IosHideState? {
+        return try {
+            val facts = iosHideFacts(view)
+            if (facts == null) null else IosHideProof.evaluate(facts)
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun hideRoute(requested: Boolean, blacklist: Boolean): String = when {
@@ -705,7 +704,6 @@ internal object IosDiagBlock {
         }
 
         val doubled = ArrayList<String>(2)
-        val blanks = ArrayList<String>(2)
         for (scan in scans) {
             for ((role, slots) in scan.slots.groupBy { it.fact.role }) {
                 if (role !in setOf("wifi", "mobile", "data", "battery")) continue
@@ -716,13 +714,22 @@ internal object IosDiagBlock {
                 }
                 if (ios > 0 && stock > 0) doubled.add(role)
             }
-            for (slot in scan.slots) {
-                // Only the three replaced core pieces can leave a blank; a hidden `data` row is the
-                // intentionally absent label leaf, not a blank (kept as label evidence instead).
-                if (slot.fact.role !in setOf("wifi", "mobile", "battery")) continue
-                if (proofOf(slot.view) == IosHideState.HIDDEN &&
-                    !slot.fact.drawable.contains("Ios")) {
-                    blanks.add(slot.fact.role)
+        }
+
+        // Only the v2 in-place route can leave a blank: it hides a stock drawable it could not replace.
+        // A future V3 row's hidden stock (with its stock drawable) is expected, so its facts own their
+        // own blanks and this builder contributes none.
+        val blanks = ArrayList<String>(2)
+        if (route == "v2") {
+            for (scan in scans) {
+                for (slot in scan.slots) {
+                    // Only the three replaced core pieces can leave a blank; a hidden `data` row is the
+                    // intentionally absent label leaf, not a blank (kept as label evidence instead).
+                    if (slot.fact.role !in setOf("wifi", "mobile", "battery")) continue
+                    if (proofOf(slot.view) == IosHideState.HIDDEN &&
+                        !slot.fact.drawable.contains("Ios")) {
+                        blanks.add(slot.fact.role)
+                    }
                 }
             }
         }
