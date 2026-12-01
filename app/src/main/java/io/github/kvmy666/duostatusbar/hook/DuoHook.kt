@@ -36,6 +36,7 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomResources
 import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Capabilities
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
@@ -354,8 +355,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 reporter.report(ctx, stage, null, features.owner)
                 return@guard
             }
-            val next = featureSetFor(snapshot, override, IosAvailability.effective(), false)
-
             // R29: iOS mode + the persisted beta opt-in replaces V2 with the v3 engine on any known
             // family. Every live settings change (a drag included) takes this branch without restarting
             // the key or the engines. With the beta off this block is skipped and the V2 path below is
@@ -363,6 +362,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             val iosSettings = snapshot ?: ModuleSettings.DEFAULT
             v3Settings = iosSettings
             IosV3Status.beta = iosSettings.iosV3Beta
+            val next = featureSetFor(snapshot, override, iosReady(iosSettings), false)
             if (next.iosRuntime && iosSettings.iosV3Beta) {
                 commitFeatures(stage, snapshot, override, next, snap.revision)
                 logOnce.once("settings-ios-v3-on") { L.i("settings apply: iOS v3 beta on") }
@@ -516,7 +516,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             val settings = host?.refreshSettings(applySavedSize, snap) ?: snapshot
             // Trust the resolved owner when it differs from the snapshot above (a live settings write
             // can land between the session and the refresh, and the host keeps the latest applied one).
-            val refreshed = featureSetFor(settings, override, IosAvailability.effective(), false)
+            val refreshed = featureSetFor(settings, override, iosReady(settings), false)
             commitFeatures(stage, settings, override, refreshed, snap.revision)
             if (!refreshed.duoRuntime) {
                 if (!snap.authoritative) {
@@ -895,7 +895,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             stage,
             settings,
             override,
-            featureSetFor(settings, override, IosAvailability.effective(), false),
+            featureSetFor(settings, override, iosReady(settings), false),
             revision
         )
     }
@@ -980,6 +980,18 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         CapabilityTable.legacyGate(rom.id, "engine") &&
             IosResourceEngine.installed &&
             IosBatteryV2.installedFor(rom.id)
+
+    /**
+     * R29: "iOS is available now" for the owner decision.
+     *
+     * [IosAvailability] only knows the legacy V2 engine/battery seams, which an AOSP 17 tree does not
+     * have. The v3 beta has its own capability gate (a known family plus the persisted opt-in); it must
+     * not be blocked here by a V2 seam the v3 path never uses, or the v3 branch below is unreachable.
+     */
+    private fun iosReady(settings: ModuleSettings?): Boolean =
+        IosAvailability.effective() ||
+            (settings != null && settings.iosMode && settings.iosV3Beta &&
+                IosV3Capabilities.enabled(rom.id, override = true))
 
     /**
      * Writes the live capability report with the real feature owner and route.
@@ -1685,7 +1697,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         }
                     }
                     // The key's legacy stop mutated `features`; re-commit the same answer.
-                    val next = featureSetFor(settings, override, IosAvailability.effective(), false)
+                    val next = featureSetFor(settings, override, iosReady(iosSettings), false)
                     commitFeatures(stage, settings, override, next, snap.revision)
                     v3?.applySettings(iosSettings)
                     v3?.attachPass()
