@@ -238,6 +238,16 @@ class IosDiagFormatTest {
     }
 
     @Test
+    fun `a seed source is a closed tint source`() {
+        val line = IosDiagFormat.tint(
+            IosTintFact("keyguard", "seed", "WHITE", "-", "0", "FrameLayout#7", 1)
+        )
+        assertTrue("a seeded fact must keep its source: $line", line.contains("source=seed"))
+        assertTrue("a seeded fact carries its colour: $line", line.contains("color=WHITE"))
+        assertWellFormed(line, 240)
+    }
+
+    @Test
     fun `state line`() {
         val line = IosDiagFormat.state(
             IosStateFact("cell", "both", "LTE", "5g", "api", true, "vendor_override")

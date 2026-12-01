@@ -33,10 +33,11 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * The readers/module assembler (R26 logging-upgrade §3). A home tree with the measured slot shapes
- * yields the inventory/stock/readers/state lines, a second dump re-emits the same stored snapshot
- * without another tree walk, a Compose host produces `ios compose`, OxygenOS stays empty, and a
- * non-OxygenOS family that is not on the v2 route can never be `works`.
+ * The readers/module assembler (R26 logging-upgrade §3, refreshed per dump by R27-A2). A home tree with
+ * the measured slot shapes yields the inventory/stock/readers/state lines, a second dump reports the
+ * current tree (a colour/hide/visibility change updates the same line), a Compose host produces
+ * `ios compose`, OxygenOS stays empty, and a non-OxygenOS family that is not on the v2 route can never
+ * be `works`.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -417,7 +418,7 @@ class IosDiagBlockTest {
     }
 
     @Test
-    fun `surface registry lines name the hook and host owners once per process`() {
+    fun `surface registry lines name both owners and follow the current generation`() {
         val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
         val root = home()
         val shade = FrameLayout(context)
@@ -439,7 +440,7 @@ class IosDiagBlockTest {
         assertTrue("host line: $hostLine", hostLine!!.contains("generation=4"))
         assertTrue("host line: $hostLine", hostLine.contains("element=yes"))
 
-        // A later generation does not re-record: the first line stays, one per owner/surface.
+        // A later generation updates the same line in place: the dump is a snapshot, one per owner/surface.
         val laterHook = SurfaceSnapshot(
             StatusSurface.HOME, 9, live = false, root = root, hasElement = false
         )
@@ -449,7 +450,9 @@ class IosDiagBlockTest {
         )
         val registryLines = second.filter { it.startsWith("ios surface registry:") }
         assertEquals("one line per owner/surface: $registryLines", 2, registryLines.size)
-        assertTrue("the first generation is kept: $registryLines",
+        assertTrue("the current generation is reported: $registryLines",
+            registryLines.any { it.contains("owner=hook surface=home generation=9 live=no") })
+        assertFalse("the stale first generation must not survive: $registryLines",
             registryLines.any { it.contains("owner=hook surface=home generation=2") })
     }
 
@@ -483,7 +486,7 @@ class IosDiagBlockTest {
     }
 
     @Test
-    fun `a second dump re-emits the first tint after the bar colour changes`() {
+    fun `a second dump reports the new tint after the bar colour changes`() {
         BarTint.reset()
         BarTint.setClockForTest { 1000L }
         val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
@@ -513,10 +516,206 @@ class IosDiagBlockTest {
             rom("samsung")
         )
         val secondTint = second.firstOrNull { it.startsWith("ios tint:") && it.contains("surface=home") }
-        assertNotNull("the second dump must re-emit a tint: $second", secondTint)
+        assertNotNull("the second dump must report a tint: $second", secondTint)
         assertTrue(
-            "the stored first observation must survive a later colour change: $secondTint",
-            secondTint!!.contains("color=BLACK")
+            "the second dump must report the current colour, not the first observation: $secondTint",
+            secondTint!!.contains("color=WHITE")
+        )
+        assertFalse(
+            "the stale first observation must not survive: $secondTint",
+            secondTint.contains("color=BLACK")
+        )
+    }
+
+    @Test
+    fun `a placeholder none is replaced by the first real seed or callback`() {
+        BarTint.reset()
+        BarTint.setClockForTest { 1000L }
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val root = FrameLayout(context)
+        val owner = View(context)
+        root.addView(owner)
+
+        val first = IosDiagBlock.moduleLines(
+            context,
+            settings,
+            listOf(IosSurface("home", root)),
+            rom("samsung")
+        )
+        val firstTint = first.firstOrNull { it.startsWith("ios tint:") && it.contains("surface=home") }
+        assertNotNull("a placeholder tint line must be emitted: $first", firstTint)
+        assertTrue("with no callback the line is the none placeholder: $firstTint",
+            firstTint!!.contains("color=none"))
+
+        val observation = BarTint.observationOf(
+            arrayOf(emptyList<Any>(), 0.9f, DuoMapping.BLACK),
+            "onDarkChanged"
+        )
+        assertTrue(BarTint.update(DuoMapping.BLACK, owner, 1000L, observation))
+
+        val second = IosDiagBlock.moduleLines(
+            context,
+            settings,
+            listOf(IosSurface("home", root)),
+            rom("samsung")
+        )
+        val secondTint = second.firstOrNull { it.startsWith("ios tint:") && it.contains("surface=home") }
+        assertNotNull("the second dump must still carry the tint line: $second", secondTint)
+        assertTrue("the first real callback replaces the placeholder: $secondTint",
+            secondTint!!.contains("color=BLACK"))
+        assertTrue("the real source is reported: $secondTint", secondTint.contains("source=onDarkChanged"))
+        assertFalse("the placeholder must not survive a real fact: $secondTint",
+            secondTint.contains("color=none"))
+    }
+
+    @Test
+    fun `a second dump updates the hide state`() {
+        val (activity, pair) = attachedHome()
+        val (root, wifi) = pair
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = true)
+
+        wifi.alpha = 1f
+        val first = IosDiagBlock.moduleLines(
+            activity, settings, listOf(IosSurface("home", root)), rom("samsung")
+        )
+        val firstHide = first.firstOrNull { it.startsWith("ios hide:") && it.contains("slot=wifi") }
+        assertNotNull("a hide row must be emitted: $first", firstHide)
+        // A drawn slot with a requested hide is the `stock` state with the vendor re-show reason.
+        assertTrue("a drawn requested slot is stock: $firstHide", firstHide!!.contains("state=stock"))
+        assertTrue("the drawn slot names the vendor re-show: $firstHide",
+            firstHide.contains("reason=vendor_reshown"))
+
+        // Hiding the stock view makes the live proof HIDDEN, so the same line must update.
+        wifi.alpha = 0f
+        val second = IosDiagBlock.moduleLines(
+            activity, settings, listOf(IosSurface("home", root)), rom("samsung")
+        )
+        val secondHide = second.firstOrNull { it.startsWith("ios hide:") && it.contains("slot=wifi") }
+        assertNotNull("the hide row must survive: $second", secondHide)
+        assertTrue("the second dump reports the current hide state: $secondHide",
+            secondHide!!.contains("state=proven"))
+        assertFalse("the stale drawn state must not survive: $secondHide",
+            secondHide.contains("state=stock"))
+    }
+
+    @Test
+    fun `a second dump updates the slot inventory vis after hiding`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val wifi = FakeWifiView(activity)
+        root.addView(wifi, FrameLayout.LayoutParams(20, 20))
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(40, View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, 100, 40)
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val surface = listOf(IosSurface("home", root))
+
+        val first = IosDiagBlock.readersLines(activity, settings, surface, rom("samsung"))
+        val firstWifi = first.firstOrNull {
+            it.startsWith("ios slot inventory:") && it.contains("slot=wifi")
+        }
+        assertNotNull("a wifi inventory line must be emitted: $first", firstWifi)
+        assertTrue("a visible slot is vis=0: $firstWifi", firstWifi!!.contains("vis=0"))
+
+        wifi.visibility = View.GONE
+        val second = IosDiagBlock.readersLines(activity, settings, surface, rom("samsung"))
+        val secondWifi = second.firstOrNull {
+            it.startsWith("ios slot inventory:") && it.contains("slot=wifi")
+        }
+        assertNotNull("the inventory line must survive: $second", secondWifi)
+        assertTrue("the second dump reports the current visibility: $secondWifi",
+            secondWifi!!.contains("vis=8"))
+        assertFalse("the stale visibility must not survive: $secondWifi", secondWifi.contains("vis=0"))
+    }
+
+    @Test
+    fun `a second dump updates the surface roots and registry after adoption`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = FrameLayout(activity)
+        activity.setContentView(container)
+        val home = FrameLayout(activity)
+        home.addView(FakeWifiView(activity), FrameLayout.LayoutParams(20, 20))
+        container.addView(home, FrameLayout.LayoutParams(50, 40))
+        val keyguard = FrameLayout(activity)
+        keyguard.addView(FakeWifiView(activity), FrameLayout.LayoutParams(20, 20))
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(80, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 200, 80)
+
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val before = IosDiagBlock.moduleLines(
+            activity,
+            settings,
+            listOf(IosSurface("home", home)),
+            rom("samsung"),
+            hookSurfaces = listOf(
+                SurfaceSnapshot(StatusSurface.QS, 1, live = false, root = null, hasElement = false)
+            )
+        )
+        assertTrue(
+            "keyguard must be missing before adoption: $before",
+            before.any { it == "ios surface roots: home=attached keyguard=missing shade=missing " +
+                "header=missing qs=missing" }
+        )
+        assertTrue(
+            "the QS registry is not live before adoption: $before",
+            before.any {
+                it.startsWith("ios surface registry:") && it.contains("surface=qs") &&
+                    it.contains("generation=1 live=no")
+            }
+        )
+        assertFalse(
+            "no keyguard root line before adoption: $before",
+            before.any { it.startsWith("ios surface root:") && it.contains("surface=keyguard") }
+        )
+
+        // Adopt the keyguard root and a live QS registry at generation 2.
+        container.addView(keyguard, FrameLayout.LayoutParams(50, 40))
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(80, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 200, 80)
+
+        val after = IosDiagBlock.moduleLines(
+            activity,
+            settings,
+            listOf(IosSurface("home", home), IosSurface("keyguard", keyguard)),
+            rom("samsung"),
+            hookSurfaces = listOf(
+                SurfaceSnapshot(StatusSurface.QS, 2, live = true, root = keyguard, hasElement = true)
+            )
+        )
+        assertTrue(
+            "the roots summary must report the adopted keyguard: $after",
+            after.any { it == "ios surface roots: home=attached keyguard=attached shade=missing " +
+                "header=missing qs=missing" }
+        )
+        assertTrue(
+            "the keyguard root line must appear after adoption: $after",
+            after.any {
+                it.startsWith("ios surface root:") && it.contains("surface=keyguard") &&
+                    it.contains("state=attached")
+            }
+        )
+        assertTrue(
+            "the registry must follow the current generation: $after",
+            after.any {
+                it.startsWith("ios surface registry:") && it.contains("surface=qs") &&
+                    it.contains("generation=2 live=yes")
+            }
+        )
+        assertFalse(
+            "the stale registry generation must not survive: $after",
+            after.any {
+                it.startsWith("ios surface registry:") && it.contains("surface=qs") &&
+                    it.contains("generation=1")
+            }
         )
     }
 
