@@ -175,6 +175,10 @@ internal fun IosModeSection(
     onOpenPreview: (() -> Unit)? = null
 ) {
     val available = iosAvailable
+    // The v3 beta opt-in is what makes this section usable on a UI the module has not measured
+    // yet (the same rule the tuning switches and the mode-owner helpers already follow); gating
+    // the layout mode and the live preview on `available` alone left them dead with beta on.
+    val tuning = iosTuningEnabled(settings, available)
     if (matches(
             stringResource(R.string.section_ios),
             stringResource(R.string.settings_ios_mode),
@@ -260,7 +264,7 @@ internal fun IosModeSection(
                     DuoPrefs.IOS_V3_ADVANCED to stringResource(R.string.settings_ios_v3_advanced)
                 ),
                 selectedKey = DuoPrefs.normalizeIosV3Mode(settings.iosV3Mode),
-                enabled = available
+                enabled = tuning
             ) { onUpdate(settings.copy(iosV3Mode = it)) }
             Text(
                 text = stringResource(R.string.settings_ios_v3_mode_detail),
@@ -268,7 +272,7 @@ internal fun IosModeSection(
             )
             OutlinedButton(
                 onClick = { onOpenPreview?.invoke() },
-                enabled = available && onOpenPreview != null,
+                enabled = tuning && onOpenPreview != null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(stringResource(R.string.settings_ios_v3_open_preview))
