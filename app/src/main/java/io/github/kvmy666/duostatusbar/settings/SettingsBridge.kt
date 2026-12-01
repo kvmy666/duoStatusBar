@@ -32,10 +32,11 @@ internal object SettingsBridge {
     const val EXTRA_VALUES = "values"
 
     /**
-     * Advisory handshake extras for the same push (R26 review R10/A5). The row itself carries the metadata
-     * at [DuoPrefs.BRIDGE_COLUMNS] 107/108 (append-only, after the 107 layout values); these extras let a
-     * newer module read the schema and install id without parsing the row. Older modules ignore both extras
-     * and truncate the row at their own count.
+     * Advisory handshake extras for the same push (R26 review R10/A5). Schema 2 keeps the fixed anchors:
+     * the row carries [DuoPrefs.COL_WIRE_SCHEMA] at [DuoPrefs.BRIDGE_COLUMNS] 107 and
+     * [DuoPrefs.COL_INSTALL_ID] at 108, *before* the appended v3 pairs (109..152). These extras let a
+     * newer module read the schema and install id without parsing the row. Older modules ignore both
+     * extras and truncate the row at their own count; a schema-1 reader sees the schema at 107.
      */
     const val EXTRA_WIRE_SCHEMA = "wire_schema"
     const val EXTRA_INSTALL_ID = "install_id"
@@ -51,9 +52,10 @@ internal object SettingsBridge {
     const val SYSTEMUI = "com.android.systemui"
 
     /**
-     * Publishes one full settings row to System UI, in the bridge layout: legacy prefix + R2 tail + the
-     * appended wire metadata. Never throws. The row metadata is append-only (an older module truncates it
-     * at 107); [EXTRA_WIRE_SCHEMA]/[EXTRA_INSTALL_ID] are advisory handshake hints for a newer module.
+     * Publishes one full settings row to System UI, in the bridge layout: the pre-v3 anchors (indices
+     * 0..106), the fixed wire metadata (107/108), then the appended v3 portrait+landscape pairs (109..152).
+     * Never throws. A schema-1 module truncates at its own count and sees the schema at 107, so it rejects
+     * rather than misreading; [EXTRA_WIRE_SCHEMA]/[EXTRA_INSTALL_ID] are advisory hints for a newer module.
      */
     fun push(context: Context) {
         try {
