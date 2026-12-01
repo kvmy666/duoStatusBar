@@ -612,6 +612,13 @@ internal class DuoIconHost(
      */
     private var ownedMain: Set<StockIconKind> = emptySet()
 
+    /**
+     * R27: true once a hide pass ran with the airplane in an owned set. Tracked separately from
+     * [ownedMain] because a settings apply clears the owned sets; the stale-hide guard must still know
+     * the stock airplane may be hidden, even when the tracked set is already empty.
+     */
+    private var airplaneOwnedHide: Boolean = false
+
     /** The last middle occupant rendered, so ownership can be recomputed outside [render]. */
     private var lastMiddleMode: Int = DuoMapping.MIDDLE_OFF
 
@@ -795,14 +802,26 @@ internal class DuoIconHost(
      * Recomputes each surface's owned stock kinds and re-applies hiding when the set actually changes.
      * Returns true when a restore/reapply ran. Never hides over a non-ready element: it restores the
      * stock icons instead, so a fallback cannot leave a blank indicator.
+     *
+     * A render that no longer shows the middle airplane always restores the stock airplane, even when
+     * the tracked owned set is already empty: a settings apply may have cleared the set without a
+     * restore, and the stale hide must not outlive the setting.
      */
     private fun refreshOwnedHiding(): Boolean {
-        if (!updateOwnedKinds()) return false
+        val previouslyOwned = airplaneOwnedHide
+        val changed = updateOwnedKinds()
+        val staleAirplane = lastMiddleMode != SignalMapping.MIDDLE_AIRPLANE &&
+            (previouslyOwned || StockIconKind.AIRPLANE in ownedMain ||
+                extras.any { StockIconKind.AIRPLANE in it.owned })
+        if (!changed && !staleAirplane) return false
         // Mirror the proven hide-mode path: put back everything this host hid, then run the pass with
         // the new owned sets. A Canvas element owns nothing, so the stock airplane comes back.
         hider.restore()
         extras.forEach { it.stock.restore() }
+        airplaneOwnedHide = false
         if (element?.isReady == true) reapplyHiding()
+        airplaneOwnedHide = StockIconKind.AIRPLANE in ownedMain ||
+            extras.any { StockIconKind.AIRPLANE in it.owned }
         publishStockIcons()
         return true
     }
@@ -2897,6 +2916,11 @@ internal class DuoIconHost(
         val hideModeChanged = changed &&
             (fresh.hideOtherIcons != previous.hideOtherIcons ||
                 fresh.hiddenStockIcons != previous.hiddenStockIcons)
+        // R27: the airplane choice and the middle occupant decide whether a renderer owns the stock
+        // airplane. Either change must put the stock icons back before the next render decides again.
+        val ownershipChanged = changed &&
+            (fresh.showAirplane != previous.showAirplane ||
+                fresh.middleSlot != previous.middleSlot)
         val surfaceModeChanged = changed &&
             (fresh.showInQs != previous.showInQs || fresh.showInShade != previous.showInShade)
         val burnInChanged = changed && fresh.burnInEnabled != previous.burnInEnabled
@@ -2961,6 +2985,7 @@ internal class DuoIconHost(
             if (burnInChanged && !(fresh.liveApply || applySavedSize)) refreshBurnIn()
             clock.apply(root, settings.systemClockFont)
             if (hideModeChanged) applyHidingMode()
+            if (ownershipChanged) resetOwnedHiding()
             if (surfaceModeChanged) applySurfaceSettings()
         }
         publishStockIcons()
@@ -2978,6 +3003,23 @@ internal class DuoIconHost(
         hider.restore()
         extras.forEach { it.stock.restore() }
         reapplyHiding()
+        publishStockIcons()
+    }
+
+    /**
+     * R27: a live settings change that can change which stock kinds a renderer owns (the airplane
+     * choice or the middle occupant) must not re-hide with the set the previous drawing owned. Put the
+     * stock views back, then re-apply with empty owned sets so the next render recomputes from the new
+     * middle mode: a stock airplane that Duo no longer draws is restored immediately, while Rive hides
+     * it again only when it still draws it.
+     */
+    private fun resetOwnedHiding() {
+        ownedMain = emptySet()
+        extras.forEach { it.owned = emptySet() }
+        airplaneOwnedHide = false
+        hider.restore()
+        extras.forEach { it.stock.restore() }
+        if (element?.isReady == true) reapplyHiding()
         publishStockIcons()
     }
 
@@ -4215,6 +4257,7 @@ internal class DuoIconHost(
             val previousOwned = ownedMain
             ownedMain = ownedStockKinds(lastMiddleMode, drawsMiddleAirplaneForSurface(null))
             if (previousOwned != ownedMain) hider.restore()
+            airplaneOwnedHide = StockIconKind.AIRPLANE in ownedMain
             // Capture the anchor before hideStock/hideOverlayAnchor can make it INVISIBLE.
             rememberAnchorVisibility()
             // In overlay mode the element is not a child of the strip, so nothing is "kept" there; the

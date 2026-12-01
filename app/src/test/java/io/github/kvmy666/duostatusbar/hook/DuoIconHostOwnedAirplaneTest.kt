@@ -74,4 +74,43 @@ class DuoIconHostOwnedAirplaneTest {
         val teardown = body(code, "fun teardown(")
         assertTrue(teardown.contains("ownedMain = emptySet()"))
     }
+
+    @Test
+    fun `a live airplane or middle occupant change resets the owned hide before the next render`() {
+        val code = source()
+        val refresh = body(code, "fun refreshSettings(")
+        assertTrue(
+            "refreshSettings must notice a showAirplane change",
+            refresh.contains("fresh.showAirplane != previous.showAirplane")
+        )
+        assertTrue(
+            "refreshSettings must notice a middleSlot change",
+            refresh.contains("fresh.middleSlot != previous.middleSlot")
+        )
+        assertTrue("the ownership change must reset the hide", refresh.contains("resetOwnedHiding()"))
+    }
+
+    @Test
+    fun `resetOwnedHiding clears the sets restores every hider and re-applies with empty sets`() {
+        val code = source()
+        val reset = body(code, "private fun resetOwnedHiding()")
+        assertTrue("the main owned set must be forgotten", reset.contains("ownedMain = emptySet()"))
+        assertTrue("every extra owned set must be forgotten", reset.contains("it.owned = emptySet()"))
+        assertTrue("the stale airplane flag must be cleared", reset.contains("airplaneOwnedHide = false"))
+        assertTrue("the stock view must come back", reset.contains("hider.restore()"))
+        assertTrue("every extra hider must restore", reset.contains("it.stock.restore()"))
+        assertTrue("the pass must run with the empty sets", reset.contains("reapplyHiding()"))
+    }
+
+    @Test
+    fun `render restores a stale hide when the middle mode is not airplane`() {
+        val code = source()
+        val refresh = body(code, "private fun refreshOwnedHiding()")
+        assertTrue(
+            "a non-airplane render must restore even when the tracked set is empty",
+            refresh.contains("lastMiddleMode != SignalMapping.MIDDLE_AIRPLANE")
+        )
+        assertTrue("the previous owned airplane must be remembered", refresh.contains("previouslyOwned"))
+        assertTrue("the stale flag must gate the restore", refresh.contains("airplaneOwnedHide"))
+    }
 }
