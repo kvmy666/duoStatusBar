@@ -538,6 +538,8 @@ internal class DuoIconHost(
     /** Resolves the strip and the element's parent view from the tree; see [ContainerFinder]. */
     private val finder = ContainerFinder(context, rom, logOnce)
     private var settings = ModuleSettings.DEFAULT
+    /** The stage the live element was attached with; extra bars reuse it instead of re-reading. */
+    internal var appliedStage: Int = DuoGuard.OFF
     /** The drawing the main element was created with; a live change rebuilds the element. */
     private var appliedDesignStyle = DuoPrefs.normalizeDesignStyle(settings.designStyle)
     /** The engine the main element was created with (auto/rive/canvas). */
@@ -763,7 +765,7 @@ internal class DuoIconHost(
         }
         if (element == null) return false
         return try {
-            val stage = guard.stage()
+            val stage = appliedStage
             if (stage == DuoGuard.OFF) return false
             val id = RomResources.id(context, rom, stripId)
             if (id == 0) {
@@ -1956,7 +1958,7 @@ internal class DuoIconHost(
             return false
         }
         return try {
-            val stage = guard.stage()
+            val stage = appliedStage
             if (stage == DuoGuard.OFF) return false
             if (elementParent === host) return true
             if (elementParent.height <= 0 || target.height <= 0) {
@@ -2745,11 +2747,14 @@ internal class DuoIconHost(
     }
 
     /**
-     * Re-reads the user's settings and applies what can change while running (size, offset).
-     * Called on attach and whenever the app says something changed, so no restart is needed.
+     * Applies the user's settings from the session that triggered this apply. [snapshot] is the same
+     * immutable session the caller already read; when null (tests/legacy callers) one session is made.
+     * A LAST_GOOD/NONE snapshot resolves through [DuoGuard.resolveRefresh], so a NONE answer keeps the
+     * settings already in force instead of assigning [ModuleSettings.DEFAULT].
      */
-    fun refreshSettings(applySavedSize: Boolean = false): ModuleSettings {
-        val fresh = DuoSettingsClient.read(context)
+    fun refreshSettings(applySavedSize: Boolean = false, snapshot: SettingsSnapshot? = null): ModuleSettings {
+        val snap = snapshot ?: DuoGuard(context).session(IosAvailability.effective())
+        val fresh = DuoGuard.resolveRefresh(settings, snap) ?: settings
         val previous = settings
         val changed = fresh != previous
         val hideModeChanged = changed &&
@@ -3439,7 +3444,7 @@ internal class DuoIconHost(
             assign(null)
         }
         val side = sideFor(container, windowRoot)
-        val stage = guard.stage()
+        val stage = appliedStage
         if (stage == DuoGuard.OFF) return null
         val candidate = createElement(stageRoot, stage, DuoPart.INDICATORS)
         // A LinearLayout would otherwise reserve a second slot and shove the clock. The cluster keeps
@@ -3776,8 +3781,10 @@ internal class DuoIconHost(
      * an element that reports itself ready, so a failure leaves the stock status bar untouched rather
      * than empty (FR-21).
      */
-    fun attach(statusBarRoot: View): Boolean {
+    fun attach(statusBarRoot: View, snapshot: SettingsSnapshot? = null): Boolean {
         Breadcrumb.step("attach:begin")
+        // One session owns the stage for this attach; extra bars reuse [appliedStage] afterwards.
+        val snap = snapshot ?: guard.session(IosAvailability.effective())
         // R4/A1: the root identity, not `element != null`, decides whether the live element may be
         // kept. The registry records every re-adoption and the caller re-arms the hide budget.
         val windowRoot = statusBarRoot.rootView
@@ -3789,7 +3796,7 @@ internal class DuoIconHost(
             LiveAttachAction.KEEP -> return true
             // Consume the deferred plan through the one safe rebuild path. Its teardown nulls the
             // element before it calls attach() again, so the nested attach takes CREATE, not REBUILD.
-            LiveAttachAction.REBUILD -> return rebuildForLiveSettings(statusBarRoot)
+            LiveAttachAction.REBUILD -> return rebuildForLiveSettings(statusBarRoot, snapshot = snapshot)
             // The element is still attached to the previous rotation/second window. Drop it (and its
             // stock restore) before the fresh attach; CREATE below would otherwise leave the old view
             // in the dead tree and the dump would still say "attached" (A1).
@@ -3800,7 +3807,7 @@ internal class DuoIconHost(
             LiveAttachAction.CREATE -> Unit
         }
         return try {
-            val stage = guard.stage()
+            val stage = snap.stage
             if (stage == DuoGuard.OFF) {
                 logOnce.once("gate") {
                     L.i("gated off - enable with: ${guard.enableHint}")
@@ -3808,6 +3815,7 @@ internal class DuoIconHost(
                 Breadcrumb.step("attach:failed")
                 return false
             }
+            appliedStage = stage
             // A fresh attach is a real change: clear any previous suppress/restore backoff (IOS-LAG).
             resetThrash()
             composeStockAnchor = null
@@ -3838,7 +3846,7 @@ internal class DuoIconHost(
             // Pin the slot width now, while the battery view still has its real width: once the stock
             // icons are hidden it reads 0 and the fallback would change the size mid-session.
             val basePx = geometry.measuredWidth(target)
-            refreshSettings()
+            refreshSettings(snapshot = snap)
             // The drawing is captured for this run just like the slot base: the Rive view loads its
             // artwork once, so the optical scale must match the art it was created with.
             geometry.applyDesignStyle(settings.designStyle)
@@ -3953,9 +3961,14 @@ internal class DuoIconHost(
      *
      * [forced] lets a live renderer change (BUG-4) use the same safe path without a pending settings
      * plan: the fresh attach reads the current stage, so stage 1 creates Canvas instead of the live
-     * Rive view. A live Rive is never resized (C2).
+     * Rive view. A live Rive is never resized (C2). [snapshot] is the session that triggered the
+     * rebuild; it is carried into [attach] so the rebuild does not re-read the provider.
      */
-    fun rebuildForLiveSettings(barRoot: View, forced: LiveRebuild = LiveRebuild.NONE): Boolean {
+    fun rebuildForLiveSettings(
+        barRoot: View,
+        forced: LiveRebuild = LiveRebuild.NONE,
+        snapshot: SettingsSnapshot? = null
+    ): Boolean {
         val pending = pendingRebuild
         val plan = if (pending != LiveRebuild.NONE) pending else forced
         if (plan == LiveRebuild.NONE) return true
@@ -3968,7 +3981,7 @@ internal class DuoIconHost(
         rebuiltAwaitingHideReset = true
         teardown(restoreStock = false, resetGeometry = false)
         val attached = try {
-            attach(barRoot)
+            attach(barRoot, snapshot)
         } catch (t: Throwable) {
             L.w("live rebuild attach: ${t.javaClass.simpleName}: ${t.message}")
             false
@@ -4330,7 +4343,7 @@ internal class DuoIconHost(
 
     private fun createElement(root: View, stage: Int, part: DuoPart = DuoPart.ALL): DuoElement {
         if (stage >= DuoGuard.RIVE) {
-            riveElement(root, part)?.let { rive ->
+            riveElement(root, part, stage)?.let { rive ->
                 L.i("element: Rive (stage $stage, $part)")
                 return rive
             }
@@ -4350,7 +4363,7 @@ internal class DuoIconHost(
      * *before* the view is constructed, because a native fault kills the process before anything can be
      * caught: that record is what stops a crash loop from repeating itself on the next boot.
      */
-    private fun riveElement(root: View, part: DuoPart): DuoElement? {
+    private fun riveElement(root: View, part: DuoPart, stage: Int): DuoElement? {
         if (!root.isHardwareAccelerated) {
             L.w("status bar window is not hardware accelerated - Rive needs a Surface, using Canvas")
             DuoSettingsClient.reportFallback(context, "no hardware acceleration on ${android.os.Build.MODEL}; using the simple drawing")
@@ -4365,7 +4378,7 @@ internal class DuoIconHost(
         // Only a real Rive attempt starts a generation: a Canvas-only pass must not erase a failure
         // that still describes this runtime (see RiveBindReport).
         RiveBindReport.beginAttempt()
-        val rive = DuoRiveView(context, part, appliedDesignStyle)
+        val rive = DuoRiveView(context, part, appliedDesignStyle).also { it.diagnosticStage = stage }
         if (!rive.start()) {
             // A clean failure, not a death: hand the attempt back so the breaker only counts crashes.
             guard.clearRiveAttempts()

@@ -1,8 +1,10 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.ProcessIdentity
+import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,6 +17,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.UUID
 
 /**
  * R26-R10: one immutable settings snapshot per apply, and "provider unreachable" never becomes
@@ -45,6 +49,8 @@ class SettingsSessionTest {
     fun setUp() {
         DuoGuard.resetForTest()
         ProcessIdentity.resetForTest()
+        // Every install-id test starts with no shared id, exactly like a fresh module process.
+        Settings.Global.putString(context.contentResolver, DuoPrefs.KEY_INSTALL_ID, "")
     }
 
     @After
@@ -65,8 +71,18 @@ class SettingsSessionTest {
     private fun answer(
         settings: ModuleSettings,
         unreachable: Boolean = false,
-        fromBridge: Boolean = false
-    ): SettingsReadResult = SettingsReadResult(settings, unreachable, fromBridge)
+        fromBridge: Boolean = false,
+        wireSchema: Int = DuoPrefs.WIRE_SCHEMA,
+        installId: String? = null,
+        rejected: Boolean = false
+    ): SettingsReadResult = SettingsReadResult(
+        settings = settings,
+        unreachable = unreachable,
+        fromBridge = fromBridge,
+        wireSchema = wireSchema,
+        installId = installId,
+        rejected = rejected
+    )
 
     private fun readerFor(result: SettingsReadResult): SettingsReader = SettingsReader { result }
 
@@ -84,8 +100,12 @@ class SettingsSessionTest {
             iosAvailable = false
         )
 
-    private fun session(reader: SettingsReader, override: Int? = null): SettingsSnapshot =
-        DuoGuard(context).session(iosAvailable = false, reader = reader, override = override)
+    private fun session(
+        reader: SettingsReader,
+        override: Int? = null,
+        epoch: String = ""
+    ): SettingsSnapshot =
+        DuoGuard(context).session(iosAvailable = false, reader = reader, override = override, epoch = epoch)
 
     // ---------------------------------------------------------------- pure resolution
 
@@ -377,7 +397,198 @@ class SettingsSessionTest {
         assertEquals(SettingsSource.PROVIDER, snapshot.source)
     }
 
+    // ---------------------------------------------------------------- R27 cross-lane wiring
+
+    @Test
+    fun `u1130 200423 five unreachable reads never choose a teardown and the bridge restores authority`() {
+        val reader = sequenceReader(
+            answer(enabled(revision = 11L)),
+            answer(ModuleSettings.DEFAULT, unreachable = true),
+            answer(ModuleSettings.DEFAULT, unreachable = true),
+            answer(ModuleSettings.DEFAULT, unreachable = true),
+            answer(ModuleSettings.DEFAULT, unreachable = true),
+            answer(ModuleSettings.DEFAULT, unreachable = true),
+            answer(enabled(revision = 12L), unreachable = true, fromBridge = true)
+        )
+
+        var snap = session(reader)
+        assertEquals(SettingsSource.PROVIDER, snap.source)
+        assertEquals(DuoGuard.RIVE, snap.stage)
+
+        repeat(5) { attempt ->
+            snap = session(reader)
+            assertEquals("attempt $attempt", SettingsSource.LAST_GOOD, snap.source)
+            assertEquals("the stage stays last-good", DuoGuard.RIVE, snap.stage)
+            assertFalse(snap.authoritative)
+            val action = settingsApplyAction(
+                stage = snap.stage,
+                stageFromAdbOverride = snap.override != null,
+                providerUnreachable = snap.unreachable,
+                servedFromBridge = snap.source == SettingsSource.BRIDGE,
+                hasElement = true,
+                iosLive = false,
+                authoritative = snap.authoritative
+            )
+            assertNotEquals("an outage must never tear the live element down", SettingsApplyAction.TEARDOWN, action)
+            assertEquals(SettingsApplyAction.REFRESH, action)
+        }
+
+        snap = session(reader)
+        assertEquals(SettingsSource.BRIDGE, snap.source)
+        assertTrue(snap.authoritative)
+        assertEquals(DuoGuard.RIVE, snap.stage)
+        assertEquals(12L, snap.revision)
+    }
+
+    @Test
+    fun `a rejected snapshot is non-authoritative, stage OFF and keeps the last good untouched`() {
+        val good = session(readerFor(answer(enabled(revision = 11L))))
+        assertEquals(SettingsSource.PROVIDER, good.source)
+
+        val rejected = session(
+            readerFor(
+                answer(
+                    ModuleSettings.DEFAULT,
+                    wireSchema = DuoPrefs.WIRE_SCHEMA + 1,
+                    rejected = true
+                )
+            )
+        )
+        assertEquals(SettingsSource.REJECTED, rejected.source)
+        assertNull(rejected.settings)
+        assertEquals(DuoGuard.OFF, rejected.stage)
+        assertFalse(rejected.authoritative)
+        assertEquals(DuoPrefs.WIRE_SCHEMA + 1, rejected.wireSchema)
+
+        // The last good snapshot was not replaced by the rejection.
+        val outage = session(readerFor(answer(ModuleSettings.DEFAULT, unreachable = true)))
+        assertEquals(SettingsSource.LAST_GOOD, outage.source)
+        assertEquals(11L, outage.revision)
+        assertTrue(outage.settings!!.enabled)
+    }
+
     // ---------------------------------------------------------------- install id / epoch
+
+    @Test
+    fun `noteLoaded does not generate an install id before the first authoritative session`() {
+        assertEquals("", Settings.Global.getString(context.contentResolver, DuoPrefs.KEY_INSTALL_ID))
+
+        DuoGuard(context).noteLoaded()
+
+        assertEquals(
+            "loading must not write a new id before the app's first answer is adopted",
+            "",
+            Settings.Global.getString(context.contentResolver, DuoPrefs.KEY_INSTALL_ID)
+        )
+    }
+
+    @Test
+    fun `an authoritative session adopts the provider install id when the global is absent`() {
+        val providerId = UUID.randomUUID().toString()
+
+        val snap = session(readerFor(answer(enabled(revision = 11L), installId = providerId)))
+
+        assertEquals(providerId, snap.installId)
+        assertEquals(
+            "the module must share the app's id instead of generating a second one",
+            providerId,
+            Settings.Global.getString(context.contentResolver, DuoPrefs.KEY_INSTALL_ID)
+        )
+        assertEquals(providerId, DuoGuard(context).installId())
+    }
+
+    @Test
+    fun `a valid global install id is never overwritten by the provider id`() {
+        val globalId = UUID.randomUUID().toString()
+        val providerId = UUID.randomUUID().toString()
+        Settings.Global.putString(context.contentResolver, DuoPrefs.KEY_INSTALL_ID, globalId)
+
+        val snap = session(readerFor(answer(enabled(revision = 11L), installId = providerId)))
+
+        assertEquals(globalId, snap.installId)
+        assertEquals(
+            globalId,
+            Settings.Global.getString(context.contentResolver, DuoPrefs.KEY_INSTALL_ID)
+        )
+    }
+
+    @Test
+    fun `session carries epoch and install through LAST_GOOD and ADB_OVERRIDE`() {
+        val providerId = UUID.randomUUID().toString()
+        val reader = sequenceReader(
+            answer(enabled(revision = 11L), installId = providerId),
+            answer(ModuleSettings.DEFAULT, unreachable = true)
+        )
+
+        val first = session(reader, epoch = "100:200:1")
+        assertEquals(providerId, first.installId)
+        assertEquals("100:200:1", first.epoch)
+
+        val lastGood = session(reader, epoch = "100:200:1")
+        assertEquals(SettingsSource.LAST_GOOD, lastGood.source)
+        assertEquals(providerId, lastGood.installId)
+        assertEquals("100:200:1", lastGood.epoch)
+
+        val overridden = session(
+            readerFor(answer(enabled(revision = 99L))),
+            override = DuoGuard.RIVE,
+            epoch = "100:200:2"
+        )
+        assertEquals(SettingsSource.ADB_OVERRIDE, overridden.source)
+        assertEquals(providerId, overridden.installId)
+        assertEquals("the settings' epoch survives an override", "100:200:1", overridden.epoch)
+    }
+
+    @Test
+    fun `the settings apply path reads one session and no provider directly`() {
+        val code = hookSource("DuoHook.kt")
+        val start = code.indexOf("private val settingsApply = Runnable")
+        assertTrue("settingsApply not found", start >= 0)
+        val end = code.indexOf("\n    private fun scheduleSettingsReread", start)
+        assertTrue("settingsApply end not found", end > start)
+        val block = code.substring(start, end)
+
+        assertEquals("exactly one session per apply", 1, Regex("guard\\.session\\(").findAll(block).count())
+        assertEquals(0, Regex("DuoSettingsClient\\.read\\(").findAll(block).count())
+        assertEquals(0, Regex("guard\\.stage\\(").findAll(block).count())
+        assertEquals(0, Regex("guard\\.override\\(").findAll(block).count())
+    }
+
+    @Test
+    fun `refreshSettings keeps the applied settings for a LAST_GOOD or NONE snapshot`() {
+        val host = DuoIconHost(context)
+        val appliedSettings = enabled(revision = 11L)
+        val providerSnap = DuoGuard.resolveSnapshot(
+            previous = null,
+            read = appliedSettings,
+            unreachable = false,
+            fromBridge = false,
+            iosAvailable = false
+        )
+        assertEquals(appliedSettings, host.refreshSettings(snapshot = providerSnap))
+
+        val lastGood = DuoGuard.resolveSnapshot(
+            previous = providerSnap,
+            read = ModuleSettings.DEFAULT,
+            unreachable = true,
+            fromBridge = false,
+            iosAvailable = false
+        )
+        assertEquals(SettingsSource.LAST_GOOD, lastGood.source)
+        val refreshed = host.refreshSettings(snapshot = lastGood)
+        assertEquals(appliedSettings, refreshed)
+        assertNotEquals("a LAST_GOOD snapshot must not reset the element to DEFAULT", ModuleSettings.DEFAULT, refreshed)
+
+        val none = DuoGuard.resolveSnapshot(
+            previous = null,
+            read = ModuleSettings.DEFAULT,
+            unreachable = true,
+            fromBridge = false,
+            iosAvailable = false
+        )
+        assertEquals(SettingsSource.NONE, none.source)
+        assertEquals(appliedSettings, host.refreshSettings(snapshot = none))
+    }
 
     @Test
     fun `install id is a stable UUID and epoch has the pid colon time colon generation shape`() {
@@ -394,6 +605,14 @@ class SettingsSessionTest {
             "epoch must be pid:activatedAt:generation: $epoch",
             Regex("^[0-9]+:[0-9]+:[0-9]+$").matches(epoch)
         )
+    }
+
+    /** Reads a main-source file from the test working directory or its parents. */
+    private fun hookSource(name: String): String {
+        val rel = "src/main/java/io/github/kvmy666/duostatusbar/hook/$name"
+        val file = listOf(File(rel), File("app/$rel"), File("../$rel")).firstOrNull { it.isFile }
+            ?: throw AssertionError("$name not found from ${File(".").absolutePath}")
+        return file.readText()
     }
 
     private companion object {

@@ -63,6 +63,12 @@ internal class DuoRiveView(
 
     internal val designStyle: String = DuoPrefs.normalizeDesignStyle(designStyle)
 
+    /**
+     * The stage this view was created for, supplied by the host. Used only to label the diagnostic
+     * failure line; it never changes behaviour. Avoids a provider read from inside the view.
+     */
+    internal var diagnosticStage: Int = DuoGuard.RIVE
+
     private var rive: RiveAnimationView? = null
     private var viewModelInstance: ViewModelInstance? = null
 
@@ -383,11 +389,7 @@ internal class DuoRiveView(
             RiveBindReport.record(reason, detail)
             if (!failureLogged.compareAndSet(false, true)) return
             val failure = RiveBindReport.last() ?: return
-            val stage = try {
-                DuoGuard(context).stage()
-            } catch (_: Throwable) {
-                -1
-            }
+            val stage = diagnosticStage
             L.w(
                 riveFailureLogLine(
                     failure,

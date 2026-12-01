@@ -282,4 +282,71 @@ class SettingsApplyDecisionTest {
             )
         )
     }
+
+    // ---------------------------------------------------------------- R27: authoritative OFF only
+
+    @Test
+    fun `a non-authoritative off with a live element keeps it`() {
+        // LAST_GOOD/NONE/REJECTED may carry stage OFF; none of them is an answer that may tear down.
+        assertEquals(
+            SettingsApplyAction.KEEP_UNREACHABLE,
+            settingsApplyAction(
+                stage = DuoGuard.OFF,
+                stageFromAdbOverride = false,
+                providerUnreachable = false,
+                servedFromBridge = false,
+                hasElement = true,
+                iosLive = false,
+                authoritative = false
+            )
+        )
+    }
+
+    @Test
+    fun `a non-authoritative off with no element waits`() {
+        assertEquals(
+            SettingsApplyAction.WAIT_UNREACHABLE,
+            settingsApplyAction(
+                stage = DuoGuard.OFF,
+                stageFromAdbOverride = false,
+                providerUnreachable = false,
+                servedFromBridge = false,
+                hasElement = false,
+                iosLive = false,
+                authoritative = false
+            )
+        )
+    }
+
+    @Test
+    fun `a last-good stage never tears down`() {
+        assertEquals(
+            SettingsApplyAction.REFRESH,
+            settingsApplyAction(
+                stage = DuoGuard.RIVE,
+                stageFromAdbOverride = false,
+                providerUnreachable = true,
+                servedFromBridge = false,
+                hasElement = true,
+                iosLive = false,
+                authoritative = false
+            )
+        )
+    }
+
+    @Test
+    fun `an authoritative off still tears down with the same flags`() {
+        assertEquals(
+            SettingsApplyAction.TEARDOWN,
+            settingsApplyAction(
+                stage = DuoGuard.OFF,
+                stageFromAdbOverride = false,
+                providerUnreachable = false,
+                servedFromBridge = false,
+                hasElement = true,
+                iosLive = false,
+                authoritative = true
+            )
+        )
+    }
 }
