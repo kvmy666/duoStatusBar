@@ -19,7 +19,7 @@ internal object IosDiagFormat {
     private val HIDE_STATES = setOf("proven", "stock")
     private val PRESENT_ABSENT_UNKNOWN = setOf("present", "absent", "unknown")
     private val YES_NO_UNKNOWN = setOf("yes", "no", "unknown")
-    private val TINT_SOURCES = setOf("onDarkChanged", "setIconColor", "none")
+    private val TINT_SOURCES = setOf("onDarkChanged", "setIconColor", "seed", "none")
     private val TINT_COLORS = setOf("BLACK", "WHITE", "none")
     private val STATE_PIECES = setOf("wifi", "cell", "label", "battery")
     private val STATE_SOURCES = setOf("stock", "api", "both", "none")

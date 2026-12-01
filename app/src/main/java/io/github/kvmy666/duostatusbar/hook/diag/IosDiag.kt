@@ -4,9 +4,10 @@ package io.github.kvmy666.duostatusbar.hook.diag
  * The once-per-process store behind the R26 logging upgrade (logging-upgrade.md §2.3).
  *
  * A line is recorded the first time a fact is observed and re-emitted from [snapshot] on every later
- * dump, so an expensive view walk or reflection read happens once and a report taken later still carries
- * the evidence. [note] is the updating variant for the hide proof: it records only when the text really
- * changed, so a per-touch boolean does not grow the dump.
+ * dump, so an immutable fact (the `ios epoch` line) is captured once and a report taken later still
+ * carries it. [note] is the updating variant for the state-bearing lines (hide, tint, inventory, stock,
+ * readers, state, roots, registry, surface, verdict): it records only when the text really changed, so a
+ * dump taken while a surface is open reports that surface's current fact instead of its first one.
  *
  * This store is pure Kotlin (no Android imports) and is the only owner of the bounded counters. It never
  * throws: a bad line is dropped and the previous state is kept, because a dump bug must not take System UI
@@ -15,6 +16,8 @@ package io.github.kvmy666.duostatusbar.hook.diag
 internal object IosDiag {
 
     const val MAX_LINE = 240
+    /** The verdict line has its own documented bound ([IosDiagFormat] keeps it ≤ 360). */
+    const val MAX_VERDICT = 360
     const val MAX_SLOTS_PER_SURFACE = 16
     const val MAX_TOTAL_SLOTS = 40
     const val MAX_SURFACES = 5
@@ -24,11 +27,11 @@ internal object IosDiag {
 
     /** Stores [line] under [key] once. Returns true only on the first successful record. */
     @Synchronized
-    fun record(key: String, line: String): Boolean = try {
+    fun record(key: String, line: String, max: Int = MAX_LINE): Boolean = try {
         if (key.isBlank()) {
             false
         } else {
-            val cleaned = clean(line)
+            val cleaned = clean(line, max)
             when {
                 cleaned == null -> false
                 lines.containsKey(key) -> false
@@ -44,11 +47,11 @@ internal object IosDiag {
 
     /** Inserts or updates [key]. Returns true only when the stored text changed. */
     @Synchronized
-    fun note(key: String, line: String): Boolean = try {
+    fun note(key: String, line: String, max: Int = MAX_LINE): Boolean = try {
         if (key.isBlank()) {
             false
         } else {
-            val cleaned = clean(line)
+            val cleaned = clean(line, max)
             when {
                 cleaned == null -> false
                 lines[key] == cleaned -> false
@@ -97,11 +100,11 @@ internal object IosDiag {
         }
     }
 
-    /** Newlines become spaces, the line is trimmed and capped at [MAX_LINE]; blank lines are rejected. */
-    private fun clean(line: String): String? {
+    /** Newlines become spaces, the line is trimmed and capped at [max]; blank lines are rejected. */
+    private fun clean(line: String, max: Int): String? {
         val replaced = line.replace('\n', ' ').replace('\r', ' ')
         val trimmed = replaced.trim()
         if (trimmed.isEmpty()) return null
-        return if (trimmed.length > MAX_LINE) trimmed.substring(0, MAX_LINE) else trimmed
+        return if (trimmed.length > max) trimmed.substring(0, max) else trimmed
     }
 }

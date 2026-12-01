@@ -40,7 +40,9 @@ internal fun iosSlotKey(fact: IosSlotFact): String = "${fact.surface}:${fact.slo
 
 /**
  * The R26 logging-upgrade assembler: the five-surface generation store, the readers/module line
- * builders and the once-per-process record keys (logging-upgrade.md §2-§3, R26-REV D4/D5/D7/D14).
+ * builders and the state-line record keys (logging-upgrade.md §2-§3, R26-REV D4/D5/D7/D14). The
+ * state-bearing lines are refreshed with [IosDiag.note] on every dump, so a report taken while a surface
+ * is open carries that surface's current tint/hide/state instead of its first observation.
  *
  * Read-only by construction: the slot inventory is the same bounded walk as `StockIconKey`, the tint
  * snapshot only reads [BarTint]'s weak map, and the hide proof only reads view state. A surface that
@@ -56,7 +58,6 @@ internal object IosDiagBlock {
     private class SurfaceEntry {
         var rootRef: WeakReference<View>? = null
         var generation: Int = 0
-        var scannedGeneration: Int = -1
         var attached: Boolean = false
     }
 
@@ -78,9 +79,9 @@ internal object IosDiagBlock {
     private var lastReaders: IosReadersFact? = null
 
     /**
-     * The first tint observed for each surface in this process. The reflection over [BarTint] runs only
-     * for a surface that has not been recorded yet, and the verdict reads this store so a later dump
-     * re-emits the first observation even if the live bar colour has changed since.
+     * The last real tint observed for each surface in this process. The reflection over [BarTint] runs
+     * on every dump, so an open surface reports its current colour; the verdict reads this store, and a
+     * `none` placeholder never overwrites a real fact.
      */
     private val lastTints = HashMap<String, IosTintFact>()
 
@@ -131,13 +132,13 @@ internal object IosDiagBlock {
                 scans.add(scan)
                 recordInventory(scan, result.generation)
                 for (stock in safeStockFacts(context, scan)) {
-                    IosDiag.record(stockKey(stock), IosDiagFormat.stock(stock))
+                    IosDiag.note(stockKey(stock), IosDiagFormat.stock(stock))
                     stocks.add(stock)
                 }
             }
             val data = readerData(context, settings, scans, stocks)
             lastReaders = data.fact
-            IosDiag.record("r:readers", IosDiagFormat.readers(data.fact))
+            IosDiag.note("r:readers", IosDiagFormat.readers(data.fact))
             recordStates(scans, data, stocks)
             storedReaders()
         }
@@ -164,27 +165,26 @@ internal object IosDiagBlock {
         } else {
             val ordered = ordered(surfaces)
             val surfaceFacts = IosSurfaceRoots.facts(ordered)
-            val generations = HashMap<String, Int>()
             val scans = ArrayList<IosScan>(ordered.size)
             for (surface in ordered) {
                 val result = ensureScan(surface)
-                generations[surface.name] = result.generation
                 result.scan?.let { scans.add(it) }
             }
 
-            // §3.1: one root line per surface/gen, recorded only when the surface is really attached.
+            // §3.1: one root line per attached surface, updated in place so the current root/class is
+            // reported (a surface that is adopted later is not frozen as `missing`).
             for (fact in surfaceFacts) {
                 if (!fact.attached) continue
-                val generation = generations[fact.name] ?: 0
-                IosDiag.record(
-                    "m:root:${fact.name}:$generation",
+                IosDiag.note(
+                    "m:root:${fact.name}",
                     IosDiagFormat.surfaceRoot(fact.name, true, fact.rootClass)
                 )
             }
             IosDiag.note("m:roots", IosDiagFormat.surfaceRoots(surfaceFacts))
 
-            // §3.10a: the registry snapshot, once per process per owner/surface. The hook and the host
-            // each own a registry; both are recorded under distinct keys so neither hides the other.
+            // §3.10a: the registry snapshot, one line per owner/surface, updated each dump so the
+            // current generation/live/element is reported. The hook and the host each own a registry;
+            // both use distinct keys so neither hides the other.
             recordRegistries("hook", hookSurfaces)
             recordRegistries("host", hostSurfaces)
 
@@ -258,7 +258,7 @@ internal object IosDiagBlock {
                             "unknown"
                         }
                     )
-                    IosDiag.record(
+                    IosDiag.note(
                         "m:hide:${scan.surface}:${slot.fact.slot}:${slot.fact.occ}",
                         IosDiagFormat.hide(hideFact)
                     )
@@ -275,18 +275,22 @@ internal object IosDiagBlock {
                 }
             }
 
-            // §3.7: one tint fact per surface; the store re-emits the first observation and the
-            // reflection runs only for a surface that has not been recorded in this process yet.
-            val pendingTints = ordered.filter { !IosDiag.has("m:tint:${it.name}") }
-            val freshTints = IosTintSnapshot.lines(pendingTints)
+            // §3.7: a tint fact is computed for every surface on every dump. A real seed/callback fact
+            // updates the line in place (a later colour change follows), and the `none` placeholder is
+            // recorded once but never overwrites a real fact when a surface is momentarily unreadable.
+            val freshTints = IosTintSnapshot.lines(ordered)
             for (tint in freshTints) {
-                if (IosDiag.record("m:tint:${tint.surface}", IosDiagFormat.tint(tint))) {
+                val key = "m:tint:${tint.surface}"
+                if (tint.color != "none") {
+                    IosDiag.note(key, IosDiagFormat.tint(tint))
                     synchronized(lock) { lastTints[tint.surface] = tint }
+                } else if (!IosDiag.has(key)) {
+                    IosDiag.note(key, IosDiagFormat.tint(tint))
                 }
             }
             val tints = synchronized(lock) { ordered.mapNotNull { lastTints[it.name] } }
 
-            // §3.10: one surface line per surface.
+            // §3.10: one surface line per surface, updated so `attached`/`hide` are current.
             for (fact in surfaceFacts) {
                 val hide = aggregate(perSurfaceCore[fact.name].orEmpty())
                 val reason = when {
@@ -294,7 +298,7 @@ internal object IosDiagBlock {
                     !CapabilityTable.legacyGate(rom.id, "engine") -> "unsupported_family"
                     else -> "none"
                 }
-                IosDiag.record(
+                IosDiag.note(
                     "m:surface:${fact.name}",
                     IosDiagFormat.surface(
                         IosSurfaceLineFact(
@@ -321,6 +325,11 @@ internal object IosDiagBlock {
                 perSurfaceCore = perSurfaceCore
             )
 
+            // The verdict is the current report's summary (reason/hide/doubled move with the dump); the
+            // epoch is the one immutable per-process line, so it is recorded once and re-emitted stable.
+            IosDiag.note("m:verdict", verdict, IosDiag.MAX_VERDICT)
+            IosDiag.record("m:epoch", epochLine(context))
+
             val out = ArrayList<String>()
             out.addAll(IosDiag.snapshot("m:root:"))
             out.addAll(IosDiag.snapshot("m:roots"))
@@ -332,8 +341,8 @@ internal object IosDiagBlock {
             out.addAll(IosDiag.snapshot("m:tint:"))
             out.addAll(IosDiag.snapshot("m:surface:"))
             // One gated epoch line, immediately before the verdict: the same session the counters use.
-            out.add(epochLine(context))
-            out.add(verdict)
+            out.addAll(IosDiag.snapshot("m:epoch"))
+            out.addAll(IosDiag.snapshot("m:verdict"))
             out
         }
     } catch (_: Throwable) {
@@ -373,22 +382,19 @@ internal object IosDiagBlock {
         } catch (_: Throwable) {
             false
         }
-        // A new root identity, or a re-attach after a detach, is a new generation: rescan it (D14).
+        // A new root identity, or a re-attach after a detach, is a new generation (D14).
         val changed = previous !== root || (attachedNow && !entry.attached)
         if (changed) {
             entry.rootRef = WeakReference(root)
             entry.generation += 1
-            entry.scannedGeneration = -1
             // Drop the old scan so its views (and the tree behind them) are not retained.
             IosDiagState.remove(name)
         }
         entry.attached = attachedNow
-        var scan = IosDiagState.get(name)
-        if (scan == null || entry.scannedGeneration != entry.generation) {
-            scan = IosSlotInventory.scan(name, root)
-            IosDiagState.put(scan)
-            entry.scannedGeneration = entry.generation
-        }
+        // R27-A2: re-scan on every dump so the inventory's vis/box reflect the live tree (the airplane
+        // proof reads `vis=8` after a hide). The generation only keys the line; it is not a scan cache.
+        val scan = IosSlotInventory.scan(name, root)
+        IosDiagState.put(scan)
         ScanResult(entry.generation, scan)
     }
 
@@ -404,11 +410,11 @@ internal object IosDiagBlock {
                 break
             }
             val key = "r:inv:${scan.surface}:$generation:${slot.fact.slot}:${slot.fact.occ}"
-            if (IosDiag.record(key, IosDiagFormat.slotInventory(slot.fact)) || IosDiag.has(key)) {
+            if (IosDiag.note(key, IosDiagFormat.slotInventory(slot.fact)) || IosDiag.has(key)) {
                 shown++
             }
         }
-        IosDiag.record(
+        IosDiag.note(
             "r:sum:${scan.surface}:$generation",
             IosDiagFormat.slotSummary(scan.surface, scan.total, shown, trunc)
         )
@@ -539,7 +545,7 @@ internal object IosDiagBlock {
             disagree -> "vendor_override"
             else -> "agree"
         }
-        IosDiag.record(
+        IosDiag.note(
             "r:state:$piece",
             IosDiagFormat.state(
                 IosStateFact(
@@ -705,7 +711,7 @@ internal object IosDiagBlock {
         else -> "none"
     }
 
-    /** R27 §3.10a: one registry line per owner/surface, recorded once per process. */
+    /** R27 §3.10a: one registry line per owner/surface, updated so the current generation is reported. */
     private fun recordRegistries(owner: String, snapshots: List<SurfaceSnapshot>) {
         for (snapshot in snapshots) {
             val surface = try {
@@ -713,7 +719,7 @@ internal object IosDiagBlock {
             } catch (_: Throwable) {
                 continue
             }
-            IosDiag.record(
+            IosDiag.note(
                 "m:registry:$owner:$surface",
                 IosDiagFormat.surfaceRegistry(
                     owner = owner,
@@ -983,6 +989,8 @@ internal object IosDiagBlock {
         out.addAll(IosDiag.snapshot("m:failed:"))
         out.addAll(IosDiag.snapshot("m:tint:"))
         out.addAll(IosDiag.snapshot("m:surface:"))
+        out.addAll(IosDiag.snapshot("m:epoch"))
+        out.addAll(IosDiag.snapshot("m:verdict"))
         return out
     }
 
