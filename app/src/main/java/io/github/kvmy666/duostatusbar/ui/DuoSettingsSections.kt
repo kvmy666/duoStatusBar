@@ -66,17 +66,20 @@ import io.github.kvmy666.duostatusbar.settings.StockIconSelection
 import io.github.kvmy666.duostatusbar.settings.UpdateInfo
 import kotlin.math.roundToInt
 
-/** True only when an available iOS drawing actually owns the bar; a stale unavailable mode must not disable Duo. */
+/**
+ * True when the iOS drawing actually owns the bar. The v3 beta opt-in counts as available on a family the
+ * module does not report yet, so the user can try the drawing there; a stale mode still owns nothing.
+ */
 internal fun iosOwnsBar(
     settings: DuoSettings,
     iosAvailable: Boolean = iosModeAvailable()
-): Boolean = settings.iosMode && iosAvailable
+): Boolean = settings.iosMode && (iosAvailable || settings.iosV3Beta)
 
-/** The iOS switch: available to turn on, or already on so it can always be turned off. */
+/** The iOS switch: available to turn on, the beta opt-in turns it on, or already on so it can be turned off. */
 internal fun iosCardEnabled(
     settings: DuoSettings,
     iosAvailable: Boolean = iosModeAvailable()
-): Boolean = iosAvailable || settings.iosMode
+): Boolean = iosAvailable || settings.iosMode || settings.iosV3Beta
 
 /** True when Duo (not an available iOS mode) owns the bar; the master switch and external actions follow it. */
 internal fun duoOwnsBar(
@@ -113,15 +116,16 @@ internal fun iosModeAvailable(supported: Boolean? = null): Boolean = supported ?
 
 /**
  * One mode owns the bar: OFF (both switches off), DUO (master on) or IOS (iOS on, Duo off).
- * While the mode is unavailable only switching it off is possible; a stale "on" click is ignored and
- * the exact same instance comes back, so no write happens. Turning iOS off always hands the bar to Duo.
+ * While the mode is unavailable only switching it off is possible, unless the v3 beta opt-in is on:
+ * then the user may turn iOS on anyway. A refused "on" click returns the exact same instance, so no
+ * write happens. Turning iOS off always hands the bar to Duo.
  */
 internal fun applyIosModeToggle(
     settings: DuoSettings,
     requested: Boolean,
     available: Boolean = iosModeAvailable()
 ): DuoSettings = when {
-    requested && !available -> settings
+    requested && !available && !settings.iosV3Beta -> settings
     requested -> settings.copy(iosMode = true, enabled = false)
     else -> settings.copy(iosMode = false, enabled = true)
 }
@@ -139,11 +143,11 @@ internal fun applyDuoMasterToggle(
     settings.copy(enabled = false, iosMode = false)
 }
 
-/** iOS tuning rows are live only in IOS mode and only while the drawing is ready. */
+/** iOS tuning rows are live only in IOS mode and while the drawing is ready or the v3 beta is on. */
 internal fun iosTuningEnabled(
     settings: DuoSettings,
     available: Boolean = iosModeAvailable()
-): Boolean = settings.iosMode && available
+): Boolean = settings.iosMode && (available || settings.iosV3Beta)
 
 // --------------------------------------------------------------------- iOS 27 mode
 
@@ -193,7 +197,9 @@ internal fun IosModeSection(
             stringResource(R.string.settings_ios_percent_inside),
             stringResource(R.string.settings_ios_percent_inside_detail),
             stringResource(R.string.settings_ios_hide_extras),
-            stringResource(R.string.settings_ios_hide_extras_detail)
+            stringResource(R.string.settings_ios_hide_extras_detail),
+            stringResource(R.string.settings_ios_v3_beta),
+            stringResource(R.string.settings_ios_v3_beta_detail)
         )
     ) GlassCard(
         shape = RoundedCornerShape(22.dp),
@@ -213,6 +219,12 @@ internal fun IosModeSection(
                 checked = settings.iosMode,
                 enabled = iosCardEnabled(settings, available)
             ) { onUpdate(applyIosModeToggle(settings, it, available)) }
+            SettingSwitch(
+                label = stringResource(R.string.settings_ios_v3_beta),
+                detail = stringResource(R.string.settings_ios_v3_beta_detail),
+                checked = settings.iosV3Beta,
+                enabled = true
+            ) { onUpdate(settings.copy(iosV3Beta = it)) }
             if (!available) {
                 // The module is loaded and told us iOS cannot draw here; keep Duo and say why.
                 Text(

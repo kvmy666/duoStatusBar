@@ -52,6 +52,8 @@ class IosStringsTest {
         R.string.settings_ios_v3_open_preview,
         R.string.settings_ios_v3_open_preview_detail,
         R.string.settings_ios_v3_legacy_note,
+        R.string.settings_ios_v3_beta,
+        R.string.settings_ios_v3_beta_detail,
         R.string.ios_v3_preview_title,
         R.string.ios_v3_preview_detail,
         R.string.ios_v3_back,

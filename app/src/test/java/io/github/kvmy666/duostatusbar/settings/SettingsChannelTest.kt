@@ -229,9 +229,9 @@ class SettingsChannelTest {
     @Test
     fun `the iOS columns are appended without moving design style or hidden stock icons`() {
         // Append-only: existing installs read the old positions, so the new columns may never move.
-        assertEquals(153, DuoPrefs.COLUMNS.size)
-        assertEquals(76, DuoPrefs.PORTRAIT_COLUMNS.size)
-        assertEquals(75, DuoPrefs.LANDSCAPE_COLUMNS.size)
+        assertEquals(155, DuoPrefs.COLUMNS.size)
+        assertEquals(77, DuoPrefs.PORTRAIT_COLUMNS.size)
+        assertEquals(76, DuoPrefs.LANDSCAPE_COLUMNS.size)
         // The pre-v3 portrait block ends at 53 (hideExtras); v3 starts at 54.
         assertEquals(DuoPrefs.COL_HIDE_EXTRAS, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 1])
         assertEquals(DuoPrefs.COL_IOS_PERCENT_INSIDE, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 2])
@@ -295,8 +295,9 @@ class SettingsChannelTest {
         assertEquals(DuoPrefs.COL_IOS_V3_MODE, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START])
         assertEquals(
             DuoPrefs.COL_IOS_V3_BATTERY_SCALE,
-            DuoPrefs.PORTRAIT_COLUMNS.last()
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 1]
         )
+        assertEquals(DuoPrefs.COL_IOS_V3_BETA, DuoPrefs.PORTRAIT_COLUMNS.last())
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDE_EXTRAS,
             DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 2]
@@ -311,6 +312,10 @@ class SettingsChannelTest {
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_BATTERY_SCALE,
+            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 1]
+        )
+        assertEquals(
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_BETA,
             DuoPrefs.LANDSCAPE_COLUMNS.last()
         )
         assertEquals(DuoPrefs.COLUMNS.size, DuoSettingsProvider.rowFor(DuoSettings(), 1L).size)
@@ -372,13 +377,13 @@ class SettingsChannelTest {
         val standard = DuoSettingsProvider.rowFor(portrait, 42L, landscape)
         val bridge = DuoSettingsProvider.bridgeRowFor(portrait, 42L, landscape)
 
-        assertEquals(153, bridge.size)
+        assertEquals(155, bridge.size)
         assertEquals(
             89,
             DuoPrefs.LEGACY_PORTRAIT_COUNT + DuoPrefs.LEGACY_LANDSCAPE_COUNT
         )
         // 0..44 is the pre-R2 portrait prefix; 45..88 is the pre-R2 landscape prefix. The provider row
-        // now has 76 portrait columns, so its landscape tail starts at 76.
+        // now has 77 portrait columns, so its landscape tail starts at 77.
         val portraitCount = DuoPrefs.PORTRAIT_COLUMNS.size
         assertArrayEquals(standard.copyOfRange(0, 45), bridge.copyOfRange(0, 45))
         assertArrayEquals(
@@ -514,7 +519,7 @@ class SettingsChannelTest {
         // the old fields must stay intact.
         val full = DuoSettingsProvider.rowFor(portrait, 42L, landscape)
         // Pre-R2 89-value push: 45 portrait + 44 landscape, with the provider's landscape tail starting
-        // after the 76 portrait columns and skipping the shared revision (already absent from the tail).
+        // after the 77 portrait columns and skipping the shared revision (already absent from the tail).
         val legacy = full.copyOfRange(0, 45).toList() +
             full.copyOfRange(DuoPrefs.PORTRAIT_COLUMNS.size, DuoPrefs.PORTRAIT_COLUMNS.size + 44).toList()
         assertEquals(89, legacy.size)

@@ -361,6 +361,8 @@
     <string name="settings_ios_v3_open_preview">Open live preview</string>
     <string name="settings_ios_v3_open_preview_detail">Drag the block on a preview of each surface. Changes apply immediately.</string>
     <string name="settings_ios_v3_legacy_note">These sliders tune the current iOS engine until the new layout replaces it.</string>
+    <string name="settings_ios_v3_beta">iOS v3 (beta)</string>
+    <string name="settings_ios_v3_beta_detail">Turns on the new iOS layout on this UI before it is reported as supported.</string>
     <string name="ios_v3_preview_title">iOS layout preview</string>
     <string name="ios_v3_preview_detail">X and Y are offsets in dp from the recommended position. Changes apply immediately.</string>
     <string name="ios_v3_back">Back</string>

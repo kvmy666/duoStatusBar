@@ -43,12 +43,12 @@ class SettingsWireSchemaTest {
 
     @Test
     fun `the column layout keeps the positional values and appends metadata last`() {
-        assertEquals(153, DuoPrefs.COLUMNS.size)
-        assertEquals(76, DuoPrefs.PORTRAIT_COLUMNS.size)
-        assertEquals(75, DuoPrefs.LANDSCAPE_COLUMNS.size)
-        // The provider metadata stays last (151/152); the bridge pins it at 107/108.
-        assertEquals(DuoPrefs.COL_WIRE_SCHEMA, DuoPrefs.COLUMNS[151])
-        assertEquals(DuoPrefs.COL_INSTALL_ID, DuoPrefs.COLUMNS[152])
+        assertEquals(155, DuoPrefs.COLUMNS.size)
+        assertEquals(77, DuoPrefs.PORTRAIT_COLUMNS.size)
+        assertEquals(76, DuoPrefs.LANDSCAPE_COLUMNS.size)
+        // The provider metadata stays last (153/154); the bridge pins it at 107/108.
+        assertEquals(DuoPrefs.COL_WIRE_SCHEMA, DuoPrefs.COLUMNS[153])
+        assertEquals(DuoPrefs.COL_INSTALL_ID, DuoPrefs.COLUMNS[154])
         // Metadata is not a per-orientation setting: it must never leak into the portrait/landscape lists.
         assertFalse(DuoPrefs.PORTRAIT_COLUMNS.contains(DuoPrefs.COL_WIRE_SCHEMA))
         assertFalse(DuoPrefs.PORTRAIT_COLUMNS.contains(DuoPrefs.COL_INSTALL_ID))
@@ -75,7 +75,7 @@ class SettingsWireSchemaTest {
 
     @Test
     fun `bridge layout keeps the 107 anchors, pins metadata, then appends v3 pairs`() {
-        assertEquals(153, DuoPrefs.BRIDGE_COLUMNS.size)
+        assertEquals(155, DuoPrefs.BRIDGE_COLUMNS.size)
         assertEquals(DuoPrefs.COL_ENABLED, DuoPrefs.BRIDGE_COLUMNS[0])
         assertEquals(DuoPrefs.COL_IOS_MODE, DuoPrefs.BRIDGE_COLUMNS[44])
         assertEquals(DuoPrefs.LAND_PREFIX + DuoPrefs.COL_ENABLED, DuoPrefs.BRIDGE_COLUMNS[45])
@@ -100,6 +100,11 @@ class SettingsWireSchemaTest {
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_BATTERY_SCALE,
             DuoPrefs.BRIDGE_COLUMNS[152]
         )
+        assertEquals(DuoPrefs.COL_IOS_V3_BETA, DuoPrefs.BRIDGE_COLUMNS[153])
+        assertEquals(
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_BETA,
+            DuoPrefs.BRIDGE_COLUMNS[154]
+        )
     }
 
     @Test
@@ -109,7 +114,7 @@ class SettingsWireSchemaTest {
 
         val push = DuoSettingsProvider.bridgeRowFor(portrait, 42L, landscape).take(107)
         assertEquals(107, push.size)
-        assertEquals(109, DuoSettingsClient.bridgeColumnCount(153, 109))
+        assertEquals(109, DuoSettingsClient.bridgeColumnCount(155, 109))
 
         val row = DuoSettingsClient.bridgeValuesToRow(push)
         assertEquals(DuoPrefs.COLUMNS.size, row.size)

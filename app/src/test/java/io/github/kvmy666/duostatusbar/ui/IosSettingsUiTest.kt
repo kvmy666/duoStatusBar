@@ -112,6 +112,40 @@ class IosSettingsUiTest {
     }
 
     @Test
+    fun `the beta opt-in defaults off`() {
+        assertFalse(DuoSettings().iosV3Beta)
+    }
+
+    @Test
+    fun `beta on makes an unavailable family usable`() {
+        val beta = DuoSettings(enabled = false, iosMode = false, iosV3Beta = true)
+        assertTrue(iosCardEnabled(beta, iosAvailable = false))
+        assertFalse(iosOwnsBar(beta, iosAvailable = false))
+        assertFalse(iosTuningEnabled(beta, available = false))
+
+        val turnedOn = applyIosModeToggle(beta, requested = true, available = false)
+        assertTrue(turnedOn.iosMode)
+        assertFalse("turning iOS on hands it the bar", turnedOn.enabled)
+        assertTrue(iosOwnsBar(turnedOn, iosAvailable = false))
+        assertTrue(iosTuningEnabled(turnedOn, available = false))
+
+        val turnedOff = applyIosModeToggle(turnedOn, requested = false, available = false)
+        assertFalse(turnedOff.iosMode)
+        assertTrue(turnedOff.enabled)
+    }
+
+    @Test
+    fun `beta off keeps the existing unavailable expectations`() {
+        val off = DuoSettings(enabled = true, iosMode = false, iosV3Beta = false)
+        assertFalse(iosCardEnabled(off, iosAvailable = false))
+        assertSame(off, applyIosModeToggle(off, requested = true, available = false))
+
+        val stale = DuoSettings(enabled = true, iosMode = true, iosV3Beta = false)
+        assertFalse(iosOwnsBar(stale, iosAvailable = false))
+        assertFalse(iosTuningEnabled(stale, available = false))
+    }
+
+    @Test
     fun `switching off is allowed even while unavailable`() {
         val stale = DuoSettings(enabled = true, iosMode = true)
 
