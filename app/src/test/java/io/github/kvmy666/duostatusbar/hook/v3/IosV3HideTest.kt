@@ -122,6 +122,48 @@ class IosV3HideTest {
     }
 
     @Test
+    fun `a failed first install leaves available false`() {
+        val lifecycle = BlacklistHookLifecycle()
+        lifecycle.probe(true)
+        assertFalse(lifecycle.ensureHooked { false })
+        assertFalse(lifecycle.available)
+        assertFalse(lifecycle.hooked)
+    }
+
+    @Test
+    fun `available survives release and a reinstall succeeds`() {
+        val lifecycle = BlacklistHookLifecycle()
+        lifecycle.probe(true)
+        assertTrue(lifecycle.ensureHooked { true })
+        lifecycle.release()
+        assertFalse(lifecycle.hooked)
+        assertTrue(lifecycle.available)
+        assertTrue(lifecycle.ensureHooked { true })
+        assertTrue(lifecycle.available)
+    }
+
+    @Test
+    fun `a failed reinstall after release makes the route unavailable`() {
+        val lifecycle = BlacklistHookLifecycle()
+        lifecycle.probe(true)
+        assertTrue(lifecycle.ensureHooked { true })
+        lifecycle.release()
+        assertFalse(lifecycle.ensureHooked { false })
+        assertFalse(lifecycle.available)
+        assertFalse(lifecycle.hooked)
+    }
+
+    @Test
+    fun `probing the class absent clears available and hooked`() {
+        val lifecycle = BlacklistHookLifecycle()
+        lifecycle.probe(true)
+        assertTrue(lifecycle.ensureHooked { true })
+        lifecycle.probe(false)
+        assertFalse(lifecycle.available)
+        assertFalse(lifecycle.hooked)
+    }
+
+    @Test
     fun `an unavailable lifecycle never installs`() {
         val lifecycle = BlacklistHookLifecycle()
         lifecycle.probe(false)

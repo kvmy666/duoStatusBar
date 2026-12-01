@@ -77,29 +77,45 @@ internal fun iosV3BlacklistValue(
  * Pure install/release bookkeeping for [IosV3BlacklistAugmenter].
  *
  * It is split out only so the "activate must re-install after deactivate" rule is testable without
- * Xposed or a live SystemUI: [available] means the AOSP controller class exists, [hooked] means the
- * tuning hook is currently installed. [ensureHooked] is idempotent and only flips [hooked] when the
- * installer actually succeeded.
+ * Xposed or a live SystemUI: [available] means the AOSP controller class exists and the tuning hook
+ * installed successfully at least once, [hooked] means the tuning hook is currently installed.
+ * [ensureHooked] is idempotent and only flips [hooked] when the installer actually succeeded; any
+ * failed install also clears [available], because the route then cannot hide anything.
  */
 internal class BlacklistHookLifecycle {
 
     @Volatile
-    var available: Boolean = false
-        private set
+    private var classExists: Boolean = false
+
+    @Volatile
+    private var everHooked: Boolean = false
 
     @Volatile
     var hooked: Boolean = false
         private set
 
+    /** True only when the AOSP class exists and the tuning hook installed successfully at least once. */
+    val available: Boolean get() = classExists && everHooked
+
     fun probe(found: Boolean) {
-        available = found
+        classExists = found
+        if (!found) {
+            everHooked = false
+            hooked = false
+        }
     }
 
-    /** Installs once when available; returns true only when a hook is (now) installed. */
+    /** Installs once when the class exists; returns true only when a hook is (now) installed. */
     fun ensureHooked(install: () -> Boolean): Boolean {
-        if (!available) return false
+        if (!classExists) return false
         if (hooked) return true
-        if (!install()) return false
+        if (!install()) {
+            // A failed install (including a re-install after release) leaves the route unusable.
+            everHooked = false
+            hooked = false
+            return false
+        }
+        everHooked = true
         hooked = true
         return true
     }
