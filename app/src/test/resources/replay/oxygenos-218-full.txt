@@ -1,0 +1,2119 @@
+# source: .pm/evidence/u1201/duo-report-20261201-051200-8597727036169376706/diagnostics-dump.txt (POCO X7 Pro / CPH2873, OxygenOS family, 2.1.8, full dump, unmodified body)
+Duo Status Bar diagnostic dump
+version: 2.1.8 (code 118, debug=false)
+build:
+  MANUFACTURER=Xiaomi BRAND=POCO MODEL=POCO X7 Pro
+  DEVICE=rodin PRODUCT=rodin HARDWARE=mt6899
+  DISPLAY=CPH2873_17.0.0.110(EX01) ID=CP2A.260605.016
+  SDK_INT=37 RELEASE=17 INCREMENTAL=B.R4T3.44209e3-1da0bdd-1dae073
+  SELINUX=enforcing ABI=arm64-v8a
+rom adapter:
+  id=oxygenos label=OxygenOS / OnePlus
+  systemUiPackage=com.android.systemui
+  containerIds=[system_icons, system_icons_container, status_bar_end_side_content]
+  batteryId=battery clockId=clock
+  notes=brand-match (unverified): CPH2747 SystemUI is /system_ext/priv-app/SystemUI/SystemUI.apk with com.android.systemui.SystemUIApplication, identical to AOSP; brand/SDK cannot prove OxygenOS and the Oplus marker is deliberately not used for OxygenOS
+  shadeMeasured=false coverHook=true panelExpansionKind=panel_type_5arg panelHookMeasured=false panelOwnerAvailable=false
+  source=code-default
+systemui:
+  uid=10150 pid=32642 process=com.android.systemui
+  com.android.systemui versionName=17.99.02 versionCode=179902 uid=10150
+  sourceDir=/system_ext/priv-app/SystemUI/SystemUI.apk
+window:
+  density=3.5 densityDpi=560
+  status bar window: com.android.systemui.statusbar.window.StatusBarWindowView
+  hardwareAccelerated=true FLAG_HARDWARE_ACCELERATED=true
+  attached=true size=1220x130
+container probes (id -> view):
+  system_icons (0x7f0a0ea1) -> android.widget.LinearLayout 65x70 vis=0
+  system_icons_container (0x7f0a0ea2) -> id exists, view not in this window
+  statusIcons (0x7f0a0df2) -> com.android.systemui.statusbar.phone.StatusIconContainer 3x70 vis=0
+  status_icons -> no such id
+  status_bar (0x7f0a0df3) -> com.android.systemui.statusbar.phone.PhoneStatusBarView 1220x130 vis=0
+  status_bar_contents (0x7f0a0df7) -> android.widget.LinearLayout 1220x130 vis=0
+  status_bar_end_side_content (0x7f0a0dfb) -> com.oplus.systemui.statusbar.widget.EndSideContentLayout 65x104 vis=0
+  status_bar_end_side_container (0x7f0a0df9) -> android.widget.FrameLayout 563x104 vis=0
+  status_bar_start_side_content (0x7f0a0dff) -> android.widget.FrameLayout 325x104 vis=0
+  status_bar_icons -> no such id
+  system_icon_area -> no such id
+  systemIcons -> no such id
+  battery (0x7f0a01b9) -> com.oplus.systemui.statusbar.pipeline.battery.ui.view.StatBatteryMeterView 0x70 vis=4
+  clock (0x7f0a0306) -> com.oplus.systemui.statusbar.widget.StatClock 208x104 vis=0
+  clock_for_fake (0x7f0a0307) -> android.widget.FrameLayout 208x104 vis=0
+  shade_header_system_icons (0x7f0a0d42) -> id exists, view not in this window
+  notificationIcons (0x7f0a0952) -> com.android.systemui.statusbar.phone.NotificationIconContainer 56x70 vis=0
+  notification_icon_area (0x7f0a0963) -> com.android.systemui.statusbar.AlphaOptimizedFrameLayout 56x70 vis=0
+  normal_control_center_status_bar -> no such id
+  control_center_status_bar -> no such id
+  status_bar_area -> no such id
+  vivo_qs_status_icons -> no such id
+  vivo_qs_realbar_battery -> no such id
+  vivo_qs_status_icons_right -> no such id
+  vivo_split_qs_realbar_battery -> no such id
+  vivo_split_qs_status_icons_right -> no such id
+  vivo_split_status_container -> no such id
+role locator (unmeasured-ROM fallback):
+  strip=android.widget.LinearLayout id=system_icons 65x70 vis=0
+  parent=com.oplus.systemui.statusbar.widget.EndSideContentLayout
+view tree (status bar window):
+  StatusBarWindowView id=- 1220x130 vis=0 @0,0
+    FrameLayout id=status_bar_launch_animation_container 1220x130 vis=0 @0,0
+    FrameLayout id=status_bar_container 1220x130 vis=0 @0,0
+      ComposeView id=- 1220x130 vis=0 @0,0
+        AndroidComposeView id=- 1220x130 vis=0 @0,0
+          View id=- 0x0 vis=0 @0,0
+          AndroidViewsHandler id=- 1220x130 vis=0 @0,0
+            ViewFactoryHolder id=- 1220x130 vis=0 @0,0
+              PhoneStatusBarView id=status_bar 1220x130 vis=0 @0,0
+                CapsulePluginContainer id=seeding_card_container 1220x130 vis=0 @0,0
+                  CapsuleContainerRoot id=seeding_capsule_container_root 1220x130 vis=0 @0,0
+                    CapsuleContainer id=seeding_capsule_container 0x0 vis=8 @0,0
+                      ImageView id=left_moon 0x0 vis=8 @0,0
+                      FrameLayout id=mimi_view 0x0 vis=8 @0,0
+                      ImageView id=right_moon 0x0 vis=8 @0,0
+                ImageView id=notification_lights_out 0x0 vis=8 @0,0
+                LinearLayout id=status_bar_contents 1220x130 vis=0 @-3,0
+                  FrameLayout id=status_bar_start_side_container 563x104 vis=0 @-3,9
+                    FrameLayout id=status_bar_start_side_content 325x104 vis=0 @65,9
+                      StartSideExceptHeadsUpLayout id=status_bar_start_side_except_heads_up 325x104 vis=0 @65,9
+                        AlphaOptimizedFrameLayout id=operator_name_frame 0x0 vis=8 @65,9
+                          OperatorNameView id=operator_name 0x0 vis=0 @65,9
+                        ComposeView id=- 0x104 vis=0 @65,9
+                          AndroidComposeView id=- 0x104 vis=0 @65,9
+                            View id=- 0x0 vis=0 @65,9
+                        LinearLayout id=- 117x104 vis=0 @65,9
+                          NetworkSpeedView id=network_speed 117x104 vis=0 @65,9
+                            TextView id=number 117x85 vis=0 @65,9
+                            TextView id=unit 117x78 vis=0 @65,35
+                        FrameLayout id=clock_for_fake 208x104 vis=0 @182,9
+                          StatClock id=clock 208x104 vis=0 @182,9
+                        LinearLayout id=- 0x104 vis=0 @390,9
+                  Space id=cutout_space_view 94x130 vis=0 @560,9
+                  FrameLayout id=status_bar_end_side_container 563x104 vis=0 @654,9
+                    FrameLayout id=status_bar_end_side_container_for_fake 65x104 vis=0 @1074,9
+                      EndSideContentLayout id=status_bar_end_side_content 65x104 vis=0 @1074,9
+                        LinearLayout id=system_icons 65x70 vis=0 @1074,26
+                          StatusIconContainer id=statusIcons 3x70 vis=0 @1074,26
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                            SingleBindableStatusBarIconView id=- 0x0 vis=0 @1074,61
+                              ImageView id=icon_view 0x0 vis=4 @1074,61
+                              StatusBarIconView id=status_bar_dot 0x0 vis=4 @1074,61
+                            OplusSingleBindableStatusBarComposeIconView id=- 0x0 vis=4 @1074,61
+                              ComposeView id=compose_view 0x0 vis=4 @1074,61
+                              StatusBarIconView id=status_bar_dot 0x0 vis=4 @1074,61
+                            OplusModernStatusBarMobileView id=mobile_combo 0x0 vis=8 @1151,61
+                              AlphaOptimizedLinearLayout id=mobile_group 74x70 vis=8 @1151,61
+                              StatusBarIconView id=status_bar_dot 70x70 vis=8 @1151,61
+                            OplusModernStatusBarWifiView id=wifi_combo 0x0 vis=8 @1225,61
+                              AlphaOptimizedLinearLayout id=wifi_group 81x70 vis=8 @1225,61
+                              StatusBarIconView id=status_bar_dot 70x70 vis=8 @1225,61
+                            StatIconView id=- 0x0 vis=8 @1074,61
+                          LinearLayout id=- 0x70 vis=0 @1077,26
+                            StatIconView id=- 0x0 vis=8 @1077,26
+                          StatBatteryMeterView id=battery 0x70 vis=4 @1077,26
+                            ImageView id=battery_charge_reverse 0x0 vis=8 @1077,26
+                            FrameLayout id=battery_content 0x0 vis=8 @1077,26
+                              LinearLayout id=- 0x0 vis=0 @1077,26
+                              TextView id=battery_text 0x0 vis=8 @1077,26
+                            ImageView id=battery_icon_view 0x0 vis=8 @1077,26
+                            ImageView id=battery_charge_icon 0x0 vis=8 @1077,26
+                            TextView id=battery_percentage_view 0x0 vis=8 @1077,26
+                          LinearLayout id=status_bar_start_side_content_for_fake 56x70 vis=0 @1077,26
+                            HiddenReceiverFrameLayout id=prompt_view_group 0x0 vis=8 @1077,26
+                              SystemPromptView id=system_prompt_view 0x0 vis=8 @1077,26
+                            FrameLayout id=ongoing_activity_chip_primary 0x0 vis=8 @1077,26
+                              ChipBackgroundContainer id=ongoing_activity_chip_background 0x0 vis=0 @1077,26
+                            SecondaryOngoingActivityChip id=ongoing_activity_chip_secondary 0x0 vis=8 @1077,26
+                              ChipBackgroundContainer id=ongoing_activity_chip_background 0x0 vis=0 @1077,26
+                            AlphaOptimizedFrameLayout id=notification_icon_area 56x70 vis=0 @1077,26
+                              AlphaOptimizedLinearLayout id=- 56x70 vis=0 @1077,26
+                          DuoRiveView id=0x13 65x73 vis=0 @1074,25
+                            GuardedRiveView id=0x12 65x73 vis=0 @1074,25
+                LinearLayout id=dynamic_icon_group 11x130 vis=0 @1153,0
+                  DynamicContentLayout id=dynamic_icon_content 0x104 vis=0 @1153,9
+                    AutoMarqueeTextView id=dynamic_icon_text 0x0 vis=8 @1153,9
+                  FrameLayout id=privacy_chip_window 0x104 vis=0 @1164,9
+view tree (shade header (as last laid out)):
+  LinearLayout id=split_shade_status_bar 0x0 vis=8 @0,0
+    LinearLayout id=rightLayout 0x0 vis=0 @0,0
+      OplusSecondCarrierText id=qs_carrier_text 0x0 vis=0 @-6,-144
+      ConstraintLayout id=quick_qs_status_icons 0x0 vis=0 @-4,0
+        Space id=cutout_space_view 0x0 vis=8 @-4,0
+        FrameLayout id=header_text_container 0x0 vis=8 @-4,0
+        ShadeCarrierGroup id=carrier_group 0x0 vis=8 @-4,0
+          AutoMarqueeTextView id=no_carrier_text 0x0 vis=8 @-4,0
+          ShadeCarrier id=carrier1 0x0 vis=0 @-4,0
+            AutoMarqueeTextView id=shade_carrier_text 0x0 vis=0 @-4,0
+            View id=spacer 0x0 vis=8 @-4,0
+            AlphaOptimizedLinearLayout id=mobile_combo 0x0 vis=8 @-4,0
+              FrameLayout id=- 0x0 vis=0 @-4,0
+                ImageView id=mobile_in 0x0 vis=8 @-4,0
+                ImageView id=mobile_out 0x0 vis=8 @-4,0
+              ImageView id=mobile_type 0x0 vis=8 @-4,0
+              Space id=mobile_roaming_space 0x0 vis=8 @-4,0
+              FrameLayout id=- 0x0 vis=0 @-4,0
+                AnimatedImageView id=mobile_signal 0x0 vis=0 @-4,0
+                ImageView id=mobile_roaming 0x0 vis=8 @-4,0
+          View id=shade_carrier_divider1 0x0 vis=8 @-4,0
+          ShadeCarrier id=carrier2 0x0 vis=8 @-4,0
+            AutoMarqueeTextView id=shade_carrier_text 0x0 vis=0 @-4,0
+            View id=spacer 0x0 vis=8 @-4,0
+            AlphaOptimizedLinearLayout id=mobile_combo 0x0 vis=8 @-4,0
+              FrameLayout id=- 0x0 vis=0 @-4,0
+                ImageView id=mobile_in 0x0 vis=8 @-4,0
+                ImageView id=mobile_out 0x0 vis=8 @-4,0
+              ImageView id=mobile_type 0x0 vis=8 @-4,0
+              Space id=mobile_roaming_space 0x0 vis=8 @-4,0
+              FrameLayout id=- 0x0 vis=0 @-4,0
+                AnimatedImageView id=mobile_signal 0x0 vis=0 @-4,0
+                ImageView id=mobile_roaming 0x0 vis=8 @-4,0
+          View id=shade_carrier_divider2 0x0 vis=8 @-4,0
+          ShadeCarrier id=carrier3 0x0 vis=8 @-4,0
+            AutoMarqueeTextView id=shade_carrier_text 0x0 vis=0 @-4,0
+            View id=spacer 0x0 vis=8 @-4,0
+            AlphaOptimizedLinearLayout id=mobile_combo 0x0 vis=8 @-4,0
+              FrameLayout id=- 0x0 vis=0 @-4,0
+                ImageView id=mobile_in 0x0 vis=8 @-4,0
+                ImageView id=mobile_out 0x0 vis=8 @-4,0
+              ImageView id=mobile_type 0x0 vis=8 @-4,0
+              Space id=mobile_roaming_space 0x0 vis=8 @-4,0
+              FrameLayout id=- 0x0 vis=0 @-4,0
+                AnimatedImageView id=mobile_signal 0x0 vis=0 @-4,0
+                ImageView id=mobile_roaming 0x0 vis=8 @-4,0
+        AlphaOptimizedLinearLayout id=icons 0x0 vis=0 @-4,0
+          OngoingPrivacyChip id=privacy_chip 0x0 vis=0 @-4,0
+            LaunchableLinearLayout id=icons_container 0x0 vis=0 @-4,0
+          StatusIconContainer id=statusIcons 0x0 vis=0 @-4,0
+            NetworkSpeedView id=network_speed 0x0 vis=0 @-4,0
+              TextView id=number 0x0 vis=0 @-4,0
+              TextView id=unit 0x0 vis=0 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            SingleBindableStatusBarIconView id=- 0x0 vis=0 @-4,0
+              ImageView id=icon_view 0x0 vis=0 @-4,0
+              StatusBarIconView id=status_bar_dot 0x0 vis=0 @-4,0
+            OplusSingleBindableStatusBarComposeIconView id=- 0x0 vis=0 @-4,0
+              ComposeView id=compose_view 0x0 vis=4 @-4,0
+                AndroidComposeView id=- 0x0 vis=0 @-4,0
+                  View id=- 0x0 vis=0 @-4,0
+              StatusBarIconView id=status_bar_dot 0x0 vis=4 @-4,0
+            OplusModernStatusBarMobileView id=mobile_combo 0x0 vis=0 @-4,0
+              AlphaOptimizedLinearLayout id=mobile_group 0x0 vis=4 @-4,0
+                ImageView id=mobile_volte 0x0 vis=8 @-4,0
+                FrameLayout id=inout_container 0x0 vis=8 @-4,0
+                  ImageView id=mobile_in 0x0 vis=8 @-4,0
+                  ImageView id=mobile_out 0x0 vis=8 @-4,0
+                Space id=mobile_roaming_space 0x0 vis=0 @-4,0
+                ImageView id=mobile_roaming_large 0x0 vis=8 @-4,0
+                ConstraintLayout id=mobile_combo_real 0x0 vis=4 @-4,0
+                  TextView id=mobile_roaming_text 0x0 vis=8 @-4,0
+                  FrameLayout id=mobile_signal_data_outer 0x0 vis=0 @-4,0
+                    AnimatedImageView id=mobile_signal 0x0 vis=0 @-4,0
+                    ImageView id=data_inout 0x0 vis=8 @-4,0
+                  TextView id=mobile_type_text 0x0 vis=8 @-4,0
+                  ImageView id=mobile_type_image 0x0 vis=8 @-4,0
+              StatusBarIconView id=status_bar_dot 0x0 vis=0 @-4,0
+            OplusModernStatusBarWifiView id=wifi_combo 0x0 vis=0 @-4,0
+              AlphaOptimizedLinearLayout id=wifi_group 0x0 vis=0 @-4,0
+                FrameLayout id=inout_container 0x0 vis=8 @-4,0
+                  ImageView id=wifi_in 0x0 vis=8 @-4,0
+                  ImageView id=wifi_out 0x0 vis=8 @-4,0
+                FrameLayout id=wifi_combo 0x0 vis=0 @-4,0
+                  AlphaOptimizedImageView id=wifi_signal 0x0 vis=0 @-4,0
+                  AlphaOptimizedImageView id=wifi_inout 0x0 vis=0 @-4,0
+                  AlphaOptimizedImageView id=wifi_left 0x0 vis=8 @-4,0
+                  TextView id=wifi_left_tv 0x0 vis=8 @-4,0
+                View id=wifi_signal_spacer 0x0 vis=8 @-4,0
+                ViewStub id=connected_device_signals_stub 0x0 vis=8 @-4,0
+                View id=wifi_airplane_spacer 0x0 vis=8 @-4,0
+              StatusBarIconView id=status_bar_dot 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+        StatBatteryMeterView id=batteryRemainingIcon 0x0 vis=0 @-4,0
+          ImageView id=battery_charge_reverse 0x0 vis=8 @-4,0
+          FrameLayout id=battery_content 0x0 vis=8 @-4,0
+            LinearLayout id=- 0x0 vis=0 @-4,0
+              ProgressBar id=stat_battery_view 0x0 vis=0 @-4,0
+            TextView id=battery_text 0x0 vis=8 @-4,0
+          ImageView id=battery_icon_view 0x0 vis=8 @-4,0
+          ImageView id=battery_charge_icon 0x0 vis=8 @-4,0
+          TextView id=battery_percentage_view 0x0 vis=8 @-4,0
+view tree (shade window):
+  NotificationShadeWindowView id=legacy_window_root 1220x2712 vis=4 @0,0
+    FrameLayout id=pictorial_dynamic_view 0x0 vis=8 @0,0
+    OplusKgdImmersiveLockMaskView id=immersive_lock_mask_view 0x0 vis=8 @0,0
+      OplusKgdImmersiveMaskView$ImmersiveImageView id=- 0x0 vis=0 @0,0
+      View id=- 0x0 vis=0 @0,0
+    View id=communal_ui_stub 0x0 vis=8 @0,0
+    View id=oplus_background_mask 1220x2712 vis=0 @0,0
+    ScrimView id=scrim_behind 1220x2712 vis=0 @0,0
+    ScrimView id=scrim_notifications 1220x2712 vis=0 @0,0
+    LightRevealScrim id=light_reveal_scrim 0x0 vis=8 @0,0
+    OplusPanelViewPager id=panel_view_pager 1220x2712 vis=0 @0,0
+      NotificationPanelView id=notification_panel 1220x2712 vis=4 @0,0
+        UdfpsAccessibilityOverlayOverlappingTouchHandlingView id=keyguard_long_press 1220x2712 vis=0 @0,0
+        ViewStub id=keyguard_qs_user_switch_stub 0x0 vis=8 @0,0
+        FrameLayout id=plugin_frame 0x0 vis=8 @0,0
+        KeyguardEngineContainer id=keyguard_plugin_container 0x0 vis=8 @0,0
+        KeyguardSliderLayout id=keyguard_slider_layout 1220x2712 vis=0 @0,0
+        OplusImmersiveBgContainer id=oplus_capsule_immersive_bg_container 1220x2712 vis=4 @0,0
+        OplusKeyguardGradientMaskView id=oplus_kgd_immersed_mask 1220x2712 vis=0 @0,0
+        CustomOplusKeyguardStyleClock id=keyguard_style_clock 1220x2712 vis=4 @0,0
+          KeyguardPluginViewRoot id=- 1220x2712 vis=0 @0,0
+            KeyguardClockPluginContainer id=- 1220x2712 vis=0 @0,0
+              ClockViewRoot id=- 1220x2712 vis=4 @0,0
+                MyCustomizedFrameLayout id=text_clock_shell_wallpaper_dynamic_depth_video 1220x2712 vis=0 @0,0
+                FrameLayout id=text_clock_shell_material_container 1220x2712 vis=0 @0,0
+                  ShellMaterialContainer id=text_clock_shell_material_zone 1098x945 vis=0 @61,1003
+                MyCustomizedFrameLayout id=text_clock_shell_depth_field 1220x2712 vis=0 @0,0
+                FrameLayout id=text_clock_shell_time_container 1220x2712 vis=0 @0,0
+                  TextTimeZoneLayout id=text_clock_magazine_widget_time_zone 1098x461 vis=0 @61,271
+                    TextTimeTextView id=text_clock_magazine_clock_time 778x381 vis=0 @221,352
+                    TextDateInformationView id=text_clock_magazine_widget_date_information 508x84 vis=0 @356,291
+                      OplusHDRTextView id=date_text 278x82 vis=0 @370,291
+                      COUILinearLayout id=magazine_widget_extra 182x84 vis=0 @668,291
+                        OplusHDRImageView id=magazine_widget_extra_icon 81x81 vis=0 @668,295
+                        OplusHDRTextView id=magazine_widget_extra_msg 94x82 vis=0 @756,292
+            WidgetPluginContainer id=- 1220x2712 vis=0 @0,0
+              CustomConstraintLayout id=- 1220x2712 vis=0 @0,0
+                CustomRecyclerView id=recyclerView 1098x285 vis=0 @61,705
+                  WidgetItemContainer id=remote_view_container 542x271 vis=0 @68,712
+                    WidgetTransitionBlurView id=widget_transition_blur 0x0 vis=8 @68,712
+                    InstantCardView id=instant_card 474x203 vis=0 @102,746
+                      CardDelegator id=- 474x203 vis=0 @102,746
+                        d id=- 474x203 vis=0 @102,746
+                          Dn id=- 474x203 vis=0 @102,746
+                            Hb id=ref_65534 474x203 vis=0 @102,746
+                              m10 id=ref_3 474x203 vis=0 @102,746
+                            m10 id=ref_4 0x0 vis=8 @102,746
+                    WidgetShadowView id=widget_shadow 474x203 vis=0 @102,746
+                    DeleteIconView id=delete_icon 0x0 vis=8 @68,712
+                  WidgetItemContainer id=remote_view_container 271x271 vis=0 @610,712
+                    WidgetTransitionBlurView id=widget_transition_blur 0x0 vis=8 @610,712
+                    InstantCardView id=instant_card 203x203 vis=0 @644,746
+                      CardDelegator id=- 203x203 vis=0 @644,746
+                        d id=- 203x203 vis=0 @644,746
+                          Dn id=- 203x203 vis=0 @644,746
+                            Hb id=ref_65534 203x203 vis=0 @644,746
+                              m10 id=ref_3 203x203 vis=0 @644,746
+                    WidgetShadowView id=widget_shadow 203x203 vis=0 @644,746
+                    DeleteIconView id=delete_icon 0x0 vis=8 @610,712
+                  WidgetItemContainer id=remote_view_container 271x271 vis=0 @881,712
+                    WidgetTransitionBlurView id=widget_transition_blur 0x0 vis=8 @881,712
+                    InstantCardView id=instant_card 203x203 vis=0 @915,746
+                      CardDelegator id=- 203x203 vis=0 @915,746
+                        d id=- 203x203 vis=0 @915,746
+                          Dn id=- 203x203 vis=0 @915,746
+                            Hb id=ref_65534 203x203 vis=0 @915,746
+                              m10 id=ref_3 203x203 vis=0 @915,746
+                    WidgetShadowView id=widget_shadow 203x203 vis=0 @915,746
+                    DeleteIconView id=delete_icon 0x0 vis=8 @881,712
+                EditBoxView id=view_edit_border 0x0 vis=8 @0,0
+                View id=edit_background 0x0 vis=8 @0,0
+                ConstraintLayout id=add_widget_button_container 0x0 vis=8 @0,0
+                  ImageView id=iv_add_icon 0x0 vis=0 @0,0
+                  TextView id=tv_add_text 0x0 vis=0 @0,0
+                ConstraintLayout id=addWidgetTips 0x0 vis=8 @0,0
+                  AddButtonImageView id=ivAddIcon 0x0 vis=0 @0,0
+                  TextView id=tvAddText 0x0 vis=0 @0,0
+                  VerticalTextView id=verticalTips 0x0 vis=8 @0,0
+            BaseUIPluginContainer id=- 1220x2712 vis=0 @0,0
+              BaseUiViewRoot id=- 1220x2712 vis=0 @0,0
+        OplusKeyguardGradientMaskView id=oplus_kgd_capsule_mask 1220x2712 vis=0 @0,0
+        NotificationsQuickSettingsContainer id=notification_container_parent 1220x2712 vis=0 @0,0
+          FrameLayout id=qs_frame 1220x2712 vis=0 @0,0
+            OplusQSContainerImpl id=quick_settings_container 1220x2712 vis=0 @0,-2
+              View id=quick_settings_background 1142x0 vis=0 @39,-2
+              QsFakeLayout id=qs_fake_status_layout 1220x91 vis=4 @0,16
+                ConstraintLayout id=qs_carrier_left 1220x0 vis=0 @0,62
+                  FrameLayout id=qs_keyguard_fake_carrier_container 0x0 vis=4 @0,62
+                    StatusBarFakeFrame id=- 0x0 vis=0 @0,62
+                FrameLayout id=qs_fake_carrier_container 0x0 vis=0 @0,62
+                  CarrierFakeFrame id=- 0x0 vis=0 @0,62
+                ConstraintLayout id=qs_fake_left 1220x91 vis=0 @0,16
+                  FrameLayout id=qs_fake_clock_container 208x91 vis=0 @68,16
+                    ClockFakeFrame id=- 208x104 vis=0 @68,10
+                  FrameLayout id=qs_fake_notificationicon_container 974x91 vis=0 @246,16
+                    NotificationFakeFrame id=- 974x104 vis=0 @246,10
+                ConstraintLayout id=qs_fake_right 1220x91 vis=0 @0,16
+                  FrameLayout id=qs_fake_pricacy_container 11x91 vis=0 @1156,16
+                    StatusBarFakeFrame id=- 11x130 vis=0 @1156,-3
+                  FrameLayout id=qs_fake_statusicon_container 1142x91 vis=0 @0,16
+                    SystemIconFakeFrame id=- 1142x104 vis=0 @0,10
+                  FrameLayout id=qs_keyguard_fake_statusicon_container 0x0 vis=4 @1142,62
+                    StatusBarFakeFrame id=- 0x0 vis=0 @1142,62
+              OplusQuickStatusBarHeader id=header 1220x91 vis=0 @0,-2
+                LinearLayout id=qs_clock_container 547x91 vis=0 @-6,-128
+                  OplusSecondCarrierText id=qs_carrier_text 463x91 vis=0 @78,-128
+                ConstraintLayout id=quick_qs_status_icons 473x91 vis=0 @669,16
+                  Space id=cutout_space_view 66x91 vis=0 @873,16
+                  FrameLayout id=header_text_container 0x0 vis=8 @669,16
+                  ShadeCarrierGroup id=carrier_group 0x0 vis=8 @669,16
+                    AutoMarqueeTextView id=no_carrier_text 0x0 vis=8 @669,16
+                    ShadeCarrier id=carrier1 0x0 vis=0 @669,16
+                      AutoMarqueeTextView id=shade_carrier_text 0x0 vis=0 @669,16
+                      View id=spacer 0x0 vis=8 @669,16
+                      AlphaOptimizedLinearLayout id=mobile_combo 0x0 vis=8 @669,16
+                        FrameLayout id=- 0x0 vis=0 @669,16
+                          ImageView id=mobile_in 0x0 vis=8 @669,16
+                          ImageView id=mobile_out 0x0 vis=8 @669,16
+                        ImageView id=mobile_type 0x0 vis=8 @669,16
+                        Space id=mobile_roaming_space 0x0 vis=8 @669,16
+                        FrameLayout id=- 0x0 vis=0 @669,16
+                          AnimatedImageView id=mobile_signal 0x0 vis=0 @669,16
+                          ImageView id=mobile_roaming 0x0 vis=8 @669,16
+                    View id=shade_carrier_divider1 0x0 vis=8 @669,16
+                    ShadeCarrier id=carrier2 0x0 vis=8 @669,16
+                      AutoMarqueeTextView id=shade_carrier_text 0x0 vis=0 @669,16
+                      View id=spacer 0x0 vis=8 @669,16
+                      AlphaOptimizedLinearLayout id=mobile_combo 0x0 vis=8 @669,16
+                        FrameLayout id=- 0x0 vis=0 @669,16
+                          ImageView id=mobile_in 0x0 vis=8 @669,16
+                          ImageView id=mobile_out 0x0 vis=8 @669,16
+                        ImageView id=mobile_type 0x0 vis=8 @669,16
+                        Space id=mobile_roaming_space 0x0 vis=8 @669,16
+                        FrameLayout id=- 0x0 vis=0 @669,16
+                          AnimatedImageView id=mobile_signal 0x0 vis=0 @669,16
+                          ImageView id=mobile_roaming 0x0 vis=8 @669,16
+                    View id=shade_carrier_divider2 0x0 vis=8 @669,16
+                    ShadeCarrier id=carrier3 0x0 vis=8 @669,16
+                      AutoMarqueeTextView id=shade_carrier_text 0x0 vis=0 @669,16
+                      View id=spacer 0x0 vis=8 @669,16
+                      AlphaOptimizedLinearLayout id=mobile_combo 0x0 vis=8 @669,16
+                        FrameLayout id=- 0x0 vis=0 @669,16
+                          ImageView id=mobile_in 0x0 vis=8 @669,16
+                          ImageView id=mobile_out 0x0 vis=8 @669,16
+                        ImageView id=mobile_type 0x0 vis=8 @669,16
+                        Space id=mobile_roaming_space 0x0 vis=8 @669,16
+                        FrameLayout id=- 0x0 vis=0 @669,16
+                          AnimatedImageView id=mobile_signal 0x0 vis=0 @669,16
+                          ImageView id=mobile_roaming 0x0 vis=8 @669,16
+                  AlphaOptimizedLinearLayout id=icons 473x91 vis=0 @669,16
+                    OngoingPrivacyChip id=privacy_chip 0x91 vis=8 @900,16
+                      LaunchableLinearLayout id=icons_container 0x0 vis=0 @900,61
+                    StatusIconContainer id=statusIcons 272x91 vis=0 @870,16
+                      NetworkSpeedView id=network_speed 117x91 vis=0 @870,16
+                        TextView id=number 117x72 vis=0 @870,16
+                        TextView id=unit 117x65 vis=0 @870,42
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      StatIconView id=- 0x0 vis=8 @870,61
+                      SingleBindableStatusBarIconView id=- 0x0 vis=0 @870,61
+                        ImageView id=icon_view 0x0 vis=0 @870,61
+                        StatusBarIconView id=status_bar_dot 0x0 vis=0 @870,61
+                      OplusSingleBindableStatusBarComposeIconView id=- 0x0 vis=0 @870,61
+                        ComposeView id=compose_view 0x0 vis=4 @870,61
+                          AndroidComposeView id=- 0x0 vis=0 @870,61
+                            View id=- 0x0 vis=0 @870,61
+                        StatusBarIconView id=status_bar_dot 0x0 vis=4 @870,61
+                      OplusModernStatusBarMobileView id=mobile_combo 74x70 vis=0 @987,26
+                        AlphaOptimizedLinearLayout id=mobile_group 74x70 vis=0 @987,26
+                          ImageView id=mobile_volte 0x0 vis=8 @987,26
+                          FrameLayout id=inout_container 0x0 vis=8 @987,26
+                            ImageView id=mobile_in 0x0 vis=8 @987,26
+                            ImageView id=mobile_out 0x0 vis=8 @987,26
+                          Space id=mobile_roaming_space 7x70 vis=0 @987,26
+                          ImageView id=mobile_roaming_large 0x0 vis=8 @987,26
+                          ConstraintLayout id=mobile_combo_real 67x70 vis=0 @994,26
+                            TextView id=mobile_roaming_text 0x0 vis=8 @994,26
+                            FrameLayout id=mobile_signal_data_outer 67x70 vis=0 @994,26
+                              AnimatedImageView id=mobile_signal 67x56 vis=0 @994,33
+                              ImageView id=data_inout 0x0 vis=8 @994,26
+                            TextView id=mobile_type_text 0x0 vis=8 @994,26
+                            ImageView id=mobile_type_image 0x0 vis=8 @994,26
+                        StatusBarIconView id=status_bar_dot 70x70 vis=0 @987,26
+                      OplusModernStatusBarWifiView id=wifi_combo 81x70 vis=0 @1061,26
+                        AlphaOptimizedLinearLayout id=wifi_group 81x70 vis=0 @1061,26
+                          FrameLayout id=inout_container 0x0 vis=8 @1061,26
+                            ImageView id=wifi_in 0x0 vis=8 @1061,26
+                            ImageView id=wifi_out 0x0 vis=8 @1061,26
+                          FrameLayout id=wifi_combo 81x56 vis=0 @1061,33
+                            AlphaOptimizedImageView id=wifi_signal 72x53 vis=0 @1070,33
+                            AlphaOptimizedImageView id=wifi_inout 81x56 vis=0 @1061,33
+                            AlphaOptimizedImageView id=wifi_left 0x0 vis=8 @1061,33
+                            TextView id=wifi_left_tv 0x0 vis=8 @1061,33
+                          View id=wifi_signal_spacer 0x0 vis=8 @1061,26
+                          ViewStub id=connected_device_signals_stub 0x0 vis=8 @1061,26
+                          View id=wifi_airplane_spacer 0x0 vis=8 @1061,26
+                        StatusBarIconView id=status_bar_dot 70x70 vis=8 @1061,26
+                      StatIconView id=- 0x0 vis=8 @870,61
+                  StatBatteryMeterView id=batteryRemainingIcon 0x91 vis=0 @1142,16
+                    ImageView id=battery_charge_reverse 0x0 vis=8 @1142,16
+                    FrameLayout id=battery_content 0x0 vis=8 @1142,16
+                      LinearLayout id=- 0x0 vis=0 @1142,16
+                        ProgressBar id=stat_battery_view 0x0 vis=0 @1142,16
+                      TextView id=battery_text 0x0 vis=8 @1142,16
+                    ImageView id=battery_icon_view 0x0 vis=8 @1142,16
+                    ImageView id=battery_charge_icon 0x0 vis=8 @1142,16
+                    TextView id=battery_percentage_view 0x0 vis=8 @1142,16
+              OplusQSFooterImpl id=qs_footer 1220x200 vis=0 @0,145
+                ConstraintLayout id=settings_button_container 1220x200 vis=0 @0,145
+                  QsClock id=qs_footer_clock 160x54 vis=0 @84,24
+                  OplusQSCarrierText id=qs_footer_carrier_text 0x42 vis=4 @1136,303
+                  OplusQSDateView id=oplus_date 567x76 vis=0 @244,17
+                  SpotLightFrameLayout id=more_button 119x119 vis=8 @1017,145
+                    AlphaOptimizedImageView id=more_button_icon 119x119 vis=0 @1017,145
+                  SpotLightFrameLayout id=settings_button 119x119 vis=0 @1017,145
+                    AlphaOptimizedImageView id=settings_button_icon 119x119 vis=0 @1017,145
+                  OplusQSMultiUserSwitch id=multi_user_switch 0x0 vis=8 @0,145
+                    ImageView id=multi_user_avatar 0x0 vis=0 @0,145
+              OplusQSTileMediaContainer id=oplus_qs_tile_media_container 1220x805 vis=0 @0,327
+                LinearLayout id=media_container 498x518 vis=0 @184,379
+                  OplusQsNormalMediaPanelView id=oplus_qs_media_panel 498x518 vis=0 @184,379
+                    View id=bg 498x518 vis=0 @184,379
+                    ConstraintLayout id=oplus_qs_media_panel_layout 498x518 vis=0 @184,379
+                      AppCompatImageView id=oplus_media_cover_image 147x147 vis=0 @223,418
+                      ImageButton id=oplus_media_output_switch_btn 84x84 vis=0 @476,418
+                      TextView id=oplus_media_panel_defaulttip 400x66 vis=0 @223,585
+                      View id=oplus_media_container_couiseekbar_placeholder 421x35 vis=4 @223,587
+                      View id=oplus_media_container_seekbar_placeholder 421x66 vis=4 @223,562
+                      TextView id=oplus_media_panel_title 421x66 vis=4 @223,562
+                      TextView id=oplus_media_panel_text 421x57 vis=4 @223,615
+                      View id=oplus_media_volume_seekbar_placeholder 400x84 vis=4 @223,687
+                      View id=oplus_media_favorite_placeholder 49x84 vis=4 @184,687
+                      View id=oplus_media_lyric_placeholder 49x84 vis=4 @543,687
+                      OplusLottieButton id=oplus_media_panel_action_pre 84x84 vis=0 @223,687
+                        EffectiveAnimationView id=- 84x84 vis=4 @223,687
+                        ImageView id=- 84x84 vis=0 @223,687
+                      OplusQsPlayPauseButton id=oplus_media_panel_action_play_or_pause 84x84 vis=0 @349,687
+                        EffectiveAnimationView id=- 84x84 vis=4 @349,687
+                        ImageView id=- 84x84 vis=0 @349,687
+                      View id=oplus_media_output_placeholder 84x84 vis=4 @349,687
+                      OplusDotProgressBar id=oplus_dot_animation 0x0 vis=8 @184,379
+                        LinearLayout id=- 0x0 vis=0 @184,379
+                          View id=- 0x0 vis=0 @184,379
+                          View id=- 0x0 vis=0 @184,379
+                          View id=- 0x0 vis=0 @184,379
+                      View id=oplus_media_blur_overlay_placeholder 428x287 vis=4 @212,536
+                      OplusLottieButton id=oplus_media_panel_action_next 84x84 vis=0 @476,687
+                        EffectiveAnimationView id=- 84x84 vis=4 @476,687
+                        ImageView id=- 84x84 vis=0 @476,687
+                Guideline id=guide_line 0x0 vis=8 @610,327
+                LinearLayout id=hl_tile_one_holder 498x231 vis=0 @184,924
+                  OplusQSHighlightTileViewImpl id=0x3f 498x231 vis=0 @184,924
+                    FrameLayout id=- 498x231 vis=0 @184,924
+                      ImageView id=qs_tile_bg 498x231 vis=0 @184,924
+                      OplusQSIconViewImpl id=- 168x84 vis=0 @189,985
+                        QSLottieAnimationView id=qs_icon 168x84 vis=0 @189,985
+                      ImageView id=- 0x0 vis=8 @184,924
+                      ButtonRelativeLayout id=- 344x231 vis=0 @307,924
+                        LinearLayout id=label_group 225x231 vis=0 @307,924
+                          TextSwitcher id=tile_label 117x231 vis=0 @307,924
+                            TextView id=- 0x70 vis=8 @307,988
+                            TextView id=- 117x70 vis=0 @307,988
+                          ImageView id=restricted_padlock 0x0 vis=8 @307,924
+                        LinearLayout id=expand_indicator_container 119x231 vis=0 @487,924
+                          ImageView id=expand_indicator 84x84 vis=0 @498,982
+                LinearLayout id=hl_tile_two_holder 498x231 vis=0 @638,924
+                  OplusQSHighlightTileViewImpl id=0x40 498x231 vis=0 @638,924
+                    FrameLayout id=- 498x231 vis=0 @638,924
+                      ImageView id=qs_tile_bg 498x231 vis=0 @638,924
+                      OplusQSIconViewImpl id=- 168x84 vis=0 @643,985
+                        QSLottieAnimationView id=qs_icon 168x84 vis=0 @643,985
+                      ImageView id=- 0x0 vis=8 @638,924
+                      ButtonRelativeLayout id=- 344x231 vis=0 @761,924
+                        LinearLayout id=label_group 225x231 vis=0 @761,924
+                          TextSwitcher id=tile_label 225x231 vis=0 @761,924
+                            TextView id=- 0x70 vis=8 @761,988
+                            TextView id=- 225x128 vis=0 @761,965
+                          ImageView id=restricted_padlock 0x0 vis=8 @761,924
+                        LinearLayout id=expand_indicator_container 119x231 vis=0 @941,924
+                          ImageView id=expand_indicator 84x84 vis=0 @952,982
+                ConstraintLayout id=seekbar_container 498x518 vis=0 @638,379
+                  OplusQsToggleSliderLayout id=brightness_seekbar_container 221x518 vis=0 @638,379
+                    OplusQsVerticalSeekBar id=vertical_seekbar 221x518 vis=0 @638,379
+                    ClipBrightnessView id=- 126x126 vis=0 @676,664
+                  OplusQsToggleSliderLayout id=volume_seekbar_container 221x518 vis=0 @860,379
+                    OplusQsVerticalSeekBar id=vertical_seekbar 221x518 vis=0 @860,379
+                    OplusQsVolumeIconView id=- 126x126 vis=0 @897,664
+              OplusQSPanelContainer id=expanded_qs_scroll_view 1220x924 vis=0 @0,1188
+                QuickQSPanel id=quick_qs_panel 1220x168 vis=0 @122,1205
+                  OplusHeaderTileLayout id=qqs_tile_layout 1052x168 vis=0 @189,1205
+                    OplusQSTileBaseViewImpl id=- 168x168 vis=0 @189,1205
+                      OplusQSTileBaseView$SpotLightIconFrame id=- 168x168 vis=0 @189,1205
+                        ImageView id=qs_tile_bg 168x168 vis=0 @189,1205
+                        OplusQSIconViewImpl id=- 168x84 vis=0 @194,1241
+                          QSLottieAnimationView id=qs_icon 168x84 vis=0 @194,1241
+                    OplusQSTileBaseViewImpl id=- 168x168 vis=0 @366,1205
+                      OplusQSTileBaseView$SpotLightIconFrame id=- 168x168 vis=0 @366,1205
+                        ImageView id=qs_tile_bg 168x168 vis=0 @366,1205
+                        OplusQSIconViewImpl id=- 168x84 vis=0 @371,1241
+                          QSLottieAnimationView id=qs_icon 168x84 vis=0 @371,1241
+                    OplusQSTileBaseViewImpl id=- 168x168 vis=0 @543,1205
+                      OplusQSTileBaseView$SpotLightIconFrame id=- 168x168 vis=0 @543,1205
+                        ImageView id=qs_tile_bg 168x168 vis=0 @543,1205
+                        OplusQSIconViewImpl id=- 168x84 vis=0 @548,1241
+                          QSLottieAnimationView id=qs_icon 168x84 vis=0 @548,1241
+                    OplusQSTileBaseViewImpl id=- 168x168 vis=0 @720,1205
+                      OplusQSTileBaseView$SpotLightIconFrame id=- 168x168 vis=0 @720,1205
+                        ImageView id=qs_tile_bg 168x168 vis=0 @720,1205
+                        OplusQSIconViewImpl id=- 168x84 vis=0 @725,1241
+                          QSLottieAnimationView id=qs_icon 168x84 vis=0 @725,1241
+                    OplusQSTileBaseViewImpl id=- 168x168 vis=0 @896,1205
+                      OplusQSTileBaseView$SpotLightIconFrame id=- 168x168 vis=0 @896,1205
+                        ImageView id=qs_tile_bg 168x168 vis=0 @896,1205
+                        OplusQSIconViewImpl id=- 168x84 vis=0 @902,1241
+                          QSLottieAnimationView id=qs_icon 168x84 vis=0 @902,1241
+                QSPanel id=quick_settings_panel 1220x924 vis=4 @122,1280
+                  PagedTileLayout id=qs_pager 1220x959 vis=0 @122,1252
+                    SideLabelTileLayout id=tile_page 1220x924 vis=0 @122,1280
+                      OplusQSTileViewImpl id=0x28 287x308 vis=0 @142,1275
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @184,1275
+                          ImageView id=qs_tile_bg 182x182 vis=0 @184,1275
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @184,1314
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @184,1314
+                          ImageView id=- 0x0 vis=8 @184,1275
+                        ButtonRelativeLayout id=- 287x126 vis=0 @142,1420
+                          LinearLayout id=label_group 192x47 vis=0 @180,1432
+                            TextView id=tile_label 167x47 vis=0 @180,1432
+                            ImageView id=restricted_padlock 0x0 vis=8 @180,1432
+                            ImageView id=expand_indicator 18x47 vis=0 @319,1432
+                          TextView id=app_label 0x43 vis=8 @256,1469
+                      OplusQSTileViewImpl id=0x29 287x308 vis=0 @319,1275
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @360,1275
+                          ImageView id=qs_tile_bg 182x182 vis=0 @360,1275
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @360,1314
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @360,1314
+                          ImageView id=- 0x0 vis=8 @360,1275
+                        ButtonRelativeLayout id=- 287x126 vis=0 @319,1420
+                          LinearLayout id=label_group 113x47 vis=0 @388,1432
+                            TextView id=tile_label 113x47 vis=0 @388,1432
+                            ImageView id=restricted_padlock 0x0 vis=8 @388,1432
+                            ImageView id=expand_indicator 0x0 vis=8 @388,1432
+                          TextView id=app_label 0x43 vis=8 @433,1469
+                      OplusQSTileViewImpl id=0x2a 287x308 vis=0 @496,1275
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @537,1275
+                          ImageView id=qs_tile_bg 182x182 vis=0 @537,1275
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @537,1314
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @537,1314
+                          ImageView id=- 0x0 vis=8 @537,1275
+                        ButtonRelativeLayout id=- 287x126 vis=0 @496,1420
+                          LinearLayout id=label_group 135x47 vis=0 @556,1432
+                            TextView id=tile_label 110x47 vis=0 @556,1432
+                            ImageView id=restricted_padlock 0x0 vis=8 @556,1432
+                            ImageView id=expand_indicator 18x47 vis=0 @650,1432
+                          TextView id=app_label 0x43 vis=8 @610,1469
+                      OplusQSTileViewImpl id=0x2b 287x308 vis=0 @672,1275
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @714,1275
+                          ImageView id=qs_tile_bg 182x182 vis=0 @714,1275
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @714,1314
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @714,1314
+                          ImageView id=- 0x0 vis=8 @714,1275
+                        ButtonRelativeLayout id=- 287x126 vis=0 @672,1420
+                          LinearLayout id=label_group 109x47 vis=0 @744,1432
+                            TextView id=tile_label 109x47 vis=0 @744,1432
+                            ImageView id=restricted_padlock 0x0 vis=8 @744,1432
+                            ImageView id=expand_indicator 0x0 vis=8 @744,1432
+                          TextView id=app_label 0x43 vis=8 @787,1469
+                      OplusQSTileViewImpl id=0x2c 287x308 vis=0 @150,1521
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @192,1521
+                          ImageView id=qs_tile_bg 182x182 vis=0 @192,1521
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @192,1560
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @192,1560
+                          ImageView id=- 0x0 vis=8 @192,1521
+                        ButtonRelativeLayout id=- 287x126 vis=0 @150,1667
+                          LinearLayout id=label_group 217x89 vis=0 @178,1678
+                            TextView id=tile_label 217x89 vis=0 @178,1678
+                            ImageView id=restricted_padlock 0x0 vis=8 @178,1678
+                            ImageView id=expand_indicator 0x0 vis=8 @178,1678
+                          TextView id=app_label 0x43 vis=8 @264,1716
+                      OplusQSTileViewImpl id=0x2d 287x308 vis=0 @380,1521
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @421,1521
+                          ImageView id=qs_tile_bg 182x182 vis=0 @421,1521
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @421,1560
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @421,1560
+                          ImageView id=- 0x0 vis=8 @421,1521
+                        ButtonRelativeLayout id=- 287x126 vis=0 @380,1667
+                          LinearLayout id=label_group 217x47 vis=0 @408,1678
+                            TextView id=tile_label 217x47 vis=0 @408,1678
+                            ImageView id=restricted_padlock 0x0 vis=8 @408,1678
+                            ImageView id=expand_indicator 0x0 vis=8 @408,1678
+                          TextView id=app_label 217x43 vis=0 @408,1716
+                      OplusQSTileViewImpl id=0x2e 287x308 vis=0 @609,1521
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @651,1521
+                          ImageView id=qs_tile_bg 182x182 vis=0 @651,1521
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @651,1560
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @651,1560
+                          ImageView id=- 0x0 vis=8 @651,1521
+                        ButtonRelativeLayout id=- 287x126 vis=0 @609,1667
+                          LinearLayout id=label_group 217x89 vis=0 @637,1678
+                            TextView id=tile_label 217x89 vis=0 @637,1678
+                            ImageView id=restricted_padlock 0x0 vis=8 @637,1678
+                            ImageView id=expand_indicator 0x0 vis=8 @637,1678
+                          TextView id=app_label 0x43 vis=8 @724,1716
+                      OplusQSTileViewImpl id=0x2f 287x308 vis=0 @839,1521
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @880,1521
+                          ImageView id=qs_tile_bg 182x182 vis=0 @880,1521
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @880,1560
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @880,1560
+                          ImageView id=- 0x0 vis=8 @880,1521
+                        ButtonRelativeLayout id=- 287x126 vis=0 @839,1667
+                          LinearLayout id=label_group 217x89 vis=0 @867,1678
+                            TextView id=tile_label 217x89 vis=0 @867,1678
+                            ImageView id=restricted_padlock 0x0 vis=8 @867,1678
+                            ImageView id=expand_indicator 0x0 vis=8 @867,1678
+                          TextView id=app_label 0x43 vis=8 @953,1716
+                      OplusQSTileViewImpl id=0x30 287x308 vis=0 @150,1768
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @192,1768
+                          ImageView id=qs_tile_bg 182x182 vis=0 @192,1768
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @192,1807
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @192,1807
+                          ImageView id=- 0x0 vis=8 @192,1768
+                        ButtonRelativeLayout id=- 287x126 vis=0 @150,1913
+                          LinearLayout id=label_group 217x89 vis=0 @178,1924
+                            TextView id=tile_label 192x89 vis=0 @178,1924
+                            ImageView id=restricted_padlock 0x0 vis=8 @178,1924
+                            ImageView id=expand_indicator 18x89 vis=0 @337,1924
+                          TextView id=app_label 0x43 vis=8 @264,1962
+                      OplusQSTileViewImpl id=0x31 287x308 vis=0 @380,1768
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @421,1768
+                          ImageView id=qs_tile_bg 182x182 vis=0 @421,1768
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @421,1807
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @421,1807
+                          ImageView id=- 0x0 vis=8 @421,1768
+                        ButtonRelativeLayout id=- 287x126 vis=0 @380,1913
+                          LinearLayout id=label_group 217x89 vis=0 @408,1924
+                            TextView id=tile_label 192x89 vis=0 @408,1924
+                            ImageView id=restricted_padlock 0x0 vis=8 @408,1924
+                            ImageView id=expand_indicator 18x89 vis=0 @567,1924
+                          TextView id=app_label 0x43 vis=8 @494,1962
+                      OplusQSTileViewImpl id=0x32 287x308 vis=0 @609,1768
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @651,1768
+                          ImageView id=qs_tile_bg 182x182 vis=0 @651,1768
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @651,1807
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @651,1807
+                          ImageView id=- 0x0 vis=8 @651,1768
+                        ButtonRelativeLayout id=- 287x126 vis=0 @609,1913
+                          LinearLayout id=label_group 201x47 vis=0 @644,1924
+                            TextView id=tile_label 201x47 vis=0 @644,1924
+                            ImageView id=restricted_padlock 0x0 vis=8 @644,1924
+                            ImageView id=expand_indicator 0x0 vis=8 @644,1924
+                          TextView id=app_label 0x43 vis=8 @724,1962
+                      OplusQSTileViewImpl id=0x33 287x308 vis=0 @839,1768
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @880,1768
+                          ImageView id=qs_tile_bg 182x182 vis=0 @880,1768
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @880,1807
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @880,1807
+                          ImageView id=- 0x0 vis=8 @880,1768
+                        ButtonRelativeLayout id=- 287x126 vis=0 @839,1913
+                          LinearLayout id=label_group 217x89 vis=0 @867,1924
+                            TextView id=tile_label 217x89 vis=0 @867,1924
+                            ImageView id=restricted_padlock 0x0 vis=8 @867,1924
+                            ImageView id=expand_indicator 0x0 vis=8 @867,1924
+                          TextView id=app_label 0x43 vis=8 @953,1962
+                    SideLabelTileLayout id=tile_page 1220x924 vis=0 @1098,1280
+                      OplusQSTileViewImpl id=0x34 287x308 vis=0 @1126,1280
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @1168,1280
+                          ImageView id=qs_tile_bg 182x182 vis=0 @1168,1280
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @1168,1320
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @1168,1320
+                          ImageView id=- 0x0 vis=8 @1168,1280
+                        ButtonRelativeLayout id=- 287x126 vis=0 @1126,1426
+                          LinearLayout id=label_group 200x47 vis=0 @1160,1437
+                            TextView id=tile_label 200x47 vis=0 @1160,1437
+                            ImageView id=restricted_padlock 0x0 vis=8 @1160,1437
+                            ImageView id=expand_indicator 0x0 vis=8 @1160,1437
+                          TextView id=app_label 0x43 vis=8 @1240,1475
+                      OplusQSTileViewImpl id=0x35 287x308 vis=0 @1356,1280
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @1397,1280
+                          ImageView id=qs_tile_bg 182x182 vis=0 @1397,1280
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @1397,1320
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @1397,1320
+                          ImageView id=- 0x0 vis=8 @1397,1280
+                        ButtonRelativeLayout id=- 287x126 vis=0 @1356,1426
+                          LinearLayout id=label_group 217x89 vis=0 @1384,1437
+                            TextView id=tile_label 192x89 vis=0 @1384,1437
+                            ImageView id=restricted_padlock 0x0 vis=8 @1384,1437
+                            ImageView id=expand_indicator 18x89 vis=0 @1543,1437
+                          TextView id=app_label 0x43 vis=8 @1470,1475
+                      OplusQSTileViewImpl id=0x36 287x308 vis=0 @1585,1280
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @1627,1280
+                          ImageView id=qs_tile_bg 182x182 vis=0 @1627,1280
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @1627,1320
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @1627,1320
+                          ImageView id=- 0x0 vis=8 @1627,1280
+                        ButtonRelativeLayout id=- 287x126 vis=0 @1585,1426
+                          LinearLayout id=label_group 217x89 vis=0 @1613,1437
+                            TextView id=tile_label 192x89 vis=0 @1613,1437
+                            ImageView id=restricted_padlock 0x0 vis=8 @1613,1437
+                            ImageView id=expand_indicator 18x89 vis=0 @1772,1437
+                          TextView id=app_label 0x43 vis=8 @1700,1475
+                      OplusQSTileViewImpl id=0x37 287x308 vis=0 @1815,1280
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @1856,1280
+                          ImageView id=qs_tile_bg 182x182 vis=0 @1856,1280
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @1856,1320
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @1856,1320
+                          ImageView id=- 0x0 vis=8 @1856,1280
+                        ButtonRelativeLayout id=- 287x126 vis=0 @1815,1426
+                          LinearLayout id=label_group 217x89 vis=0 @1843,1437
+                            TextView id=tile_label 192x89 vis=0 @1843,1437
+                            ImageView id=restricted_padlock 0x0 vis=8 @1843,1437
+                            ImageView id=expand_indicator 18x89 vis=0 @2002,1437
+                          TextView id=app_label 0x43 vis=8 @1929,1475
+                      OplusQSTileViewImpl id=0x38 287x308 vis=0 @1126,1521
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @1168,1521
+                          ImageView id=qs_tile_bg 182x182 vis=0 @1168,1521
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @1168,1560
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @1168,1560
+                          ImageView id=- 0x0 vis=8 @1168,1521
+                        ButtonRelativeLayout id=- 287x126 vis=0 @1126,1667
+                          LinearLayout id=label_group 178x47 vis=0 @1169,1678
+                            TextView id=tile_label 178x47 vis=0 @1169,1678
+                            ImageView id=restricted_padlock 0x0 vis=8 @1169,1678
+                            ImageView id=expand_indicator 0x0 vis=8 @1169,1678
+                          TextView id=app_label 0x43 vis=8 @1240,1716
+                      OplusQSTileViewImpl id=0x39 287x308 vis=0 @1356,1521
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @1397,1521
+                          ImageView id=qs_tile_bg 182x182 vis=0 @1397,1521
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @1397,1560
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @1397,1560
+                          ImageView id=- 0x0 vis=8 @1397,1521
+                        ButtonRelativeLayout id=- 287x126 vis=0 @1356,1667
+                          LinearLayout id=label_group 68x47 vis=0 @1443,1678
+                            TextView id=tile_label 68x47 vis=0 @1443,1678
+                            ImageView id=restricted_padlock 0x0 vis=8 @1443,1678
+                            ImageView id=expand_indicator 0x0 vis=8 @1443,1678
+                          TextView id=app_label 0x43 vis=8 @1470,1716
+                      OplusQSTileViewImpl id=0x3a 287x308 vis=0 @1585,1521
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @1627,1521
+                          ImageView id=qs_tile_bg 182x182 vis=0 @1627,1521
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @1627,1560
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @1627,1560
+                          ImageView id=- 0x0 vis=8 @1627,1521
+                        ButtonRelativeLayout id=- 287x126 vis=0 @1585,1667
+                          LinearLayout id=label_group 217x89 vis=0 @1613,1678
+                            TextView id=tile_label 217x89 vis=0 @1613,1678
+                            ImageView id=restricted_padlock 0x0 vis=8 @1613,1678
+                            ImageView id=expand_indicator 0x0 vis=8 @1613,1678
+                          TextView id=app_label 0x43 vis=8 @1700,1716
+                      OplusQSTileViewImpl id=0x3b 287x308 vis=0 @1815,1521
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @1856,1521
+                          ImageView id=qs_tile_bg 182x182 vis=0 @1856,1521
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @1856,1560
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @1856,1560
+                          ImageView id=- 0x0 vis=8 @1856,1521
+                        ButtonRelativeLayout id=- 287x126 vis=0 @1815,1667
+                          LinearLayout id=label_group 197x47 vis=0 @1851,1678
+                            TextView id=tile_label 197x47 vis=0 @1851,1678
+                            ImageView id=restricted_padlock 0x0 vis=8 @1851,1678
+                            ImageView id=expand_indicator 0x0 vis=8 @1851,1678
+                          TextView id=app_label 0x43 vis=8 @1929,1716
+                      OplusQSTileViewImpl id=0x3c 287x308 vis=0 @1126,1768
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @1168,1768
+                          ImageView id=qs_tile_bg 182x182 vis=0 @1168,1768
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @1168,1807
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @1168,1807
+                          ImageView id=- 0x0 vis=8 @1168,1768
+                        ButtonRelativeLayout id=- 287x126 vis=0 @1126,1913
+                          LinearLayout id=label_group 217x89 vis=0 @1154,1924
+                            TextView id=tile_label 217x89 vis=0 @1154,1924
+                            ImageView id=restricted_padlock 0x0 vis=8 @1154,1924
+                            ImageView id=expand_indicator 0x0 vis=8 @1154,1924
+                          TextView id=app_label 0x43 vis=8 @1240,1962
+                      OplusQSTileViewImpl id=0x3d 287x308 vis=0 @1356,1768
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @1397,1768
+                          ImageView id=qs_tile_bg 182x182 vis=0 @1397,1768
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @1397,1807
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @1397,1807
+                          ImageView id=- 0x0 vis=8 @1397,1768
+                        ButtonRelativeLayout id=- 287x126 vis=0 @1356,1913
+                          LinearLayout id=label_group 143x47 vis=0 @1413,1924
+                            TextView id=tile_label 143x47 vis=0 @1413,1924
+                            ImageView id=restricted_padlock 0x0 vis=8 @1413,1924
+                            ImageView id=expand_indicator 0x0 vis=8 @1413,1924
+                          TextView id=app_label 143x43 vis=0 @1413,1962
+                      OplusQSTileViewImpl id=0x3e 287x308 vis=0 @1585,1768
+                        OplusQSTileBaseView$SpotLightIconFrame id=- 182x182 vis=0 @1627,1768
+                          ImageView id=qs_tile_bg 182x182 vis=0 @1627,1768
+                          OplusQSIconViewImpl id=- 182x84 vis=0 @1627,1807
+                            QSLottieAnimationView id=qs_icon 182x84 vis=0 @1627,1807
+                          ImageView id=- 0x0 vis=8 @1627,1768
+                        ButtonRelativeLayout id=- 287x126 vis=0 @1585,1913
+                          LinearLayout id=label_group 217x89 vis=0 @1613,1924
+                            TextView id=tile_label 217x89 vis=0 @1613,1924
+                            ImageView id=restricted_padlock 0x0 vis=8 @1613,1924
+                            ImageView id=expand_indicator 0x0 vis=8 @1613,1924
+                          TextView id=app_label 0x43 vis=8 @1700,1962
+              OplusQSBottomImpl id=qs_bottom 1220x21 vis=0 @122,1358
+                OplusQSPageIndicator id=bottom_page_indicator 84x21 vis=0 @576,1358
+                LinearLayout id=qs_brightness 0x0 vis=8 @122,1297
+                  OplusToggleSliderView id=brightness_slider 0x0 vis=0 @122,1297
+                    LinearLayout id=slider_container 0x0 vis=0 @122,1297
+                      OplusToggleSeekBar id=slider 0x0 vis=0 @122,1297
+                    RelativeLayout id=brightness_icon_container 0x0 vis=0 @122,1297
+                      ClipBrightnessView id=brightness_icon 0x0 vis=0 @122,1297
+                    TextView id=high_power_consumption 0x0 vis=8 @122,1297
+                    CheckBox id=brightness_auto_icon 0x0 vis=0 @122,1297
+                TextView id=qs_footer_security 0x0 vis=8 @122,1358
+              MyDevicePanel id=mydevice_panel 1052x0 vis=4 @610,-2
+              OplusQSCustomizer id=qs_customize 0x0 vis=8 @0,-2
+                FrameLayout id=customize_container 0x0 vis=0 @0,-2
+                  View id=customizer_transparent_view 0x0 vis=0 @0,-2
+                  AlphaOptimizedLinearLayout id=- 0x0 vis=0 @0,-2
+                    OplusQSCustomizerToolbar id=customizer_toolbar 0x0 vis=0 @0,-2
+                      SpotLightFrameLayout id=back_button 0x0 vis=0 @0,-2
+                        AlphaOptimizedImageView id=back_button_icon 0x0 vis=0 @0,-2
+                      TextView id=title 0x0 vis=0 @0,-2
+                      TextView id=sub_title 0x0 vis=0 @0,-2
+                      SpotLightFrameLayout id=more_button 0x0 vis=0 @0,-2
+                        AlphaOptimizedImageView id=more_button_icon 0x0 vis=0 @0,-2
+                    ConstraintLayout id=- 0x0 vis=0 @0,-2
+                      View id=top_part_layout_background_view 0x0 vis=0 @0,-2
+                      RecyclerView id=list_highlight 0x0 vis=0 @0,-2
+                      LinearLayout id=top_part_layout 0x0 vis=0 @0,-2
+                        RecyclerView id=list_top 0x0 vis=0 @0,-2
+                        RelativeLayout id=indicator_top_layout 0x0 vis=0 @0,-2
+                          OplusQSPageIndicator id=indicator_top 0x0 vis=0 @0,-2
+                          TextView id=limit_number_hint 0x0 vis=4 @0,-2
+                    RelativeLayout id=bottom_part_layout 0x0 vis=0 @0,-2
+                      TextView id=more_tiles_label 0x0 vis=0 @0,-2
+                      RecyclerView id=list_bottom 0x0 vis=0 @0,-2
+                      OplusQSPageIndicator id=indicator_bottom 0x0 vis=0 @0,-2
+                View id=nav_bar_background 0x0 vis=8 @0,-2
+          LinearLayout id=split_shade_status_bar 0x0 vis=8 @0,0
+            LinearLayout id=rightLayout 0x0 vis=0 @0,0
+              OplusSecondCarrierText id=qs_carrier_text 0x0 vis=0 @-6,-144
+              ConstraintLayout id=quick_qs_status_icons 0x0 vis=0 @-4,0
+                Space id=cutout_space_view 0x0 vis=8 @-4,0
+                FrameLayout id=header_text_container 0x0 vis=8 @-4,0
+                ShadeCarrierGroup id=carrier_group 0x0 vis=8 @-4,0
+                  AutoMarqueeTextView id=no_carrier_text 0x0 vis=8 @-4,0
+                  ShadeCarrier id=carrier1 0x0 vis=0 @-4,0
+                    AutoMarqueeTextView id=shade_carrier_text 0x0 vis=0 @-4,0
+                    View id=spacer 0x0 vis=8 @-4,0
+                    AlphaOptimizedLinearLayout id=mobile_combo 0x0 vis=8 @-4,0
+                      FrameLayout id=- 0x0 vis=0 @-4,0
+                        ImageView id=mobile_in 0x0 vis=8 @-4,0
+                        ImageView id=mobile_out 0x0 vis=8 @-4,0
+                      ImageView id=mobile_type 0x0 vis=8 @-4,0
+                      Space id=mobile_roaming_space 0x0 vis=8 @-4,0
+                      FrameLayout id=- 0x0 vis=0 @-4,0
+                        AnimatedImageView id=mobile_signal 0x0 vis=0 @-4,0
+                        ImageView id=mobile_roaming 0x0 vis=8 @-4,0
+                  View id=shade_carrier_divider1 0x0 vis=8 @-4,0
+                  ShadeCarrier id=carrier2 0x0 vis=8 @-4,0
+                    AutoMarqueeTextView id=shade_carrier_text 0x0 vis=0 @-4,0
+                    View id=spacer 0x0 vis=8 @-4,0
+                    AlphaOptimizedLinearLayout id=mobile_combo 0x0 vis=8 @-4,0
+                      FrameLayout id=- 0x0 vis=0 @-4,0
+                        ImageView id=mobile_in 0x0 vis=8 @-4,0
+                        ImageView id=mobile_out 0x0 vis=8 @-4,0
+                      ImageView id=mobile_type 0x0 vis=8 @-4,0
+                      Space id=mobile_roaming_space 0x0 vis=8 @-4,0
+                      FrameLayout id=- 0x0 vis=0 @-4,0
+                        AnimatedImageView id=mobile_signal 0x0 vis=0 @-4,0
+                        ImageView id=mobile_roaming 0x0 vis=8 @-4,0
+                  View id=shade_carrier_divider2 0x0 vis=8 @-4,0
+                  ShadeCarrier id=carrier3 0x0 vis=8 @-4,0
+                    AutoMarqueeTextView id=shade_carrier_text 0x0 vis=0 @-4,0
+                    View id=spacer 0x0 vis=8 @-4,0
+                    AlphaOptimizedLinearLayout id=mobile_combo 0x0 vis=8 @-4,0
+                      FrameLayout id=- 0x0 vis=0 @-4,0
+                        ImageView id=mobile_in 0x0 vis=8 @-4,0
+                        ImageView id=mobile_out 0x0 vis=8 @-4,0
+                      ImageView id=mobile_type 0x0 vis=8 @-4,0
+                      Space id=mobile_roaming_space 0x0 vis=8 @-4,0
+                      FrameLayout id=- 0x0 vis=0 @-4,0
+                        AnimatedImageView id=mobile_signal 0x0 vis=0 @-4,0
+                        ImageView id=mobile_roaming 0x0 vis=8 @-4,0
+                AlphaOptimizedLinearLayout id=icons 0x0 vis=0 @-4,0
+                  OngoingPrivacyChip id=privacy_chip 0x0 vis=0 @-4,0
+                    LaunchableLinearLayout id=icons_container 0x0 vis=0 @-4,0
+                  StatusIconContainer id=statusIcons 0x0 vis=0 @-4,0
+                    NetworkSpeedView id=network_speed 0x0 vis=0 @-4,0
+                      TextView id=number 0x0 vis=0 @-4,0
+                      TextView id=unit 0x0 vis=0 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                    SingleBindableStatusBarIconView id=- 0x0 vis=0 @-4,0
+                      ImageView id=icon_view 0x0 vis=0 @-4,0
+                      StatusBarIconView id=status_bar_dot 0x0 vis=0 @-4,0
+                    OplusSingleBindableStatusBarComposeIconView id=- 0x0 vis=0 @-4,0
+                      ComposeView id=compose_view 0x0 vis=4 @-4,0
+                        AndroidComposeView id=- 0x0 vis=0 @-4,0
+                          View id=- 0x0 vis=0 @-4,0
+                      StatusBarIconView id=status_bar_dot 0x0 vis=4 @-4,0
+                    OplusModernStatusBarMobileView id=mobile_combo 0x0 vis=0 @-4,0
+                      AlphaOptimizedLinearLayout id=mobile_group 0x0 vis=4 @-4,0
+                        ImageView id=mobile_volte 0x0 vis=8 @-4,0
+                        FrameLayout id=inout_container 0x0 vis=8 @-4,0
+                          ImageView id=mobile_in 0x0 vis=8 @-4,0
+                          ImageView id=mobile_out 0x0 vis=8 @-4,0
+                        Space id=mobile_roaming_space 0x0 vis=0 @-4,0
+                        ImageView id=mobile_roaming_large 0x0 vis=8 @-4,0
+                        ConstraintLayout id=mobile_combo_real 0x0 vis=4 @-4,0
+                          TextView id=mobile_roaming_text 0x0 vis=8 @-4,0
+                          FrameLayout id=mobile_signal_data_outer 0x0 vis=0 @-4,0
+                            AnimatedImageView id=mobile_signal 0x0 vis=0 @-4,0
+                            ImageView id=data_inout 0x0 vis=8 @-4,0
+                          TextView id=mobile_type_text 0x0 vis=8 @-4,0
+                          ImageView id=mobile_type_image 0x0 vis=8 @-4,0
+                      StatusBarIconView id=status_bar_dot 0x0 vis=0 @-4,0
+                    OplusModernStatusBarWifiView id=wifi_combo 0x0 vis=0 @-4,0
+                      AlphaOptimizedLinearLayout id=wifi_group 0x0 vis=0 @-4,0
+                        FrameLayout id=inout_container 0x0 vis=8 @-4,0
+                          ImageView id=wifi_in 0x0 vis=8 @-4,0
+                          ImageView id=wifi_out 0x0 vis=8 @-4,0
+                        FrameLayout id=wifi_combo 0x0 vis=0 @-4,0
+                          AlphaOptimizedImageView id=wifi_signal 0x0 vis=0 @-4,0
+                          AlphaOptimizedImageView id=wifi_inout 0x0 vis=0 @-4,0
+                          AlphaOptimizedImageView id=wifi_left 0x0 vis=8 @-4,0
+                          TextView id=wifi_left_tv 0x0 vis=8 @-4,0
+                        View id=wifi_signal_spacer 0x0 vis=8 @-4,0
+                        ViewStub id=connected_device_signals_stub 0x0 vis=8 @-4,0
+                        View id=wifi_airplane_spacer 0x0 vis=8 @-4,0
+                      StatusBarIconView id=status_bar_dot 0x0 vis=8 @-4,0
+                    StatIconView id=- 0x0 vis=8 @-4,0
+                StatBatteryMeterView id=batteryRemainingIcon 0x0 vis=0 @-4,0
+                  ImageView id=battery_charge_reverse 0x0 vis=8 @-4,0
+                  FrameLayout id=battery_content 0x0 vis=8 @-4,0
+                    LinearLayout id=- 0x0 vis=0 @-4,0
+                      ProgressBar id=stat_battery_view 0x0 vis=0 @-4,0
+                    TextView id=battery_text 0x0 vis=8 @-4,0
+                  ImageView id=battery_icon_view 0x0 vis=8 @-4,0
+                  ImageView id=battery_charge_icon 0x0 vis=8 @-4,0
+                  TextView id=battery_percentage_view 0x0 vis=8 @-4,0
+          Guideline id=qs_edge_guideline 0x0 vis=8 @610,0
+          SharedNotificationContainer id=shared_notification_container 1220x2712 vis=0 @0,0
+            Guideline id=nssl_guideline 0x0 vis=8 @610,0
+            NotificationStackScrollLayout id=notification_stack_scroller 1220x2544 vis=0 @61,127
+              MediaContainerView id=- 1108x0 vis=8 @111,127
+                UniqueObjectHostView id=- 0x0 vis=8 @111,127
+              ExpandableNotificationRow id=expandableNotificationRow 1108x432 vis=0 @111,1463
+                NotificationBackgroundView id=backgroundNormal 1108x432 vis=0 @111,1463
+                NotificationContentView id=expanded 1108x432 vis=0 @111,1463
+                  ConversationLayout id=status_bar_latest_event_content 1108x210 vis=4 @111,1463
+                    NotificationOptimizedLinearLayout id=- 1108x210 vis=0 @111,1463
+                      FrameLayout id=- 1108x175 vis=0 @111,1463
+                        ImageView id=left_icon 0x0 vis=8 @111,1463
+                        FrameLayout id=conversation_icon_container 203x175 vis=0 @111,1463
+                          FrameLayout id=- 105x126 vis=0 @156,1507
+                            CachingIconView id=conversation_icon 112x112 vis=4 @156,1507
+                            ViewStub id=conversation_face_pile 0x0 vis=8 @156,1507
+                            FrameLayout id=conversation_icon_badge 49x49 vis=0 @225,1576
+                              CachingIconView id=conversation_icon_badge_bg 49x49 vis=4 @225,1576
+                              NotificationRowIconView id=icon 49x49 vis=4 @225,1576
+                              CachingIconView id=conversation_icon_badge_ring 0x0 vis=8 @225,1576
+                        FrameLayout id=alternate_expand_target 203x175 vis=4 @111,1463
+                        FrameLayout id=notification_headerless_view_row 1108x175 vis=0 @111,1463
+                          NotificationOptimizedLinearLayout id=notification_headerless_view_column 1108x124 vis=0 @111,1501
+                            NotificationTopLineView id=notification_top_line 856x58 vis=0 @294,1501
+                              TextView id=title 423x58 vis=4 @294,1501
+                              TextView id=alt_title 0x0 vis=8 @294,1501
+                              TextView id=app_name_text_divider 0x0 vis=8 @294,1501
+                              ObservableTextView id=app_name_text 0x0 vis=8 @294,1501
+                              TextView id=header_text_secondary_divider 0x0 vis=8 @294,1501
+                              TextView id=header_text_secondary 0x0 vis=8 @294,1501
+                              TextView id=header_text_divider 0x0 vis=8 @294,1501
+                              TextView id=header_text 0x0 vis=8 @294,1501
+                              TextView id=time_divider 0x0 vis=4 @687,1502
+                              NotificationRowIconView id=bridging_app_icon 0x0 vis=8 @294,1501
+                              ViewStub id=chronometer 0x0 vis=8 @294,1501
+                              TextView id=verification_divider 0x0 vis=8 @294,1501
+                              ImageView id=verification_icon 0x0 vis=8 @294,1501
+                              TextView id=verification_text 0x0 vis=8 @294,1501
+                              ImageView id=phishing_alert 0x0 vis=8 @294,1501
+                              ImageView id=profile_badge 0x0 vis=8 @294,1501
+                              ImageView id=alerted_icon 0x0 vis=8 @294,1501
+                            NotificationOptimizedLinearLayout id=notification_main_column 905x66 vis=0 @294,1553
+                              MessagingLinearLayout id=notification_messaging 856x66 vis=4 @294,1553
+                          MessagingLinearLayout id=conversation_image_message_container 0x0 vis=8 @111,1463
+                          CachingIconView id=right_icon 0x0 vis=8 @111,1463
+                          FrameLayout id=expand_button_touch_container 348x175 vis=0 @795,1463
+                            NotificationExpandButton id=expand_button 348x105 vis=4 @795,1463
+                              NotificationOptimizedLinearLayout id=- 250x63 vis=0 @840,1501
+                        NotificationCloseButton id=close_button 0x0 vis=8 @111,1463
+                      NotificationOptimizedLinearLayout id=smart_reply_container 0x0 vis=8 @111,1463
+                      FrameLayout id=actions_container 1108x35 vis=4 @111,1820
+                        NotificationOptimizedLinearLayout id=actions_container_layout 961x0 vis=0 @244,1852
+                          NotificationActionListLayout id=actions 0x0 vis=8 @244,1852
+                          NotificationOptimizedLinearLayout id=- 42x0 vis=0 @1071,1852
+                            ImageView id=snooze_button 0x0 vis=8 @1071,1852
+                            ImageView id=bubble_button 0x0 vis=8 @1071,1852
+                  ConversationLayout id=status_bar_latest_event_content 1108x432 vis=0 @111,1463
+                    NotificationHeaderView id=notification_header 1108x210 vis=0 @111,1463
+                      ImageView id=left_icon 0x0 vis=8 @111,1463
+                      FrameLayout id=conversation_icon_container 203x175 vis=0 @111,1463
+                        FrameLayout id=- 105x126 vis=0 @156,1507
+                          CachingIconView id=conversation_icon 112x112 vis=0 @156,1507
+                          ViewStub id=conversation_face_pile 0x0 vis=8 @156,1507
+                          FrameLayout id=conversation_icon_badge 49x49 vis=0 @225,1576
+                            CachingIconView id=conversation_icon_badge_bg 49x49 vis=0 @225,1576
+                            NotificationRowIconView id=icon 49x49 vis=0 @225,1576
+                            CachingIconView id=conversation_icon_badge_ring 0x0 vis=8 @225,1576
+                      NotificationTopLineView id=notification_top_line 760x49 vis=0 @111,1507
+                        TextView id=alt_title 0x0 vis=8 @111,1507
+                        TextView id=app_name_text_divider 0x0 vis=8 @111,1507
+                        ObservableTextView id=app_name_text 206x49 vis=0 @294,1507
+                        TextView id=header_text_secondary_divider 0x0 vis=8 @111,1507
+                        TextView id=header_text_secondary 0x0 vis=8 @111,1507
+                        TextView id=header_text_divider 0x0 vis=8 @111,1507
+                        TextView id=header_text 0x0 vis=8 @111,1507
+                        TextView id=time_divider 0x0 vis=0 @492,1504
+                        NotificationRowIconView id=bridging_app_icon 0x0 vis=8 @111,1507
+                        ViewStub id=chronometer 0x0 vis=8 @111,1507
+                        TextView id=verification_divider 0x0 vis=8 @111,1507
+                        ImageView id=verification_icon 0x0 vis=8 @111,1507
+                        TextView id=verification_text 0x0 vis=8 @111,1507
+                        ImageView id=phishing_alert 0x0 vis=8 @111,1507
+                        ImageView id=profile_badge 0x0 vis=8 @111,1507
+                        ImageView id=alerted_icon 0x0 vis=8 @111,1507
+                      FrameLayout id=alternate_expand_target 203x210 vis=0 @111,1463
+                      NotificationExpandButton id=expand_button 348x112 vis=0 @795,1463
+                        NotificationOptimizedLinearLayout id=- 250x63 vis=0 @840,1507
+                          ImageView id=- 0x0 vis=8 @840,1507
+                          OplusNotificationDateTimeView id=time 187x49 vis=0 @840,1507
+                          NotificationOptimizedLinearLayout id=expand_button_pill 63x63 vis=0 @1008,1507
+                            TextView id=expand_button_number 0x0 vis=8 @1008,1507
+                            ImageView id=expand_button_icon 63x63 vis=0 @1008,1501
+                      NotificationCloseButton id=close_button 0x0 vis=8 @111,1463
+                    RemeasuringLinearLayout id=notification_main_column_container 1108x432 vis=0 @111,1463
+                      RemeasuringLinearLayout id=notification_main_column 1059x124 vis=0 @111,1564
+                        TextView id=title 856x58 vis=0 @294,1564
+                        MessagingLinearLayout id=notification_messaging 1059x66 vis=0 @111,1616
+                          MessagingGroup id=status_bar_latest_event_content 1059x66 vis=0 @111,1616
+                            FrameLayout id=message_icon_container 203x0 vis=0 @111,1616
+                              ImageView id=message_icon 0x0 vis=8 @111,1616
+                            RemeasuringLinearLayout id=messaging_group_content_container 856x66 vis=0 @294,1616
+                              ImageFloatingTextView id=message_name 0x0 vis=8 @294,1616
+                              MessagingLinearLayout id=group_message_container 30x66 vis=0 @294,1616
+                            FrameLayout id=messaging_group_icon_container 0x0 vis=8 @111,1616
+                            FrameLayout id=messaging_group_sending_progress_container 0x0 vis=8 @111,1616
+                              ProgressBar id=messaging_group_sending_progress 0x0 vis=0 @111,1616
+                      NotificationOptimizedLinearLayout id=smart_reply_container 0x0 vis=8 @111,1463
+                      FrameLayout id=actions_container 1108x196 vis=0 @111,1675
+                        NotificationOptimizedLinearLayout id=actions_container_layout 961x196 vis=0 @244,1675
+                          NotificationActionListLayout id=actions 919x196 vis=0 @244,1675
+                            Button id=action0 192x98 vis=0 @282,1719
+                            Button id=action0 205x98 vis=0 @492,1719
+                            Button id=action0 304x98 vis=0 @714,1719
+                          NotificationOptimizedLinearLayout id=- 42x196 vis=0 @1071,1675
+                            ImageView id=snooze_button 0x0 vis=8 @1071,1675
+                            ImageView id=bubble_button 0x0 vis=8 @1071,1675
+                        RemoteInputView id=remote_input 0x0 vis=8 @111,1675
+                          LinearLayout id=remote_input_content 0x0 vis=0 @111,1675
+                            FrameLayout id=remote_input_content_container 0x0 vis=8 @111,1675
+                              ImageView id=remote_input_attachment_image 0x0 vis=0 @111,1675
+                              ImageView id=remote_input_delete_bg 0x0 vis=0 @111,1675
+                              ImageView id=remote_input_delete 0x0 vis=0 @111,1675
+                            RemoteInputView$RemoteEditText id=remote_input_text 0x0 vis=0 @111,1675
+                          FrameLayout id=- 0x0 vis=0 @111,1675
+                            ImageButton id=remote_input_send 0x0 vis=0 @111,1675
+                            ProgressBar id=remote_input_progress 0x0 vis=4 @111,1675
+                    CachingIconView id=right_icon 0x0 vis=8 @111,1463
+                NotificationContentView id=expandedPublic 1108x0 vis=4 @111,1463
+                Button id=veto 168x0 vis=0 @111,1463
+                OplusNotificationChildrenContainer id=notification_children_container 1108x154 vis=4 @111,1463
+                ViewStub id=notification_guts_stub 0x0 vis=8 @111,1463
+                FakeShadowView id=fake_shadow 1108x432 vis=0 @111,1463
+                  View id=- 1108x168 vis=4 @111,1463
+                ImageView id=drag_view 126x14 vis=4 @553,1820
+              NotificationShelf id=notificationShelf 1108x1 vis=4 @111,2417
+                NotificationShelfBackgroundView id=backgroundNormal 1108x1 vis=0 @111,2417
+                NotificationShelfIconContainer id=content 1108x1 vis=4 @111,2417
+                FakeShadowView id=fake_shadow 1108x1 vis=0 @111,2417
+                  View id=- 1108x168 vis=4 @111,2417
+              EmptyShadeView id=- 1108x348 vis=8 @111,1796
+                LinearLayout id=- 1108x348 vis=0 @111,1796
+                  TextView id=no_notifications 1108x224 vis=0 @111,1796
+                  TextView id=no_notifications_footer 1108x124 vis=0 @111,1997
+              FooterView id=- 1108x210 vis=8 @111,127
+                AlphaOptimizedFrameLayout id=content 1108x210 vis=0 @111,127
+                  TextView id=unlock_prompt_footer 0x0 vis=8 @111,127
+                  ConstraintLayout id=- 1108x168 vis=0 @111,165
+                    FooterViewButton id=history_button 210x168 vis=0 @111,165
+                    FooterViewButton id=dismiss_text 632x168 vis=0 @326,165
+                    FooterViewButton id=settings_button 210x168 vis=0 @920,165
+          OplusNotificationTiltShiftBlurContainer id=tilt_shift_blur_container 1220x0 vis=4 @0,0
+          KeyguardStatusBarView id=keyguard_header 1220x130 vis=4 @-3,0
+            RelativeLayout id=status_bar_content_container 1220x130 vis=0 @-3,0
+              LinearLayout id=status_icon_area 485x104 vis=0 @654,9
+                StatusBarUserSwitcherContainer id=user_switcher_container 0x0 vis=8 @654,9
+                  ImageView id=current_user_avatar 0x0 vis=0 @654,9
+                  TextView id=current_user_name 0x0 vis=0 @654,9
+                KeyguardEndSideContentLayout id=system_icons_container 337x104 vis=0 @802,9
+                  LinearLayout id=system_icons 337x73 vis=0 @802,24
+                    StatusIconContainer id=statusIcons 272x73 vis=0 @802,24
+                      NetworkSpeedView id=network_speed 117x73 vis=0 @802,24
+                        TextView id=number 117x54 vis=0 @802,24
+                        TextView id=unit 117x47 vis=0 @802,50
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      StatIconView id=- 0x0 vis=8 @802,60
+                      SingleBindableStatusBarIconView id=- 0x0 vis=0 @802,60
+                        ImageView id=icon_view 0x0 vis=0 @802,60
+                        StatusBarIconView id=status_bar_dot 0x0 vis=0 @802,60
+                      OplusSingleBindableStatusBarComposeIconView id=- 0x0 vis=0 @802,60
+                        ComposeView id=compose_view 0x0 vis=4 @802,60
+                          AndroidComposeView id=- 0x0 vis=0 @802,60
+                            View id=- 0x0 vis=0 @802,60
+                        StatusBarIconView id=status_bar_dot 0x0 vis=4 @802,60
+                      OplusModernStatusBarMobileView id=mobile_combo 74x70 vis=0 @919,25
+                        AlphaOptimizedLinearLayout id=mobile_group 74x70 vis=0 @919,25
+                          ImageView id=mobile_volte 0x0 vis=8 @919,25
+                          FrameLayout id=inout_container 0x0 vis=8 @919,25
+                            ImageView id=mobile_in 0x0 vis=8 @919,25
+                            ImageView id=mobile_out 0x0 vis=8 @919,25
+                          Space id=mobile_roaming_space 7x70 vis=0 @919,25
+                          ImageView id=mobile_roaming_large 0x0 vis=8 @919,25
+                          ConstraintLayout id=mobile_combo_real 67x70 vis=0 @926,25
+                            TextView id=mobile_roaming_text 0x0 vis=8 @926,25
+                            FrameLayout id=mobile_signal_data_outer 67x70 vis=0 @926,25
+                              AnimatedImageView id=mobile_signal 67x56 vis=0 @926,32
+                              ImageView id=data_inout 0x0 vis=8 @926,25
+                            TextView id=mobile_type_text 0x0 vis=8 @926,25
+                            ImageView id=mobile_type_image 0x0 vis=8 @926,25
+                        StatusBarIconView id=status_bar_dot 70x70 vis=0 @919,25
+                      OplusModernStatusBarWifiView id=wifi_combo 81x70 vis=0 @993,25
+                        AlphaOptimizedLinearLayout id=wifi_group 81x70 vis=0 @993,25
+                          FrameLayout id=inout_container 0x0 vis=8 @993,25
+                            ImageView id=wifi_in 0x0 vis=8 @993,25
+                            ImageView id=wifi_out 0x0 vis=8 @993,25
+                          FrameLayout id=wifi_combo 81x56 vis=0 @993,32
+                            AlphaOptimizedImageView id=wifi_signal 72x53 vis=0 @1002,32
+                            AlphaOptimizedImageView id=wifi_inout 81x56 vis=0 @993,32
+                            AlphaOptimizedImageView id=wifi_left 0x0 vis=8 @993,32
+                            TextView id=wifi_left_tv 0x0 vis=8 @993,32
+                          View id=wifi_signal_spacer 0x0 vis=8 @993,25
+                          ViewStub id=connected_device_signals_stub 0x0 vis=8 @993,25
+                          View id=wifi_airplane_spacer 0x0 vis=8 @993,25
+                        StatusBarIconView id=status_bar_dot 70x70 vis=8 @993,25
+                      StatIconView id=- 0x0 vis=8 @802,60
+                    StatBatteryMeterView id=battery 0x73 vis=0 @1074,24
+                      ImageView id=battery_charge_reverse 0x0 vis=8 @1074,24
+                      FrameLayout id=battery_content 0x0 vis=8 @1074,24
+                        LinearLayout id=- 0x0 vis=0 @1074,24
+                          ProgressBar id=stat_battery_view 0x0 vis=0 @1074,24
+                        TextView id=battery_text 0x0 vis=8 @1074,24
+                      ImageView id=battery_icon_view 0x0 vis=8 @1074,24
+                      ImageView id=battery_charge_icon 0x0 vis=8 @1074,24
+                      TextView id=battery_percentage_view 0x0 vis=8 @1074,24
+                    DuoRiveView id=0x15 65x73 vis=0 @1074,24
+                      GuardedRiveView id=0x14 65x73 vis=0 @1074,24
+                ImageView id=multi_user_avatar 0x0 vis=8 @654,9
+              Space id=cutout_space_view 94x104 vis=0 @560,9
+              KeyguardStartSideContentLayout id=keyguard_status_bar_contents 506x104 vis=0 @54,9
+                HiddenReceiverFrameLayout id=prompt_view_group 0x104 vis=8 @54,9
+                  SystemPromptView id=system_prompt_view 0x0 vis=8 @54,9
+                RelativeLayout id=- 436x104 vis=0 @54,9
+                  OplusStatCarrierText id=keyguard_carrier_text 436x104 vis=0 @54,9
+                  OplusKeyguardStatusBarClock id=keyguard_status_bar_clock 156x104 vis=4 @54,9
+            KeyguardStatusBarCapsuleContainer id=keyguard_seeding_card_container 1220x130 vis=0 @-3,0
+              CapsuleContainerRoot id=seeding_capsule_container_root 1220x130 vis=0 @-3,0
+                CapsuleContainer id=seeding_capsule_container 0x0 vis=8 @-3,0
+                  ImageView id=left_moon 0x0 vis=8 @-3,0
+                  FrameLayout id=mimi_view 0x0 vis=8 @-3,0
+                  ImageView id=right_moon 0x0 vis=8 @-3,0
+          Button id=report_rejected_touch 678x168 vis=4 @0,0
+          TapAgainView id=shade_falsing_tap_again 0x0 vis=8 @0,0
+          OplusClearAllButton id=clear_all 0x0 vis=8 @0,0
+          OplusCloseAllButton id=close_all 336x154 vis=4 @442,2474
+        NotificationCapsuleContainer id=oplus_notification_capsule_container 1220x2712 vis=0 @0,0
+        OplusKeyguardBottomAreaView id=keyguard_bottom_area 1220x2712 vis=8 @0,0
+          KeyguardIndicationArea id=keyguard_indication_area 1220x0 vis=0 @0,2628
+            KeyguardIndicationTextView id=keyguard_indication_text 1220x66 vis=8 @0,2628
+            KeyguardIndicationTextView id=keyguard_indication_text_bottom 0x0 vis=8 @0,2628
+          FrameLayout id=preview_container 1220x2712 vis=0 @0,0
+          OplusLaunchableImageView id=start_button 0x0 vis=8 @0,0
+          OplusLaunchableImageView id=end_button 0x0 vis=8 @0,0
+          LinearLayout id=study_space_button 0x0 vis=8 @0,0
+            ImageView id=study_space_img 0x0 vis=0 @0,0
+          FrameLayout id=overlay_container 1220x2712 vis=0 @0,0
+          FrameLayout id=keyguard_bottom_tips_host 1220x0 vis=0 @0,2712
+            OplusKeyguardTipsView id=oplus_keyguard_tips_view 0x0 vis=8 @0,2712
+              KeyguardMarqueeView id=keyguard_marquee_view 0x0 vis=8 @0,2712
+          BottomAffordanceContainer id=- 1220x2712 vis=4 @0,0
+            OplusLaunchableImageView id=- 163x163 vis=4 @88,2420
+            OplusLaunchableImageView id=- 163x163 vis=4 @969,2420
+    FrameLayout id=capsule_fake_container 1220x126 vis=0 @0,0
+      FakePluginFrame id=- 1220x126 vis=0 @0,0
+    KeyguardRootView id=keyguard_root_view 1220x2712 vis=0 @0,0
+      UdfpsAccessibilityOverlayOverlappingView id=accessibility_actions_view 1220x2582 vis=0 @0,130
+      LaunchableLinearLayout id=keyguard_settings_button 0x0 vis=8 @0,0
+        ImageView id=icon 0x0 vis=0 @0,0
+        TextView id=text 0x0 vis=0 @0,0
+      View id=nssl_placeholder 1220x2628 vis=0 @0,84
+      ComposeView id=aod_promoted_notification_frame 0x0 vis=8 @0,0
+        AndroidComposeView id=- 0x0 vis=0 @0,0
+          View id=- 0x0 vis=0 @0,0
+      View id=burn_in_layer_empty_view 1220x1 vis=0 @0,2711
+      AodBurnInLayer id=burn_in_layer 1220x1 vis=0 @0,2711
+      KeyguardSliceView id=keyguard_slice_view 1108x0 vis=0 @112,0
+        TextView id=title 0x0 vis=8 @112,0
+        KeyguardSliceView$Row id=row 1108x0 vis=0 @112,0
+      UdfpsAccessibilityOverlay id=udfps_accessibility_overlay 1220x0 vis=4 @0,1356
+      Barrier id=smart_space_barrier_bottom 0x0 vis=8 @0,0
+      Barrier id=nssl_placeholder_barrier_bottom 0x0 vis=8 @0,2712
+      Guideline id=udfps_accessibility_overlay_top_guideline 0x0 vis=8 @0,1356
+    BrightnessMirrorContainer id=brightness_mirror_container 221x938 vis=4 @0,887
+      OplusQsToggleSliderLayout id=brightness_slider 221x518 vis=0 @0,1097
+        OplusQsVerticalSeekBar id=vertical_seekbar 221x518 vis=0 @0,1097
+        ClipBrightnessView id=- 126x126 vis=0 @47,1454
+    SysUIViewDialogFrameLayout id=view_dialog_container 0x0 vis=8 @0,0
+    ScrimView id=scrim_in_front 1220x2712 vis=0 @0,0
+    FrameLayout id=keyguard_bouncer_container 1220x2712 vis=4 @0,0
+      KeyguardSecurityContainer id=keyguard_security_container 1220x2712 vis=0 @0,0
+        KeyguardSecurityViewFlipper id=view_flipper 1220x2712 vis=0 @0,0
+          OplusKeyguardFixedPinView id=oplusos_kgd_security_pin_six_view 1220x2712 vis=0 @0,0
+            PasswordUnlockGestureLayout id=password_unlock_gesture_root 1220x2712 vis=0 @0,0
+              FrameLayout id=password_unlock_panel 1220x2712 vis=0 @0,0
+                LinearLayout id=- 1220x2712 vis=0 @0,0
+                  View id=- 0x99 vis=0 @610,350
+                  LinearLayout id=- 1220x403 vis=0 @0,869
+                    LinearLayout id=- 1220x273 vis=0 @0,869
+                      OplusBouncerKeyguardMessageArea id=keyguardMessageWidget 716x93 vis=0 @252,959
+                      TextView id=olock_input_tips_text 0x0 vis=8 @0,869
+                      TextView id=secure_lock_device_tips 0x0 vis=8 @0,869
+                    PinSimpleLockInputWidget id=colorSimpleLock 1220x185 vis=0 @0,1237
+                  Button id=resetPasswordButton 0x0 vis=8 @0,420
+                  COUIPasswordDial id=pinColorNumericKeyboard 952x1183 vis=0 @134,1101
+                    PasswordDialMatrixLayout id=password_dial_matrix 952x1141 vis=0 @134,1143
+                      PasswordDialKeyView id=password_dial_key_00 238x238 vis=0 @295,1682
+                      PasswordDialKeyView id=password_dial_key_01 238x238 vis=0 @610,1682
+                      PasswordDialKeyView id=password_dial_key_02 238x238 vis=0 @925,1682
+                      PasswordDialKeyView id=password_dial_key_10 238x238 vis=0 @295,1983
+                      PasswordDialKeyView id=password_dial_key_11 238x238 vis=0 @610,1983
+                      PasswordDialKeyView id=password_dial_key_12 238x238 vis=0 @925,1983
+                      PasswordDialKeyView id=password_dial_key_20 238x238 vis=0 @295,2284
+                      PasswordDialKeyView id=password_dial_key_21 238x238 vis=0 @610,2284
+                      PasswordDialKeyView id=password_dial_key_22 238x238 vis=0 @925,2284
+                      Space id=password_dial_key_30 238x238 vis=4 @176,2046
+                      PasswordDialKeyView id=password_dial_key_31 238x238 vis=0 @610,2585
+                      PasswordDialIconKeyView id=password_dial_key_32 238x238 vis=8 @806,2046
+                  View id=- 0x99 vis=0 @610,2368
+                  FrameLayout id=kgd_normal_navigation_widget 1150x98 vis=0 @35,2887
+                    EmergencyButton id=kgd_security_emergency_button 522x98 vis=0 @349,2887
+            NormalSwitchWidget id=kgd_security_switch_widget 1220x2712 vis=0 @0,0
+              Button id=forgetPasswordButton 354x98 vis=4 @433,1396
+              Button id=showPasswordButton 602x98 vis=4 @309,1818
+              Button id=olockForgetPasswordButton 0x0 vis=8 @0,0
+            OplusKeyguardOlockView id=oplusos_kgd_olock_view 0x0 vis=8 @0,0
+              LinearLayout id=- 0x0 vis=0 @0,0
+                ImageView id=- 0x0 vis=0 @0,0
+                TextView id=olock_title_text 0x0 vis=0 @0,0
+                TextView id=olock_tips_text 0x0 vis=0 @0,0
+                Button id=olock_unlock_button 0x0 vis=0 @0,0
+                TextView id=olock_appeal_button 0x0 vis=8 @0,0
+              NormalSwitchWidget id=kgd_security_switch_widget 0x0 vis=0 @0,0
+                Button id=forgetPasswordButton 0x0 vis=4 @0,0
+                Button id=showPasswordButton 0x0 vis=4 @0,0
+                Button id=olockForgetPasswordButton 0x0 vis=8 @0,0
+        ImageView id=bouncer_change_left 0x0 vis=8 @0,0
+        ImageView id=bouncer_change_right 0x0 vis=8 @0,0
+        ImageButton id=olock_back_button 0x0 vis=8 @0,0
+    OplusLockIconView id=lock_icon_view 308x140 vis=4 @456,112
+      ImageView id=lock_icon_bg 0x0 vis=8 @456,112
+      LinearLayout id=lock_icon_view 140x140 vis=0 @540,112
+        EffectiveAnimationView id=lock_icon 140x140 vis=0 @540,112
+        LockIconTipsView id=lockicon_tips_view 0x140 vis=0 @680,112
+        TextView id=lockicon_tips_space_view 0x140 vis=0 @680,112
+    LinearLayout id=keyguard_message_area_container 1220x2586 vis=0 @0,126
+      AuthKeyguardMessageArea id=keyguard_message_area 0x66 vis=4 @610,196
+    ViewStub id=multi_shade_stub 0x0 vis=8 @0,0
+    AuthRippleView id=auth_ripple 0x0 vis=8 @0,0
+    View id=powerblock_mask 0x0 vis=8 @0,0
+    AodRootLayout id=aod_off_layout 0x0 vis=8 @0,0
+    AodBlackLayout id=workshop_aod_black_container 1220x2712 vis=8 @0,0
+      View id=workshop_aod_anim_mock 0x0 vis=8 @0,0
+view tree (shade header):
+  LinearLayout id=split_shade_status_bar 0x0 vis=8 @0,0
+    LinearLayout id=rightLayout 0x0 vis=0 @0,0
+      OplusSecondCarrierText id=qs_carrier_text 0x0 vis=0 @-6,-144
+      ConstraintLayout id=quick_qs_status_icons 0x0 vis=0 @-4,0
+        Space id=cutout_space_view 0x0 vis=8 @-4,0
+        FrameLayout id=header_text_container 0x0 vis=8 @-4,0
+        ShadeCarrierGroup id=carrier_group 0x0 vis=8 @-4,0
+          AutoMarqueeTextView id=no_carrier_text 0x0 vis=8 @-4,0
+          ShadeCarrier id=carrier1 0x0 vis=0 @-4,0
+            AutoMarqueeTextView id=shade_carrier_text 0x0 vis=0 @-4,0
+            View id=spacer 0x0 vis=8 @-4,0
+            AlphaOptimizedLinearLayout id=mobile_combo 0x0 vis=8 @-4,0
+              FrameLayout id=- 0x0 vis=0 @-4,0
+                ImageView id=mobile_in 0x0 vis=8 @-4,0
+                ImageView id=mobile_out 0x0 vis=8 @-4,0
+              ImageView id=mobile_type 0x0 vis=8 @-4,0
+              Space id=mobile_roaming_space 0x0 vis=8 @-4,0
+              FrameLayout id=- 0x0 vis=0 @-4,0
+                AnimatedImageView id=mobile_signal 0x0 vis=0 @-4,0
+                ImageView id=mobile_roaming 0x0 vis=8 @-4,0
+          View id=shade_carrier_divider1 0x0 vis=8 @-4,0
+          ShadeCarrier id=carrier2 0x0 vis=8 @-4,0
+            AutoMarqueeTextView id=shade_carrier_text 0x0 vis=0 @-4,0
+            View id=spacer 0x0 vis=8 @-4,0
+            AlphaOptimizedLinearLayout id=mobile_combo 0x0 vis=8 @-4,0
+              FrameLayout id=- 0x0 vis=0 @-4,0
+                ImageView id=mobile_in 0x0 vis=8 @-4,0
+                ImageView id=mobile_out 0x0 vis=8 @-4,0
+              ImageView id=mobile_type 0x0 vis=8 @-4,0
+              Space id=mobile_roaming_space 0x0 vis=8 @-4,0
+              FrameLayout id=- 0x0 vis=0 @-4,0
+                AnimatedImageView id=mobile_signal 0x0 vis=0 @-4,0
+                ImageView id=mobile_roaming 0x0 vis=8 @-4,0
+          View id=shade_carrier_divider2 0x0 vis=8 @-4,0
+          ShadeCarrier id=carrier3 0x0 vis=8 @-4,0
+            AutoMarqueeTextView id=shade_carrier_text 0x0 vis=0 @-4,0
+            View id=spacer 0x0 vis=8 @-4,0
+            AlphaOptimizedLinearLayout id=mobile_combo 0x0 vis=8 @-4,0
+              FrameLayout id=- 0x0 vis=0 @-4,0
+                ImageView id=mobile_in 0x0 vis=8 @-4,0
+                ImageView id=mobile_out 0x0 vis=8 @-4,0
+              ImageView id=mobile_type 0x0 vis=8 @-4,0
+              Space id=mobile_roaming_space 0x0 vis=8 @-4,0
+              FrameLayout id=- 0x0 vis=0 @-4,0
+                AnimatedImageView id=mobile_signal 0x0 vis=0 @-4,0
+                ImageView id=mobile_roaming 0x0 vis=8 @-4,0
+        AlphaOptimizedLinearLayout id=icons 0x0 vis=0 @-4,0
+          OngoingPrivacyChip id=privacy_chip 0x0 vis=0 @-4,0
+            LaunchableLinearLayout id=icons_container 0x0 vis=0 @-4,0
+          StatusIconContainer id=statusIcons 0x0 vis=0 @-4,0
+            NetworkSpeedView id=network_speed 0x0 vis=0 @-4,0
+              TextView id=number 0x0 vis=0 @-4,0
+              TextView id=unit 0x0 vis=0 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+            SingleBindableStatusBarIconView id=- 0x0 vis=0 @-4,0
+              ImageView id=icon_view 0x0 vis=0 @-4,0
+              StatusBarIconView id=status_bar_dot 0x0 vis=0 @-4,0
+            OplusSingleBindableStatusBarComposeIconView id=- 0x0 vis=0 @-4,0
+              ComposeView id=compose_view 0x0 vis=4 @-4,0
+                AndroidComposeView id=- 0x0 vis=0 @-4,0
+                  View id=- 0x0 vis=0 @-4,0
+              StatusBarIconView id=status_bar_dot 0x0 vis=4 @-4,0
+            OplusModernStatusBarMobileView id=mobile_combo 0x0 vis=0 @-4,0
+              AlphaOptimizedLinearLayout id=mobile_group 0x0 vis=4 @-4,0
+                ImageView id=mobile_volte 0x0 vis=8 @-4,0
+                FrameLayout id=inout_container 0x0 vis=8 @-4,0
+                  ImageView id=mobile_in 0x0 vis=8 @-4,0
+                  ImageView id=mobile_out 0x0 vis=8 @-4,0
+                Space id=mobile_roaming_space 0x0 vis=0 @-4,0
+                ImageView id=mobile_roaming_large 0x0 vis=8 @-4,0
+                ConstraintLayout id=mobile_combo_real 0x0 vis=4 @-4,0
+                  TextView id=mobile_roaming_text 0x0 vis=8 @-4,0
+                  FrameLayout id=mobile_signal_data_outer 0x0 vis=0 @-4,0
+                    AnimatedImageView id=mobile_signal 0x0 vis=0 @-4,0
+                    ImageView id=data_inout 0x0 vis=8 @-4,0
+                  TextView id=mobile_type_text 0x0 vis=8 @-4,0
+                  ImageView id=mobile_type_image 0x0 vis=8 @-4,0
+              StatusBarIconView id=status_bar_dot 0x0 vis=0 @-4,0
+            OplusModernStatusBarWifiView id=wifi_combo 0x0 vis=0 @-4,0
+              AlphaOptimizedLinearLayout id=wifi_group 0x0 vis=0 @-4,0
+                FrameLayout id=inout_container 0x0 vis=8 @-4,0
+                  ImageView id=wifi_in 0x0 vis=8 @-4,0
+                  ImageView id=wifi_out 0x0 vis=8 @-4,0
+                FrameLayout id=wifi_combo 0x0 vis=0 @-4,0
+                  AlphaOptimizedImageView id=wifi_signal 0x0 vis=0 @-4,0
+                  AlphaOptimizedImageView id=wifi_inout 0x0 vis=0 @-4,0
+                  AlphaOptimizedImageView id=wifi_left 0x0 vis=8 @-4,0
+                  TextView id=wifi_left_tv 0x0 vis=8 @-4,0
+                View id=wifi_signal_spacer 0x0 vis=8 @-4,0
+                ViewStub id=connected_device_signals_stub 0x0 vis=8 @-4,0
+                View id=wifi_airplane_spacer 0x0 vis=8 @-4,0
+              StatusBarIconView id=status_bar_dot 0x0 vis=8 @-4,0
+            StatIconView id=- 0x0 vis=8 @-4,0
+        StatBatteryMeterView id=batteryRemainingIcon 0x0 vis=0 @-4,0
+          ImageView id=battery_charge_reverse 0x0 vis=8 @-4,0
+          FrameLayout id=battery_content 0x0 vis=8 @-4,0
+            LinearLayout id=- 0x0 vis=0 @-4,0
+              ProgressBar id=stat_battery_view 0x0 vis=0 @-4,0
+            TextView id=battery_text 0x0 vis=8 @-4,0
+          ImageView id=battery_icon_view 0x0 vis=8 @-4,0
+          ImageView id=battery_charge_icon 0x0 vis=8 @-4,0
+          TextView id=battery_percentage_view 0x0 vis=8 @-4,0
+readers:
+  wifiEnabled=true wifiActive=true wifiValidated=true wifiLevel=3
+  cellLevel=4 generation=5G mobileData=true cellLevels=[4]
+  cellRaw=4 cellCount=5 cellMaxIndex=4 cellSlots=[0] cellSubs=[1] cellPickedSub=1 cellPickedSlot=-1 cellSource=default
+  wifiRssi=-47 wifiCalc5=4 wifiStockBars=4 wifiDots=3 wifiSource=active
+  airplane=false saver=false dnd=false
+module:
+  stage=2 attempts=0
+  stageSource=app-settings
+  provider=ok
+  renderer=Rive ready=true
+  iosMode=false iosAttempts=0
+  ios v2 resource: family=none active=false installed=true calls=0 hits=0 misses=0 badPackage=0 failures=0 map=0 maxMissNs=0
+  ios v2 route=none family=none
+  settings: enabled=true useRive=true showPercent=true
+    size=100% offset=0dp live=true rev=386
+    split=false lock=false iconsOffset=0dp edge=100%
+    surfaces: qs=true shade=true
+    animations=true arrival=true departure=true charging=true
+    clockFont=true revealMs=1000 showAirplane=true dndMode=dots wifiDots=false
+
+=== module log (from the module, no root needed) ===
+1796076442268 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442268 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442269 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442270 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442271 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442272 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442272 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442273 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442274 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442275 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442317 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442325 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442333 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442340 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442347 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442355 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442362 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442370 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442377 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442385 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442392 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442400 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442408 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442415 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442423 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442443 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442461 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442462 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442463 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442464 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442465 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442466 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442466 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442467 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442468 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442469 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442469 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442470 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442471 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442472 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442473 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442474 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442475 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442476 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442477 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442477 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442478 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442479 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442480 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442481 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442482 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442482 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442483 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442484 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442485 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442486 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442486 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076442487 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444505 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444513 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444521 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444528 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444536 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444543 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444551 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444558 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444566 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444574 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444581 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444589 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444597 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444604 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444612 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444631 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444653 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444654 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444655 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444656 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444657 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444658 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444659 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444660 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444661 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444662 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444663 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444664 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444665 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444666 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444666 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444667 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444669 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444670 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444670 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444671 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444672 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444673 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444674 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444675 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444675 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444676 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444677 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444678 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444679 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444679 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444680 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444681 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444719 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444727 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444735 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444743 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444750 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444758 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444765 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444773 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444780 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444787 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444795 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444802 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444810 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444818 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444826 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444846 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444868 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444870 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444870 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444872 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444873 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444874 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444875 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444876 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444877 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444877 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444878 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444879 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444880 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444881 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444881 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444882 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444884 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444885 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444886 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444887 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444887 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444888 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444889 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444890 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444891 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444892 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444893 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444893 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444894 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444895 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444896 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076444897 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446136 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446144 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446153 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446162 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446170 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446178 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446186 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446194 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446201 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446209 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446218 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446226 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446233 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446241 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446249 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446268 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446286 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446287 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446288 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446289 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446290 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446291 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446292 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446293 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446293 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446294 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446295 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446297 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446298 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446299 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446300 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446302 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446303 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446304 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446305 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446306 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446307 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446308 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446309 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446310 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446311 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446311 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446312 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446313 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446314 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446315 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446316 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446318 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446360 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446368 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446376 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446384 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446392 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446399 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446407 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446414 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446422 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446430 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446437 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446445 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446453 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446460 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446467 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446487 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446506 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446507 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446507 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446508 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446509 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446510 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446511 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446512 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446513 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446514 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446515 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446516 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446516 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446517 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446518 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446519 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446521 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446522 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446523 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446524 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446524 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446525 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446526 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446527 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446528 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446529 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446530 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446531 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446532 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446533 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446534 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076446534 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076447931 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076447939 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076447947 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076447955 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076447963 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076447971 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076447978 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076447986 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076447994 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448002 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448010 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448018 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448026 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448034 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448042 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448062 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448086 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448087 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448088 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448089 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448090 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448091 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448092 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448093 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448094 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448095 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448097 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448098 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448099 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448100 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448101 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448102 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448104 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448105 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448106 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448107 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448107 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448108 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448109 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448110 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448111 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448113 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448114 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448115 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448115 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448116 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448118 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448119 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448162 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448173 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448182 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448191 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448201 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448210 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448218 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448226 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448234 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448241 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448249 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448257 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448265 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448273 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448281 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448300 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448320 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448321 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448322 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448324 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448325 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448326 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448327 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448328 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448328 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448329 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448330 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448330 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448331 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448332 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448333 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448334 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448335 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448336 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448337 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448338 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448339 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448339 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448340 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448341 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448342 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448342 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448343 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448344 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448345 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448345 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448346 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076448347 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450886 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450894 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450902 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450910 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450917 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450925 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450932 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450939 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450946 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450954 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450961 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450969 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450976 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450983 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076450991 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451010 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451030 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451031 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451032 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451033 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451034 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451035 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451036 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451036 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451037 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451038 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451039 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451040 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451041 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451042 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451043 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451044 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451046 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451046 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451047 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451048 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451049 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451050 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451050 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451051 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451052 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451053 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451053 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451054 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451055 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451056 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451056 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451057 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451094 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451102 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451110 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451117 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451124 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451132 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451139 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451147 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451155 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451162 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451170 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451177 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451185 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451192 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451199 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451219 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451240 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451241 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451242 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451243 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451244 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451245 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451246 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451246 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451247 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451248 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451249 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451250 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451251 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451252 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451252 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451253 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451255 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451256 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451257 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451257 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451258 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451259 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451260 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451260 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451261 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451262 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451263 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451264 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451265 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451266 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451266 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076451267 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076462855 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076462895 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076462935 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076462974 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463013 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463052 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463091 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463131 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463170 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463210 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463249 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463288 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463326 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463365 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463404 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463486 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463569 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463570 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463571 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463572 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463573 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463574 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463575 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463577 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463579 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463580 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463581 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463582 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463582 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463583 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463584 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463585 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463587 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463588 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463589 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463590 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463591 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463591 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463592 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463593 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463594 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463595 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463596 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463597 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463598 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463598 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463599 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463601 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463663 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463703 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463742 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463781 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463820 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463860 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463900 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463939 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076463978 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464018 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464056 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464096 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464135 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464174 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464213 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464295 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464371 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464373 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464373 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464374 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464375 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464376 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464377 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464377 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464378 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464379 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464380 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464381 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464382 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464384 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464385 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464386 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464387 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464388 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464389 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464391 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464392 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464393 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464394 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464395 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464396 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464397 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464398 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464399 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464400 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464401 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464402 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076464403 process=com.android.systemui pid=32642 status bar icons are light - matching them
+1796076504834 process=com.android.systemui pid=32642 Rive renderer paused (idle)
+1796076504836 process=com.android.systemui pid=32642 Rive renderer paused (idle)
+1796076528157 process=com.android.systemui pid=32642 settings bridge receive: values=107 columns=107 using=107
+1796076528418 process=com.android.systemui pid=32642 settings read in 12 ms (rev 381, portrait)
+1796076528420 process=com.android.systemui pid=32642 stage 2 (app settings rev 381, enabled=true, engine=auto)
+1796076528423 process=com.android.systemui pid=32642 settings read in 3 ms (rev 381, portrait)
+1796076528427 process=com.android.systemui pid=32642 features: owner=duo renderer=rive stage=2 override=none rev=381 active=airplane,animations,arrival,cell_dots,charging_bolt,charging_motion,clock_font,departure,dnd,download,event_alarm,event_call,event_flashlight,event_screenshot,event_unlock,hide_other,percent,qs_surface,ring,shade_surface,wifi_glyph shared=app,bar_tint,icon_add,orientation,settings,shade_header,shade_layout,vendor_shade,window
+1796076528432 process=com.android.systemui pid=32642 settings read in 5 ms (rev 381, portrait)
+1796076528434 process=com.android.systemui pid=32642 settings rev 381: size 100%, offset 0dp, percent=true, percentHeight=100%, split=false, lock=false, icons=0dp, edge=100%, rive=true, live=true
+1796076528435 process=com.android.systemui pid=32642 hiding mode changed (hideOtherIcons=true) - re-applying
+1796076528443 process=com.android.systemui pid=32642 stock status-bar views removed (GONE + 0x0), not overlaid - FR-08
+1796076528489 process=com.android.systemui pid=32642 status -> app: stage=2 · renderer=Rive · attached=true · size=100% · offset=0dp · split=false · lock=false · icons=0dp · edge=100% · percent=true · rev=381 · riveAttempts=0
+1796076530410 process=com.android.systemui pid=32642 settings bridge receive: values=107 columns=107 using=107
+1796076530661 process=com.android.systemui pid=32642 settings read in 6 ms (rev 382, portrait)
+1796076530662 process=com.android.systemui pid=32642 stage 2 (app settings rev 382, enabled=true, engine=auto)
+1796076530667 process=com.android.systemui pid=32642 settings read in 3 ms (rev 382, portrait)
+1796076530671 process=com.android.systemui pid=32642 features: owner=duo renderer=rive stage=2 override=none rev=382 active=airplane,animations,arrival,cell_dots,charging_bolt,charging_motion,clock_font,departure,dnd,download,event_alarm,event_call,event_flashlight,event_screenshot,event_unlock,percent,qs_surface,ring,shade_surface,wifi_glyph shared=app,bar_tint,icon_add,orientation,settings,shade_header,shade_layout,vendor_shade,window
+1796076530675 process=com.android.systemui pid=32642 settings read in 3 ms (rev 382, portrait)
+1796076530679 process=com.android.systemui pid=32642 settings rev 382: size 100%, offset 0dp, percent=true, percentHeight=100%, split=false, lock=false, icons=0dp, edge=100%, rive=true, live=true
+1796076530680 process=com.android.systemui pid=32642 hiding mode changed (hideOtherIcons=false) - re-applying
+1796076530728 process=com.android.systemui pid=32642 status -> app: stage=2 · renderer=Rive · attached=true · size=100% · offset=0dp · split=false · lock=false · icons=0dp · edge=100% · percent=true · rev=382 · riveAttempts=0
+1796076530991 process=com.android.systemui pid=32642 settings bridge receive: values=107 columns=107 using=107
+1796076531246 process=com.android.systemui pid=32642 settings read in 5 ms (rev 383, portrait)
+1796076531248 process=com.android.systemui pid=32642 stage 2 (app settings rev 383, enabled=true, engine=auto)
+1796076531252 process=com.android.systemui pid=32642 settings read in 4 ms (rev 383, portrait)
+1796076531255 process=com.android.systemui pid=32642 features: owner=duo renderer=rive stage=2 override=none rev=383 active=airplane,animations,arrival,cell_dots,charging_bolt,charging_motion,clock_font,departure,dnd,download,event_alarm,event_call,event_flashlight,event_screenshot,event_unlock,hide_other,percent,qs_surface,ring,shade_surface,wifi_glyph shared=app,bar_tint,icon_add,orientation,settings,shade_header,shade_layout,vendor_shade,window
+1796076531260 process=com.android.systemui pid=32642 settings read in 4 ms (rev 383, portrait)
+1796076531262 process=com.android.systemui pid=32642 settings rev 383: size 100%, offset 0dp, percent=true, percentHeight=100%, split=false, lock=false, icons=0dp, edge=100%, rive=true, live=true
+1796076531263 process=com.android.systemui pid=32642 hiding mode changed (hideOtherIcons=true) - re-applying
+1796076531285 process=com.android.systemui pid=32642 status -> app: stage=2 · renderer=Rive · attached=true · size=100% · offset=0dp · split=false · lock=false · icons=0dp · edge=100% · percent=true · rev=383 · riveAttempts=0
+1796076535278 process=com.android.systemui pid=32642 settings bridge receive: values=107 columns=107 using=107
+1796076535544 process=com.android.systemui pid=32642 settings read in 10 ms (rev 384, portrait)
+1796076535546 process=com.android.systemui pid=32642 stage 2 (app settings rev 384, enabled=true, engine=auto)
+1796076535549 process=com.android.systemui pid=32642 settings read in 2 ms (rev 384, portrait)
+1796076535552 process=com.android.systemui pid=32642 features: owner=duo renderer=rive stage=2 override=none rev=384 active=airplane,animations,arrival,cell_dots,charging_bolt,charging_motion,clock_font,departure,dnd,download,event_alarm,event_call,event_flashlight,event_screenshot,event_unlock,percent,qs_surface,ring,shade_surface,wifi_glyph shared=app,bar_tint,icon_add,orientation,settings,shade_header,shade_layout,vendor_shade,window
+1796076535556 process=com.android.systemui pid=32642 settings read in 3 ms (rev 384, portrait)
+1796076535557 process=com.android.systemui pid=32642 settings rev 384: size 100%, offset 0dp, percent=true, percentHeight=100%, split=false, lock=false, icons=0dp, edge=100%, rive=true, live=true
+1796076535558 process=com.android.systemui pid=32642 hiding mode changed (hideOtherIcons=false) - re-applying
+1796076535603 process=com.android.systemui pid=32642 status -> app: stage=2 · renderer=Rive · attached=true · size=100% · offset=0dp · split=false · lock=false · icons=0dp · edge=100% · percent=true · rev=384 · riveAttempts=0
+1796076580164 process=com.android.systemui pid=32642 panel reveal: keeping the outgoing extra (main copy not drawable after 6 frames)
+1796076581985 process=com.android.systemui pid=32642 panel reveal: keeping the outgoing extra (main copy not drawable after 6 frames)
+1796076582418 process=com.android.systemui pid=32642 panel reveal: keeping the outgoing extra (main copy not drawable after 6 frames)
+1796076589502 process=com.android.systemui pid=32642 settings bridge receive: values=107 columns=107 using=107
+1796076589758 process=com.android.systemui pid=32642 settings read in 10 ms (rev 385, portrait)
+1796076589760 process=com.android.systemui pid=32642 stage 2 (app settings rev 385, enabled=true, engine=auto)
+1796076589763 process=com.android.systemui pid=32642 settings read in 2 ms (rev 385, portrait)
+1796076589766 process=com.android.systemui pid=32642 features: owner=duo renderer=rive stage=2 override=none rev=385 active=airplane,animations,arrival,cell_dots,charging_bolt,charging_motion,clock_font,departure,dnd,download,event_alarm,event_call,event_flashlight,event_screenshot,event_unlock,hide_other,percent,qs_surface,ring,shade_surface,wifi_glyph shared=app,bar_tint,icon_add,orientation,settings,shade_header,shade_layout,vendor_shade,window
+1796076589769 process=com.android.systemui pid=32642 settings read in 3 ms (rev 385, portrait)
+1796076589771 process=com.android.systemui pid=32642 settings rev 385: size 100%, offset 0dp, percent=true, percentHeight=100%, split=false, lock=false, icons=0dp, edge=100%, rive=true, live=true
+1796076589772 process=com.android.systemui pid=32642 hiding mode changed (hideOtherIcons=true) - re-applying
+1796076589820 process=com.android.systemui pid=32642 cell sample sub=1 slot=0 raw=4 count=5 maxIndex=4 rat=Lte dbm=-96 metric=rsrp dots=4 src=per-sub airplane=false
+1796076589821 process=com.android.systemui pid=32642 cell pick sim=auto slot=-1 sub=1 dots=4 src=default fallback=false defaultSub=1
+1796076589822 process=com.android.systemui pid=32642 status -> app: stage=2 · renderer=Rive · attached=true · size=100% · offset=0dp · split=false · lock=false · icons=0dp · edge=100% · percent=true · rev=385 · riveAttempts=0
+1796076592054 process=com.android.systemui pid=32642 settings bridge receive: values=107 columns=107 using=107
+1796076592317 process=com.android.systemui pid=32642 settings read in 7 ms (rev 386, portrait)
+1796076592319 process=com.android.systemui pid=32642 stage 2 (app settings rev 386, enabled=true, engine=auto)
+1796076592323 process=com.android.systemui pid=32642 settings read in 3 ms (rev 386, portrait)
+1796076592326 process=com.android.systemui pid=32642 features: owner=duo renderer=rive stage=2 override=none rev=386 active=airplane,animations,arrival,cell_dots,charging_bolt,charging_motion,clock_font,departure,dnd,download,event_alarm,event_call,event_flashlight,event_screenshot,event_unlock,percent,qs_surface,ring,shade_surface,wifi_glyph shared=app,bar_tint,icon_add,orientation,settings,shade_header,shade_layout,vendor_shade,window
+1796076592331 process=com.android.systemui pid=32642 settings read in 4 ms (rev 386, portrait)
+1796076592332 process=com.android.systemui pid=32642 settings rev 386: size 100%, offset 0dp, percent=true, percentHeight=100%, split=false, lock=false, icons=0dp, edge=100%, rive=true, live=true
+1796076592333 process=com.android.systemui pid=32642 hiding mode changed (hideOtherIcons=false) - re-applying
+1796076592388 process=com.android.systemui pid=32642 status -> app: stage=2 · renderer=Rive · attached=true · size=100% · offset=0dp · split=false · lock=false · icons=0dp · edge=100% · percent=true · rev=386 · riveAttempts=0
+    

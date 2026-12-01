@@ -1,6 +1,7 @@
 package io.github.kvmy666.duostatusbar.settings
 
 import android.content.Context
+import android.os.Build
 import io.github.kvmy666.duostatusbar.RootLogs
 import io.github.kvmy666.duostatusbar.diagnostics.RootCapture
 import io.github.kvmy666.duostatusbar.diagnostics.SectionState
@@ -216,5 +217,159 @@ internal object ModuleLoadDiagnosis {
             StockIconHider.isShizukuRunning() && StockIconHider.isPermissionGranted()
         }.getOrDefault(false)
         return !shizuku
+    }
+}
+
+/**
+ * The single app-side line that explains a module which never loaded (logging-upgrade §4).
+ *
+ * It is diagnostic only: it reads the same [ModuleLoadDiagnosis] facts the health card uses, adds the
+ * capture's safe-mode/scope words and the load stamp age, and never changes System UI behaviour. Every
+ * value is a single token with a fixed vocabulary; no package id beyond the framework names is printed.
+ * [of] is guarded and returns a factual line even when a read throws, so the report always carries it.
+ */
+internal object ModuleLoadReport {
+
+    private const val SYSTEM_UI = "com.android.systemui"
+    private const val STALE_HEARTBEAT_MS = 90_000L
+    private val SAFE_MODE_WORDS = listOf("yes", "enabled", "true")
+
+    /** The whole line for a report, read from the phone and an optional capture. Never throws. */
+    fun of(
+        context: Context,
+        health: ModuleHealth?,
+        capture: RootCapture?,
+        captureText: String,
+        captureFailure: String?,
+        moduleLoadAt: Long,
+        heartbeatAt: Long,
+        now: Long = System.currentTimeMillis()
+    ): String = try {
+        val sdk = Build.VERSION.SDK_INT
+        val diagnosis = runCatching {
+            ModuleLoadDiagnosis.of(context, health, capture, captureFailure)
+        }.getOrNull()
+        val scope = runCatching { scopeOf(capture) }.getOrNull()
+        val safeMode = runCatching { safeModeOf(capture, captureText) }.getOrDefault(false)
+        val loadedAt = if (health == null) 0L else moduleLoadAt
+        val loaded = loadedAt > 0L
+        val frameworkToken = framework(diagnosis?.lsposedInstalled, captureText, loaded)
+        val scopeToken = scopeState(scope)
+        val stampAge = if (loaded) (now - loadedAt).coerceAtLeast(0L).toString() else "-"
+        val reasonToken = when {
+            health == null -> if (moduleLoadAt <= 0L) "no_load_stamp" else "stale_stamp"
+            else -> reason(
+                diagnosis?.cause ?: LoadCause.ENABLE_OR_SCOPE_UNKNOWN,
+                loadedAt,
+                heartbeatAt,
+                now,
+                safeMode
+            )
+        }
+        render(loaded, stampAge, scopeToken, frameworkToken, sdk, reasonToken)
+    } catch (_: Throwable) {
+        render(
+            loaded = moduleLoadAt > 0L,
+            stampAge = "-",
+            scopeState = "unknown",
+            framework = "unknown",
+            sdk = runCatching { Build.VERSION.SDK_INT }.getOrDefault(0),
+            reason = "unknown"
+        )
+    }
+
+    /** Pure formatter, so the exact line is unit-tested without a phone. */
+    fun format(
+        loadedAt: Long,
+        heartbeatAt: Long,
+        now: Long,
+        sdk: Int,
+        lsposedInstalled: Boolean?,
+        scope: RootLogs.ModuleScope?,
+        framework: String,
+        safeMode: Boolean?,
+        cause: LoadCause
+    ): String {
+        val loaded = loadedAt > 0L
+        val stampAge = if (loaded) (now - loadedAt).coerceAtLeast(0L).toString() else "-"
+        return render(
+            loaded = loaded,
+            stampAge = stampAge,
+            scopeState = scopeState(scope),
+            framework = framework,
+            sdk = sdk,
+            reason = reason(cause, loadedAt, heartbeatAt, now, safeMode)
+        )
+    }
+
+    /** `lsposed` when the manager is visible, else the capture's loader word, else `other`/`unknown`. */
+    fun framework(lsposedInstalled: Boolean?, captureText: String, loaded: Boolean): String {
+        if (lsposedInstalled == true) return "lsposed"
+        val lower = captureText.lowercase()
+        if (lower.contains("lspatch")) return "lspatch"
+        if (lower.contains("vector")) return "vector"
+        return if (loaded) "other" else "unknown"
+    }
+
+    /** `present` only when a queried, enabled row names System UI; `missing` when it names another app. */
+    fun scopeState(scope: RootLogs.ModuleScope?): String {
+        if (scope == null || !scope.queried || scope.enabled != true) return "unknown"
+        val value = scope.scope?.trim().orEmpty()
+        if (value.isEmpty() || value.equals("unknown", ignoreCase = true)) return "unknown"
+        return if (value.contains(SYSTEM_UI, ignoreCase = true)) "present" else "missing"
+    }
+
+    /** The closed-set reason token. A loaded module is always `none`. */
+    fun reason(
+        cause: LoadCause,
+        loadedAt: Long,
+        heartbeatAt: Long,
+        now: Long,
+        safeMode: Boolean?
+    ): String {
+        if (loadedAt > 0L) return "none"
+        if (safeMode == true) return "safe_mode"
+        return when (cause) {
+            LoadCause.NOT_NEEDED -> "none"
+            LoadCause.LSPOSED_MISSING -> "framework_unsupported"
+            LoadCause.NOT_ENABLED -> "user_disabled"
+            LoadCause.NOT_SCOPED -> "scope_missing"
+            LoadCause.SCOPED_BUT_NOT_LOADED -> when {
+                heartbeatAt <= 0L || now - heartbeatAt > STALE_HEARTBEAT_MS -> "stale_stamp"
+                loadedAt <= 0L -> "no_load_stamp"
+                else -> "unknown"
+            }
+            LoadCause.ENABLE_OR_SCOPE_UNKNOWN -> "unknown"
+        }
+    }
+
+    private fun render(
+        loaded: Boolean,
+        stampAge: String,
+        scopeState: String,
+        framework: String,
+        sdk: Int,
+        reason: String
+    ): String = "module load diagnosis: loaded=${if (loaded) "yes" else "no"} " +
+        "stampAgeMs=$stampAge scope=$scopeState " +
+        "framework=${framework.ifBlank { "unknown" }} android=$sdk reason=$reason"
+
+    private fun scopeOf(capture: RootCapture?): RootLogs.ModuleScope? {
+        val section = capture?.sections?.firstOrNull {
+            it.title == ModuleLoadDiagnosis.SCOPE_SECTION && it.state == SectionState.PRESENT
+        } ?: return null
+        return runCatching { RootLogs.parseModuleScope(section.text) }.getOrNull()
+    }
+
+    private fun safeModeOf(capture: RootCapture?, captureText: String): Boolean {
+        val sectionSaysYes = capture?.sections?.any { section ->
+            section.title.contains("safe mode", ignoreCase = true) &&
+                SAFE_MODE_WORDS.any { section.text.contains(it, ignoreCase = true) }
+        } == true
+        if (sectionSaysYes) return true
+        val line = captureText.lineSequence().firstOrNull {
+            it.contains("safe mode", ignoreCase = true)
+        } ?: return false
+        return SAFE_MODE_WORDS.any { line.contains(it, ignoreCase = true) }
     }
 }

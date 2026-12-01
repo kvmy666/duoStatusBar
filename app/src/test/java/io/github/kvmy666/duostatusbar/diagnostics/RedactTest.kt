@@ -114,6 +114,46 @@ class RedactTest {
     }
 
     @Test
+    fun `raw contentDescription and desc values are redacted quoted and unquoted`() {
+        val quoted = Redact.text("android.widget.ImageView contentDescription=\"Carrier Wi-Fi\" id=0x7f0a0f26")
+        assertFalse("quoted contentDescription leaked: $quoted", quoted.contains("Carrier Wi-Fi"))
+        assertTrue(quoted.contains("contentDescription=\"[redacted]\""))
+        assertTrue(quoted.contains("0x7f0a0f26"))
+
+        val unquoted = Redact.text("view desc=PrivateLabel id=0x7f0a0f27")
+        assertFalse("unquoted desc leaked: $unquoted", unquoted.contains("PrivateLabel"))
+        assertTrue(unquoted.contains("desc=[redacted]"))
+        assertTrue(unquoted.contains("0x7f0a0f27"))
+
+        val rawContent = Redact.text("contentDescription=NotificationBody")
+        assertFalse(rawContent.contains("NotificationBody"))
+        assertTrue(rawContent.contains("contentDescription=[redacted]"))
+    }
+
+    @Test
+    fun `token password and secret key values are redacted`() {
+        listOf(
+            "token=abc123",
+            "bot_token: xyz",
+            "password=hunter2",
+            "secret=shhh"
+        ).forEach { input ->
+            val out = Redact.text(input)
+            assertTrue("$input -> $out", out.contains("[redacted]"))
+            assertFalse("$input -> $out", out.contains(
+                listOf("abc123", "xyz", "hunter2", "shhh").first { input.contains(it) }
+            ))
+        }
+    }
+
+    @Test
+    fun `the sanitised cd token survives redaction`() {
+        val input = "ios slot inventory: surface=home slot=wifi cd=wifi_3_bars"
+        assertEquals(input, Redact.text(input))
+        assertTrue(Redact.text("cd=none").contains("cd=none"))
+    }
+
+    @Test
     fun `normal report lines are not mangled`() {
         val line = "L 2026-11-26T17:23:09.123Z process=com.android.systemui pid=7525 " +
             "class=com.oplus.keyguard.personality.clocks version=16.0.10.600 " +

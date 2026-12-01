@@ -21,11 +21,21 @@ internal object Redact {
     )
 
     // A view-tree value is user-visible text (a notification, a name, a message) and is removed whole.
-    private val VIEW_TEXT = Regex("""(?i)\b(text|content-desc)=(['"])(.*?)\2""")
+    // `contentDescription`/`desc` are the raw spellings the view dump and vendor lines use.
+    private val VIEW_TEXT = Regex(
+        """(?i)\b(text|content-desc|contentDescription|desc)=(['"])(.*?)\2"""
+    )
+
+    // The same fields sometimes print unquoted (`contentDescription=WiFi`); only the raw desc shapes
+    // are matched here, so the sanitised `cd=<token>` vocabulary of the new diag is left alone.
+    private val VIEW_DESC_UNQUOTED = Regex(
+        """(?i)\b(contentDescription|content-desc|desc)(\s*=\s*)(?![ '"])([^\s,;]+)"""
+    )
 
     // Labelled identifiers. Longest spellings first so `carrierName` is not read as `carrier`.
+    // Credential keys (`token`, `password`, `secret`) are secrets wherever they appear as key/value.
     private val KEY_VALUE = Regex(
-        """(?i)\b(ssid|wifi_ssid|carrierName|mCarrierName|carrier|operator|accountName|account|user|serialno|serial|imei|android_id|bssid)(\s*[:=]\s*)(".*?"|'.*?'|\S+)"""
+        """(?i)\b(ssid|wifi_ssid|carrierName|mCarrierName|carrier|operator|accountName|account|user|serialno|serial|imei|android_id|bssid|bot_token|token|password|secret)(\s*[:=]\s*)(".*?"|'.*?'|\S+)"""
     )
 
     // getprop prints `[ro.serialno]: [value]`, so the label and both brackets must be kept.
@@ -47,6 +57,9 @@ internal object Redact {
         out = NOTIFICATION.replace(out) { m -> m.groupValues[1] + "[redacted]" }
         out = VIEW_TEXT.replace(out) { m ->
             "${m.groupValues[1]}=${m.groupValues[2]}[redacted]${m.groupValues[2]}"
+        }
+        out = VIEW_DESC_UNQUOTED.replace(out) { m ->
+            m.groupValues[1] + m.groupValues[2] + "[redacted]"
         }
         out = KEY_VALUE.replace(out) { m ->
             m.groupValues[1] + m.groupValues[2] + "[redacted]"

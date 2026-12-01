@@ -56,7 +56,13 @@ internal data class AutoReportCollected(
      */
     val evidenceComplete: Boolean = true,
     /** R24 finding 4: why a thin result was deferred, so the last failure names the real reason. */
-    val deferDetail: String = ""
+    val deferDetail: String = "",
+    /**
+     * R27/D11: why the collector stopped waiting for the module to settle, from
+     * [SettleReason.token]. Empty or `none` when it was ready; the baseline caption prints it only
+     * when it is a real pending reason.
+     */
+    val settleReason: String = ""
 ) {
     /** The status the ZIP may ship: none when the snapshot is a dead run's leftovers. */
     val evidenceStatus: String get() = if (evidenceLive) status else ""
@@ -233,7 +239,7 @@ internal class AutoReportPulse(
             onByDefault
         )
         val sendBaseline = disposition == BaselineDisposition.SEND
-        val baselineNote = if (sendBaseline) baselineReason() else null
+        val baselineNote = if (sendBaseline) baselineReason(collected.settleReason) else null
 
         var sends = 0
         var zipBytes = 0L
@@ -335,9 +341,15 @@ internal class AutoReportPulse(
             identity.model
         )
 
-    private fun baselineReason(): String {
+    private fun baselineReason(settleReason: String = ""): String {
         val target = baseline ?: return ""
-        return "baseline for ${identity.version} (${target.versionCode})"
+        val settle = settleReason.trim()
+        val suffix = if (settle.isNotEmpty() && !settle.equals("none", ignoreCase = true)) {
+            " settle=$settle"
+        } else {
+            ""
+        }
+        return "baseline for ${identity.version} (${target.versionCode})$suffix"
     }
 
     private fun finish(
