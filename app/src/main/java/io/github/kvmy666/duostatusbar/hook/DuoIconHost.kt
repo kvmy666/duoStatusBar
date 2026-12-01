@@ -25,6 +25,7 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
 import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
+import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.hook.surface.surfaceForSlot
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 
@@ -96,6 +97,9 @@ internal fun isDescendantOf(view: View?, ancestor: View?): Boolean {
 
 /** Bound on any parent-chain walk used by the surface lifecycle. */
 private const val MAX_SURFACE_TREE_DEPTH = 512
+
+/** Bound on the merged hide facts the diagnostics accessor returns. */
+private const val MAX_HIDE_FACTS = 64
 
 /**
  * Pure live-slot surface test. A slot may answer for [target] only when one of its containers is that
@@ -357,7 +361,7 @@ internal class DuoIconHost(
          * every bar — falling back to this bar's own measurement only when the main bar captured none.
          */
         var basePx = 0
-        val stock = StockIconHider(dualSimKeepKeys)
+        val stock = StockIconHider(dualSimKeepKeys, surfaceForSlot(name).wire)
 
         /**
          * True when this slot is the QS cluster (`quick_qs_status_icons`). Its stock icons are two
@@ -572,7 +576,7 @@ internal class DuoIconHost(
     private val geometry = SlotGeometry(context, rom)
 
     /** Hides and restores the stock views (FR-08/21); owns their remembered original state. */
-    private val hider = StockIconHider(dualSimKeepKeys)
+    private val hider = StockIconHider(dualSimKeepKeys, StatusSurface.HOME.wire)
 
     /**
      * IOS-LAG: backoff for the proven Duo 0x0 suppress/restore loop. The owner's CPH2747 dump has 362
@@ -4440,6 +4444,37 @@ internal class DuoIconHost(
         thrash.reset()
         thrashTripped = false
     }
+
+    /**
+     * R27: the merged hide ledger of the main bar and every live extra slot, for the diagnostics dump.
+     * Each hider merges its own views per (surface, slot); this dedupes across a rebuilt slot and caps
+     * the result so a broken tree cannot produce an unbounded dump.
+     */
+    internal fun hideFactsForDiagnostics(): List<HideSlotFact> {
+        val merged = LinkedHashMap<String, HideSlotFact>()
+        fun add(facts: List<HideSlotFact>) {
+            for (fact in facts) {
+                val key = fact.surface + "\u0000" + fact.slot
+                if (!merged.containsKey(key) && merged.size >= MAX_HIDE_FACTS) return
+                val previous = merged[key]
+                merged[key] = if (previous == null) {
+                    fact
+                } else {
+                    fact.copy(
+                        reasserts = maxOf(previous.reasserts, fact.reasserts),
+                        culprit = if (fact.culprit != "none") fact.culprit else previous.culprit,
+                        atMs = maxOf(previous.atMs, fact.atMs)
+                    )
+                }
+            }
+        }
+        add(hider.diagnosticsSnapshot())
+        for (slot in extras.toList()) add(slot.stock.diagnosticsSnapshot())
+        return merged.values.toList()
+    }
+
+    /** R27: the hook-owned surface registry snapshot, for the diagnostics dump. */
+    internal fun surfaceSnapshotForDiagnostics(): List<SurfaceSnapshot> = surfaces.snapshot()
 
     /** Puts every stock icon this host hid back, reporting once per failing container. */
     private fun restoreAllStock() {

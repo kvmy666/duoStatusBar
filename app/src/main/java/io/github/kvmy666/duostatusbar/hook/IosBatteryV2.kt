@@ -228,6 +228,12 @@ internal object IosBatteryV2 : IosDiagnosticSource {
     /** B2: the first refusal/exception token, or null when healthy; used by the battery miss line. */
     internal val firstFailureForDiagnostics: String? get() = firstFailure
 
+    /** R27: the install counter as an int, so the dump no longer has to parse [diagnosticLines]. */
+    internal val installsForDiagnostics: Int get() = installs
+
+    /** R27: the failure counter as an int, so the dump no longer has to parse [diagnosticLines]. */
+    internal val failuresForDiagnostics: Int get() = failures
+
     private fun noteClass(simpleName: String, resolved: Boolean) {
         classFacts.add((if (resolved) "ok:" else "missing:") + simpleName)
     }
@@ -521,9 +527,11 @@ internal object IosBatteryV2 : IosDiagnosticSource {
 
     private fun onDark(param: XC_MethodHook.MethodHookParam) {
         try {
-            val color = BarTint.pickTint(param.args)
+            // R27: report the callback that actually delivered this tint, not an inferred one.
+            val observation = BarTint.observationOf(param.args, param.method.name)
+            val color = observation.rawColor
             if (color == 0) return
-            BarTint.update(color, param.thisObject)
+            BarTint.update(color, param.thisObject, observation = observation)
             (param.thisObject as? View)?.let { applySurfaceTint(it, color) }
         } catch (t: Throwable) {
             countFailure(t)

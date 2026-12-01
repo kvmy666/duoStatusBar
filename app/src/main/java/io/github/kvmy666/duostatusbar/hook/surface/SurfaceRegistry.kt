@@ -21,6 +21,20 @@ internal enum class StatusSurface(val wire: String) {
 }
 
 /**
+ * A read-only copy of one adopted surface, for the diagnostics dump.
+ *
+ * [live] is the liveness the caller recorded at the last [SurfaceRegistry.adopt]; it is deliberately
+ * not a fresh measurement of the view (the registry stays pure Kotlin and never imports a View).
+ */
+internal data class SurfaceSnapshot(
+    val surface: StatusSurface,
+    val generation: Long,
+    val live: Boolean,
+    val root: Any?,
+    val hasElement: Boolean
+)
+
+/**
  * One owner for every surface root and its one element.
  *
  * R4/D8/A1/A2: the old code cached `statusBarRoot`, `shadeRoot` and `keyguardRoot` for the process
@@ -113,6 +127,23 @@ internal class SurfaceRegistry {
 
     @Synchronized
     fun element(surface: StatusSurface): Any? = elements[surface]
+
+    /**
+     * A copy of every adopted surface for diagnostics: root identity, generation, the liveness recorded
+     * at the last adopt, and whether an element is currently claimed. The list is a new snapshot, so a
+     * caller cannot mutate the registry through it.
+     */
+    @Synchronized
+    fun snapshot(): List<SurfaceSnapshot> = StatusSurface.entries.mapNotNull { surface ->
+        val entry = roots[surface] ?: return@mapNotNull null
+        SurfaceSnapshot(
+            surface = surface,
+            generation = entry.generation,
+            live = entry.live,
+            root = entry.root,
+            hasElement = elements.containsKey(surface)
+        )
+    }
 
     @Synchronized
     fun clear() {

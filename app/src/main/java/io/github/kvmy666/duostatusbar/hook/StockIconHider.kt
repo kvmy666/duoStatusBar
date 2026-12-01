@@ -6,6 +6,23 @@ import io.github.kvmy666.duostatusbar.L
 import java.lang.ref.WeakReference
 
 /**
+ * One hidden stock slot as the hider observed it.
+ *
+ * [surface] is the route that owns the hider (`home`, `keyguard`, `shade`, `qs`); [slot] is the stable
+ * stock key ([StockIconKey.baseKey]); [mode] is `gone` or `invisible`. [reasserts] counts vendor
+ * re-shows this hider had to undo, and [culprit] names the last re-shown view as `Class#idOrHash`.
+ */
+internal data class HideSlotFact(
+    val surface: String,
+    val slot: String,
+    val mode: String,
+    val applied: Boolean,
+    val reasserts: Int,
+    val culprit: String,
+    val atMs: Long
+)
+
+/**
  * Hides the stock status-bar views and puts them back exactly as they were (FR-08/21).
  *
  * Hiding is not destruction: a hidden view stays in the tree, it simply draws nothing and occupies
@@ -18,10 +35,30 @@ import java.lang.ref.WeakReference
  *    exact keys the user selected. A battery is always hidden with [hideKeepLayout], because the
  *    overlay is positioned from its frame; a key that matches no view is a no-op, never a hide-all.
  */
-internal class StockIconHider(private val keepKeys: Set<String> = emptySet()) {
+internal class StockIconHider(
+    private val keepKeys: Set<String> = emptySet(),
+    private val surface: String = ""
+) {
 
     private val hiddenOriginals = ArrayList<HiddenState>()
     private val logOnce = LogOnce()
+
+    /**
+     * R27: the live hide ledger, keyed by the live view (a view belongs to one hider and one surface),
+     * so a vendor re-show is detected against the visibility this hider last wrote. In-memory only;
+     * recording never logs and never throws.
+     */
+    private val ledger = LinkedHashMap<View, LedgerEntry>()
+
+    private class LedgerEntry(
+        val surface: String,
+        val slot: String,
+        var mode: String,
+        var applied: Boolean,
+        var reasserts: Int,
+        var culprit: String,
+        var atMs: Long
+    )
 
     /** Every container the last full passes covered, with the child count seen, for [needsReapply]. */
     private val appliedContainers = java.util.IdentityHashMap<ViewGroup, Int>()
@@ -102,9 +139,12 @@ internal class StockIconHider(private val keepKeys: Set<String> = emptySet()) {
      */
     fun hideKeepLayout(view: View) {
         if (view.visibility == View.INVISIBLE) return
+        // A tracked view that is visible again was re-shown by the vendor: this hide is a re-assert.
+        val reasserted = wasReshown(view)
         rememberOriginal(view)
         view.visibility = View.INVISIBLE
         markApplied(view, View.INVISIBLE)
+        recordHide(view, "invisible", reasserted)
     }
 
     /**
@@ -135,6 +175,7 @@ internal class StockIconHider(private val keepKeys: Set<String> = emptySet()) {
         // still valid for the same hider (the QS battery sits beside `statusIcons` in the outer
         // cluster), so attachment decides while `isWithin` stays the only tree check.
         hiddenOriginals.removeAll { !it.view.isAttachedToWindow && !isWithin(it.view, container) }
+        pruneLedger()
         val refs = ArrayList<WeakReference<View>>()
         for (state in hiddenOriginals) {
             if (isWithin(state.view, container)) refs.add(WeakReference(state.view))
@@ -166,6 +207,8 @@ internal class StockIconHider(private val keepKeys: Set<String> = emptySet()) {
 
     /** Hides one view (and its descendants) and remembers what it looked like. */
     fun hide(view: View) {
+        // Read the re-show fact before this write, or the write itself hides it.
+        val reasserted = wasReshown(view)
         val lp = view.layoutParams
         val alreadyHidden = view.visibility == View.GONE && lp != null && lp.width == 0 && lp.height == 0
         // Re-applying layoutParams on every layout pass is what turns "hide again" into a feedback loop:
@@ -182,6 +225,7 @@ internal class StockIconHider(private val keepKeys: Set<String> = emptySet()) {
             }
         }
         markApplied(view, View.GONE)
+        recordHide(view, "gone", reasserted)
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) hide(view.getChildAt(i))
         }
@@ -205,6 +249,7 @@ internal class StockIconHider(private val keepKeys: Set<String> = emptySet()) {
         hiddenOriginals.clear()
         appliedContainers.clear()
         appliedViews.clear()
+        synchronized(ledger) { ledger.clear() }
     }
 
     /**
@@ -293,6 +338,110 @@ internal class StockIconHider(private val keepKeys: Set<String> = emptySet()) {
     private fun markApplied(view: View, visibility: Int) {
         hiddenOriginals.firstOrNull { it.view === view }?.appliedVisibility = visibility
     }
+
+    /**
+     * True when this hider already hid [view] and its visibility no longer matches that write. A
+     * first-ever hide has no tracked state, so it is never counted as a re-assert.
+     */
+    private fun wasReshown(view: View): Boolean {
+        val state = hiddenOriginals.firstOrNull { it.view === view } ?: return false
+        return state.appliedVisibility != view.visibility
+    }
+
+    /**
+     * R27: records the hide write, guarded so diagnostics can never change the hide/restore outcome.
+     * [reasserted] was read before the write; [culprit] names the view the vendor re-showed.
+     */
+    private fun recordHide(view: View, mode: String, reasserted: Boolean) {
+        try {
+            synchronized(ledger) {
+                val entry = ledger[view]
+                if (entry == null) {
+                    ledger[view] = LedgerEntry(
+                        surface = surface,
+                        slot = StockIconKey.baseKey(view),
+                        mode = mode,
+                        applied = true,
+                        reasserts = if (reasserted) 1 else 0,
+                        culprit = if (reasserted) culpritToken(view) else "none",
+                        atMs = nowMs()
+                    )
+                    return
+                }
+                entry.mode = mode
+                entry.applied = true
+                entry.atMs = nowMs()
+                if (reasserted) {
+                    entry.reasserts++
+                    entry.culprit = culpritToken(view)
+                }
+            }
+        } catch (_: Throwable) {
+            // Diagnostics must never change the hide/restore outcome.
+        }
+    }
+
+    /** Drops ledger entries whose view is no longer tracked (a re-inflated strip detached it). */
+    private fun pruneLedger() {
+        synchronized(ledger) {
+            if (ledger.isEmpty()) return
+            val tracked = java.util.IdentityHashMap<View, Boolean>(hiddenOriginals.size)
+            for (state in hiddenOriginals) tracked[state.view] = true
+            val iterator = ledger.keys.iterator()
+            while (iterator.hasNext()) {
+                if (!tracked.containsKey(iterator.next())) iterator.remove()
+            }
+        }
+    }
+
+    /**
+     * R27: a synchronized copy of the hide ledger, one fact per hidden slot. The caller may modify the
+     * returned list; it cannot mutate the ledger through it.
+     */
+    internal fun diagnosticsSnapshot(): List<HideSlotFact> = synchronized(ledger) {
+        val bySlot = LinkedHashMap<String, HideSlotFact>()
+        for (entry in ledger.values) {
+            val key = entry.surface + "\u0000" + entry.slot
+            val previous = bySlot[key]
+            bySlot[key] = if (previous == null) {
+                entry.toFact()
+            } else {
+                HideSlotFact(
+                    surface = previous.surface,
+                    slot = previous.slot,
+                    mode = entry.mode,
+                    applied = entry.applied,
+                    reasserts = previous.reasserts + entry.reasserts,
+                    culprit = if (entry.culprit != "none") entry.culprit else previous.culprit,
+                    atMs = maxOf(previous.atMs, entry.atMs)
+                )
+            }
+        }
+        ArrayList(bySlot.values)
+    }
+
+    private fun LedgerEntry.toFact(): HideSlotFact = HideSlotFact(
+        surface = this.surface,
+        slot = this.slot,
+        mode = this.mode,
+        applied = this.applied,
+        reasserts = this.reasserts,
+        culprit = this.culprit,
+        atMs = this.atMs
+    )
+
+    /** A stable `Class#idOrHash` token for the view a vendor re-showed. */
+    private fun culpritToken(view: View): String {
+        val cls = view.javaClass.simpleName.ifBlank { view.javaClass.name }
+        val id = try {
+            if (view.id != View.NO_ID) view.resources.getResourceEntryName(view.id) else null
+        } catch (_: Throwable) {
+            null
+        }
+        return "$cls#${id ?: Integer.toHexString(System.identityHashCode(view))}"
+    }
+
+    private fun nowMs(): Long = System.nanoTime() / 1_000_000L
 
     private class HiddenState(
         val view: View,

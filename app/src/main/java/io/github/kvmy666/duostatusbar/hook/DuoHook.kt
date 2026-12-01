@@ -35,6 +35,7 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
 import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
+import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.SettingsBridge
 import io.github.kvmy666.duostatusbar.ui.RestartPolicy
@@ -1370,6 +1371,12 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         }
     }
 
+    /** R27: the keyguard root the hook resolved, for the diagnostics dump. */
+    internal fun keyguardRootForDiagnostics(): View? = keyguardRoot
+
+    /** R27: the hook-owned surface registry snapshot, for the diagnostics dump. */
+    internal fun surfaceSnapshotForDiagnostics(): List<SurfaceSnapshot> = surfaces.snapshot()
+
     /**
      * R17C: asks for one coalesced Samsung reload pass when the engine is live and a root was just
      * captured; the roots provider reads the fields at post time, so the pass sees the new tree.
@@ -2443,12 +2450,17 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         // `onDarkChanged` carries a float `darkIntensity` and an int `tint`; some OEM
                         // builds pass the intensity as an int too. [BarTint.pickTint] keeps only the
                         // int(s) that can be a resolved colour, so an intensity is never read as one.
-                        val color = BarTint.pickTint(param.args)
+                        // R27: the source is the hooked method's own name, observed per callback.
+                        val observation =
+                            BarTint.observationOf(param.args, param.method.name)
+                        val color = observation.rawColor
                         // The shared work (remember the bar colour) always runs; only the owning
                         // mode's redraw is branched. The StatusBarIconView is the per-surface owner:
                         // report 20261130-122727 measured three independent bars in one process, so a
                         // single global capture let the last callback win for all of them.
-                        if (color != 0 && BarTint.update(color, param.thisObject)) {
+                        if (color != 0 &&
+                            BarTint.update(color, param.thisObject, observation = observation)
+                        ) {
                             if (features.duoRuntime) monitor?.onBarAppearanceChanged()
                         }
                     } catch (t: Throwable) {

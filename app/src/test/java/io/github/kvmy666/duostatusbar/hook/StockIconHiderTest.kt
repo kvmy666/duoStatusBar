@@ -568,6 +568,85 @@ class StockIconHiderTest {
         assertEquals("a detached view must not be resurrected", View.GONE, old.visibility)
     }
 
+    // ------------------------------------------------------------------ R27 hide ledger
+
+    @Test
+    fun `a first hide records the surface slot mode and is not a re-assert`() {
+        val strip = LinearLayout(context)
+        strip.addView(FakeIcon(context, "wifi"))
+        val hider = StockIconHider(surface = "home")
+
+        hider.hideReplaced(strip, keep = null)
+
+        val fact = hider.diagnosticsSnapshot().single()
+        assertEquals("home", fact.surface)
+        assertEquals("slot:wifi", fact.slot)
+        assertEquals("gone", fact.mode)
+        assertTrue(fact.applied)
+        assertEquals("a first-ever hide is not a re-assert", 0, fact.reasserts)
+        assertEquals("none", fact.culprit)
+    }
+
+    @Test
+    fun `needsReapply alone does not count but the re-hide does and names the culprit`() {
+        val strip = LinearLayout(context)
+        val wifi = FakeIcon(context, "wifi")
+        strip.addView(wifi)
+        val hider = StockIconHider(surface = "home")
+        hider.hideReplaced(strip, keep = null)
+
+        // The ROM re-shows its icon without changing the child count.
+        wifi.visibility = View.VISIBLE
+        assertTrue(hider.needsReapply(strip))
+        assertEquals(
+            "the hot query must not move the ledger",
+            0,
+            hider.diagnosticsSnapshot().single().reasserts
+        )
+
+        hider.hideReplaced(strip, keep = null)
+        val fact = hider.diagnosticsSnapshot().single()
+        assertEquals(1, fact.reasserts)
+        assertTrue("the culprit names the re-shown view", fact.culprit.startsWith("FakeIcon#"))
+        assertEquals(View.GONE, wifi.visibility)
+    }
+
+    @Test
+    fun `the layout-keeping battery is recorded as invisible`() {
+        val strip = LinearLayout(context)
+        strip.addView(
+            FakeIcon(context, "battery").apply {
+                layoutParams = LinearLayout.LayoutParams(40, 30)
+            }
+        )
+        val hider = StockIconHider(surface = "home")
+
+        hider.hideReplaced(strip, keep = null)
+
+        val fact = hider.diagnosticsSnapshot().single()
+        assertEquals("slot:battery", fact.slot)
+        assertEquals("invisible", fact.mode)
+        assertTrue(fact.applied)
+        assertEquals(0, fact.reasserts)
+    }
+
+    @Test
+    fun `restore clears the ledger and the snapshot is a copy`() {
+        val strip = LinearLayout(context)
+        strip.addView(FakeIcon(context, "wifi"))
+        val hider = StockIconHider(surface = "home")
+        hider.hideReplaced(strip, keep = null)
+
+        val facts = hider.diagnosticsSnapshot()
+        assertEquals(1, facts.size)
+        @Suppress("UNCHECKED_CAST")
+        (facts as MutableList<Any?>).clear()
+        assertEquals("clearing the returned list must not clear the ledger", 1, hider.diagnosticsSnapshot().size)
+
+        hider.restore()
+        assertTrue(hider.diagnosticsSnapshot().isEmpty())
+    }
+
     @Test
     fun `a nested pass keeps the sibling battery the same hider hid`() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()

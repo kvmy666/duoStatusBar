@@ -9,6 +9,31 @@ import io.github.kvmy666.duostatusbar.L
 import java.util.Collections
 import java.util.WeakHashMap
 
+/** One tint callback exactly as it arrived: the hooked method and the values it carried. */
+internal data class TintObservation(
+    val source: String,
+    val rawColor: Int,
+    val intensity: String,
+    val areas: Int
+)
+
+/**
+ * The committed tint facts for one surface owner, for the diagnostics dump.
+ *
+ * [source]/[rawColor]/[intensity]/[areas] belong to the observation that produced the last commit;
+ * [commits] is a real commit counter, not the number of owners with a captured colour.
+ */
+internal data class TintFact(
+    val owner: Any,
+    val source: String,
+    val rawColor: Int,
+    val color: Int,
+    val intensity: String,
+    val areas: Int,
+    val commits: Int,
+    val lastAtMs: Long
+)
+
 /**
  * What colour the status bar's own icons are right now, so the Duo element can match them like a
  * chameleon (black on a light bar, white on a dark one).
@@ -53,7 +78,26 @@ internal object BarTint {
     private val surfaceStore = WeakHashMap<Any, TintStabilizer>()
     private val surfaces: MutableMap<Any, TintStabilizer> = Collections.synchronizedMap(surfaceStore)
 
+    /**
+     * R27: per-owner commit facts. Weak keys for the same reason as [surfaces]: a detached bar tree must
+     * not be kept alive by diagnostics. The observation is the last one delivered, so a settle commit
+     * (which has no callback of its own) reports the reading that produced it.
+     */
+    private val records = WeakHashMap<Any, TintRecord>()
+    private val recordMap: MutableMap<Any, TintRecord> = Collections.synchronizedMap(records)
+
     private val logOnce = LogOnce()
+
+    private class TintRecord {
+        /** The last callback delivered, kept for a settle commit that has no callback of its own. */
+        var lastObservation = TintObservation("-", 0, "-", 0)
+
+        /** The observation that produced the last commit; this is what [TintFact] reports. */
+        var committedObservation = TintObservation("-", 0, "-", 0)
+        var color = 0
+        var commits = 0
+        var lastAtMs = 0L
+    }
 
     /** Monotonic milliseconds; the settle handler and the callbacks share it. */
     @Volatile
@@ -87,7 +131,12 @@ internal object BarTint {
      * [owner] is the surface that delivered the callback. When it is null the old global capture runs
      * unchanged; otherwise that surface gets its own stabiliser and the global colour is left alone.
      */
-    fun update(color: Int, owner: Any? = null, nowMs: Long = clock()): Boolean {
+    fun update(
+        color: Int,
+        owner: Any? = null,
+        nowMs: Long = clock(),
+        observation: TintObservation? = null
+    ): Boolean {
         if (color == 0) return false
         val next = monochrome(color)
         if (owner == null) {
@@ -98,12 +147,15 @@ internal object BarTint {
             }
             return false
         }
+        val record = recordFor(owner)
+        if (observation != null) record.lastObservation = observation
         val stabilizer = synchronized(surfaces) {
             surfaces[owner] ?: TintStabilizer().also { surfaces[owner] = it }
         }
         return when (val decision = stabilizer.reading(next, nowMs)) {
             is TintStabilizer.TintDecision.Commit -> {
                 log(owner, decision.color)
+                commit(record, decision.color, nowMs)
                 true
             }
             is TintStabilizer.TintDecision.Schedule -> {
@@ -118,6 +170,7 @@ internal object BarTint {
     fun reset() {
         global.reset()
         synchronized(surfaces) { surfaces.clear() }
+        synchronized(recordMap) { recordMap.clear() }
         settledListener = null
         try {
             settleHandler?.removeCallbacks(settleRunnable)
@@ -142,6 +195,57 @@ internal object BarTint {
             if (argument is Int && (argument ushr 24) != 0) color = argument
         }
         return color
+    }
+
+    /**
+     * R27: what a hook callback actually delivered, so diagnostics report the observed source instead
+     * of inferring it. [source] is the hooked method name (`onDarkChanged` / `setIconColor`).
+     *
+     * The AOSP shape is `onDarkChanged(areas, darkIntensity, tint)`: areas is a Collection/array, the
+     * intensity is a float (some OEMs pass an int), and the tint is the opaque int [pickTint] resolves.
+     * Anything else yields `0` areas and `"-"` intensity rather than a guess.
+     */
+    internal fun observationOf(arguments: Array<Any?>, source: String): TintObservation {
+        val first = arguments.getOrNull(0)
+        val areas = when (first) {
+            is Collection<*> -> first.size
+            is Array<*> -> first.size
+            else -> if (first != null && first.javaClass.isArray) {
+                try {
+                    java.lang.reflect.Array.getLength(first)
+                } catch (_: Throwable) {
+                    0
+                }
+            } else {
+                0
+            }
+        }
+        val intensity = when (val second = arguments.getOrNull(1)) {
+            is Float -> second.toString()
+            is Int -> second.toString()
+            else -> "-"
+        }
+        return TintObservation(source, pickTint(arguments), intensity, areas)
+    }
+
+    /**
+     * R27: a synchronized copy of the per-owner committed facts, for the diagnostics dump. It never
+     * mutates the capture (the caller may modify the returned list), and it does not read private
+     * fields by reflection.
+     */
+    internal fun diagnosticSnapshot(): List<TintFact> = synchronized(recordMap) {
+        recordMap.entries.map { (owner, record) ->
+            TintFact(
+                owner = owner,
+                source = record.committedObservation.source,
+                rawColor = record.committedObservation.rawColor,
+                color = record.color,
+                intensity = record.committedObservation.intensity,
+                areas = record.committedObservation.areas,
+                commits = record.commits,
+                lastAtMs = record.lastAtMs
+            )
+        }
     }
 
     /**
@@ -325,6 +429,9 @@ internal object BarTint {
             when (val decision = stabilizer.settle(now)) {
                 is TintStabilizer.TintDecision.Commit -> {
                     log(owner, decision.color)
+                    // A settle has no callback of its own: the record keeps the last observation
+                    // delivered by that surface, which is the reading that produced this colour.
+                    commit(recordFor(owner), decision.color, now)
                     committed = true
                 }
                 is TintStabilizer.TintDecision.Schedule ->
@@ -370,6 +477,19 @@ internal object BarTint {
             }
             null
         }
+    }
+
+    /** The facts record for [owner]; synchronized so a callback and a settle cannot race the map. */
+    private fun recordFor(owner: Any): TintRecord = synchronized(recordMap) {
+        recordMap[owner] ?: TintRecord().also { recordMap[owner] = it }
+    }
+
+    /** One stabilizer Commit: the only place the per-owner commit counter moves. */
+    private fun commit(record: TintRecord, color: Int, nowMs: Long) {
+        record.committedObservation = record.lastObservation
+        record.color = color
+        record.commits++
+        record.lastAtMs = nowMs
     }
 
     private fun log(owner: Any?, color: Int) {

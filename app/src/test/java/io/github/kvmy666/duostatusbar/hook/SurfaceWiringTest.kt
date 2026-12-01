@@ -57,6 +57,42 @@ class SurfaceWiringTest {
     }
 
     @Test
+    fun `the hiders are labelled with the surface that owns them`() {
+        val code = source("DuoIconHost.kt")
+        assertTrue(
+            "the main bar hider must name the home surface",
+            code.contains("StockIconHider(dualSimKeepKeys, StatusSurface.HOME.wire)")
+        )
+        assertTrue(
+            "each extra hider must name its own surface",
+            code.contains("StockIconHider(dualSimKeepKeys, surfaceForSlot(name).wire)")
+        )
+        assertTrue(
+            "the dump needs the merged hide facts",
+            code.contains("internal fun hideFactsForDiagnostics(): List<HideSlotFact>")
+        )
+        assertTrue(
+            "the dump needs the host-owned registry snapshot",
+            code.contains(
+                "internal fun surfaceSnapshotForDiagnostics(): List<SurfaceSnapshot> = surfaces.snapshot()"
+            )
+        )
+    }
+
+    @Test
+    fun `the battery tint hook observes the callback source`() {
+        val code = source("IosBatteryV2.kt")
+        assertTrue(
+            "the battery hook must report the method that delivered the tint",
+            code.contains("BarTint.observationOf(param.args, param.method.name)")
+        )
+        assertTrue(
+            "the observation must reach the commit record",
+            code.contains("BarTint.update(color, param.thisObject, observation = observation)")
+        )
+    }
+
+    @Test
     fun `a lone recorded surface at the window root is rejected`() {
         val code = source("BarTint.kt")
         assertFalse(

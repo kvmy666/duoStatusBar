@@ -1,8 +1,10 @@
 package io.github.kvmy666.duostatusbar.hook.surface
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -118,6 +120,43 @@ class SurfaceRegistryTest {
 
         registry.releaseAllElements()
         assertNull(registry.element(StatusSurface.QS))
+    }
+
+    @Test
+    fun `the snapshot reports the surface generation recorded liveness and element`() {
+        val registry = SurfaceRegistry()
+        val root = Any()
+        val element = Any()
+        registry.adopt(StatusSurface.HOME, root, live = false)
+        registry.claim(StatusSurface.HOME, element)
+        registry.adopt(StatusSurface.QS, Any(), live = true)
+
+        val snapshots = registry.snapshot()
+        assertEquals(2, snapshots.size)
+
+        val home = snapshots.single { it.surface == StatusSurface.HOME }
+        assertEquals(1L, home.generation)
+        assertFalse("live is the recorded fact, not a fresh measurement", home.live)
+        assertSame(root, home.root)
+        assertTrue(home.hasElement)
+
+        val qs = snapshots.single { it.surface == StatusSurface.QS }
+        assertTrue(qs.live)
+        assertFalse(qs.hasElement)
+    }
+
+    @Test
+    fun `the snapshot generation follows a re-adoption and the list is a copy`() {
+        val registry = SurfaceRegistry()
+        registry.adopt(StatusSurface.HOME, Any(), true)
+        registry.adopt(StatusSurface.HOME, Any(), true)
+
+        val first = registry.snapshot()
+        assertEquals(2L, first.single().generation)
+
+        @Suppress("UNCHECKED_CAST")
+        (first as MutableList<Any?>).clear()
+        assertEquals("clearing the returned list must not clear the registry", 1, registry.snapshot().size)
     }
 
     @Test

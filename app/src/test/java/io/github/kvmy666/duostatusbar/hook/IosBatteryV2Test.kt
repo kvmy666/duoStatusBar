@@ -12,6 +12,7 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -695,6 +696,25 @@ class IosBatteryV2Test {
                 "level=-?\\d+ state=[A-Z_]+$"
         )
         assertTrue("unexpected line: $line", pattern.matches(line))
+    }
+
+    @Test
+    fun `the counter getters match the diagnostic line`() {
+        IosBatteryV2.resetCountersForTest()
+        val f = fixture()
+        IosBatteryV2.activateForTest(context, rom("oxygenos"), reading(level = 50))
+        try {
+            assertNotNull(IosBatteryV2.controllerForTest(f.root))
+            assertEquals(1, IosBatteryV2.installsForDiagnostics)
+            assertEquals(0, IosBatteryV2.failuresForDiagnostics)
+
+            val line = IosBatteryV2.diagnosticLines().single()
+            assertTrue(line.contains("installs=${IosBatteryV2.installsForDiagnostics}"))
+            assertTrue(line.contains("failures=${IosBatteryV2.failuresForDiagnostics}"))
+        } finally {
+            IosBatteryV2.deactivate()
+            IosBatteryV2.resetCountersForTest()
+        }
     }
 
     @Test
