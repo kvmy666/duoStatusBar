@@ -76,6 +76,29 @@ internal fun slotInSameWindow(elementRoot: View?, windowRoot: View?): Boolean =
     elementRoot != null && windowRoot != null && elementRoot === windowRoot
 
 /**
+ * The stock kinds the live renderer owns on a surface, given the middle occupant it is drawing.
+ *
+ * The airplane is the one kind that is owned only while the renderer draws it: Rive draws the middle
+ * airplane, Canvas has no airplane branch (C-10). Hiding the stock airplane on Canvas would blank the
+ * indicator, so the set is empty there and the stock icon stays.
+ */
+internal fun ownedStockKinds(middleMode: Int, drawsAirplane: Boolean): Set<StockIconKind> =
+    if (middleMode == SignalMapping.MIDDLE_AIRPLANE && drawsAirplane) {
+        setOf(StockIconKind.AIRPLANE)
+    } else {
+        emptySet()
+    }
+
+/**
+ * True when at least one live element on a surface draws the middle airplane.
+ *
+ * A RING-only split view does not draw the middle, and a missing indicators view means split mode is
+ * not drawing it. Anything uncertain answers false so the stock airplane is kept, never blanked.
+ */
+internal fun surfaceDrawsMiddleAirplane(elements: List<DuoElement>): Boolean =
+    elements.any { it.isReady && it.drawsMiddleAirplane && it.part != DuoPart.RING }
+
+/**
  * True when [view] is [ancestor] or one of its descendants, bounded so a malformed parent chain can
  * never spin the main thread.
  *
@@ -353,6 +376,12 @@ internal class DuoIconHost(
         /** The inner-icon view for this bar, present only while the split layout is on. */
         var indicators: DuoElement? = null
 
+        /**
+         * The stock kinds the live element on this surface actually draws but does not replace
+         * permanently (the middle airplane on Rive). Recomputed in [render] and on a fresh ready pass.
+         */
+        var owned: Set<StockIconKind> = emptySet()
+
         /** Target of the last alpha fade for this slot; null once it has settled. */
         var alphaRequest: Float? = null
 
@@ -424,7 +453,7 @@ internal class DuoIconHost(
                     // FR-08b/A4: hide by stable key. "Hide all" keeps the legacy all-or-nothing
                     // behaviour; per-icon mode hides the replaced icons plus exactly the user's keys.
                     try {
-                        hideArrivedIcon(view, container, owner)
+                        hideArrivedIcon(view, container, owner, extra?.owned ?: ownedMain)
                     } catch (t: Throwable) {
                         L.w("icon hide: ${t.javaClass.simpleName}: ${t.message}")
                         // A partial hide must not leave a hole: put this container's stock views back.
@@ -456,7 +485,12 @@ internal class DuoIconHost(
      * (Duo, containers, inner signal parts, status dots) are always left alone, and the battery is
      * kept laid out as the overlay anchor instead of being GONE.
      */
-    private fun hideArrivedIcon(view: View, container: View, owner: StockIconHider) {
+    private fun hideArrivedIcon(
+        view: View,
+        container: View,
+        owner: StockIconHider,
+        owned: Set<StockIconKind>
+    ) {
         if (StockIconKey.isIgnored(view)) return
         val kind = StockIconKey.kindOf(view)
         val entry = StockIconKey.find(container, view)
@@ -464,6 +498,9 @@ internal class DuoIconHost(
             // Legacy "hide all" still hides every stock icon, but never a container added to the bar.
             settings.hideOtherIcons -> kind != StockIconKind.IGNORED || view !is ViewGroup
             kind.replaced -> true
+            // An owned airplane is hidden only while this surface's live renderer draws it; Canvas
+            // owns nothing, so an arriving airplane stays visible there.
+            kind in owned -> true
             entry != null -> entry.key in hiddenStockKeys
             else -> false
         }
@@ -567,6 +604,16 @@ internal class DuoIconHost(
      */
     private var hiddenStockKeys: Set<String> =
         DuoPrefs.parseHiddenStockIcons(ModuleSettings.DEFAULT.hiddenStockIcons).toSet()
+
+    /**
+     * R27: the stock kinds the main surface's live element actually draws (the middle airplane on
+     * Rive). Tracked so a renderer swap/fallback can restore the stock airplane, and a live Rive can
+     * hide it again, without re-hiding on every frame.
+     */
+    private var ownedMain: Set<StockIconKind> = emptySet()
+
+    /** The last middle occupant rendered, so ownership can be recomputed outside [render]. */
+    private var lastMiddleMode: Int = DuoMapping.MIDDLE_OFF
 
     /** Last inventory JSON sent to the app, so a layout pass cannot re-broadcast the same list (A4). */
     private var lastStockIconJson: String? = null
@@ -711,6 +758,7 @@ internal class DuoIconHost(
 
     /** Pushes a snapshot at every element that is drawing, in every bar. */
     fun render(v: DuoVisual, fgFor: ((DuoElement) -> Int)? = null) {
+        lastMiddleMode = v.middleMode
         if (v.middleMode != laidOutMiddle) {
             laidOutMiddle = v.middleMode
             // Margins only. A full relayout here would re-seat a centered ring, and resizing the Rive
@@ -719,6 +767,9 @@ internal class DuoIconHost(
             syncIndicators()
             for (slot in extras) syncExtraIndicators(slot)
         }
+        // R27: the stock airplane is hidden only while the live renderer on a surface draws the middle
+        // airplane. When ownership changes (Rive <-> Canvas, airplane on/off) restore and reapply once.
+        refreshOwnedHiding()
         for (target in allElements()) {
             try {
                 target.render(visualForElement(v, target, fgFor))
@@ -726,6 +777,49 @@ internal class DuoIconHost(
                 L.w("render: ${t.javaClass.simpleName}: ${t.message}")
             }
         }
+    }
+
+    /** The live elements of one surface: the main pair, or an extra slot's pair. */
+    private fun elementsForSurface(slot: ExtraBar?): List<DuoElement> =
+        if (slot == null) {
+            listOfNotNull(element, indicators)
+        } else {
+            listOfNotNull(slot.element, slot.indicators)
+        }
+
+    /** True when the live element on [slot]'s surface (main when null) draws the middle airplane. */
+    private fun drawsMiddleAirplaneForSurface(slot: ExtraBar?): Boolean =
+        surfaceDrawsMiddleAirplane(elementsForSurface(slot))
+
+    /**
+     * Recomputes each surface's owned stock kinds and re-applies hiding when the set actually changes.
+     * Returns true when a restore/reapply ran. Never hides over a non-ready element: it restores the
+     * stock icons instead, so a fallback cannot leave a blank indicator.
+     */
+    private fun refreshOwnedHiding(): Boolean {
+        if (!updateOwnedKinds()) return false
+        // Mirror the proven hide-mode path: put back everything this host hid, then run the pass with
+        // the new owned sets. A Canvas element owns nothing, so the stock airplane comes back.
+        hider.restore()
+        extras.forEach { it.stock.restore() }
+        if (element?.isReady == true) reapplyHiding()
+        publishStockIcons()
+        return true
+    }
+
+    /** Updates the tracked owned sets; true when any surface's set changed. */
+    private fun updateOwnedKinds(): Boolean {
+        val main = ownedStockKinds(lastMiddleMode, drawsMiddleAirplaneForSurface(null))
+        var changed = main != ownedMain
+        ownedMain = main
+        for (slot in extras) {
+            val next = ownedStockKinds(lastMiddleMode, drawsMiddleAirplaneForSurface(slot))
+            if (next != slot.owned) {
+                slot.owned = next
+                changed = true
+            }
+        }
+        return changed
     }
 
     /**
@@ -2233,6 +2327,11 @@ internal class DuoIconHost(
         if (slot.element !== candidate) return false
         val container = slot.stockContainer ?: slot.container ?: return false
         return try {
+            // R27: this surface's own ownership, so its stock airplane follows the renderer that
+            // actually draws it (Rive) and stays for Canvas. A changed set restores before re-hiding.
+            val previousOwned = slot.owned
+            slot.owned = ownedStockKinds(lastMiddleMode, drawsMiddleAirplaneForSurface(slot))
+            if (previousOwned != slot.owned) slot.stock.restore()
             hideSlotStock(slot, container, candidate.ui)
             // A6: the arrival follows its own feature; extra surfaces do not animate it when it is off
             // (their alpha is owned by the panel hand-off).
@@ -2453,7 +2552,8 @@ internal class DuoIconHost(
         keep: View?,
         keepLayout: View? = null,
         owner: StockIconHider = hider,
-        composeAnchor: View? = null
+        composeAnchor: View? = null,
+        owned: Set<StockIconKind> = emptySet()
     ) {
         val ours = ourViews()
         // A Compose status bar: the stock battery may be a generic ComposeView rather than a `battery`
@@ -2477,7 +2577,7 @@ internal class DuoIconHost(
             // does not collapse.
             owner.hideAllExcept(container, keep, keepLayout ?: batteryHost, ours)
         } else {
-            owner.hideReplaced(container, keep, keepLayout, ours, hiddenStockKeys, batteryHost)
+            owner.hideReplaced(container, keep, keepLayout, ours, hiddenStockKeys, batteryHost, owned)
         }
         // The pass ignores a generic ComposeView by class, and a host resolved outside the strip is not
         // a child the passes reach; hide the resolved anchor with its layout kept in both modes.
@@ -2549,7 +2649,7 @@ internal class DuoIconHost(
                 L.w("slot battery host: ${t.javaClass.simpleName}: ${t.message}")
                 null
             }
-            hideStock(container, keep, keepLayout = batteryHost, owner = slot.stock)
+            hideStock(container, keep, keepLayout = batteryHost, owner = slot.stock, owned = slot.owned)
             return
         }
         val icons = (slot.stockStatusIcons ?: finder.findShadeStatusIcons(container).also {
@@ -2566,7 +2666,7 @@ internal class DuoIconHost(
         // GONE container removes icons the user did not select and cannot be restored per icon.
         // Run the same per-icon pass as the main bar inside it instead.
         if (icons != null && icons !== keep) {
-            hideStock(icons, keep, keepLayout = battery, owner = slot.stock)
+            hideStock(icons, keep, keepLayout = battery, owner = slot.stock, owned = slot.owned)
         }
         if (battery != null && battery !== keep) slot.stock.hideKeepLayout(battery)
         logOnce.once("shadeStock:${System.identityHashCode(container)}") {
@@ -2576,7 +2676,7 @@ internal class DuoIconHost(
         if (icons == null || battery == null) {
             // Keep a resolved battery laid out: the element is anchored to its end, so the fallback
             // pass must not turn it GONE + 0x0 while the other view could not be resolved.
-            hideStock(container, keep, keepLayout = battery, owner = slot.stock)
+            hideStock(container, keep, keepLayout = battery, owner = slot.stock, owned = slot.owned)
         }
         // R3 A6: remember the outer cluster too, so the per-layout predicate can skip the nested
         // `statusIcons` walk when neither container nor a remembered hidden view changed.
@@ -4109,6 +4209,12 @@ internal class DuoIconHost(
             }
         }
         try {
+            // R27: decide this surface's owned kinds before hiding. A renderer swap changes the set,
+            // so restore first (the stock airplane comes back for Canvas) and then hide with the new
+            // set (Rive hides it again).
+            val previousOwned = ownedMain
+            ownedMain = ownedStockKinds(lastMiddleMode, drawsMiddleAirplaneForSurface(null))
+            if (previousOwned != ownedMain) hider.restore()
             // Capture the anchor before hideStock/hideOverlayAnchor can make it INVISIBLE.
             rememberAnchorVisibility()
             // In overlay mode the element is not a child of the strip, so nothing is "kept" there; the
@@ -4117,7 +4223,8 @@ internal class DuoIconHost(
                 target,
                 if (candidate.ui.parent === target) candidate.ui else null,
                 if (overlay) anchorBattery else null,
-                composeAnchor = composeStockAnchor
+                composeAnchor = composeStockAnchor,
+                owned = ownedMain
             )
             hideExtraStockTargets()
             hideOverlayAnchor()
@@ -4618,7 +4725,8 @@ internal class DuoIconHost(
                 strip,
                 if (ring != null && ring.parent === strip) ring else null,
                 if (overlay) anchorBattery else null,
-                composeAnchor = composeStockAnchor
+                composeAnchor = composeStockAnchor,
+                owned = ownedMain
             )
             hideExtraStockTargets()
             hideOverlayAnchor()
@@ -4870,6 +4978,9 @@ internal class DuoIconHost(
         repairing = false
         holding = false
         lastStockIconJson = null
+        // A torn-down element owns nothing; the next attach recomputes from its own renderer.
+        ownedMain = emptySet()
+        lastMiddleMode = DuoMapping.MIDDLE_OFF
         root = null
     }
 

@@ -154,6 +154,12 @@ internal class DuoRiveView(
     override val isReady: Boolean get() = viewModelInstance != null
 
     /**
+     * Both `duo.riv` and `duo_old.riv` contain the middle airplane, so a live Rive view can draw it.
+     * The host still checks [part]: a RING-only split view does not draw the middle.
+     */
+    override val drawsMiddleAirplane: Boolean get() = true
+
+    /**
      * Builds the view and returns true when the *runtime* is usable. It deliberately does **not** require
      * the view model instance yet: Rive binds the state machine's instance only after the view has been
      * attached to a window, and at this point the element has not been added to the status bar. Reading it

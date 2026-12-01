@@ -33,6 +33,13 @@ internal interface DuoElement {
     /** True once something is actually being drawn. */
     val isReady: Boolean
 
+    /**
+     * True when this renderer draws the middle airplane (Rive) rather than leaving it to the stock bar.
+     * The host hides the stock airplane only while a live element on that surface answers true; Canvas
+     * stays false because it has no airplane branch, so the stock icon is kept (C-10).
+     */
+    val drawsMiddleAirplane: Boolean get() = false
+
     /** Prepares the drawing. False means "nothing drew - do not touch the stock icons". */
     fun start(): Boolean
 

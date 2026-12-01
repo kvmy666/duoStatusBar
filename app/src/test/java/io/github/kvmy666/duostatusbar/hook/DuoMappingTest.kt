@@ -1153,6 +1153,27 @@ class DuoMappingTest {
     }
 
     @Test
+    fun `middle slot wifi with airplane on is not the airplane`() {
+        val v = DuoMapping.visual(
+            level = 70, charging = false, saver = false, showPercent = true,
+            wifiLevel = 3, cellLevel = 4, airplane = true, wifiOn = true,
+            middleSlot = DuoPrefs.MIDDLE_SLOT_WIFI
+        )
+        assertEquals(DuoMapping.MIDDLE_WIFI, v.middleMode)
+        assertTrue("the stock airplane is still owned only when the middle shows it", v.middleMode != DuoMapping.MIDDLE_AIRPLANE)
+    }
+
+    @Test
+    fun `middle slot percent with airplane on is the airplane`() {
+        val v = DuoMapping.visual(
+            level = 70, charging = false, saver = false, showPercent = true,
+            wifiLevel = 3, cellLevel = 4, airplane = true, wifiOn = true,
+            middleSlot = DuoPrefs.MIDDLE_SLOT_PERCENT
+        )
+        assertEquals(DuoMapping.MIDDLE_AIRPLANE, v.middleMode)
+    }
+
+    @Test
     fun `middle slot cell shows the generation when available`() {
         val shown = DuoMapping.visual(
             level = 70, charging = false, saver = false, showPercent = true,
