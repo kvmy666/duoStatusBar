@@ -1,3 +1,16 @@
+# Duo Status Bar 2.2.0
+
+Version 2.2.0 (120) adds the opt-in iOS v3 (beta) status-bar block and includes the 2.1.9 diagnostic/logging improvements. This is a test build; results are not yet device-proven.
+
+## Changes
+
+- iOS v3 (beta) switch in the iOS section, off by default. When on, iOS mode uses the new block engine on any supported family; when off, the existing iOS drawing is unchanged.
+- The new block draws battery, Wi-Fi and signal as one row-anchored element, hides the replaced stock battery/Wi-Fi/mobile icons per surface, and keeps airplane mode stock.
+- Per-surface placement and size for home, lock screen, shade and Quick Settings, simple and advanced layouts, and a live draggable preview in the app.
+- New diagnostic lines for the v3 attach proof and verdict, including the beta state; OxygenOS reports stay unchanged while the beta is off.
+- Existing diagnostic/logging improvements from 2.1.9 remain included.
+- Restart the phone once after updating so System UI loads the new version.
+
 # Duo Status Bar 2.1.9
 
 Version 2.1.9 (119) makes diagnostic reports more complete and waits for the module to settle before sending one, keeps every bar attached after a window change, and reads the settings once.

@@ -29,12 +29,15 @@ better and add tests, but they must not change any of the following.
    anchor; never hide a strip the element is not drawing in; `restore()` puts everything back exactly.
 6. **Stage precedence.** `duo_statusbar_stage` (adb override) → app settings → off. Keys unchanged.
 7. **Settings provider contract.** Authority `io.github.kvmy666.duostatusbar.settings`, and the column set
-   and order in `DuoPrefs.COLUMNS` / `DuoSettingsProvider.rowFor`. `COLUMNS` is now
-   `PORTRAIT_COLUMNS + LANDSCAPE_COLUMNS` (landscape repeats portrait under the `land_` prefix, except
-   `COL_REVISION`, which is shared). The app and module ship in one APK, so the order only changes when
-   both sides change together; an older module ignores columns it does not know, and the old
-   `COL_NETWORK_ONLY` key is still written for backward compatibility. Portrait column order may not be
-   reordered without a matching migration.
+   and order in `DuoPrefs.COLUMNS` / `DuoSettingsProvider.rowFor`. `COLUMNS` is 155 columns: 77
+   `PORTRAIT_COLUMNS` + 76 `LANDSCAPE_COLUMNS` (landscape repeats portrait under the `land_` prefix,
+   except `COL_REVISION`, which is shared) + `wire_schema`/`install_id` appended at 153/154.
+   `DuoPrefs.WIRE_SCHEMA = 2`. The bridge (`DuoPrefs.BRIDGE_COLUMNS`, `SettingsBridge`) keeps the wire
+   metadata fixed at index 107/108 and appends the v3 portrait+landscape pairs at 109..154; an older
+   module sees schema 2 at bridge index 107 and rejects the push. The app and module ship in one APK, so
+   the order only changes when both sides change together, and the old `COL_NETWORK_ONLY` key is still
+   written for backward compatibility. Portrait column order may not be reordered without a matching
+   migration.
 8. **Rive.** `DuoBinder` property names and `PROPERTY_COUNT`, `scene.rml` binds, and
    `app/src/main/res/raw/duo.riv` must equal the scene build (CI `cmp`). The baseline after PR #11 adds
    the split groups (`ringGroup`, `indicatorsGroup`, `cellGroup`), the raised-percentage bind
