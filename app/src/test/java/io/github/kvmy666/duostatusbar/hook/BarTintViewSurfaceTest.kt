@@ -122,6 +122,58 @@ class BarTintViewSurfaceTest {
     }
 
     @Test
+    fun `a lone surface in the window root is not another bar's colour`() {
+        val root = root()
+        val ownBar = FrameLayout(activity).also { root.addView(it) }
+        val recorded = View(activity).also { ownBar.addView(it) }
+        // The probe is in a different bar: only the window root is shared. This is the R7/D7 case
+        // where a single recorded surface used to answer for every bar in the window.
+        val otherBar = FrameLayout(activity).also { root.addView(it) }
+        val probe = View(activity).also { otherBar.addView(it) }
+
+        assertTrue(BarTint.update(BarTint.WHITE, recorded, 0L))
+
+        assertEquals(
+            "a surface in another bar must not be adopted through the window root",
+            0,
+            BarTint.resolveSurfaceForTest(probe)
+        )
+        assertEquals(BarTint.fgColor(context), BarTint.fgColor(context, probe))
+    }
+
+    @Test
+    fun `a bar root accepts the surface below it`() {
+        // `IosResourceEngine.primeTint` passes the status-bar window root; the recorded surface is a
+        // descendant of that probe, not a sibling bar, so the seed must still resolve.
+        val barRoot = root()
+        val recorded = View(activity).also { barRoot.addView(it) }
+        assertTrue(BarTint.update(BarTint.BLACK, recorded, 0L))
+
+        assertEquals(BarTint.BLACK, BarTint.resolveSurfaceForTest(barRoot))
+    }
+
+    @Test
+    fun `three bars keep three colours and an unrecorded bar inherits none`() {
+        val root = root()
+        fun bar(): Pair<FrameLayout, View> {
+            val bar = FrameLayout(activity).also { root.addView(it) }
+            val view = View(activity).also { bar.addView(it) }
+            return bar to view
+        }
+        val (_, first) = bar()
+        val (_, second) = bar()
+        val (_, third) = bar()
+
+        assertTrue(BarTint.update(BarTint.BLACK, first, 0L))
+        assertTrue(BarTint.update(BarTint.WHITE, second, 0L))
+
+        assertEquals(BarTint.BLACK, BarTint.fgColor(context, first))
+        assertEquals(BarTint.WHITE, BarTint.fgColor(context, second))
+        assertEquals(0, BarTint.resolveSurfaceForTest(third))
+        assertEquals(BarTint.fgColor(context), BarTint.fgColor(context, third))
+    }
+
+    @Test
     fun `a string owner behaves exactly as before`() {
         assertTrue(BarTint.update(BarTint.WHITE, "keyguard", 0L))
 

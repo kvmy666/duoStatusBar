@@ -48,4 +48,35 @@ class LiveRebuildConsumeTest {
             LiveApply.attachAction(hasElement = false, pending = LiveRebuild.NONE)
         )
     }
+
+    @Test
+    fun `an element from a previous window is replaced, never kept`() {
+        // R4/A1: after a rotation the live element is still attached to its old window. `hasElement`
+        // alone made attach() return KEEP and the new bar stayed stock.
+        assertEquals(
+            LiveAttachAction.STALE,
+            LiveApply.attachAction(
+                hasElement = true,
+                pending = LiveRebuild.NONE,
+                sameWindow = false
+            )
+        )
+        assertEquals(
+            LiveAttachAction.KEEP,
+            LiveApply.attachAction(
+                hasElement = true,
+                pending = LiveRebuild.NONE,
+                sameWindow = true
+            )
+        )
+        // A pending settings plan still wins: its rebuild path also replaces the old window's element.
+        assertEquals(
+            LiveAttachAction.REBUILD,
+            LiveApply.attachAction(
+                hasElement = true,
+                pending = LiveRebuild.ENGINE,
+                sameWindow = false
+            )
+        )
+    }
 }

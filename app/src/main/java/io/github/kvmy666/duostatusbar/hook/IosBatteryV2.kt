@@ -153,10 +153,11 @@ internal object IosBatteryV2 : IosDiagnosticSource {
     /** R7 P4: the computed battery transform fallback when no settings snapshot was supplied. */
     private var transformRef: IosUserTransform = IosUserTransform.IDENTITY
 
-    /** The bar colour last seen in `onDarkChanged`, so a later controller starts with it (M17). */
-    @Volatile
-    private var lastTint = 0
-
+    /**
+     * R7/D7: there is deliberately no process-global "last tint". A controller seeds its own colour
+     * from [BarTint.fgColor] with its own view (the surface's recorded colour, never another bar's);
+     * a callback only updates the controller of the view that delivered it.
+     */
     private var batteryIconId = 0
     private var batteryIconPackage = ""
 
@@ -523,12 +524,27 @@ internal object IosBatteryV2 : IosDiagnosticSource {
             val color = BarTint.pickTint(param.args)
             if (color == 0) return
             BarTint.update(color, param.thisObject)
-            lastTint = color
-            (param.thisObject as? View)?.let { controllers[it]?.setTint(color) }
+            (param.thisObject as? View)?.let { applySurfaceTint(it, color) }
         } catch (t: Throwable) {
             countFailure(t)
             IosV2Log.failureOnce("battery.onDark", t)
         }
+    }
+
+    /**
+     * R7/D7: the callback only reaches the controller that owns this exact surface view, and the value
+     * is the element's monochrome tint (never a raw theme colour). The old global `lastTint` applied one
+     * bar's colour to a controller created later for another bar.
+     */
+    private fun applySurfaceTint(view: View, color: Int) {
+        controllers[view]?.setTint(BarTint.monochrome(color))
+    }
+
+    /** Test seam: the production tint path for one surface view, without the Xposed callback. */
+    internal fun onDarkForTest(color: Int, view: View) {
+        if (color == 0) return
+        BarTint.update(color, view)
+        applySurfaceTint(view, color)
     }
 
     // --------------------------------------------------------------------------------- activate
@@ -563,7 +579,6 @@ internal object IosBatteryV2 : IosDiagnosticSource {
         this.batteryIconId = 0
         this.batteryIconPackage = ""
         this.boltIds = resolveBoltIds(app, rom)
-        this.lastTint = 0
         installs = 0
         reasserts = 0
         // `failures` is process-lifetime on purpose: a class/method that was absent at install time
@@ -674,7 +689,6 @@ internal object IosBatteryV2 : IosDiagnosticSource {
         romRef = null
         settingsRef = null
         transformRef = IosUserTransform.IDENTITY
-        lastTint = 0
         batteryIconId = 0
         batteryIconPackage = ""
         boltIds = IntArray(0)
@@ -765,7 +779,6 @@ internal object IosBatteryV2 : IosDiagnosticSource {
                 lowThreshold = lowThreshold,
                 reading = lastReading,
                 saver = lastSaver,
-                tint = lastTint,
                 settings = settingsRef,
                 transform = transformRef
             )
@@ -822,7 +835,6 @@ internal object IosBatteryV2 : IosDiagnosticSource {
             }
             installs++
             controllers[view] = controller
-            if (state.tint != 0) controller.setTint(state.tint)
             controller
         }
     }
@@ -836,7 +848,6 @@ internal object IosBatteryV2 : IosDiagnosticSource {
         val lowThreshold: Int,
         val reading: IosBatteryReading?,
         val saver: Boolean,
-        val tint: Int,
         val settings: ModuleSettings?,
         val transform: IosUserTransform
     )
@@ -1048,7 +1059,6 @@ internal object IosBatteryV2 : IosDiagnosticSource {
         this.boltIds = IntArray(0)
         this.batteryIconId = 0
         this.batteryIconPackage = ""
-        this.lastTint = 0
         this.lastReading = reading
         this.lastSaver = false
         this.lastLevel = reading.level
@@ -1064,6 +1074,9 @@ internal object IosBatteryV2 : IosDiagnosticSource {
 
     /** Test seam (R18): [controllerFor] through its private entry point, reporting install success. */
     internal fun controllerForForTest(view: View): Boolean = controllerFor(view) != null
+
+    /** Test seam (R7/D7): the controller created for [view], so its per-surface tint is observable. */
+    internal fun controllerForTest(view: View): Controller? = controllerFor(view)
 
     /** Test seam (R18): live controllers (one per installed icon). */
     internal val controllerCountForTest: Int

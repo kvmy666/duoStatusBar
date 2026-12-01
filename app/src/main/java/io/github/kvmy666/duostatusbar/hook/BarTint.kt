@@ -21,6 +21,14 @@ import java.util.WeakHashMap
  * One UI 9 runs at least three independent `StatusBarIconView` bars - the main strip, the shade header
  * and the keyguard container (report 20261130-122727) - so each surface keeps its own state. The
  * owner-less path stays the legacy single global capture, which is what OxygenOS was measured with.
+ *
+ * **Tint contract: monochrome.** The element draws in the nearer extreme of the colour its own surface
+ * dispatcher delivered ([BLACK] or [WHITE]); semantic colours (charging green, saver yellow, critical
+ * red) are separate piece states, never a bar tint. Evidence: the measured three-bar burst in
+ * `u1130/duo-report-20261130-122727/module-log.txt:103,120,125-163` commits only `black`/`white` for
+ * every surface, and every consumer ([DuoStateMonitor.fgColor], the iOS battery controller) already
+ * branches on those two values. A non-black/white ARGB callback is reduced to the nearer extreme and is
+ * not claimed as "mirrored"; v3's verdict must report `tint=missing` if that is ever observed.
  */
 internal object BarTint {
 
@@ -81,7 +89,7 @@ internal object BarTint {
      */
     fun update(color: Int, owner: Any? = null, nowMs: Long = clock()): Boolean {
         if (color == 0) return false
-        val next = if (isDark(color)) BLACK else WHITE
+        val next = monochrome(color)
         if (owner == null) {
             val decision = global.reading(next, nowMs)
             if (decision is TintStabilizer.TintDecision.Commit) {
@@ -214,14 +222,33 @@ internal object BarTint {
                 }
             }
             if (best.isEmpty()) return 0
-            // Only the window root is common: accept a colour only when the whole bar agrees.
-            val candidates = if (bestDepth == 0) sameRoot else best
+            // R7/D7: only the window root is common. A sibling bar must never answer for the probe,
+            // but a probe that IS the bar/window root owns every surface below it (IosResourceEngine
+            // primes the tint with the status-bar window root). Accept only those, never the siblings.
+            val candidates = if (bestDepth == 0) {
+                best.filter { isDescendantOrSelf(it.first, probe) }
+            } else {
+                best
+            }
+            if (candidates.isEmpty()) return 0
             val colors = candidates.map { it.second }.toSet()
             if (colors.size == 1) colors.first() else 0
         } catch (t: Throwable) {
             L.w("bar colour resolve: ${t.javaClass.simpleName}: ${t.message}")
             0
         }
+    }
+
+    /** True when [view] is [ancestor] or one of its descendants; bounded against a broken tree. */
+    private fun isDescendantOrSelf(view: View, ancestor: View): Boolean {
+        var current: View? = view
+        var steps = 0
+        while (current != null && steps < MAX_TREE_DEPTH) {
+            if (current === ancestor) return true
+            current = current.parent as? View
+            steps++
+        }
+        return false
     }
 
     /** The topmost ancestor of [view], bounded so a broken tree cannot loop forever. */
@@ -351,6 +378,13 @@ internal object BarTint {
             L.i("status bar icons are ${if (color == BLACK) "dark" else "light"} - matching them")
         }
     }
+
+    /**
+     * The element's monochrome tint for a resolved callback colour. A callback can be any opaque ARGB
+     * value (a Samsung/Good Lock theme); the element contract is black/white, so the nearer extreme is
+     * used. This is deliberately not "mirroring" an arbitrary theme colour (see the class KDoc).
+     */
+    fun monochrome(color: Int): Int = if (isDark(color)) BLACK else WHITE
 
     /** Perceived brightness, so a mid-grey tint still picks the better extreme. */
     private fun isDark(color: Int): Boolean {

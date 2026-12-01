@@ -33,6 +33,23 @@ class SlotWindowTest {
     }
 
     @Test
+    fun `a re-inflated strip in another parent is not the cached element's bar`() {
+        val window = FrameLayout(context)
+        val oldParent = FrameLayout(context)
+        val newParent = FrameLayout(context)
+        val strip = FrameLayout(context)
+        window.addView(oldParent)
+        window.addView(newParent)
+        newParent.addView(strip)
+
+        assertTrue("the new strip must be inside its new parent", isDescendantOf(strip, newParent))
+        assertFalse("the old element parent no longer contains the strip", isDescendantOf(strip, oldParent))
+        assertTrue(isDescendantOf(strip, strip))
+        assertFalse(isDescendantOf(null, newParent))
+        assertFalse(isDescendantOf(strip, null))
+    }
+
+    @Test
     fun `a cluster may be re-placed while its hierarchy is the same root`() {
         val window = FrameLayout(context)
         val oldStrip = FrameLayout(context)

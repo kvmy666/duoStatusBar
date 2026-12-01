@@ -23,6 +23,9 @@ import io.github.kvmy666.duostatusbar.Breadcrumb
 import io.github.kvmy666.duostatusbar.hook.events.LiveEventType
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
+import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
+import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
+import io.github.kvmy666.duostatusbar.hook.surface.surfaceForSlot
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 
 /**
@@ -70,6 +73,29 @@ internal fun slotOwnsHost(container: View?, elementParent: View?, elementAttache
 
 internal fun slotInSameWindow(elementRoot: View?, windowRoot: View?): Boolean =
     elementRoot != null && windowRoot != null && elementRoot === windowRoot
+
+/**
+ * True when [view] is [ancestor] or one of its descendants, bounded so a malformed parent chain can
+ * never spin the main thread.
+ *
+ * R4/A2: a cached extra element may be reused only while the newly resolved stock strip still lives
+ * inside the parent the element was attached to. A keyguard strip re-inflated into another parent is a
+ * new surface; reusing the old element would hide the new bar while drawing in the dead one.
+ */
+internal fun isDescendantOf(view: View?, ancestor: View?): Boolean {
+    if (view == null || ancestor == null) return false
+    var current: View? = view
+    var steps = 0
+    while (current != null && steps < MAX_SURFACE_TREE_DEPTH) {
+        if (current === ancestor) return true
+        current = current.parent as? View
+        steps++
+    }
+    return false
+}
+
+/** Bound on any parent-chain walk used by the surface lifecycle. */
+private const val MAX_SURFACE_TREE_DEPTH = 512
 
 /**
  * Pure live-slot surface test. A slot may answer for [target] only when one of its containers is that
@@ -187,7 +213,14 @@ internal fun fallbackReportText(
     return "Rive did not $verb on $model ($parenthesised); using the simple drawing"
 }
 
-internal class DuoIconHost(private val context: Context) {
+internal class DuoIconHost(
+    private val context: Context,
+    /**
+     * R4/D8/D9: the shared surface lifecycle. DuoHook owns the root identities; the host owns the one
+     * element per surface and re-arms the hide budget whenever the registry reports a re-adoption.
+     */
+    private val surfaces: SurfaceRegistry = SurfaceRegistry()
+) {
 
     /** Where the element view is actually added. Usually the strip; the lock frame when the ring is pinned. */
     private var host: ViewGroup? = null
@@ -686,14 +719,31 @@ internal class DuoIconHost(private val context: Context) {
             val ui = existing.element?.ui
             val liveParent = ui?.parent as? ViewGroup
             val window = root.rootView
-            if (ui != null && liveParent != null &&
-                slotSharesWindow(ui.isAttachedToWindow, ui.rootView, window)
-            ) {
+            val id = RomResources.id(context, rom, stripId)
+            val resolved = if (id != 0) root.findViewById<View>(id) as? ViewGroup else null
+            val stillCurrent = ui != null && liveParent != null &&
+                slotSharesWindow(ui.isAttachedToWindow, ui.rootView, window) &&
+                // R4/A2: a re-inflated keyguard strip in another parent is a new surface. Keeping the
+                // old element there would hide the new bar while drawing in the dead container.
+                (resolved == null || isDescendantOf(resolved, liveParent))
+            // M15: one size owner. A rotation can re-pin the main bar's width while this extra is
+            // reused in the same window; rebuilding is safe, resizing the live view is not (C2).
+            val pinned = geometry.slotBasePx
+            val sizeOwnerChanged = pinned > 0 && existing.basePx != pinned
+            if (stillCurrent && !sizeOwnerChanged) {
                 existing.container = liveParent
-                val id = RomResources.id(context, rom, stripId)
-                val resolved = if (id != 0) root.findViewById<View>(id) as? ViewGroup else null
                 if (resolved != null) {
                     existing.bar = finder.findBar(resolved) ?: resolved
+                    // The strip can be re-inflated inside the same parent: it is a new stock target
+                    // even though the element survives. Re-point the hider before the next pass.
+                    if (existing.stockContainer !== resolved) {
+                        existing.stockContainer = resolved
+                        try {
+                            hideSlotStock(existing, resolved, ui)
+                        } catch (t: Throwable) {
+                            L.w("$name re-hide: ${t.javaClass.simpleName}: ${t.message}")
+                        }
+                    }
                 }
                 applyExtraLayout(existing)
                 syncExtraIndicators(existing)
@@ -702,9 +752,13 @@ internal class DuoIconHost(private val context: Context) {
                 }
                 return true
             }
-            // Detached, or still attached to the old rotation window: only in those cases may the slot
-            // be dropped and rebuilt, once, in this window.
-            L.i("$name dropping stale slot from another window")
+            // Detached, in the old rotation window, its bar moved to another parent, or the main size
+            // owner changed: only in those cases may the slot be dropped and rebuilt once in this window.
+            if (sizeOwnerChanged) {
+                L.i("$name size owner changed (${existing.basePx} -> $pinned) - rebuilding")
+            } else {
+                L.i("$name dropping stale slot from another parent/window")
+            }
             dropSlot(existing)
         }
         if (element == null) return false
@@ -826,6 +880,9 @@ internal class DuoIconHost(private val context: Context) {
                         L.i("shade route skipping narrow QS cluster " +
                             "(${cluster.width}x${cluster.height}) - waiting for the wide shade cluster")
                     }
+                    // The QS surface is defined even when the header route only sees it: this is the
+                    // explicit QS root R4/D8 says the old code never had.
+                    adoptSurfaceRoot(StatusSurface.QS, cluster, cluster.isAttachedToWindow)
                     markSurface("qs header")
                     scheduleShadeRetry(header, window)
                     return false
@@ -843,15 +900,24 @@ internal class DuoIconHost(private val context: Context) {
                 return false
             }
             val quick = finder.isQuickQsCluster(area)
+            adoptSurfaceRoot(StatusSurface.SHADE_HEADER, area, area.isAttachedToWindow)
             var previous = extras.firstOrNull { it.name == "shade header" }
-            if (previous?.container === area) {
-                if (slotElementAttached(previous, area)) {
+            if (previous != null && previous.container === area) {
+                val slot = previous
+                val pinned = geometry.slotBasePx
+                if (pinned > 0 && slot.basePx != pinned) {
+                    // M15: the main bar re-pinned its width; rebuild instead of resizing this view (C2).
+                    L.i("shade header size owner changed (${slot.basePx} -> $pinned) - rebuilding")
+                    dropSlot(slot)
+                    previous = null
+                } else if (slotElementAttached(slot, area)) {
                     clearShadeRetry()
                     markSurface("shade header")
                     return true
+                } else {
+                    dropSlot(slot)
+                    previous = null
                 }
-                dropSlot(previous)
-                previous = null
             }
             // Measured on the CPH2747: `quick_qs_status_icons` is 0x0 until the shade expands. Laying
             // Duo out there now would leave it invisible while the hide pass removed the stock battery.
@@ -888,7 +954,9 @@ internal class DuoIconHost(private val context: Context) {
             if (previous != null) {
                 val ui = previous.element?.ui
                 val liveParent = ui?.parent as? ViewGroup
-                if (ui != null && liveParent != null &&
+                val pinned = geometry.slotBasePx
+                val sizeOwnerChanged = pinned > 0 && previous.basePx != pinned
+                if (!sizeOwnerChanged && ui != null && liveParent != null &&
                     slotSharesWindow(ui.isAttachedToWindow, ui.rootView, area.rootView)
                 ) {
                     previous.container = liveParent
@@ -1639,6 +1707,7 @@ internal class DuoIconHost(private val context: Context) {
         // shade surface is the one under `header_container`. Everything else (the QS panel and the
         // vendor simple header) owns "qs header", so a QS owner can no longer block the shade.
         val slotName = if (isShadeSurface(cluster, source)) "shade header" else "qs header"
+        adoptSurfaceRoot(surfaceForSlot(slotName), cluster, cluster.isAttachedToWindow)
         val target = finder.usableShadeHost(cluster)
         logOnce.once("shadeRoute:$slotName:${System.identityHashCode(target)}") {
             L.i("shade route slot=$slotName cluster=${cluster.width}x${cluster.height} " +
@@ -1648,31 +1717,39 @@ internal class DuoIconHost(private val context: Context) {
         // One owner per host: QS and shade can both normalize to the same header. A second view in
         // that header is the duplicate TextureView this change set exists to remove.
         dropDetachedSlotsFor(target)
-        liveSlotIn(target)?.let { owner ->
-            logOnce.once("shadeOwner:$slotName:${System.identityHashCode(target)}") {
-                L.i("shade host already owned by ${owner.name} " +
-                    "at ${target.javaClass.simpleName}[${target.width}x${target.height}] - " +
-                    "not adding a second Duo")
+        val owner = liveSlotIn(target)
+        if (owner != null) {
+            if (!slotSizeChanged(owner, owner.name)) {
+                logOnce.once("shadeOwner:$slotName:${System.identityHashCode(target)}") {
+                    L.i("shade host already owned by ${owner.name} " +
+                        "at ${target.javaClass.simpleName}[${target.width}x${target.height}] - " +
+                        "not adding a second Duo")
+                }
+                if (battery != null) owner.stockBattery = battery
+                clearShadeRetry()
+                markSurface(owner.name)
+                return true
             }
-            if (battery != null) owner.stockBattery = battery
-            clearShadeRetry()
-            markSurface(owner.name)
-            return true
+            dropSlot(owner)
         }
         // A live same-name slot wins even when its container is not this target: adopt its live parent,
         // never create a second element or re-add the same view.
         liveSlotFor(slotName, cluster)?.let { slot ->
-            val liveParent = slot.element?.ui?.parent as? ViewGroup
-            if (liveParent != null) slot.container = liveParent
-            if (battery != null) slot.stockBattery = battery
-            applyExtraLayout(slot)
-            syncExtraIndicators(slot)
-            clearShadeRetry()
-            markSurface(slot.name)
-            logOnce.once("reuse:$slotName:${System.identityHashCode(liveParent)}") {
-                L.i("$slotName reuse attached slot parent=${liveParent?.javaClass?.simpleName}")
+            if (slotSizeChanged(slot, slotName)) {
+                dropSlot(slot)
+            } else {
+                val liveParent = slot.element?.ui?.parent as? ViewGroup
+                if (liveParent != null) slot.container = liveParent
+                if (battery != null) slot.stockBattery = battery
+                applyExtraLayout(slot)
+                syncExtraIndicators(slot)
+                clearShadeRetry()
+                markSurface(slot.name)
+                logOnce.once("reuse:$slotName:${System.identityHashCode(liveParent)}") {
+                    L.i("$slotName reuse attached slot parent=${liveParent?.javaClass?.simpleName}")
+                }
+                return true
             }
-            return true
         }
         // A live same-name slot wins. A detached one is only bookkeeping; it may be discarded before
         // this safe rebuild, but a live Duo is never removed or reparented. Still update the owner:
@@ -1715,6 +1792,7 @@ internal class DuoIconHost(private val context: Context) {
     private fun attachGenericShadeCluster(cluster: ViewGroup, header: View): Boolean {
         val target = finder.usableShadeHost(cluster)
         val slotName = if (isShadeSurface(cluster, null)) "shade header" else "qs header"
+        adoptSurfaceRoot(surfaceForSlot(slotName), cluster, cluster.isAttachedToWindow)
         logOnce.once("shadeRoute:generic:${System.identityHashCode(target)}") {
             L.i("shade route slot=$slotName cluster=${cluster.width}x${cluster.height} " +
                 "target=${target.javaClass.name}[${target.width}x${target.height}] source=generic")
@@ -1722,17 +1800,28 @@ internal class DuoIconHost(private val context: Context) {
         if (target === host) return true
         // A wide QS cluster (297x56) is still the QS surface; only `header_container` owns the shade.
         dropDetachedSlotsFor(target)
-        liveSlotIn(target)?.let { markSurface(it.name); return true }
-        liveSlotFor(slotName, cluster)?.let { slot ->
-            val liveParent = slot.element?.ui?.parent as? ViewGroup
-            if (liveParent != null) slot.container = liveParent
-            applyExtraLayout(slot)
-            syncExtraIndicators(slot)
-            markSurface(slot.name)
-            logOnce.once("reuse:$slotName:${System.identityHashCode(liveParent)}") {
-                L.i("$slotName reuse attached slot parent=${liveParent?.javaClass?.simpleName}")
+        val owner = liveSlotIn(target)
+        if (owner != null) {
+            if (!slotSizeChanged(owner, owner.name)) {
+                markSurface(owner.name)
+                return true
             }
-            return true
+            dropSlot(owner)
+        }
+        liveSlotFor(slotName, cluster)?.let { slot ->
+            if (slotSizeChanged(slot, slotName)) {
+                dropSlot(slot)
+            } else {
+                val liveParent = slot.element?.ui?.parent as? ViewGroup
+                if (liveParent != null) slot.container = liveParent
+                applyExtraLayout(slot)
+                syncExtraIndicators(slot)
+                markSurface(slot.name)
+                logOnce.once("reuse:$slotName:${System.identityHashCode(liveParent)}") {
+                    L.i("$slotName reuse attached slot parent=${liveParent?.javaClass?.simpleName}")
+                }
+                return true
+            }
         }
         if (!ensureSlotAvailable(slotName, cluster)) {
             markSurface(slotName)
@@ -1909,15 +1998,23 @@ internal class DuoIconHost(private val context: Context) {
     ): Boolean {
         // Reuse a live same-named slot instead of creating a second element/re-adding the view.
         liveSlotFor(name, target)?.let { slot ->
-            val liveParent = slot.element?.ui?.parent as? ViewGroup
-            if (liveParent != null) slot.container = liveParent
-            if (battery != null) slot.stockBattery = battery
-            applyExtraLayout(slot)
-            syncExtraIndicators(slot)
-            logOnce.once("reuse:$name:${System.identityHashCode(liveParent)}") {
-                L.i("$name reuse attached slot parent=${liveParent?.javaClass?.simpleName}")
+            // M15: the main bar owns the size. A re-pinned width rebuilds this slot (never a live
+            // resize of its view, C2).
+            val pinned = geometry.slotBasePx
+            if (pinned > 0 && slot.basePx != pinned) {
+                L.i("$name size owner changed (${slot.basePx} -> $pinned) - rebuilding")
+                dropSlot(slot)
+            } else {
+                val liveParent = slot.element?.ui?.parent as? ViewGroup
+                if (liveParent != null) slot.container = liveParent
+                if (battery != null) slot.stockBattery = battery
+                applyExtraLayout(slot)
+                syncExtraIndicators(slot)
+                logOnce.once("reuse:$name:${System.identityHashCode(liveParent)}") {
+                    L.i("$name reuse attached slot parent=${liveParent?.javaClass?.simpleName}")
+                }
+                return true
             }
-            return true
         }
         // One Duo per surface: the main element may already draw in this parent, or another slot may
         // own this keyguard/shade strip under a different name. Reuse it, never add a second element.
@@ -1984,6 +2081,7 @@ internal class DuoIconHost(private val context: Context) {
         slot.basePx = if (geometry.slotBasePx > 0) geometry.slotBasePx else geometry.measuredWidth(stock)
         slot.element = candidate
         extras.add(slot)
+        claimSurface(surfaceForSlot(name), candidate)
         try {
             allowOverflow(target)
             // A 0-height cap is the boot-time header; fall back to the stock container's height so a
@@ -2048,6 +2146,7 @@ internal class DuoIconHost(private val context: Context) {
                     runCatching { candidate.teardown() }
                     if (slot.element === candidate) {
                         slot.stock.restore()
+                        surfaces.releaseElement(surfaceForSlot(name), candidate)
                         extras.remove(slot)
                     }
                 } catch (t: Throwable) {
@@ -2072,6 +2171,7 @@ internal class DuoIconHost(private val context: Context) {
                         runCatching { (candidate.ui.parent as? ViewGroup)?.removeView(candidate.ui) }
                         runCatching { candidate.teardown() }
                         slot.stock.restore()
+                        surfaces.releaseElement(surfaceForSlot(name), candidate)
                         extras.remove(slot)
                     }
                 } catch (t: Throwable) {
@@ -2163,6 +2263,7 @@ internal class DuoIconHost(private val context: Context) {
                 if (slot.element === candidate) {
                     L.w("${slot.name} element never proved a box - removed; stock kept")
                     slot.stock.restore()
+                    surfaces.releaseElement(surfaceForSlot(slot.name), candidate)
                     extras.remove(slot)
                 }
             }
@@ -3533,6 +3634,7 @@ internal class DuoIconHost(private val context: Context) {
 
     /** Removes a slot completely: its views, its element, its hidden stock views and its bookkeeping. */
     private fun dropSlot(slot: ExtraBar) {
+        val element = slot.element
         try {
             drop(slot.indicators, slot.container)
             slot.indicators = null
@@ -3540,6 +3642,7 @@ internal class DuoIconHost(private val context: Context) {
             slot.element = null
             slot.stock.restore()
         } finally {
+            if (element != null) surfaces.releaseElement(surfaceForSlot(slot.name), element)
             extras.remove(slot)
         }
     }
@@ -3619,6 +3722,52 @@ internal class DuoIconHost(private val context: Context) {
     }
 
     /**
+     * Records a surface root in the shared registry. Any re-adoption (a new window, a re-inflated
+     * strip, a root that is no longer attached) re-arms the hide/re-assert budget (D9) so a transient
+     * boot failure cannot silence a piece for the rest of the process.
+     */
+    private fun adoptSurfaceRoot(
+        surface: StatusSurface,
+        root: View,
+        live: Boolean
+    ): SurfaceRegistry.Adoption {
+        val adoption = surfaces.adopt(surface, root, live)
+        if (adoption.action != SurfaceRegistry.Action.SAME) {
+            resetThrash()
+            // First attachment and a liveness transition are covered by the existing attach logs; only
+            // a real root replacement is news, so a healthy steady OxygenOS session gains no new line.
+            if (adoption.action == SurfaceRegistry.Action.CHANGED) {
+                L.i("surface ${surface.wire} root changed (generation ${adoption.generation})")
+            }
+        }
+        return adoption
+    }
+
+    /**
+     * M15/C2: the main bar owns the slot width. A re-pinned width while an extra slot is being reused
+     * means the extra must be rebuilt, never resized live (a live Rive resize took System UI down).
+     */
+    private fun slotSizeChanged(slot: ExtraBar, name: String): Boolean {
+        val pinned = geometry.slotBasePx
+        if (pinned <= 0 || slot.basePx == pinned) return false
+        L.i("$name size owner changed (${slot.basePx} -> $pinned) - rebuilding")
+        return true
+    }
+
+    /**
+     * One element per surface. The registry returns the previous owner when a different element claims
+     * the same surface; it is removed and torn down so two copies can never draw (doubled icons).
+     */
+    private fun claimSurface(surface: StatusSurface, element: DuoElement) {
+        val previous = surfaces.claim(surface, element)
+        if (previous == null || previous === element) return
+        // The registry records the one owner. Removal stays with the existing drop paths: a
+        // `replaceSlot` attempt deliberately holds its old slot out of `extras` while the new element
+        // is built, and tearing that orphan down here would double-drop it on success.
+        L.w("surface ${surface.wire}: a new element replaced the previous owner")
+    }
+
+    /**
      * Finds `system_icons`, injects the Duo element, hides what it replaces. True on success.
      *
      * How far this goes is decided by the guard, not by the caller: stage 0 does nothing at all, stage 1
@@ -3629,11 +3778,25 @@ internal class DuoIconHost(private val context: Context) {
      */
     fun attach(statusBarRoot: View): Boolean {
         Breadcrumb.step("attach:begin")
-        when (LiveApply.attachAction(element != null, pendingRebuild)) {
+        // R4/A1: the root identity, not `element != null`, decides whether the live element may be
+        // kept. The registry records every re-adoption and the caller re-arms the hide budget.
+        val windowRoot = statusBarRoot.rootView
+        adoptSurfaceRoot(StatusSurface.HOME, windowRoot, statusBarRoot.isAttachedToWindow)
+        val liveUi = element?.ui
+        val sameWindow = liveUi != null && liveUi.isAttachedToWindow &&
+            liveUi.rootView === windowRoot
+        when (LiveApply.attachAction(element != null, pendingRebuild, sameWindow)) {
             LiveAttachAction.KEEP -> return true
             // Consume the deferred plan through the one safe rebuild path. Its teardown nulls the
             // element before it calls attach() again, so the nested attach takes CREATE, not REBUILD.
             LiveAttachAction.REBUILD -> return rebuildForLiveSettings(statusBarRoot)
+            // The element is still attached to the previous rotation/second window. Drop it (and its
+            // stock restore) before the fresh attach; CREATE below would otherwise leave the old view
+            // in the dead tree and the dump would still say "attached" (A1).
+            LiveAttachAction.STALE -> {
+                L.i("attach: element belongs to a previous window - replacing it")
+                teardown(restoreStock = true, resetGeometry = true)
+            }
             LiveAttachAction.CREATE -> Unit
         }
         return try {
@@ -3729,6 +3892,7 @@ internal class DuoIconHost(private val context: Context) {
             host = container
             flowHost = container
             element = candidate
+            claimSurface(StatusSurface.HOME, candidate)
             container.requestLayout()
             candidate.ui.requestLayout()
             candidate.ui.alpha = if (mainBarVisible) 1f else 0f
@@ -4578,6 +4742,7 @@ internal class DuoIconHost(private val context: Context) {
             }
         }
         extras.clear()
+        surfaces.releaseAllElements()
         panelStateKnown = false
         panelOwner = null
         shadeOpen = false

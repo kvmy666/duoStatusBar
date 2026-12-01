@@ -471,6 +471,56 @@ class IosBatteryV2Test {
     }
 
     @Test
+    fun `a later controller does not inherit another bar's last callback`() {
+        IosBatteryV2.resetCountersForTest()
+        val fA = fixture()
+        val fB = fixture()
+        val fC = fixture()
+        // Three independent bars in one process (report 20261130-122727). The old process-global
+        // `lastTint` gave the controller created for bar C the last callback from bar B.
+        FrameLayout(context).addView(fA.root)
+        FrameLayout(context).addView(fB.root)
+        FrameLayout(context).addView(fC.root)
+
+        IosBatteryV2.activateForTest(context, rom("oxygenos"), reading(level = 50))
+        try {
+            IosBatteryV2.onDarkForTest(BarTint.BLACK, fA.root)
+            IosBatteryV2.onDarkForTest(BarTint.WHITE, fB.root)
+
+            val a = IosBatteryV2.controllerForTest(fA.root)!!
+            val b = IosBatteryV2.controllerForTest(fB.root)!!
+            val c = IosBatteryV2.controllerForTest(fC.root)!!
+            assertEquals(BarTint.BLACK, a.visualForTest!!.tint)
+            assertEquals(BarTint.WHITE, b.visualForTest!!.tint)
+            assertEquals(
+                "bar C must keep its own day/night fallback, not bar B's last tint",
+                BarTint.fgColor(context),
+                c.visualForTest!!.tint
+            )
+            assertTrue(c.visualForTest!!.tint != BarTint.WHITE)
+        } finally {
+            IosBatteryV2.deactivate()
+            IosBatteryV2.resetCountersForTest()
+        }
+    }
+
+    @Test
+    fun `a themed callback reaches the battery as the monochrome extreme`() {
+        IosBatteryV2.resetCountersForTest()
+        val f = fixture()
+        IosBatteryV2.activateForTest(context, rom("oxygenos"), reading(level = 50))
+        try {
+            val controller = IosBatteryV2.controllerForTest(f.root)!!
+            // A raw dark theme colour is not applied verbatim: the element contract is black/white.
+            IosBatteryV2.onDarkForTest(0xFF3366CC.toInt(), f.root)
+            assertEquals(BarTint.BLACK, controller.visualForTest!!.tint)
+        } finally {
+            IosBatteryV2.deactivate()
+            IosBatteryV2.resetCountersForTest()
+        }
+    }
+
+    @Test
     fun `setTint ignores a zero-alpha int and applies a resolved colour`() {
         val f = fixture()
         val controller = f.controller()
