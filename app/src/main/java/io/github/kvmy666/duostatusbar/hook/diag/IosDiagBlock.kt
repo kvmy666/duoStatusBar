@@ -3,7 +3,10 @@ package io.github.kvmy666.duostatusbar.hook.diag
 import android.content.Context
 import android.graphics.Rect
 import android.view.View
+import io.github.kvmy666.duostatusbar.BuildConfig
+import io.github.kvmy666.duostatusbar.ProcessIdentity
 import io.github.kvmy666.duostatusbar.hook.CellReader
+import io.github.kvmy666.duostatusbar.hook.DuoGuard
 import io.github.kvmy666.duostatusbar.hook.IosBatteryV2
 import io.github.kvmy666.duostatusbar.hook.IosResourceEngine
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
@@ -304,6 +307,8 @@ internal object IosDiagBlock {
             out.addAll(IosDiag.snapshot("m:failed:"))
             out.addAll(IosDiag.snapshot("m:tint:"))
             out.addAll(IosDiag.snapshot("m:surface:"))
+            // One gated epoch line, immediately before the verdict: the same session the counters use.
+            out.add(epochLine(context))
             out.add(verdict)
             out
         }
@@ -635,6 +640,55 @@ internal object IosDiagBlock {
 
     // ---- verdict --------------------------------------------------------------------------------
 
+    /**
+     * The gated `ios epoch:` line. Every field is closed and stable so the report parser can pair it
+     * with the counters: the process, when the engine activated, its generation, the build, the shared
+     * `pid:activatedAt:generation` epoch and the opaque install id. A value that could not be read
+     * stays `-`, never blank, and the line is emitted only through [moduleLines]' already-gated path.
+     */
+    private fun epochLine(context: Context): String {
+        val guard = try {
+            DuoGuard(context)
+        } catch (_: Throwable) {
+            null
+        }
+        val activatedAt = try {
+            IosResourceEngine.activatedAtForDiagnostics
+        } catch (_: Throwable) {
+            0L
+        }
+        val generation = try {
+            IosResourceEngine.generationForDiagnostics
+        } catch (_: Throwable) {
+            0
+        }
+        val pid = try {
+            ProcessIdentity.pid()
+        } catch (_: Throwable) {
+            -1
+        }
+        val build = try {
+            BuildConfig.VERSION_NAME
+        } catch (_: Throwable) {
+            "unknown"
+        }
+        val epoch = try {
+            guard?.epoch(activatedAt, generation)
+        } catch (_: Throwable) {
+            null
+        } ?: "$pid:$activatedAt:$generation"
+        val install = try {
+            guard?.installId()
+        } catch (_: Throwable) {
+            null
+        }
+        val activatedField = if (activatedAt > 0L) activatedAt.toString() else "-"
+        val generationField = if (generation > 0) generation.toString() else "-"
+        return "ios epoch: pid=$pid activatedAt=$activatedField generation=$generationField " +
+            "build=${IosSanitize.token(build, "unknown", 64)} epoch=$epoch " +
+            "install=${IosSanitize.token(install, "-", 64)}"
+    }
+
     private fun buildVerdict(
         context: Context,
         settings: ModuleSettings?,
@@ -758,6 +812,14 @@ internal object IosDiagBlock {
             fact.name to value
         }
 
+        // The verdict carries the same opaque install id as the epoch line. A read failure only omits
+        // the field; it never drops the verdict.
+        val install = try {
+            DuoGuard(context).installId()
+        } catch (_: Throwable) {
+            ""
+        }
+
         val facts = IosVerdictFacts(
             family = family,
             route = route,
@@ -771,7 +833,8 @@ internal object IosDiagBlock {
             blanks = blanks.distinct(),
             readers = readers,
             tint = tint,
-            reason = "none"
+            reason = "none",
+            install = install
         )
         return IosVerdict.evaluate(facts).line
     }

@@ -11,6 +11,7 @@ import io.github.kvmy666.duostatusbar.L
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -293,6 +294,60 @@ class IosV2DiagTest {
             "rive bind: reason=poll detail=no_view_model_instance_after_25_polls",
             lineAfter(lines, "rive bind:").trim()
         )
+    }
+
+    @Test
+    fun `counters and timing carry the epoch and install on a non oxygenos family`() {
+        ShadowBuild.setManufacturer("samsung")
+        ShadowBuild.setBrand("samsung")
+        ShadowBuild.setProduct("SM-S928B")
+        IosResourceEngine.deactivate()
+        try {
+            val lines = IosV2Report.lines(context, iosSettings(), FrameLayout(context), emptyList())
+            val counters = lineAfter(lines, "counters ")
+            val timing = lineAfter(lines, "ios v2 timing:")
+            assertTrue("counters: $counters", counters.contains(" epoch="))
+            assertTrue("counters: $counters", counters.contains(" install="))
+            assertTrue("timing: $timing", timing.contains(" epoch="))
+            assertTrue("timing: $timing", timing.contains(" install="))
+
+            val pair = Regex(" epoch=([^ ]+) install=([^ ]+)")
+            val counterPair = pair.find(counters)
+            val timingPair = pair.find(timing)
+            assertNotNull("counters pair: $counters", counterPair)
+            assertNotNull("timing pair: $timing", timingPair)
+            assertEquals(
+                "both lines must name the same epoch",
+                counterPair!!.groupValues[1],
+                timingPair!!.groupValues[1]
+            )
+            assertEquals(
+                "both lines must name the same install",
+                counterPair.groupValues[2],
+                timingPair.groupValues[2]
+            )
+        } finally {
+            ShadowBuild.reset()
+        }
+    }
+
+    @Test
+    fun `counters and timing stay unchanged on oxygenos`() {
+        ShadowBuild.setManufacturer("OnePlus")
+        ShadowBuild.setBrand("OnePlus")
+        ShadowBuild.setProduct("CPH2747")
+        IosResourceEngine.deactivate()
+        try {
+            val lines = IosV2Report.lines(context, iosSettings(), FrameLayout(context), emptyList())
+            val counters = lineAfter(lines, "counters ")
+            val timing = lineAfter(lines, "ios v2 timing:")
+            assertFalse("counters must stay frozen: $counters", counters.contains(" epoch="))
+            assertFalse("counters must stay frozen: $counters", counters.contains(" install="))
+            assertFalse("timing must stay frozen: $timing", timing.contains(" epoch="))
+            assertFalse("timing must stay frozen: $timing", timing.contains(" install="))
+        } finally {
+            ShadowBuild.reset()
+        }
     }
 
     // ------------------------------------------------------------------ R18 miss gating

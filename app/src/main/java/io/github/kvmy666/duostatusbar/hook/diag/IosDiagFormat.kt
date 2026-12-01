@@ -11,7 +11,7 @@ package io.github.kvmy666.duostatusbar.hook.diag
 internal object IosDiagFormat {
 
     private const val MAX_LINE = 240
-    private const val MAX_VERDICT = 320
+    private const val MAX_VERDICT = 360
 
     private val SLOT_ROLES = setOf("wifi", "mobile", "data", "battery", "airplane", "other")
     private val SLOT_SOURCES = setOf("field", "getSlot", "tag", "id", "class", "none")
@@ -269,6 +269,10 @@ internal object IosDiagFormat {
             "doubled=${listField(facts.doubled)} blanks=${listField(facts.blanks)} " +
             "readers=${readersField(facts.readers)} tint=${tintValue(facts)} " +
             "reason=${reasonToken(result.reason)}"
-        return bounded(line, MAX_VERDICT)
+        // The install id is appended last so the reason is never pushed out of the bound; a blank id
+        // (the default) keeps the exact historical line.
+        val withInstall = if (facts.install.isBlank()) line else
+            "$line install=${token(facts.install, "none", 64)}"
+        return bounded(withInstall, MAX_VERDICT)
     }
 }

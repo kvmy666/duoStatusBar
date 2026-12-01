@@ -311,4 +311,20 @@ class IosDiagFormatTest {
         assertEquals("no_evidence", result.device)
         assertWellFormed(result.line, 320)
     }
+
+    @Test
+    fun `verdict carries the install id and stays bounded`() {
+        val install = "12345678-1234-1234-1234-123456789abc"
+        val result = IosVerdict.evaluate(v2Facts().copy(install = install))
+        assertTrue("install must be appended: ${result.line}", result.line.endsWith(" install=$install"))
+        assertTrue("verdict must stay <= 360: ${result.line.length}", result.line.length <= 360)
+        assertWellFormed(result.line, 360)
+    }
+
+    @Test
+    fun `verdict omits a blank install id`() {
+        val result = IosVerdict.evaluate(v2Facts())
+        assertFalse("the historical line must not gain install=: ${result.line}",
+            result.line.contains("install="))
+    }
 }

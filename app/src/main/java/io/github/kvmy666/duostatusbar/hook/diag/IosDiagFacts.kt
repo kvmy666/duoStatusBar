@@ -125,5 +125,7 @@ internal data class IosVerdictFacts(
     val blanks: List<String>,
     val readers: IosReadersFact,
     val tint: String,
-    val reason: String
+    val reason: String,
+    /** The opaque install id (random UUID) carried on the gated verdict line; blank omits the field. */
+    val install: String = ""
 )

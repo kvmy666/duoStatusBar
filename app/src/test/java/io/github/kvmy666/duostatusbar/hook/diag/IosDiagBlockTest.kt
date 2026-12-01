@@ -10,6 +10,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.hook.BarTint
+import io.github.kvmy666.duostatusbar.hook.DuoGuard
 import io.github.kvmy666.duostatusbar.hook.DuoMapping
 import io.github.kvmy666.duostatusbar.hook.IosBatteryV2
 import io.github.kvmy666.duostatusbar.hook.IosResourceEngine
@@ -77,6 +78,7 @@ class IosDiagBlockTest {
     @Before
     fun setUp() {
         IosDiagBlock.resetForTest()
+        DuoGuard.resetForTest()
         BarTint.reset()
         IosResourceEngine.resetEvidenceForTest()
         IosResourceEngine.deactivate()
@@ -88,6 +90,7 @@ class IosDiagBlockTest {
     @After
     fun tearDown() {
         IosDiagBlock.resetForTest()
+        DuoGuard.resetForTest()
         BarTint.reset()
         IosBatteryV2.setOwnerHooksForTest(oplusHooked = false, aospHooked = false, oplusBinderHooked = false)
         Settings.Secure.putString(context.contentResolver, "icon_blacklist", "")
@@ -178,6 +181,35 @@ class IosDiagBlockTest {
         assertTrue("verdict: $verdict", verdict!!.contains("device=broken") ||
             verdict.contains("device=degraded"))
         assertFalse("verdict: $verdict", verdict.contains("device=works"))
+    }
+
+    @Test
+    fun `one epoch line immediately precedes the verdict and shares its install id`() {
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("samsung"))
+
+        val epochs = module.filter { it.startsWith("ios epoch:") }
+        assertEquals("exactly one epoch line: $module", 1, epochs.size)
+        val epochLine = epochs.single()
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertEquals(
+            "the epoch line must be the line immediately before the verdict: $module",
+            module.indexOf(verdict!!) - 1,
+            module.indexOf(epochLine)
+        )
+
+        val install = Regex("(?:^| )install=([^ ]+)")
+        val epochInstall = install.find(epochLine)?.groupValues?.get(1)
+        val verdictInstall = install.find(verdict)?.groupValues?.get(1)
+        assertNotNull("the epoch line must carry install=: $epochLine", epochInstall)
+        assertTrue("the epoch install must be a real id, not '-': $epochLine", epochInstall != "-")
+        assertEquals("the epoch and verdict must name the same install", verdictInstall, epochInstall)
+        assertTrue("epoch line: $epochLine", epochLine.contains("pid="))
+        assertTrue("epoch line: $epochLine", epochLine.contains("activatedAt="))
+        assertTrue("epoch line: $epochLine", epochLine.contains("generation="))
+        assertTrue("epoch line: $epochLine", epochLine.contains("build="))
+        assertTrue("epoch line: $epochLine", epochLine.contains("epoch="))
     }
 
     @Test

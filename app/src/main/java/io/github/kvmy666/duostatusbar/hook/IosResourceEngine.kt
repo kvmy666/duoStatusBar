@@ -225,6 +225,13 @@ internal object IosResourceEngine : IosDiagnosticSource {
     internal val callsBeforeMapForDiagnostics: Long get() = callsBeforeMap.get()
     internal val activeFamilyForDiagnostics: String get() = activeFamily
     internal val coverageForDiagnostics: List<IosPieceCoverage> get() = lastCoverage
+
+    /** Report-time only: when this process last activated the engine (0 = never), for the epoch line. */
+    internal val activatedAtForDiagnostics: Long get() = activatedAtMs
+
+    /** Report-time only: the activation generation (0 = never activated), for the epoch line. */
+    internal val generationForDiagnostics: Int get() = generation.toInt()
+
     internal val timingForDiagnostics: String
         get() = "activatedAt=$activatedAtMs mapReadyAt=$mapReadyAtMs buildMs=$lastBuildMs " +
             "callsBeforeMap=${callsBeforeMap.get()} calls=$calls hits=$hits misses=$misses"
