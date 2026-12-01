@@ -184,18 +184,18 @@ class IosIconSettingsTest {
             DuoPrefs.SIM_DISPLAY_AUTO,
             row[DuoPrefs.COLUMNS.indexOf(DuoPrefs.COL_SIM_DISPLAY)]
         )
-        // The landscape copy is the tail of the row; the R8 hide-extras pair is appended last.
+        // The landscape copy is the tail of the settings values; the wire metadata follows it.
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDE_EXTRAS,
-            DuoPrefs.COLUMNS.last()
+            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 2]
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_PERCENT_INSIDE,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 1]
+            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 3]
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_SIM_DISPLAY,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 2]
+            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 4]
         )
         assertEquals(
             DuoPrefs.SIM_DISPLAY_AUTO,

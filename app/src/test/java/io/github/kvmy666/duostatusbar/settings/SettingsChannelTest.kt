@@ -221,7 +221,7 @@ class SettingsChannelTest {
     @Test
     fun `the iOS columns are appended last without moving design style or hidden stock icons`() {
         // Append-only: existing installs read the old positions, so the new columns may never move.
-        assertEquals(107, DuoPrefs.COLUMNS.size)
+        assertEquals(109, DuoPrefs.COLUMNS.size)
         assertEquals(54, DuoPrefs.PORTRAIT_COLUMNS.size)
         assertEquals(53, DuoPrefs.LANDSCAPE_COLUMNS.size)
         assertEquals(DuoPrefs.COL_HIDE_EXTRAS, DuoPrefs.PORTRAIT_COLUMNS.last())
@@ -330,7 +330,7 @@ class SettingsChannelTest {
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDDEN_STOCK_ICONS,
             DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 11]
         )
-        assertEquals(107, DuoSettingsProvider.rowFor(DuoSettings(), 1L).size)
+        assertEquals(DuoPrefs.COLUMNS.size, DuoSettingsProvider.rowFor(DuoSettings(), 1L).size)
 
         val oldOrder = arrayOf(
             DuoPrefs.COL_ENABLED, DuoPrefs.COL_USE_RIVE, DuoPrefs.COL_SHOW_PERCENT,
@@ -389,7 +389,7 @@ class SettingsChannelTest {
         val standard = DuoSettingsProvider.rowFor(portrait, 42L, landscape)
         val bridge = DuoSettingsProvider.bridgeRowFor(portrait, 42L, landscape)
 
-        assertEquals(107, bridge.size)
+        assertEquals(109, bridge.size)
         assertEquals(
             89,
             DuoPrefs.LEGACY_PORTRAIT_COUNT + DuoPrefs.LEGACY_LANDSCAPE_COUNT
@@ -440,6 +440,11 @@ class SettingsChannelTest {
         assertEquals(130, bridge[97])
         assertEquals(DuoPrefs.SIM_DISPLAY_DUAL, bridge[95])
         assertEquals(DuoPrefs.SIM_DISPLAY_SINGLE, bridge[102])
+        // Wire metadata is appended after the 107 layout values, in COLUMNS order.
+        assertEquals(DuoPrefs.COL_WIRE_SCHEMA, DuoPrefs.BRIDGE_COLUMNS[107])
+        assertEquals(DuoPrefs.COL_INSTALL_ID, DuoPrefs.BRIDGE_COLUMNS[108])
+        assertEquals(DuoPrefs.WIRE_SCHEMA, bridge[107])
+        assertEquals("", bridge[108])
     }
 
     @Test

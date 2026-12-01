@@ -85,7 +85,7 @@ class IosColumnSkewTest {
     fun `the row has the declared columns with the ios columns appended last`() {
         val row = DuoSettingsProvider.rowFor(DuoSettings(), 1L)
         assertEquals(DuoPrefs.COLUMNS.size, row.size)
-        assertEquals(107, DuoPrefs.COLUMNS.size)
+        assertEquals(109, DuoPrefs.COLUMNS.size)
         assertEquals(54, DuoPrefs.PORTRAIT_COLUMNS.size)
         assertEquals(53, DuoPrefs.LANDSCAPE_COLUMNS.size)
         // Portrait ends with the R8 append; COLUMNS additionally carries its landscape copy.
@@ -134,33 +134,38 @@ class IosColumnSkewTest {
             DuoPrefs.COL_HIDDEN_STOCK_ICONS,
             DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 11]
         )
+        // The wire metadata is appended after the landscape tail, so the landscape copy ends two places
+        // earlier than the row does.
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDE_EXTRAS,
-            DuoPrefs.COLUMNS.last()
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_PERCENT_INSIDE,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 1]
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_SIM_DISPLAY,
             DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 2]
         )
         assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_CELL_SCALE,
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_PERCENT_INSIDE,
             DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 3]
         )
         assertEquals(
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_SIM_DISPLAY,
+            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 4]
+        )
+        assertEquals(
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_CELL_SCALE,
+            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 5]
+        )
+        assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_MODE,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 9]
+            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 11]
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_DESIGN_STYLE,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 10]
+            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 12]
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDDEN_STOCK_ICONS,
-            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 11]
+            DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 13]
         )
+        // The two metadata columns are last, schema then install id.
+        assertEquals(DuoPrefs.COL_WIRE_SCHEMA, DuoPrefs.COLUMNS[DuoPrefs.COLUMNS.lastIndex - 1])
+        assertEquals(DuoPrefs.COL_INSTALL_ID, DuoPrefs.COLUMNS.last())
     }
 }

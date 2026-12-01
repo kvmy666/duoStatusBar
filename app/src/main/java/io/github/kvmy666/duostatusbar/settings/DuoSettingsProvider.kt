@@ -36,7 +36,14 @@ class DuoSettingsProvider : ContentProvider() {
             val portrait = DuoPrefs.read(ctx, DuoOrientation.PORTRAIT)
             val landscape = DuoPrefs.read(ctx, DuoOrientation.LANDSCAPE)
             MatrixCursor(DuoPrefs.COLUMNS).apply {
-                addRow(rowFor(portrait, DuoPrefs.revision(ctx), landscape))
+                addRow(
+                    rowFor(
+                        portrait,
+                        DuoPrefs.revision(ctx),
+                        landscape,
+                        installId = DuoPrefs.installId(ctx)
+                    )
+                )
             }
         } catch (t: Throwable) {
             L.w("query failed: ${t.javaClass.simpleName}: ${t.message}")
@@ -118,6 +125,10 @@ class DuoSettingsProvider : ContentProvider() {
          * can pick a set from the status bar's own orientation.
          *
          * [landscape] defaults to [settings] so a caller that only has one copy still publishes a full row.
+         * [wireSchema] and [installId] are the wire metadata appended after the landscape tail, in
+         * [DuoPrefs.COLUMNS] order (R26 review R10/A5). Append-only: an older consumer reads the first 107
+         * values by position and never sees them.
+         *
          * Pure on purpose. The provider's own plumbing needs a framework context, which unit tests cannot
          * convincingly supply — but the *shape* of what crosses the uid boundary is exactly the part that
          * breaks silently (a reordered column means the module reads the size as the offset), so it is
@@ -126,7 +137,9 @@ class DuoSettingsProvider : ContentProvider() {
         internal fun rowFor(
             settings: DuoSettings,
             revision: Long,
-            landscape: DuoSettings = settings
+            landscape: DuoSettings = settings,
+            wireSchema: Int = DuoPrefs.WIRE_SCHEMA,
+            installId: String = ""
         ): Array<Any> {
             val portrait = encoded(settings, revision)
             val land = encoded(landscape, revision)
@@ -135,7 +148,8 @@ class DuoSettingsProvider : ContentProvider() {
                 if (DuoPrefs.PORTRAIT_COLUMNS[i] == DuoPrefs.COL_REVISION) continue
                 tail.add(land[i])
             }
-            return (portrait.toList() + tail).toTypedArray()
+            // Metadata goes after the landscape tail, matching [DuoPrefs.COLUMNS]'s appended columns.
+            return (portrait.toList() + tail + listOf(wireSchema, installId)).toTypedArray()
         }
 
         /**
@@ -144,14 +158,18 @@ class DuoSettingsProvider : ContentProvider() {
          * The bridge is positional and an older loaded module still truncates the push at its own column
          * count, so a row in the provider's append-only order would make it read the new portrait tail as
          * landscape values. This layout puts the exact pre-R2 prefix first, so both directions agree.
+         * Because this maps by name, [wireSchema]/[installId] land at the bridge tail (107/108)
+         * automatically; they stay out of the 107 values an older module reads.
          * [rowFor] itself is the provider contract and must not change.
          */
         internal fun bridgeRowFor(
             settings: DuoSettings,
             revision: Long,
-            landscape: DuoSettings = settings
+            landscape: DuoSettings = settings,
+            wireSchema: Int = DuoPrefs.WIRE_SCHEMA,
+            installId: String = ""
         ): Array<Any> {
-            val row = rowFor(settings, revision, landscape)
+            val row = rowFor(settings, revision, landscape, wireSchema, installId)
             val byName = DuoPrefs.COLUMNS.indices.associate { DuoPrefs.COLUMNS[it] to row[it] }
             return DuoPrefs.BRIDGE_COLUMNS.map { byName.getValue(it) }.toTypedArray()
         }

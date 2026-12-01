@@ -30,6 +30,16 @@ internal object SettingsBridge {
 
     /** The bridge row, serialized as `ArrayList<Any>` (ints, longs, strings), in [DuoPrefs.BRIDGE_COLUMNS]. */
     const val EXTRA_VALUES = "values"
+
+    /**
+     * Advisory handshake extras for the same push (R26 review R10/A5). The row itself carries the metadata
+     * at [DuoPrefs.BRIDGE_COLUMNS] 107/108 (append-only, after the 107 layout values); these extras let a
+     * newer module read the schema and install id without parsing the row. Older modules ignore both extras
+     * and truncate the row at their own count.
+     */
+    const val EXTRA_WIRE_SCHEMA = "wire_schema"
+    const val EXTRA_INSTALL_ID = "install_id"
+
     const val EXTRA_STATUS = "status"
     const val EXTRA_DUMP = "dump"
     const val EXTRA_FALLBACK = "fallback"
@@ -40,17 +50,31 @@ internal object SettingsBridge {
     const val PERMISSION = "io.github.kvmy666.duostatusbar.permission.SETTINGS"
     const val SYSTEMUI = "com.android.systemui"
 
-    /** Publishes one full settings row to System UI, in the bridge layout: legacy prefix + R2 tail. Never throws. */
+    /**
+     * Publishes one full settings row to System UI, in the bridge layout: legacy prefix + R2 tail + the
+     * appended wire metadata. Never throws. The row metadata is append-only (an older module truncates it
+     * at 107); [EXTRA_WIRE_SCHEMA]/[EXTRA_INSTALL_ID] are advisory handshake hints for a newer module.
+     */
     fun push(context: Context) {
         try {
             val portrait = DuoPrefs.read(context, DuoOrientation.PORTRAIT)
             val landscape = DuoPrefs.read(context, DuoOrientation.LANDSCAPE)
-            val row = DuoSettingsProvider.bridgeRowFor(portrait, DuoPrefs.revision(context), landscape)
+            val revision = DuoPrefs.revision(context)
+            val installId = DuoPrefs.installId(context)
+            val row = DuoSettingsProvider.bridgeRowFor(
+                portrait,
+                revision,
+                landscape,
+                wireSchema = DuoPrefs.WIRE_SCHEMA,
+                installId = installId
+            )
             context.sendBroadcast(
                 Intent(ACTION_SETTINGS_PUSH).setPackage(SYSTEMUI)
                     .putExtra(EXTRA_VALUES, ArrayList<Any>(row.toList()))
+                    .putExtra(EXTRA_WIRE_SCHEMA, DuoPrefs.WIRE_SCHEMA)
+                    .putExtra(EXTRA_INSTALL_ID, installId)
             )
-            L.i("settings bridge: pushed rev ${DuoPrefs.revision(context)}")
+            L.i("settings bridge: pushed rev $revision")
         } catch (t: Throwable) {
             L.w("settings bridge push: ${t.javaClass.simpleName}: ${t.message}")
         }
