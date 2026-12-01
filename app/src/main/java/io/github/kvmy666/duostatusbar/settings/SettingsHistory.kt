@@ -104,8 +104,39 @@ internal object SettingsHistory {
         add(DuoPrefs.COL_SIM_DISPLAY, previous.simDisplay != next.simDisplay)
         add(DuoPrefs.COL_IOS_PERCENT_INSIDE, previous.iosPercentInside != next.iosPercentInside)
         add(DuoPrefs.COL_HIDE_EXTRAS, previous.hideExtras != next.hideExtras)
+        // The 22 v3 placement values are one logical change, so they take one grouped key instead of
+        // 22 of the 12 slots a record can hold.
+        add(
+            "ios_v3_placement",
+            previous.iosV3Mode != next.iosV3Mode ||
+                iosV3PlacementChanged(previous, next)
+        )
         return keys
     }
+
+    /** True when any of the 21 v3 Ints (four surfaces + three advanced pieces) differs. */
+    private fun iosV3PlacementChanged(previous: DuoSettings, next: DuoSettings): Boolean =
+        previous.iosV3HomeX != next.iosV3HomeX ||
+            previous.iosV3HomeY != next.iosV3HomeY ||
+            previous.iosV3HomeScale != next.iosV3HomeScale ||
+            previous.iosV3KeyguardX != next.iosV3KeyguardX ||
+            previous.iosV3KeyguardY != next.iosV3KeyguardY ||
+            previous.iosV3KeyguardScale != next.iosV3KeyguardScale ||
+            previous.iosV3ShadeX != next.iosV3ShadeX ||
+            previous.iosV3ShadeY != next.iosV3ShadeY ||
+            previous.iosV3ShadeScale != next.iosV3ShadeScale ||
+            previous.iosV3QsX != next.iosV3QsX ||
+            previous.iosV3QsY != next.iosV3QsY ||
+            previous.iosV3QsScale != next.iosV3QsScale ||
+            previous.iosV3CellX != next.iosV3CellX ||
+            previous.iosV3CellY != next.iosV3CellY ||
+            previous.iosV3CellScale != next.iosV3CellScale ||
+            previous.iosV3WifiX != next.iosV3WifiX ||
+            previous.iosV3WifiY != next.iosV3WifiY ||
+            previous.iosV3WifiScale != next.iosV3WifiScale ||
+            previous.iosV3BatteryX != next.iosV3BatteryX ||
+            previous.iosV3BatteryY != next.iosV3BatteryY ||
+            previous.iosV3BatteryScale != next.iosV3BatteryScale
 
     /** Pure record: the timestamp plus the bounded changed-key list. */
     fun record(

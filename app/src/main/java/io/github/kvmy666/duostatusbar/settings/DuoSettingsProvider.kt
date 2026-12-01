@@ -126,8 +126,9 @@ class DuoSettingsProvider : ContentProvider() {
          *
          * [landscape] defaults to [settings] so a caller that only has one copy still publishes a full row.
          * [wireSchema] and [installId] are the wire metadata appended after the landscape tail, in
-         * [DuoPrefs.COLUMNS] order (R26 review R10/A5). Append-only: an older consumer reads the first 107
-         * values by position and never sees them.
+         * [DuoPrefs.COLUMNS] order (R26 review R10/A5). Provider metadata stays last (151/152); the module
+         * reads the provider by column name, so an extra appended column never shifts an existing one.
+         * The positional bridge is the separate [DuoPrefs.BRIDGE_COLUMNS] order.
          *
          * Pure on purpose. The provider's own plumbing needs a framework context, which unit tests cannot
          * convincingly supply — but the *shape* of what crosses the uid boundary is exactly the part that
@@ -157,9 +158,9 @@ class DuoSettingsProvider : ContentProvider() {
          *
          * The bridge is positional and an older loaded module still truncates the push at its own column
          * count, so a row in the provider's append-only order would make it read the new portrait tail as
-         * landscape values. This layout puts the exact pre-R2 prefix first, so both directions agree.
-         * Because this maps by name, [wireSchema]/[installId] land at the bridge tail (107/108)
-         * automatically; they stay out of the 107 values an older module reads.
+         * landscape values. This layout keeps the pre-v3 anchors first and maps by name, so the metadata
+         * lands at the fixed 107/108 and the v3 pairs start at 109. A schema-1 module sees the schema at
+         * 107 and rejects instead of misreading a v3 value.
          * [rowFor] itself is the provider contract and must not change.
          */
         internal fun bridgeRowFor(
@@ -234,7 +235,30 @@ class DuoSettingsProvider : ContentProvider() {
             settings.iosCellScale.coerceIn(DuoPrefs.MIN_ICON_SCALE, DuoPrefs.MAX_ICON_SCALE),
             DuoPrefs.normalizeSimDisplay(settings.simDisplay),
             if (settings.iosPercentInside) 1 else 0,
-            if (settings.hideExtras) 1 else 0
+            if (settings.hideExtras) 1 else 0,
+            // iOS v3 placement, appended after hideExtras in [DuoPrefs.PORTRAIT_COLUMNS] order.
+            DuoPrefs.normalizeIosV3Mode(settings.iosV3Mode),
+            settings.iosV3HomeX.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3HomeY.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3HomeScale.coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            settings.iosV3KeyguardX.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3KeyguardY.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3KeyguardScale.coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            settings.iosV3ShadeX.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3ShadeY.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3ShadeScale.coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            settings.iosV3QsX.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3QsY.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3QsScale.coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            settings.iosV3CellX.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3CellY.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3CellScale.coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            settings.iosV3WifiX.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3WifiY.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3WifiScale.coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
+            settings.iosV3BatteryX.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3BatteryY.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
+            settings.iosV3BatteryScale.coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE)
         )
     }
 }

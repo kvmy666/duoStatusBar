@@ -227,49 +227,50 @@ class SettingsChannelTest {
     }
 
     @Test
-    fun `the iOS columns are appended last without moving design style or hidden stock icons`() {
+    fun `the iOS columns are appended without moving design style or hidden stock icons`() {
         // Append-only: existing installs read the old positions, so the new columns may never move.
-        assertEquals(109, DuoPrefs.COLUMNS.size)
-        assertEquals(54, DuoPrefs.PORTRAIT_COLUMNS.size)
-        assertEquals(53, DuoPrefs.LANDSCAPE_COLUMNS.size)
-        assertEquals(DuoPrefs.COL_HIDE_EXTRAS, DuoPrefs.PORTRAIT_COLUMNS.last())
-        assertEquals(DuoPrefs.COL_IOS_PERCENT_INSIDE, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 1])
-        assertEquals(DuoPrefs.COL_SIM_DISPLAY, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 2])
+        assertEquals(153, DuoPrefs.COLUMNS.size)
+        assertEquals(76, DuoPrefs.PORTRAIT_COLUMNS.size)
+        assertEquals(75, DuoPrefs.LANDSCAPE_COLUMNS.size)
+        // The pre-v3 portrait block ends at 53 (hideExtras); v3 starts at 54.
+        assertEquals(DuoPrefs.COL_HIDE_EXTRAS, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 1])
+        assertEquals(DuoPrefs.COL_IOS_PERCENT_INSIDE, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 2])
+        assertEquals(DuoPrefs.COL_SIM_DISPLAY, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 3])
         assertEquals(
             DuoPrefs.COL_IOS_CELL_SCALE,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 3]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 4]
         )
         assertEquals(
             DuoPrefs.COL_IOS_CELL_OFFSET,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 4]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 5]
         )
         assertEquals(
             DuoPrefs.COL_IOS_WIFI_SCALE,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 5]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 6]
         )
         assertEquals(
             DuoPrefs.COL_IOS_WIFI_OFFSET,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 6]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 7]
         )
         assertEquals(
             DuoPrefs.COL_IOS_BATTERY_SCALE,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 7]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 8]
         )
         assertEquals(
             DuoPrefs.COL_IOS_BATTERY_OFFSET,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 8]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 9]
         )
         assertEquals(
             DuoPrefs.COL_IOS_MODE,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 9]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 10]
         )
         assertEquals(
             DuoPrefs.COL_DESIGN_STYLE,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 10]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 11]
         )
         assertEquals(
             DuoPrefs.COL_HIDDEN_STOCK_ICONS,
-            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 11]
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 12]
         )
         assertArrayEquals(
             "the iOS tuning columns and the R3/R8 toggles stay in append-only order after COL_IOS_MODE",
@@ -286,57 +287,31 @@ class SettingsChannelTest {
                 DuoPrefs.COL_HIDE_EXTRAS
             ),
             DuoPrefs.PORTRAIT_COLUMNS.copyOfRange(
-                DuoPrefs.PORTRAIT_COLUMNS.size - 10,
-                DuoPrefs.PORTRAIT_COLUMNS.size
+                DuoPrefs.V3_PORTRAIT_START - 10,
+                DuoPrefs.V3_PORTRAIT_START
             )
+        )
+        // The v3 placement columns follow the pre-v3 block, portrait then landscape.
+        assertEquals(DuoPrefs.COL_IOS_V3_MODE, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START])
+        assertEquals(
+            DuoPrefs.COL_IOS_V3_BATTERY_SCALE,
+            DuoPrefs.PORTRAIT_COLUMNS.last()
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDE_EXTRAS,
-            DuoPrefs.LANDSCAPE_COLUMNS.last()
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_PERCENT_INSIDE,
-            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 1]
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_SIM_DISPLAY,
-            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 2]
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_CELL_SCALE,
-            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 3]
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_CELL_OFFSET,
-            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 4]
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_WIFI_SCALE,
-            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 5]
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_WIFI_OFFSET,
-            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 6]
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_BATTERY_SCALE,
-            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 7]
-        )
-        assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_BATTERY_OFFSET,
-            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 8]
+            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 2]
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_MODE,
-            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 9]
+            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 11]
         )
         assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_DESIGN_STYLE,
-            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 10]
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_MODE,
+            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 1]
         )
         assertEquals(
-            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDDEN_STOCK_ICONS,
-            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 11]
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_BATTERY_SCALE,
+            DuoPrefs.LANDSCAPE_COLUMNS.last()
         )
         assertEquals(DuoPrefs.COLUMNS.size, DuoSettingsProvider.rowFor(DuoSettings(), 1L).size)
 
@@ -397,18 +372,23 @@ class SettingsChannelTest {
         val standard = DuoSettingsProvider.rowFor(portrait, 42L, landscape)
         val bridge = DuoSettingsProvider.bridgeRowFor(portrait, 42L, landscape)
 
-        assertEquals(109, bridge.size)
+        assertEquals(153, bridge.size)
         assertEquals(
             89,
             DuoPrefs.LEGACY_PORTRAIT_COUNT + DuoPrefs.LEGACY_LANDSCAPE_COUNT
         )
-        // 0..44 is the pre-R2 portrait prefix; 45..88 is the pre-R2 landscape prefix (standard 54..97).
+        // 0..44 is the pre-R2 portrait prefix; 45..88 is the pre-R2 landscape prefix. The provider row
+        // now has 76 portrait columns, so its landscape tail starts at 76.
+        val portraitCount = DuoPrefs.PORTRAIT_COLUMNS.size
         assertArrayEquals(standard.copyOfRange(0, 45), bridge.copyOfRange(0, 45))
-        assertArrayEquals(standard.copyOfRange(54, 98), bridge.copyOfRange(45, 89))
-        // 89..95 is the R2 portrait tail; 96..102 is the R2 landscape tail (standard 98..104). Together
-        // these are the first 103 values, byte-layout-identical to what an R2 module reads and truncates.
+        assertArrayEquals(
+            standard.copyOfRange(portraitCount, portraitCount + 44),
+            bridge.copyOfRange(45, 89)
+        )
+        // 89..95 is the R2 portrait tail; 96..102 is the R2 landscape tail (provider 120..126).
+        // Together these are the first 103 values, byte-layout-identical to an R2 module's read.
         assertArrayEquals(standard.copyOfRange(45, 52), bridge.copyOfRange(89, 96))
-        assertArrayEquals(standard.copyOfRange(98, 105), bridge.copyOfRange(96, 103))
+        assertArrayEquals(standard.copyOfRange(portraitCount + 44, portraitCount + 51), bridge.copyOfRange(96, 103))
         // Positional anchors: an insertion or reorder anywhere in the legacy prefixes moves one of
         // these names, even though the "first 103 unchanged" copies above would still match.
         assertEquals(DuoPrefs.COL_ENABLED, DuoPrefs.BRIDGE_COLUMNS[0])
@@ -438,9 +418,15 @@ class SettingsChannelTest {
         assertEquals(1, bridge[105])
         assertEquals(0, bridge[106])
         assertArrayEquals(standard.copyOfRange(52, 53), bridge.copyOfRange(103, 104))
-        assertArrayEquals(standard.copyOfRange(105, 106), bridge.copyOfRange(104, 105))
+        assertArrayEquals(
+            standard.copyOfRange(portraitCount + 51, portraitCount + 52),
+            bridge.copyOfRange(104, 105)
+        )
         assertArrayEquals(standard.copyOfRange(53, 54), bridge.copyOfRange(105, 106))
-        assertArrayEquals(standard.copyOfRange(106, 107), bridge.copyOfRange(106, 107))
+        assertArrayEquals(
+            standard.copyOfRange(portraitCount + 52, portraitCount + 53),
+            bridge.copyOfRange(106, 107)
+        )
         // Distinctive values, so a portrait/landscape swap at either tail cannot pass.
         assertEquals(11, bridge[89])
         assertEquals(120, bridge[90])
@@ -451,8 +437,14 @@ class SettingsChannelTest {
         // Wire metadata is appended after the 107 layout values, in COLUMNS order.
         assertEquals(DuoPrefs.COL_WIRE_SCHEMA, DuoPrefs.BRIDGE_COLUMNS[107])
         assertEquals(DuoPrefs.COL_INSTALL_ID, DuoPrefs.BRIDGE_COLUMNS[108])
-        assertEquals(DuoPrefs.WIRE_SCHEMA, bridge[107])
+        assertEquals(2, bridge[107])
         assertEquals("", bridge[108])
+        // The v3 pairs start after the fixed metadata (109/110 = mode pair).
+        assertEquals(DuoPrefs.COL_IOS_V3_MODE, DuoPrefs.BRIDGE_COLUMNS[109])
+        assertEquals(
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_MODE,
+            DuoPrefs.BRIDGE_COLUMNS[110]
+        )
     }
 
     @Test
@@ -521,7 +513,10 @@ class SettingsChannelTest {
         // An older module may still push the pre-R2 89 values; the new tail must read as defaults and
         // the old fields must stay intact.
         val full = DuoSettingsProvider.rowFor(portrait, 42L, landscape)
-        val legacy = full.copyOfRange(0, 45).toList() + full.copyOfRange(54, 98).toList()
+        // Pre-R2 89-value push: 45 portrait + 44 landscape, with the provider's landscape tail starting
+        // after the 76 portrait columns and skipping the shared revision (already absent from the tail).
+        val legacy = full.copyOfRange(0, 45).toList() +
+            full.copyOfRange(DuoPrefs.PORTRAIT_COLUMNS.size, DuoPrefs.PORTRAIT_COLUMNS.size + 44).toList()
         assertEquals(89, legacy.size)
         val legacyCursor = MatrixCursor(DuoPrefs.COLUMNS).apply {
             addRow(DuoSettingsClient.bridgeValuesToRow(legacy))

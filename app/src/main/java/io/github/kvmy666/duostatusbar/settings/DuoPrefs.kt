@@ -227,7 +227,36 @@ data class DuoSettings(
      * so an older install reads the default and its pixels do not change. Appended after
      * [iosPercentInside].
      */
-    val hideExtras: Boolean = true
+    val hideExtras: Boolean = true,
+    /**
+     * iOS v3 placement mode: [DuoPrefs.IOS_V3_SIMPLE] draws the battery, Wi-Fi and signal as one block
+     * positioned per surface; [DuoPrefs.IOS_V3_ADVANCED] positions each piece separately. Appended
+     * after [hideExtras]; an older install reads the simple default and keeps today's drawing.
+     */
+    val iosV3Mode: String = DuoPrefs.IOS_V3_SIMPLE,
+    /** Per-surface block placement (home, keyguard, shade, Quick Settings), X/Y dp + block size %. */
+    val iosV3HomeX: Int = 0,
+    val iosV3HomeY: Int = 0,
+    val iosV3HomeScale: Int = 100,
+    val iosV3KeyguardX: Int = 0,
+    val iosV3KeyguardY: Int = 0,
+    val iosV3KeyguardScale: Int = 100,
+    val iosV3ShadeX: Int = 0,
+    val iosV3ShadeY: Int = 0,
+    val iosV3ShadeScale: Int = 100,
+    val iosV3QsX: Int = 0,
+    val iosV3QsY: Int = 0,
+    val iosV3QsScale: Int = 100,
+    /** Advanced-mode per-piece placement: X/Y in dp and scale as a percent, shared by all surfaces. */
+    val iosV3CellX: Int = 0,
+    val iosV3CellY: Int = 0,
+    val iosV3CellScale: Int = 100,
+    val iosV3WifiX: Int = 0,
+    val iosV3WifiY: Int = 0,
+    val iosV3WifiScale: Int = 100,
+    val iosV3BatteryX: Int = 0,
+    val iosV3BatteryY: Int = 0,
+    val iosV3BatteryScale: Int = 100
 ) {
     companion object {
         /** The classic ring drawing (`res/raw/duo_old.riv`), the pre-existing look. */
@@ -432,18 +461,66 @@ object DuoPrefs {
     /** Whether the iOS icons hide the Wi-Fi 6 badge and the data arrows; appended in R8, never reordered. */
     const val COL_HIDE_EXTRAS = "hide_extras"
 
+    /** iOS v3 placement; appended after [COL_HIDE_EXTRAS] in R29, never reordered. */
+    const val COL_IOS_V3_MODE = "ios_v3_mode"
+    const val COL_IOS_V3_HOME_X = "ios_v3_home_x"
+    const val COL_IOS_V3_HOME_Y = "ios_v3_home_y"
+    const val COL_IOS_V3_HOME_SCALE = "ios_v3_home_scale"
+    const val COL_IOS_V3_KEYGUARD_X = "ios_v3_keyguard_x"
+    const val COL_IOS_V3_KEYGUARD_Y = "ios_v3_keyguard_y"
+    const val COL_IOS_V3_KEYGUARD_SCALE = "ios_v3_keyguard_scale"
+    const val COL_IOS_V3_SHADE_X = "ios_v3_shade_x"
+    const val COL_IOS_V3_SHADE_Y = "ios_v3_shade_y"
+    const val COL_IOS_V3_SHADE_SCALE = "ios_v3_shade_scale"
+    const val COL_IOS_V3_QS_X = "ios_v3_qs_x"
+    const val COL_IOS_V3_QS_Y = "ios_v3_qs_y"
+    const val COL_IOS_V3_QS_SCALE = "ios_v3_qs_scale"
+    const val COL_IOS_V3_CELL_X = "ios_v3_cell_x"
+    const val COL_IOS_V3_CELL_Y = "ios_v3_cell_y"
+    const val COL_IOS_V3_CELL_SCALE = "ios_v3_cell_scale"
+    const val COL_IOS_V3_WIFI_X = "ios_v3_wifi_x"
+    const val COL_IOS_V3_WIFI_Y = "ios_v3_wifi_y"
+    const val COL_IOS_V3_WIFI_SCALE = "ios_v3_wifi_scale"
+    const val COL_IOS_V3_BATTERY_X = "ios_v3_battery_x"
+    const val COL_IOS_V3_BATTERY_Y = "ios_v3_battery_y"
+    const val COL_IOS_V3_BATTERY_SCALE = "ios_v3_battery_scale"
+
+    /** Simple mode (the new default): one block; advanced mode positions each piece separately. */
+    const val IOS_V3_SIMPLE = "simple"
+    const val IOS_V3_ADVANCED = "advanced"
+
+    /** A stored v3 mode this build understands. Only the exact "advanced" is advanced; else simple. */
+    fun normalizeIosV3Mode(raw: String?): String = when (raw) {
+        IOS_V3_ADVANCED -> IOS_V3_ADVANCED
+        else -> IOS_V3_SIMPLE
+    }
+
+    /** v3 placement range: X/Y dp from the recommended seat, and the block/piece scale percent. */
+    const val MIN_IOS_V3_OFFSET_DP = -240
+    const val MAX_IOS_V3_OFFSET_DP = 240
+    const val MIN_IOS_V3_SCALE = 50
+    const val MAX_IOS_V3_SCALE = 200
+    const val DEFAULT_IOS_V3_SCALE = 100
+
     /**
      * The positional settings wire schema (R26 review R10/A5, `.pm/R26-REV-report.md`). Appended after
      * [COL_HIDE_EXTRAS] in [COLUMNS] and [BRIDGE_COLUMNS]; never inserted or reordered (see the
      * append-only invariant on [BRIDGE_COLUMNS]).
      *
-     * This is the schema **of the wire**, not of the backup file ([BackupCodec]). It stays 1 until the row
-     * layout changes incompatibly. A newer value must not be silently misread: a consumer that sees
-     * `wire_schema > WIRE_SCHEMA` (a future build) should reject or handle it before parsing by position.
-     * The consumer is [io.github.kvmy666.duostatusbar.hook.DuoSettingsClient] (lane-2 request); this
-     * workstream only publishes the value.
+     * This is the schema **of the wire**, not of the backup file ([BackupCodec]).
+     *
+     * Schema 2 keeps the old 0..108 anchors exactly where a schema-1 module reads them and appends the
+     * 22 v3 portrait+landscape pairs after the metadata (109..152). A schema-1 reader sees `2` at index
+     * 107 and must reject (keep its last good row) rather than misread a v3 value as a setting or the
+     * install id. The new reader tolerates a schema-1 push because it maps by name and the missing tail
+     * columns take their defaults. The app and module ship in one APK; an old module still running in
+     * System UI is the transient case.
+     *
+     * A consumer that sees `wire_schema > WIRE_SCHEMA` (a future build) should reject or handle it before
+     * parsing by position. The consumer is [io.github.kvmy666.duostatusbar.hook.DuoSettingsClient]
+     * (lane-1); this workstream only publishes the value.
      */
-    const val WIRE_SCHEMA = 1
+    const val WIRE_SCHEMA = 2
     const val COL_WIRE_SCHEMA = "wire_schema"
 
     /**
@@ -509,7 +586,15 @@ object DuoPrefs {
         COL_IOS_BATTERY_OFFSET, COL_IOS_BATTERY_SCALE,
         COL_IOS_WIFI_OFFSET, COL_IOS_WIFI_SCALE,
         COL_IOS_CELL_OFFSET, COL_IOS_CELL_SCALE, COL_SIM_DISPLAY, COL_IOS_PERCENT_INSIDE,
-        COL_HIDE_EXTRAS
+        COL_HIDE_EXTRAS,
+        COL_IOS_V3_MODE,
+        COL_IOS_V3_HOME_X, COL_IOS_V3_HOME_Y, COL_IOS_V3_HOME_SCALE,
+        COL_IOS_V3_KEYGUARD_X, COL_IOS_V3_KEYGUARD_Y, COL_IOS_V3_KEYGUARD_SCALE,
+        COL_IOS_V3_SHADE_X, COL_IOS_V3_SHADE_Y, COL_IOS_V3_SHADE_SCALE,
+        COL_IOS_V3_QS_X, COL_IOS_V3_QS_Y, COL_IOS_V3_QS_SCALE,
+        COL_IOS_V3_CELL_X, COL_IOS_V3_CELL_Y, COL_IOS_V3_CELL_SCALE,
+        COL_IOS_V3_WIFI_X, COL_IOS_V3_WIFI_Y, COL_IOS_V3_WIFI_SCALE,
+        COL_IOS_V3_BATTERY_X, COL_IOS_V3_BATTERY_Y, COL_IOS_V3_BATTERY_SCALE
     )
 
     /** Landscape columns appended after [PORTRAIT_COLUMNS]. An older module ignores names it does not know. */
@@ -522,11 +607,15 @@ object DuoPrefs {
      * The column set the module expects; kept in one place so both sides cannot drift.
      *
      * The two wire-metadata columns are appended after the landscape tail, in [COLUMNS] order. They are
-     * deliberately **not** part of [PORTRAIT_COLUMNS]/[LANDSCAPE_COLUMNS]: portrait stays 54 and landscape
-     * 53, so the per-orientation read/fallback logic and the backup export are unchanged.
+     * deliberately **not** part of [PORTRAIT_COLUMNS]/[LANDSCAPE_COLUMNS]: portrait is 76 and landscape
+     * 75, and the metadata stays last at [COLUMNS] 151/152, so the per-orientation read/fallback logic
+     * and the backup export are unchanged.
      */
     val COLUMNS: Array<String> = PORTRAIT_COLUMNS + LANDSCAPE_COLUMNS +
         arrayOf(COL_WIRE_SCHEMA, COL_INSTALL_ID)
+
+    /** The pre-v3 portrait count (54): the appended v3 columns start at this index. */
+    const val V3_PORTRAIT_START = 54
 
     /** The pre-R2 row prefix: 45 portrait columns (including revision) + 44 landscape columns. */
     const val LEGACY_PORTRAIT_COUNT = 45
@@ -547,39 +636,44 @@ object DuoPrefs {
     private const val POST_R2_LANDSCAPE_START = LEGACY_LANDSCAPE_COUNT + R2_TAIL_COUNT
 
     /**
-     * The positional settings-bridge layout: the exact pre-R2 prefix first (so a pre-R2 module reads it
-     * unchanged), then the R2 portrait tail, the R2 landscape tail, and only then the post-R2 appends.
+     * The positional settings-bridge layout, with **fixed anchors** across schema 1 and schema 2.
      *
-     * The important property is that the **first 103 values stay byte-layout-compatible with an R2
-     * module**: the pre-R2 prefix is [LEGACY_PORTRAIT_COUNT] portrait + [LEGACY_LANDSCAPE_COUNT]
-     * landscape columns, followed by [R2_TAIL_COUNT] portrait and [R2_TAIL_COUNT] landscape columns
-     * (45 + 44 + 7 + 7). After that, each generation is appended as a **portrait then landscape pair**,
-     * in append order: 103/104 are R3's [COL_IOS_PERCENT_INSIDE] pair, 105/106 are R8's
-     * [COL_HIDE_EXTRAS] pair. That keeps the R7 prefix (103 = portrait percent, 104 = landscape
-     * percent) exactly where a still-running R7 module expects it, while an R2 module that truncates
-     * the push at 103 still finds every value it knows.
+     * The first [V3_PORTRAIT_START] portrait (54) and 53 landscape columns are arranged exactly as they
+     * always were: the pre-R2 prefix ([LEGACY_PORTRAIT_COUNT] portrait + [LEGACY_LANDSCAPE_COUNT]
+     * landscape), the [R2_TAIL_COUNT] portrait + [R2_TAIL_COUNT] landscape tail (45 + 44 + 7 + 7), then
+     * the post-R2 portrait+landscape pairs (R3's [COL_IOS_PERCENT_INSIDE] at 103/104, R8's
+     * [COL_HIDE_EXTRAS] at 105/106). That is the old 107-value layout, byte-identical.
      *
-     * Any future setting must append a new portrait+landscape pair at the end (portrait first); never
-     * insert one, because every older module reads by position.
+     * The wire metadata is then pinned at 107 ([COL_WIRE_SCHEMA]) and 108 ([COL_INSTALL_ID]), *before*
+     * the new columns, so a schema-1 module still sees the schema at 107 and rejects a schema-2 push
+     * instead of reading a v3 value as a setting or as the install id.
      *
-     * The wire metadata (R26 review R10/A5, `.pm/R26-REV-report.md`) is appended **after** those pairs:
-     * 107 is [COL_WIRE_SCHEMA] and 108 is [COL_INSTALL_ID]. They are not a portrait+landscape pair — they
-     * describe the row itself — so they sit at the very end, keeping the existing 107 values byte-identical.
-     * A consumer must reject/handle a future [COL_WIRE_SCHEMA] greater than [WIRE_SCHEMA] rather than
-     * read the newer layout by position.
+     * Only then are the v3 columns appended as portrait+landscape pairs starting at 109:
+     * [PORTRAIT_COLUMNS].drop([V3_PORTRAIT_START]) zipped with the matching landscape slice. The result
+     * is 109 + 22*2 = 153 values.
+     *
+     * Any future setting must append a new portrait+landscape pair **after** this block; never insert
+     * one, because every older module reads by position.
      *
      * Only [SettingsBridge] uses this order. The provider row keeps [COLUMNS], and rearranging here
      * means an older module receiving a newer push still finds every old value where it expects it.
      */
-    val BRIDGE_COLUMNS: Array<String> =
-        ((PORTRAIT_COLUMNS.take(LEGACY_PORTRAIT_COUNT) +
-            LANDSCAPE_COLUMNS.take(LEGACY_LANDSCAPE_COUNT) +
-            PORTRAIT_COLUMNS.slice(LEGACY_PORTRAIT_COUNT until POST_R2_PORTRAIT_START) +
-            LANDSCAPE_COLUMNS.slice(LEGACY_LANDSCAPE_COUNT until POST_R2_LANDSCAPE_START) +
-            PORTRAIT_COLUMNS.drop(POST_R2_PORTRAIT_START)
-                .zip(LANDSCAPE_COLUMNS.drop(POST_R2_LANDSCAPE_START))
-                .flatMap { (portrait, landscape) -> listOf(portrait, landscape) }).toTypedArray() +
-            arrayOf(COL_WIRE_SCHEMA, COL_INSTALL_ID))
+    val BRIDGE_COLUMNS: Array<String> = run {
+        val preV3Portrait = PORTRAIT_COLUMNS.take(V3_PORTRAIT_START)
+        val preV3Landscape = LANDSCAPE_COLUMNS.take(V3_PORTRAIT_START - 1)
+        val preMetadata =
+            preV3Portrait.take(LEGACY_PORTRAIT_COUNT) +
+                preV3Landscape.take(LEGACY_LANDSCAPE_COUNT) +
+                preV3Portrait.slice(LEGACY_PORTRAIT_COUNT until POST_R2_PORTRAIT_START) +
+                preV3Landscape.slice(LEGACY_LANDSCAPE_COUNT until POST_R2_LANDSCAPE_START) +
+                preV3Portrait.drop(POST_R2_PORTRAIT_START)
+                    .zip(preV3Landscape.drop(POST_R2_LANDSCAPE_START))
+                    .flatMap { (portrait, landscape) -> listOf(portrait, landscape) }
+        val v3Pairs = PORTRAIT_COLUMNS.drop(V3_PORTRAIT_START)
+            .zip(LANDSCAPE_COLUMNS.drop(V3_PORTRAIT_START - 1))
+            .flatMap { (portrait, landscape) -> listOf(portrait, landscape) }
+        (preMetadata + arrayOf(COL_WIRE_SCHEMA, COL_INSTALL_ID) + v3Pairs).toTypedArray()
+    }
 
     private const val PREFS = "duo_settings"
     private const val KEY_REVISION = "revision"
@@ -597,7 +691,7 @@ object DuoPrefs {
     private const val KEY_ROOT_ALLOWED = "root_allowed"
     private const val KEY_ROOT_OUTCOME = "root_outcome"
     /** Set the first time landscape is saved. Until then landscape reads as a copy of portrait. */
-    private const val KEY_LANDSCAPE_SET = "landscape_set"
+    internal const val KEY_LANDSCAPE_SET = "landscape_set"
     /** Private-store key for the opaque install id. Not a settings column; never exported by a backup. */
     private const val PREF_INSTALL_ID = "install_id"
     /** Only the UUID shape is accepted for an install id; anything else is regenerated locally. */
@@ -634,6 +728,10 @@ object DuoPrefs {
                 .putString(COL_DESIGN_STYLE, DESIGN_OLD)
                 .commit()
         }
+        // One-shot iOS v3 migration, after the seed so a brand-new install is recognised by its
+        // missing file. It is not user activity: it does not bump the revision, record history or
+        // broadcast. The marker makes every later [prefs] call a no-op.
+        IosV3Migration.migrate(context, p, fileExisted)
         return p
     }
 
@@ -782,9 +880,47 @@ object DuoPrefs {
             .coerceIn(MIN_ICON_SCALE, MAX_ICON_SCALE),
         simDisplay = normalizeSimDisplay(p.getString(key(COL_SIM_DISPLAY), SIM_DISPLAY_AUTO)),
         iosPercentInside = p.getBoolean(key(COL_IOS_PERCENT_INSIDE), false),
-        hideExtras = p.getBoolean(key(COL_HIDE_EXTRAS), true)
+        hideExtras = p.getBoolean(key(COL_HIDE_EXTRAS), true),
+        iosV3Mode = normalizeIosV3Mode(p.getString(key(COL_IOS_V3_MODE), IOS_V3_SIMPLE)),
+        iosV3HomeX = v3Offset(p, key(COL_IOS_V3_HOME_X)),
+        iosV3HomeY = v3Offset(p, key(COL_IOS_V3_HOME_Y)),
+        iosV3HomeScale = v3Scale(p, key(COL_IOS_V3_HOME_SCALE)),
+        iosV3KeyguardX = v3Offset(p, key(COL_IOS_V3_KEYGUARD_X)),
+        iosV3KeyguardY = v3Offset(p, key(COL_IOS_V3_KEYGUARD_Y)),
+        iosV3KeyguardScale = v3Scale(p, key(COL_IOS_V3_KEYGUARD_SCALE)),
+        iosV3ShadeX = v3Offset(p, key(COL_IOS_V3_SHADE_X)),
+        iosV3ShadeY = v3Offset(p, key(COL_IOS_V3_SHADE_Y)),
+        iosV3ShadeScale = v3Scale(p, key(COL_IOS_V3_SHADE_SCALE)),
+        iosV3QsX = v3Offset(p, key(COL_IOS_V3_QS_X)),
+        iosV3QsY = v3Offset(p, key(COL_IOS_V3_QS_Y)),
+        iosV3QsScale = v3Scale(p, key(COL_IOS_V3_QS_SCALE)),
+        iosV3CellX = v3Offset(p, key(COL_IOS_V3_CELL_X)),
+        iosV3CellY = v3Offset(p, key(COL_IOS_V3_CELL_Y)),
+        iosV3CellScale = v3Scale(p, key(COL_IOS_V3_CELL_SCALE)),
+        iosV3WifiX = v3Offset(p, key(COL_IOS_V3_WIFI_X)),
+        iosV3WifiY = v3Offset(p, key(COL_IOS_V3_WIFI_Y)),
+        iosV3WifiScale = v3Scale(p, key(COL_IOS_V3_WIFI_SCALE)),
+        iosV3BatteryX = v3Offset(p, key(COL_IOS_V3_BATTERY_X)),
+        iosV3BatteryY = v3Offset(p, key(COL_IOS_V3_BATTERY_Y)),
+        iosV3BatteryScale = v3Scale(p, key(COL_IOS_V3_BATTERY_SCALE))
     )
     }
+
+    /** One v3 X/Y column, clamped to the dp range. A corrupt stored type keeps 0. */
+    private fun v3Offset(
+        p: android.content.SharedPreferences,
+        column: String
+    ): Int = runCatching { p.getInt(column, 0) }
+        .getOrDefault(0)
+        .coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP)
+
+    /** One v3 scale column, clamped to the percent range. A corrupt stored type keeps 100. */
+    private fun v3Scale(
+        p: android.content.SharedPreferences,
+        column: String
+    ): Int = runCatching { p.getInt(column, DEFAULT_IOS_V3_SCALE) }
+        .getOrDefault(DEFAULT_IOS_V3_SCALE)
+        .coerceIn(MIN_IOS_V3_SCALE, MAX_IOS_V3_SCALE)
 
     /** Writes the settings for [orientation] and bumps the revision the module compares against. */
     fun write(
@@ -826,7 +962,29 @@ object DuoPrefs {
             iosWifiScale = settings.iosWifiScale.coerceIn(MIN_ICON_SCALE, MAX_ICON_SCALE),
             iosCellOffset = settings.iosCellOffset.coerceIn(MIN_ICON_OFFSET, MAX_ICON_OFFSET),
             iosCellScale = settings.iosCellScale.coerceIn(MIN_ICON_SCALE, MAX_ICON_SCALE),
-            simDisplay = normalizeSimDisplay(settings.simDisplay)
+            simDisplay = normalizeSimDisplay(settings.simDisplay),
+            iosV3Mode = normalizeIosV3Mode(settings.iosV3Mode),
+            iosV3HomeX = settings.iosV3HomeX.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3HomeY = settings.iosV3HomeY.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3HomeScale = settings.iosV3HomeScale.coerceIn(MIN_IOS_V3_SCALE, MAX_IOS_V3_SCALE),
+            iosV3KeyguardX = settings.iosV3KeyguardX.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3KeyguardY = settings.iosV3KeyguardY.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3KeyguardScale = settings.iosV3KeyguardScale.coerceIn(MIN_IOS_V3_SCALE, MAX_IOS_V3_SCALE),
+            iosV3ShadeX = settings.iosV3ShadeX.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3ShadeY = settings.iosV3ShadeY.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3ShadeScale = settings.iosV3ShadeScale.coerceIn(MIN_IOS_V3_SCALE, MAX_IOS_V3_SCALE),
+            iosV3QsX = settings.iosV3QsX.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3QsY = settings.iosV3QsY.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3QsScale = settings.iosV3QsScale.coerceIn(MIN_IOS_V3_SCALE, MAX_IOS_V3_SCALE),
+            iosV3CellX = settings.iosV3CellX.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3CellY = settings.iosV3CellY.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3CellScale = settings.iosV3CellScale.coerceIn(MIN_IOS_V3_SCALE, MAX_IOS_V3_SCALE),
+            iosV3WifiX = settings.iosV3WifiX.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3WifiY = settings.iosV3WifiY.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3WifiScale = settings.iosV3WifiScale.coerceIn(MIN_IOS_V3_SCALE, MAX_IOS_V3_SCALE),
+            iosV3BatteryX = settings.iosV3BatteryX.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3BatteryY = settings.iosV3BatteryY.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
+            iosV3BatteryScale = settings.iosV3BatteryScale.coerceIn(MIN_IOS_V3_SCALE, MAX_IOS_V3_SCALE)
         )
         val editor = p.edit()
         editor.writeFields(prefix(orientation), clamped)
@@ -893,6 +1051,28 @@ object DuoPrefs {
         putString(prefix + COL_SIM_DISPLAY, normalizeSimDisplay(settings.simDisplay))
         putBoolean(prefix + COL_IOS_PERCENT_INSIDE, settings.iosPercentInside)
         putBoolean(prefix + COL_HIDE_EXTRAS, settings.hideExtras)
+        putString(prefix + COL_IOS_V3_MODE, normalizeIosV3Mode(settings.iosV3Mode))
+        putInt(prefix + COL_IOS_V3_HOME_X, settings.iosV3HomeX)
+        putInt(prefix + COL_IOS_V3_HOME_Y, settings.iosV3HomeY)
+        putInt(prefix + COL_IOS_V3_HOME_SCALE, settings.iosV3HomeScale)
+        putInt(prefix + COL_IOS_V3_KEYGUARD_X, settings.iosV3KeyguardX)
+        putInt(prefix + COL_IOS_V3_KEYGUARD_Y, settings.iosV3KeyguardY)
+        putInt(prefix + COL_IOS_V3_KEYGUARD_SCALE, settings.iosV3KeyguardScale)
+        putInt(prefix + COL_IOS_V3_SHADE_X, settings.iosV3ShadeX)
+        putInt(prefix + COL_IOS_V3_SHADE_Y, settings.iosV3ShadeY)
+        putInt(prefix + COL_IOS_V3_SHADE_SCALE, settings.iosV3ShadeScale)
+        putInt(prefix + COL_IOS_V3_QS_X, settings.iosV3QsX)
+        putInt(prefix + COL_IOS_V3_QS_Y, settings.iosV3QsY)
+        putInt(prefix + COL_IOS_V3_QS_SCALE, settings.iosV3QsScale)
+        putInt(prefix + COL_IOS_V3_CELL_X, settings.iosV3CellX)
+        putInt(prefix + COL_IOS_V3_CELL_Y, settings.iosV3CellY)
+        putInt(prefix + COL_IOS_V3_CELL_SCALE, settings.iosV3CellScale)
+        putInt(prefix + COL_IOS_V3_WIFI_X, settings.iosV3WifiX)
+        putInt(prefix + COL_IOS_V3_WIFI_Y, settings.iosV3WifiY)
+        putInt(prefix + COL_IOS_V3_WIFI_SCALE, settings.iosV3WifiScale)
+        putInt(prefix + COL_IOS_V3_BATTERY_X, settings.iosV3BatteryX)
+        putInt(prefix + COL_IOS_V3_BATTERY_Y, settings.iosV3BatteryY)
+        putInt(prefix + COL_IOS_V3_BATTERY_SCALE, settings.iosV3BatteryScale)
     }
 
     fun revision(context: Context): Long =

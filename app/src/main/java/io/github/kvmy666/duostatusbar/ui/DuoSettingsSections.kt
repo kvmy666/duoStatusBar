@@ -167,13 +167,22 @@ internal fun IosModeSection(
     matches: SearchGate,
     iosAvailable: Boolean = true,
     iosFamily: String = "",
-    iosPieces: Map<String, String> = emptyMap()
+    iosPieces: Map<String, String> = emptyMap(),
+    onOpenPreview: (() -> Unit)? = null
 ) {
     val available = iosAvailable
     if (matches(
             stringResource(R.string.section_ios),
             stringResource(R.string.settings_ios_mode),
             stringResource(R.string.settings_ios_mode_detail),
+            stringResource(R.string.settings_ios_v3_layout),
+            stringResource(R.string.settings_ios_v3_mode),
+            stringResource(R.string.settings_ios_v3_mode_detail),
+            stringResource(R.string.settings_ios_v3_simple),
+            stringResource(R.string.settings_ios_v3_advanced),
+            stringResource(R.string.settings_ios_v3_open_preview),
+            stringResource(R.string.settings_ios_v3_open_preview_detail),
+            stringResource(R.string.settings_ios_v3_legacy_note),
             stringResource(R.string.settings_ios_icons),
             stringResource(R.string.settings_ios_icons_detail),
             stringResource(R.string.settings_ios_offset),
@@ -228,6 +237,34 @@ internal fun IosModeSection(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
+            Text(
+                text = stringResource(R.string.settings_ios_v3_layout),
+                style = MaterialTheme.typography.titleSmall
+            )
+            OptionPicker(
+                label = stringResource(R.string.settings_ios_v3_mode),
+                options = listOf(
+                    DuoPrefs.IOS_V3_SIMPLE to stringResource(R.string.settings_ios_v3_simple),
+                    DuoPrefs.IOS_V3_ADVANCED to stringResource(R.string.settings_ios_v3_advanced)
+                ),
+                selectedKey = DuoPrefs.normalizeIosV3Mode(settings.iosV3Mode),
+                enabled = available
+            ) { onUpdate(settings.copy(iosV3Mode = it)) }
+            Text(
+                text = stringResource(R.string.settings_ios_v3_mode_detail),
+                style = MaterialTheme.typography.bodySmall
+            )
+            OutlinedButton(
+                onClick = { onOpenPreview?.invoke() },
+                enabled = available && onOpenPreview != null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(stringResource(R.string.settings_ios_v3_open_preview))
+            }
+            Text(
+                text = stringResource(R.string.settings_ios_v3_open_preview_detail),
+                style = MaterialTheme.typography.bodySmall
+            )
             IosPreviewPane(settings)
             SettingSwitch(
                 label = stringResource(R.string.settings_ios_percent_inside),
@@ -248,6 +285,10 @@ internal fun IosModeSection(
             )
             Text(
                 text = stringResource(R.string.settings_ios_icons_detail),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                text = stringResource(R.string.settings_ios_v3_legacy_note),
                 style = MaterialTheme.typography.bodySmall
             )
             val tuningEnabled = iosTuningEnabled(settings, available)

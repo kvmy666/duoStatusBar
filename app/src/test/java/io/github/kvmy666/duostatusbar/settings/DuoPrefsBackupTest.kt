@@ -45,7 +45,10 @@ class DuoPrefsBackupTest {
             hideOtherIcons = true,
             hiddenStockIcons = "alarm,battery",
             showInQs = false,
-            burnInEnabled = true
+            burnInEnabled = true,
+            iosV3Mode = DuoPrefs.IOS_V3_ADVANCED,
+            iosV3HomeX = 12,
+            iosV3BatteryScale = 150
         )
         val landscape = DuoSettings(
             enabled = false,
@@ -53,7 +56,9 @@ class DuoPrefsBackupTest {
             offsetX = -5,
             hideOtherIcons = false,
             hiddenStockIcons = "clock",
-            burnInEnabled = false
+            burnInEnabled = false,
+            iosV3Mode = DuoPrefs.IOS_V3_SIMPLE,
+            iosV3HomeY = -7
         )
         DuoPrefs.write(context, portrait, DuoOrientation.PORTRAIT)
         DuoPrefs.write(context, landscape, DuoOrientation.LANDSCAPE)
@@ -86,6 +91,10 @@ class DuoPrefsBackupTest {
         assertEquals("alarm,battery", p.hiddenStockIcons)
         assertEquals(false, p.showInQs)
         assertEquals(true, p.burnInEnabled)
+        // The v3 placement columns are auto-included through PORTRAIT/LANDSCAPE_COLUMNS.
+        assertEquals(DuoPrefs.IOS_V3_ADVANCED, p.iosV3Mode)
+        assertEquals(12, p.iosV3HomeX)
+        assertEquals(150, p.iosV3BatteryScale)
 
         assertEquals(false, l.enabled)
         assertEquals(80, l.sizePercent)
@@ -93,6 +102,8 @@ class DuoPrefsBackupTest {
         assertEquals(false, l.hideOtherIcons)
         assertEquals("clock", l.hiddenStockIcons)
         assertEquals(false, l.burnInEnabled)
+        assertEquals(DuoPrefs.IOS_V3_SIMPLE, l.iosV3Mode)
+        assertEquals(-7, l.iosV3HomeY)
 
         assertTrue(DuoPrefs.hideStockIcons(context))
         assertFalse(DuoPrefs.checkUpdates(context))

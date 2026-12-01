@@ -22,9 +22,10 @@ import java.util.UUID
 /**
  * The positional wire schema + opaque install id (R26 review R10/A5, `.pm/R26-REV-report.md`).
  *
- * The invariant is append-only: the first 107 bridge values stay where an older module reads them and the
- * two metadata columns are added at 107/108. A newer `wire_schema` must not be silently misread — the
- * consumer ([DuoSettingsClient], lane-2 request) is responsible for rejecting `wire_schema > WIRE_SCHEMA`.
+ * Schema 2 fixes the anchors: the first 107 bridge values stay where an older module reads them, the two
+ * metadata columns stay at 107/108, and the v3 portrait+landscape pairs start at 109. A newer
+ * `wire_schema` must not be silently misread — the consumer ([DuoSettingsClient]) is responsible for
+ * rejecting `wire_schema > WIRE_SCHEMA`, and a schema-1 reader sees schema 2 at index 107.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -42,11 +43,12 @@ class SettingsWireSchemaTest {
 
     @Test
     fun `the column layout keeps the positional values and appends metadata last`() {
-        assertEquals(109, DuoPrefs.COLUMNS.size)
-        assertEquals(54, DuoPrefs.PORTRAIT_COLUMNS.size)
-        assertEquals(53, DuoPrefs.LANDSCAPE_COLUMNS.size)
-        assertEquals(DuoPrefs.COL_WIRE_SCHEMA, DuoPrefs.COLUMNS[107])
-        assertEquals(DuoPrefs.COL_INSTALL_ID, DuoPrefs.COLUMNS[108])
+        assertEquals(153, DuoPrefs.COLUMNS.size)
+        assertEquals(76, DuoPrefs.PORTRAIT_COLUMNS.size)
+        assertEquals(75, DuoPrefs.LANDSCAPE_COLUMNS.size)
+        // The provider metadata stays last (151/152); the bridge pins it at 107/108.
+        assertEquals(DuoPrefs.COL_WIRE_SCHEMA, DuoPrefs.COLUMNS[151])
+        assertEquals(DuoPrefs.COL_INSTALL_ID, DuoPrefs.COLUMNS[152])
         // Metadata is not a per-orientation setting: it must never leak into the portrait/landscape lists.
         assertFalse(DuoPrefs.PORTRAIT_COLUMNS.contains(DuoPrefs.COL_WIRE_SCHEMA))
         assertFalse(DuoPrefs.PORTRAIT_COLUMNS.contains(DuoPrefs.COL_INSTALL_ID))
@@ -72,8 +74,8 @@ class SettingsWireSchemaTest {
     }
 
     @Test
-    fun `bridge layout keeps the 107 anchors and appends metadata`() {
-        assertEquals(109, DuoPrefs.BRIDGE_COLUMNS.size)
+    fun `bridge layout keeps the 107 anchors, pins metadata, then appends v3 pairs`() {
+        assertEquals(153, DuoPrefs.BRIDGE_COLUMNS.size)
         assertEquals(DuoPrefs.COL_ENABLED, DuoPrefs.BRIDGE_COLUMNS[0])
         assertEquals(DuoPrefs.COL_IOS_MODE, DuoPrefs.BRIDGE_COLUMNS[44])
         assertEquals(DuoPrefs.LAND_PREFIX + DuoPrefs.COL_ENABLED, DuoPrefs.BRIDGE_COLUMNS[45])
@@ -87,6 +89,17 @@ class SettingsWireSchemaTest {
         assertEquals(DuoPrefs.COL_HIDE_EXTRAS, DuoPrefs.BRIDGE_COLUMNS[105])
         assertEquals(DuoPrefs.COL_WIRE_SCHEMA, DuoPrefs.BRIDGE_COLUMNS[107])
         assertEquals(DuoPrefs.COL_INSTALL_ID, DuoPrefs.BRIDGE_COLUMNS[108])
+        // The v3 portrait+landscape pairs start after the metadata.
+        assertEquals(DuoPrefs.COL_IOS_V3_MODE, DuoPrefs.BRIDGE_COLUMNS[109])
+        assertEquals(
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_MODE,
+            DuoPrefs.BRIDGE_COLUMNS[110]
+        )
+        assertEquals(DuoPrefs.COL_IOS_V3_BATTERY_SCALE, DuoPrefs.BRIDGE_COLUMNS[151])
+        assertEquals(
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_BATTERY_SCALE,
+            DuoPrefs.BRIDGE_COLUMNS[152]
+        )
     }
 
     @Test
@@ -96,12 +109,18 @@ class SettingsWireSchemaTest {
 
         val push = DuoSettingsProvider.bridgeRowFor(portrait, 42L, landscape).take(107)
         assertEquals(107, push.size)
-        assertEquals(107, DuoSettingsClient.bridgeColumnCount(109, 107))
+        assertEquals(109, DuoSettingsClient.bridgeColumnCount(153, 109))
 
         val row = DuoSettingsClient.bridgeValuesToRow(push)
         assertEquals(DuoPrefs.COLUMNS.size, row.size)
-        assertNull("an old push carries no wire schema", row[107])
-        assertNull("an old push carries no install id", row[108])
+        assertNull(
+            "an old push carries no wire schema",
+            row[DuoPrefs.COLUMNS.indexOf(DuoPrefs.COL_WIRE_SCHEMA)]
+        )
+        assertNull(
+            "an old push carries no install id",
+            row[DuoPrefs.COLUMNS.indexOf(DuoPrefs.COL_INSTALL_ID)]
+        )
 
         val cursor = MatrixCursor(DuoPrefs.COLUMNS).apply { addRow(row) }
         cursor.moveToFirst()
