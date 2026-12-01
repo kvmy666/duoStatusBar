@@ -33,6 +33,8 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomDetection
 import io.github.kvmy666.duostatusbar.hook.rom.RomMarkers
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
+import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
+import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.SettingsBridge
 import io.github.kvmy666.duostatusbar.ui.RestartPolicy
@@ -118,7 +120,14 @@ internal class ShadeHeaderTrigger(
 class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
 
     private val handler = Handler(Looper.getMainLooper())
-    private val attaching = AtomicBoolean(false)
+
+    /**
+     * R4/D8: the one owner of every surface root. The old fields below stay as the view references the
+     * rest of the hook needs, but every replacement is recorded here so a rotation, a second shade
+     * window or a re-inflated keyguard strip is a real re-adoption (and re-arms the hide budget), not a
+     * silently ignored callback.
+     */
+    private val surfaces = SurfaceRegistry()
 
     /**
      * True while an [scheduleAttach] callback is queued or retrying. A status sampled inside the first
@@ -711,7 +720,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     /** The single host for this process, created on first use. */
     private fun ensureHost(ctx: Context): DuoIconHost {
         host?.let { return it }
-        return DuoIconHost(ctx).also { host = it }
+        return DuoIconHost(ctx, surfaces).also { host = it }
     }
 
     /**
@@ -782,7 +791,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         host = null
         shadeHeaderTrigger?.detach()
         shadeHeaderTrigger = null
-        attaching.set(false)
         // No attach callback may still describe the runtime that is being torn down.
         attachPending = false
         // `panelHookInstalled` is owned by hookShadeExpansion and its unhook, not by this teardown:
@@ -1149,6 +1157,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 val found = AppContextResolver.findExistingWindow(AppContextResolver.TYPE_STATUS_BAR)
                     ?: return@guard
                 statusBarRoot = found
+                adoptHomeRoot(found)
                 L.i("existing status bar window found: ${found.javaClass.name}")
                 requestIconRefreshIfLive()
                 scheduleAttach(attempt = 0)
@@ -1173,9 +1182,13 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      */
     private fun liveStatusBarRoot(): View? {
         val cached = statusBarRoot
-        if (cached != null && cached.isAttachedToWindow) return cached
+        if (cached != null && cached.isAttachedToWindow) {
+            adoptHomeRoot(cached)
+            return cached
+        }
         val found = AppContextResolver.findExistingWindow(AppContextResolver.TYPE_STATUS_BAR)
         if (found != null && found.isAttachedToWindow) {
+            adoptHomeRoot(found)
             if (found !== cached) {
                 statusBarRoot = found
                 L.i("existing status bar window adopted: ${found.javaClass.name}")
@@ -1187,19 +1200,69 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     }
 
     /**
+     * R4/A1: records the home window identity and a re-adoption returns true.
+     *
+     * A re-adoption is a rotation, a recreated status bar or a second display window: the element and
+     * every extra bar belong to the old tree, and the hide/re-assert budget must start fresh (D9).
+     */
+    private fun adoptHomeRoot(view: View): Boolean {
+        val adoption = surfaces.adopt(
+            StatusSurface.HOME,
+            view.rootView,
+            view.isAttachedToWindow
+        )
+        if (adoption.action == SurfaceRegistry.Action.CHANGED ||
+            adoption.action == SurfaceRegistry.Action.RENEWED
+        ) {
+            // A liveness transition (not attached yet) is a boot detail; only a real root change is
+            // worth a line, so a healthy steady OxygenOS session gains no new log.
+            if (adoption.action == SurfaceRegistry.Action.CHANGED) {
+                L.i(
+                    "status-bar surface root changed " +
+                        "(generation ${adoption.generation})"
+                )
+            }
+            host?.resetThrash()
+            return true
+        }
+        return false
+    }
+
+    /**
      * Captures the shade/keyguard window.
      *
      * Its layout listener is the trigger for [attachExtraBars]. When this window is captured after the
      * main bar attached, that listener was installed before the window was known and would never run:
      * attach the extra bars and add the listener now instead of waiting for a restart.
+     *
+     * R4/A2: a **later** shade window replaces the first one. The old code returned whenever
+     * `shadeRoot != null`, so a rotation/re-inflate left the listener and every extra element on the
+     * dead tree. A replacement now re-resolves the keyguard strip, invalidates the header/trigger from
+     * the old tree, and re-arms the hide budget.
      */
     private fun adoptShadeWindow(view: View) {
-        if (shadeRoot != null) return
+        val previous = shadeRoot
+        if (previous === view) {
+            // Same window: only the keyguard strip can have been re-inflated under it.
+            refreshKeyguardRoot(view)
+            return
+        }
         shadeRoot = view
-        L.i("keyguard/shade window found: ${view.javaClass.name} (FR-03b)")
+        L.i(
+            "keyguard/shade window ${if (previous == null) "found" else "replaced"}: " +
+                "${view.javaClass.name} (FR-03b)"
+        )
+        if (previous != null) {
+            shadeHeaderTrigger?.detach()
+            shadeHeaderTrigger = null
+            shadeHeader = null
+            // The new window must get its extras now, not after the old window's throttle expires.
+            lastDuoExtraAttachAt = 0L
+            host?.resetThrash()
+        }
         // Resolve the keyguard strip now and ask for a reload after the field is set: the roots
         // provider is a lambda read at post time, so this pass sees it.
-        keyguardRoot = resolveKeyguardRoot(view)
+        refreshKeyguardRoot(view)
         requestIconRefreshIfLive()
         if (monitor != null) {
             attachExtraBars(view)
@@ -1226,6 +1289,43 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     } catch (t: Throwable) {
         L.w("keyguard root: ${t.javaClass.simpleName}: ${t.message}")
         null
+    }
+
+    /**
+     * R4/A2: re-resolves the keyguard strip instead of freezing the first one for the process.
+     *
+     * The strip is inflated into the shade window, so it can appear after the window was adopted and can
+     * be re-inflated while the window stays the same. The cached root is kept only while it is attached
+     * to this window; otherwise the adapter's own id/structural rule resolves the current strip, the
+     * registry records the re-adoption and the hide budget is re-armed. Visibility is deliberately not
+     * part of the test: the keyguard bar is legitimately GONE while the phone is unlocked, and
+     * re-resolving that would walk the tree on every layout pass.
+     */
+    private fun refreshKeyguardRoot(shade: View) {
+        val current = keyguardRoot
+        val currentLive = current != null &&
+            current.isAttachedToWindow &&
+            current.rootView === shade.rootView
+        if (current != null && currentLive) {
+            surfaces.adopt(StatusSurface.KEYGUARD, current, true)
+            return
+        }
+        val next = resolveKeyguardRoot(shade)
+        if (next == null) {
+            if (current != null) {
+                keyguardRoot = null
+                surfaces.release(StatusSurface.KEYGUARD)
+                requestIconRefreshIfLive()
+            }
+            return
+        }
+        val adoption = surfaces.adopt(StatusSurface.KEYGUARD, next, next.isAttachedToWindow)
+        val changed = next !== current
+        keyguardRoot = next
+        if (changed || adoption.action != SurfaceRegistry.Action.SAME) {
+            requestIconRefreshIfLive()
+            host?.resetThrash()
+        }
     }
 
     /**
@@ -1588,6 +1688,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         appliedOrientation = next
         DuoSettingsClient.useOrientation(next)
         orientationPending.set(true)
+        // A configuration change is a new attach cycle: re-arm the suppress/restore budget (D9).
+        host?.resetThrash()
         L.i(
             "orientation is now " +
                 "${if (next == Configuration.ORIENTATION_LANDSCAPE) "landscape" else "portrait"}" +
@@ -1610,6 +1712,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             val existing = statusBarRoot
                             if (existing != null && existing.isAttachedToWindow) return
                             statusBarRoot = view
+                            adoptHomeRoot(view)
                             L.i("status bar window found: ${view.javaClass.name}")
                             requestIconRefreshIfLive()
                             scheduleAttach(attempt = 0)
@@ -1690,10 +1793,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         }
                         // Installs the Duo-only layout listener and touch hook through the same diff.
                         applyDuoRegistrations()
-                        if (!attaching.compareAndSet(false, true)) return@guard
-                        // The keyguard and the shade header may already be on screen (the element
-                        // attaches at boot, they come later, but a re-attach after rotation can land
-                        // either way).
+                        // R4/A2: this used to be a process-lifetime latch, so the second attach after a
+                        // rotation skipped the extras and the new bar stayed stock. The host reuses a
+                        // live slot and drops a stale one, so re-running the pass is idempotent.
                         val shadeWindow = shadeRoot
                         ShadeProbe.logOnce(
                             "shadeProbe:scheduleAttach:shadeRoot:${shadeWindow != null}",
@@ -2088,12 +2190,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 val duo = features.duoRuntime
                 val ios = features.iosRuntime
                 if (!duo && !ios) return@guard
-                // The keyguard strip can be inflated after the shade window was adopted; resolve it
-                // lazily until it exists so the roots provider (read at post time) picks it up.
-                if (keyguardRoot == null) {
-                    keyguardRoot = resolveKeyguardRoot(shade)
-                    if (keyguardRoot != null) requestIconRefreshIfLive()
-                }
+                // The keyguard strip can be inflated after the shade window was adopted, and it can be
+                // re-inflated while the window stays the same. Re-resolve the stale root instead of
+                // freezing the first one (A2); the roots provider reads the field at post time.
+                refreshKeyguardRoot(shade)
                 attachExtraBars(shade)
                 if (ios) {
                     // L1 merge note (report 20261130-010945): the keyguard/shade bar draws its stock
