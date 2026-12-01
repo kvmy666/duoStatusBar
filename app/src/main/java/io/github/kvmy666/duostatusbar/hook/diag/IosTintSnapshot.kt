@@ -2,78 +2,58 @@ package io.github.kvmy666.duostatusbar.hook.diag
 
 import android.view.View
 import io.github.kvmy666.duostatusbar.hook.BarTint
-import io.github.kvmy666.duostatusbar.hook.TintStabilizer
+import io.github.kvmy666.duostatusbar.hook.TintFact
 
 /**
  * The per-surface tint evidence behind `ios tint` (logging-upgrade.md §3.7).
  *
- * [BarTint] already keeps one stabiliser per `onDarkChanged` owner in a weak map. This reads that map
- * through a guarded reflection and, for each surface root, keeps only the owners **below that root**.
- * A surface can therefore never borrow another bar's colour (R26-REV D7), and no state is mutated:
- * the map is copied under its own lock and only `currentColor()` is called.
+ * [BarTint] owns one committed record per `onDarkChanged`/`setIconColor` owner. This reads its
+ * read-only [BarTint.diagnosticSnapshot] and, for each surface root, keeps only the owners **below
+ * that root**. A surface can therefore never borrow another bar's colour (R26-REV D7), and no state
+ * is mutated beyond the producer's own copy.
  *
- * When the field cannot be read the snapshot degrades to the documented `none` fact for every surface;
- * a tint report must never be the reason a dump fails.
+ * The fact carries the producer's recorded `source`, `intensity`, `areas` and true commit counter, so
+ * the dump reports the callback that actually delivered the colour instead of inferring `onDarkChanged`.
+ *
+ * When the producer cannot answer the snapshot degrades to the documented `none` fact for every
+ * surface; a tint report must never be the reason a dump fails.
  */
 internal object IosTintSnapshot {
 
-    private const val FIELD = "surfaces"
     private const val MAX_PARENT_DEPTH = 64
 
     /** One fact per input surface, in the same order. */
     fun lines(surfaces: List<IosSurface>): List<IosTintFact> = try {
-        val map = readSurfaces()
-        if (map == null) surfaces.map { none(it.name) } else surfaces.map { factFor(it, map) }
+        val facts = BarTint.diagnosticSnapshot()
+        surfaces.map { factFor(it, facts) }
     } catch (_: Throwable) {
         surfaces.map { none(it.name) }
     }
 
-    /** A guarded copy of [BarTint]'s private surface map, or null when the field cannot be read. */
-    @Suppress("UNCHECKED_CAST")
-    private fun readSurfaces(): Map<Any, TintStabilizer>? {
-        val field = BarTint::class.java.getDeclaredField(FIELD)
-        field.isAccessible = true
-        val map = field.get(BarTint) as? Map<Any, TintStabilizer> ?: return null
-        return try {
-            // Collections.synchronizedMap is locked on the wrapper itself for iteration.
-            synchronized(map) { HashMap(map) }
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    private fun factFor(surface: IosSurface, map: Map<Any, TintStabilizer>): IosTintFact {
+    private fun factFor(surface: IosSurface, facts: List<TintFact>): IosTintFact {
         val root = surface.root ?: return none(surface.name)
-        var bestOwner: Any? = null
-        var bestColor = 0
+        var best: TintFact? = null
         var bestDepth = Int.MAX_VALUE
-        var commits = 0
-        for ((owner, stabilizer) in map) {
-            val view = owner as? View ?: continue
+        for (fact in facts) {
+            // An owner that never committed a colour is not evidence for this surface.
+            if (fact.color == 0) continue
+            val view = fact.owner as? View ?: continue
             val depth = depthFrom(root, view) ?: continue
-            val color = try {
-                stabilizer.currentColor()
-            } catch (_: Throwable) {
-                0
-            }
-            if (color == 0) continue
-            commits++
-            if (depth < bestDepth || (depth == bestDepth && (bestOwner == null ||
-                    System.identityHashCode(owner) < System.identityHashCode(bestOwner)))) {
-                bestOwner = owner
-                bestColor = color
+            if (depth < bestDepth || (depth == bestDepth && (best == null ||
+                    System.identityHashCode(fact.owner) < System.identityHashCode(best.owner)))) {
+                best = fact
                 bestDepth = depth
             }
         }
-        if (bestOwner == null || bestColor == 0) return none(surface.name)
+        val chosen = best ?: return none(surface.name)
         return IosTintFact(
             surface = surface.name,
-            source = "onDarkChanged",
-            color = colorToken(bestColor),
-            intensity = "-",
-            areas = "-",
-            owner = ownerToken(bestOwner),
-            commits = commits
+            source = chosen.source,
+            color = colorToken(chosen.color),
+            intensity = chosen.intensity,
+            areas = chosen.areas.toString(),
+            owner = ownerToken(chosen.owner),
+            commits = chosen.commits
         )
     }
 

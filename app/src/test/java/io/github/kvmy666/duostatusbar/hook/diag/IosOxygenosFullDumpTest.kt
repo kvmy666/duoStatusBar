@@ -179,6 +179,7 @@ class IosOxygenosFullDumpTest {
             "ios surface roots",
             "ios blacklist",
             "ios tint",
+            "ios surface registry",
             "ios verdict"
         )
         for (name in listOf("oxygenos-218-full.txt", "oxygenos-217-ios-full.txt")) {

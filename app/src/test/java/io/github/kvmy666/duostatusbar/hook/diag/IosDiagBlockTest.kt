@@ -12,10 +12,13 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.hook.BarTint
 import io.github.kvmy666.duostatusbar.hook.DuoGuard
 import io.github.kvmy666.duostatusbar.hook.DuoMapping
+import io.github.kvmy666.duostatusbar.hook.HideSlotFact
 import io.github.kvmy666.duostatusbar.hook.IosBatteryV2
 import io.github.kvmy666.duostatusbar.hook.IosResourceEngine
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
+import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
+import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -213,12 +216,23 @@ class IosDiagBlockTest {
     }
 
     @Test
-    fun `battery counts parse installs and failures with fields between them`() {
-        val line = "ios v2 battery: active=true installed=true views=5 installs=4 " +
-            "reasserts=0 retries=2 failures=1 firstFailure=none level=80 state=live"
-        assertEquals(4 to 1, IosDiagBlock.parseBatteryCounts(line))
-        assertEquals(0 to 0, IosDiagBlock.parseBatteryCounts(null))
-        assertEquals(3 to 0, IosDiagBlock.parseBatteryCounts("installs=3"))
+    fun `battery counts come from the producer getters not the diagnostic text`() {
+        IosBatteryV2.resetCountersForTest()
+        setBatteryCounter("installs", 4)
+        setBatteryCounter("failures", 1)
+        try {
+            assertEquals(4 to 1, IosDiagBlock.batteryCounts())
+        } finally {
+            IosBatteryV2.resetCountersForTest()
+        }
+    }
+
+    /** Drives the private process counters the same way production increments them. */
+    private fun setBatteryCounter(field: String, value: Int) {
+        val declared = IosBatteryV2::class.java.getDeclaredField(field)
+        declared.isAccessible = true
+        // `IosBatteryV2` is the singleton instance; a static field ignores the receiver.
+        declared.setInt(IosBatteryV2, value)
     }
 
     private fun slotFact(role: String): IosSlotFact = IosSlotFact(
@@ -304,6 +318,139 @@ class IosDiagBlockTest {
         assertNotNull("a hide row must be emitted: $module", hide)
         assertTrue("an unreadable proof must be stock: $hide", hide!!.contains("state=stock"))
         assertFalse("an unreadable proof must never be proven: $hide", hide.contains("state=proven"))
+    }
+
+    /** An attached, laid-out home strip whose Wi-Fi child can be driven to DRAWN or HIDDEN. */
+    private fun attachedHome(): Pair<Activity, Pair<FrameLayout, FakeWifiView>> {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val wifi = FakeWifiView(activity)
+        root.addView(wifi, FrameLayout.LayoutParams(20, 20))
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(40, View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, 100, 40)
+        return activity to (root to wifi)
+    }
+
+    @Test
+    fun `a recorded applied hide and a drawn proof are a vendor re-show with the recorded culprit`() {
+        val (activity, pair) = attachedHome()
+        val (root, _) = pair
+        val fact = HideSlotFact(
+            surface = "home",
+            slot = "slot:wifi",
+            mode = "gone",
+            applied = true,
+            reasserts = 2,
+            culprit = "FakeStockImageView#4242",
+            atMs = 1000L
+        )
+
+        val module = IosDiagBlock.moduleLines(
+            activity,
+            ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = true),
+            listOf(IosSurface("home", root)),
+            rom("samsung"),
+            hideFacts = listOf(fact)
+        )
+
+        val hide = module.firstOrNull { it.startsWith("ios hide:") && it.contains("slot=wifi") }
+        assertNotNull("a hide row must be emitted: $module", hide)
+        assertTrue("a recorded applied hide is the view route: $hide", hide!!.contains("route=view"))
+        assertTrue("a DRAWN proof stays failed/vendor_reshown: $hide", hide.contains("reason=vendor_reshown"))
+        assertTrue("the recorded culprit is used: $hide", hide.contains("culprit=FakeStockImageView#4242"))
+        assertTrue("the recorded re-assert count is used: $hide", hide.contains("reasserts=2"))
+        val failed = module.firstOrNull { it.startsWith("hide failed slot=wifi") }
+        assertNotNull("a separate failure line must be emitted: $module", failed)
+        assertTrue("the failure line names the culprit: $failed",
+            failed!!.contains("culprit=FakeStockImageView#4242"))
+        assertTrue("the failure line carries the reason: $failed", failed.contains("reason=vendor_reshown"))
+    }
+
+    @Test
+    fun `a recorded applied hide with a hidden proof is proven and takes the view route`() {
+        val (activity, pair) = attachedHome()
+        val (root, wifi) = pair
+        wifi.alpha = 0f
+        val fact = HideSlotFact("home", "slot:wifi", "gone", true, 1, "FakeIcon#7", 1000L)
+
+        val module = IosDiagBlock.moduleLines(
+            activity,
+            ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = true),
+            listOf(IosSurface("home", root)),
+            rom("samsung"),
+            hideFacts = listOf(fact)
+        )
+
+        val hide = module.firstOrNull { it.startsWith("ios hide:") && it.contains("slot=wifi") }
+        assertNotNull("a hide row must be emitted: $module", hide)
+        assertTrue("a hidden proof is proven: $hide", hide!!.contains("state=proven"))
+        assertTrue("a recorded applied hide is the view route: $hide", hide.contains("route=view"))
+        assertTrue("a proven hide has no failure reason: $hide", hide.contains("reason=none"))
+        assertTrue("the recorded culprit is carried: $hide", hide.contains("culprit=FakeIcon#7"))
+        assertTrue("no failure line for a proven hide: $module",
+            module.none { it.startsWith("hide failed slot=wifi") })
+    }
+
+    @Test
+    fun `a recorded applied hide plus the blacklist is the both route`() {
+        Settings.Secure.putString(context.contentResolver, "icon_blacklist", "wifi")
+        val (activity, pair) = attachedHome()
+        val (root, wifi) = pair
+        wifi.alpha = 0f
+        val fact = HideSlotFact("home", "slot:wifi", "gone", true, 0, "none", 1000L)
+
+        val module = IosDiagBlock.moduleLines(
+            activity,
+            ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = true),
+            listOf(IosSurface("home", root)),
+            rom("samsung"),
+            hideFacts = listOf(fact)
+        )
+
+        val hide = module.firstOrNull { it.startsWith("ios hide:") && it.contains("slot=wifi") }
+        assertNotNull("a hide row must be emitted: $module", hide)
+        assertTrue("recorded applied + blacklist is both: $hide", hide!!.contains("route=both"))
+    }
+
+    @Test
+    fun `surface registry lines name the hook and host owners once per process`() {
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val root = home()
+        val shade = FrameLayout(context)
+        val hook = SurfaceSnapshot(StatusSurface.HOME, 2, live = true, root = root, hasElement = false)
+        val host = SurfaceSnapshot(
+            StatusSurface.SHADE_HEADER, 4, live = true, root = shade, hasElement = true
+        )
+
+        val first = IosDiagBlock.moduleLines(
+            context, settings, surfaces(root), rom("samsung"),
+            hookSurfaces = listOf(hook), hostSurfaces = listOf(host)
+        )
+        val hookLine = first.firstOrNull { it.contains("owner=hook surface=home") }
+        val hostLine = first.firstOrNull { it.contains("owner=host surface=shade") }
+        assertNotNull("a hook registry line must be emitted: $first", hookLine)
+        assertNotNull("a host registry line must be emitted: $first", hostLine)
+        assertTrue("hook line: $hookLine", hookLine!!.contains("generation=2"))
+        assertTrue("hook line: $hookLine", hookLine.contains("live=yes element=no"))
+        assertTrue("host line: $hostLine", hostLine!!.contains("generation=4"))
+        assertTrue("host line: $hostLine", hostLine.contains("element=yes"))
+
+        // A later generation does not re-record: the first line stays, one per owner/surface.
+        val laterHook = SurfaceSnapshot(
+            StatusSurface.HOME, 9, live = false, root = root, hasElement = false
+        )
+        val second = IosDiagBlock.moduleLines(
+            context, settings, surfaces(root), rom("samsung"),
+            hookSurfaces = listOf(laterHook), hostSurfaces = listOf(host)
+        )
+        val registryLines = second.filter { it.startsWith("ios surface registry:") }
+        assertEquals("one line per owner/surface: $registryLines", 2, registryLines.size)
+        assertTrue("the first generation is kept: $registryLines",
+            registryLines.any { it.contains("owner=hook surface=home generation=2") })
     }
 
     @Test

@@ -16,6 +16,7 @@ import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
+import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 
 
 /** One attached iOS surface that can describe what it did without another tree walk (R3 A5.3). */
@@ -142,7 +143,17 @@ internal object Diag {
          * True while an attach is still queued/retrying. Appends exactly one `attachPending=true`
          * line inside `module:`; false keeps every existing dump byte-identical.
          */
-        attachPending: Boolean = false
+        attachPending: Boolean = false,
+        /**
+         * R27: the hook's directly adopted keyguard root. Preferred over the shade-derived fallback;
+         * null keeps the structural resolution and every existing dump byte-identical.
+         */
+        keyguardRoot: View? = null,
+        /** R27: the hider's recorded facts for `ios hide` route/reasserts/culprit. */
+        hideFacts: List<HideSlotFact> = emptyList(),
+        /** R27: the hook-owned and host-owned surface registry snapshots (gated `ios surface registry`). */
+        hookSurfaces: List<SurfaceSnapshot> = emptyList(),
+        hostSurfaces: List<SurfaceSnapshot> = emptyList()
     ): String = try {
         val profiles = RomProfiles.load(context)
         val rom = RomResolver.resolve(context)
@@ -155,7 +166,7 @@ internal object Diag {
             false
         }
         val iosSurfaces = if (iosEnabled) {
-            IosDiagBlock.surfaces(context, root, extraRoots, rom)
+            IosDiagBlock.surfaces(context, root, extraRoots, rom, keyguardRoot)
         } else {
             emptyList()
         }
@@ -308,7 +319,15 @@ internal object Diag {
                         "showAirplane=${it.showAirplane} dndMode=${it.dndMode} wifiDots=${it.wifiDots}")
             }
             if (iosEnabled) {
-                for (line in IosDiagBlock.moduleLines(context, iosSettings, iosSurfaces, rom)) {
+                for (line in IosDiagBlock.moduleLines(
+                    context,
+                    iosSettings,
+                    iosSurfaces,
+                    rom,
+                    hideFacts,
+                    hookSurfaces,
+                    hostSurfaces
+                )) {
                     appendLine("  $line")
                 }
             }

@@ -53,6 +53,34 @@ class IosDiagFormatTest {
     }
 
     @Test
+    fun `surface registry line`() {
+        val line = IosDiagFormat.surfaceRegistry(
+            owner = "hook",
+            surface = "keyguard",
+            generation = 3L,
+            live = true,
+            element = false,
+            root = "FrameLayout#system_icons_container"
+        )
+        assertEquals(
+            "ios surface registry: owner=hook surface=keyguard generation=3 live=yes element=no " +
+                "root=FrameLayout#system_icons_container",
+            line
+        )
+        assertWellFormed(line, 240)
+    }
+
+    @Test
+    fun `surface registry line names the host shade header distinctly`() {
+        val line = IosDiagFormat.surfaceRegistry("host", "shade", 1L, false, true, "none")
+        assertEquals(
+            "ios surface registry: owner=host surface=shade generation=1 live=no element=yes root=none",
+            line
+        )
+        assertWellFormed(line, 240)
+    }
+
+    @Test
     fun `slot inventory line`() {
         val line = IosDiagFormat.slotInventory(
             IosSlotFact(

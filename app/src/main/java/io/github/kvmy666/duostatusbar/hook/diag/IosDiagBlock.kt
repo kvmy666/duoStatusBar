@@ -7,6 +7,7 @@ import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.ProcessIdentity
 import io.github.kvmy666.duostatusbar.hook.CellReader
 import io.github.kvmy666.duostatusbar.hook.DuoGuard
+import io.github.kvmy666.duostatusbar.hook.HideSlotFact
 import io.github.kvmy666.duostatusbar.hook.IosBatteryV2
 import io.github.kvmy666.duostatusbar.hook.IosResourceEngine
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
@@ -16,6 +17,7 @@ import io.github.kvmy666.duostatusbar.hook.WifiReader
 import io.github.kvmy666.duostatusbar.hook.readStickyBattery
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
+import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import java.lang.ref.WeakReference
 
 /** The live hide-proof facts for [view], or null when any property read throws (unreadable). */
@@ -49,11 +51,6 @@ internal fun iosSlotKey(fact: IosSlotFact): String = "${fact.surface}:${fact.slo
 internal object IosDiagBlock {
 
     private val ORDER = listOf("home", "keyguard", "shade", "header", "qs")
-
-    // The battery line interleaves other fields between `installs=` and `failures=`, so read each
-    // token independently (guarded by a word boundary) instead of requiring them to be adjacent.
-    private val BATTERY_INSTALLS = Regex("\\binstalls=(\\d+)")
-    private val BATTERY_FAILURES = Regex("\\bfailures=(\\d+)")
 
     /** One surface's generation state; the weak root reference is why a bar tree is never leaked. */
     private class SurfaceEntry {
@@ -105,9 +102,11 @@ internal object IosDiagBlock {
         context: Context,
         home: View?,
         extras: List<Pair<String, View?>>,
-        rom: RomAdapter
+        rom: RomAdapter,
+        /** R27: the hook's directly adopted keyguard root, preferred over the structural fallback. */
+        directKeyguard: View? = null
     ): List<IosSurface> = try {
-        IosSurfaceRoots.resolve(context, home, extras, rom)
+        IosSurfaceRoots.resolve(context, home, extras, rom, directKeyguard)
     } catch (_: Throwable) {
         ordered(emptyList())
     }
@@ -152,7 +151,13 @@ internal object IosDiagBlock {
         context: Context,
         settings: ModuleSettings?,
         surfaces: List<IosSurface>,
-        rom: RomAdapter
+        rom: RomAdapter,
+        /** R27: the hider's recorded applied/reasserts/culprit facts (empty keeps the inference). */
+        hideFacts: List<HideSlotFact> = emptyList(),
+        /** R27: the hook-owned surface registry snapshot (`owner=hook`). */
+        hookSurfaces: List<SurfaceSnapshot> = emptyList(),
+        /** R27: the host-owned surface registry snapshot (`owner=host`). */
+        hostSurfaces: List<SurfaceSnapshot> = emptyList()
     ): List<String> = try {
         if (!enabled(context, settings, rom)) {
             emptyList()
@@ -177,6 +182,11 @@ internal object IosDiagBlock {
                 )
             }
             IosDiag.note("m:roots", IosDiagFormat.surfaceRoots(surfaceFacts))
+
+            // §3.10a: the registry snapshot, once per process per owner/surface. The hook and the host
+            // each own a registry; both are recorded under distinct keys so neither hides the other.
+            recordRegistries("hook", hookSurfaces)
+            recordRegistries("host", hostSurfaces)
 
             // §3.12: one compose line per host.
             for (scan in scans) {
@@ -207,26 +217,40 @@ internal object IosDiagBlock {
                 else -> "absent"
             }
 
+            val recordedHides = indexHideFacts(hideFacts)
             val perSurfaceCore = HashMap<String, MutableList<String>>()
             val coreStates = ArrayList<String>()
             for (scan in scans) {
                 for (slot in scan.slots) {
                     val wantsHide = requested[iosSlotKey(slot.fact)] == true
+                    // The live proof is the authority for state; a recorded hide can never override it.
                     val state = hideState(slot, wantsHide)
                     if (isCore(slot.fact.role)) {
                         perSurfaceCore.getOrPut(scan.surface) { ArrayList() }.add(state)
                         coreStates.add(state)
                     }
                     val blacklistPresent = blacklistContains(blacklistFact, slot.fact.role)
+                    val recorded = recordedHideFor(recordedHides, slot.fact)
+                    val route = when {
+                        recorded != null -> recordedRoute(recorded, blacklistPresent)
+                        else -> hideRoute(wantsHide, blacklistPresent)
+                    }
+                    // `vendor_reshown` needs both the DRAWN proof and a recorded applied hide; a
+                    // recorded non-applied fact is not a vendor re-show and keeps `reason=none`.
+                    val reason = when {
+                        state != "failed" -> "none"
+                        recorded != null -> if (recorded.applied) "vendor_reshown" else "none"
+                        else -> "vendor_reshown"
+                    }
                     val hideFact = IosHideFact(
                         surface = scan.surface,
                         slot = slot.fact.slot,
                         occ = slot.fact.occ,
-                        route = hideRoute(wantsHide, blacklistPresent),
+                        route = route,
                         state = state,
-                        reason = if (state == "failed") "vendor_reshown" else "none",
-                        culprit = "none",
-                        reasserts = 0,
+                        reason = reason,
+                        culprit = recorded?.culprit?.takeIf { it.isNotBlank() } ?: "none",
+                        reasserts = recorded?.reasserts ?: 0,
                         blacklist = blacklistField,
                         honored = if (blacklistContains(blacklistFact, slot.fact.role)) {
                             honor
@@ -239,14 +263,13 @@ internal object IosDiagBlock {
                         IosDiagFormat.hide(hideFact)
                     )
                     if (state == "failed") {
+                        // With a recorded fact the culprit is the view the vendor re-showed; the slot's
+                        // own view is only the inference when no fact exists.
+                        val culprit = recorded?.culprit?.takeIf { it.isNotBlank() }
+                            ?: if (recorded == null) culpritOf(slot.view) else "none"
                         IosDiag.record(
                             "m:failed:${scan.surface}:${slot.fact.slot}",
-                            IosDiagFormat.hideFailed(
-                                scan.surface,
-                                slot.fact.slot,
-                                "vendor_reshown",
-                                culpritOf(slot.view)
-                            )
+                            IosDiagFormat.hideFailed(scan.surface, slot.fact.slot, reason, culprit)
                         )
                     }
                 }
@@ -301,6 +324,7 @@ internal object IosDiagBlock {
             val out = ArrayList<String>()
             out.addAll(IosDiag.snapshot("m:root:"))
             out.addAll(IosDiag.snapshot("m:roots"))
+            out.addAll(IosDiag.snapshot("m:registry:"))
             out.addAll(IosDiag.snapshot("m:compose:"))
             out.addAll(IosDiag.snapshot("m:blacklist"))
             out.addAll(IosDiag.snapshot("m:hide:"))
@@ -638,6 +662,92 @@ internal object IosDiagBlock {
         return "${name.ifBlank { "view" }}#${System.identityHashCode(view)}"
     }
 
+    /**
+     * R27: the recorded hider facts, indexed by `surface|slot` (the slot prefix is stripped so the
+     * ledger's `slot:wifi` matches the inventory's `wifi`). A `header` slot falls back to the producer's
+     * `shade` owner token, because `StatusSurface.SHADE_HEADER` labels the shade header as `shade`.
+     * The last write wins; a duplicate is the same live view in a rebuilt hider.
+     */
+    private fun indexHideFacts(facts: List<HideSlotFact>): Map<String, HideSlotFact> {
+        val index = HashMap<String, HideSlotFact>(facts.size * 2)
+        for (fact in facts) {
+            index[hideKey(fact.surface, fact.slot)] = fact
+        }
+        return index
+    }
+
+    private fun recordedHideFor(
+        index: Map<String, HideSlotFact>,
+        slot: IosSlotFact
+    ): HideSlotFact? {
+        val keys = listOf(slot.slot, slot.role)
+        for (key in keys) {
+            index[hideKey(slot.surface, key)]?.let { return it }
+        }
+        if (slot.surface == "header") {
+            for (key in keys) {
+                index[hideKey("shade", key)]?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun hideKey(surface: String, slot: String): String =
+        "$surface|${normalizeHideSlot(slot)}"
+
+    private fun normalizeHideSlot(slot: String): String =
+        slot.substringAfter(':', slot).trim().lowercase()
+
+    private fun recordedRoute(fact: HideSlotFact, blacklist: Boolean): String = when {
+        fact.applied && blacklist -> "both"
+        fact.applied -> "view"
+        blacklist -> "blacklist"
+        else -> "none"
+    }
+
+    /** R27 §3.10a: one registry line per owner/surface, recorded once per process. */
+    private fun recordRegistries(owner: String, snapshots: List<SurfaceSnapshot>) {
+        for (snapshot in snapshots) {
+            val surface = try {
+                snapshot.surface.wire
+            } catch (_: Throwable) {
+                continue
+            }
+            IosDiag.record(
+                "m:registry:$owner:$surface",
+                IosDiagFormat.surfaceRegistry(
+                    owner = owner,
+                    surface = surface,
+                    generation = snapshot.generation,
+                    live = snapshot.live,
+                    element = snapshot.hasElement,
+                    root = registryRoot(snapshot.root)
+                )
+            )
+        }
+    }
+
+    /** A bounded `Class#idOrHash` token for a registry root, or `none`; never a package path. */
+    private fun registryRoot(root: Any?): String {
+        if (root == null) return "none"
+        val view = root as? View
+        val name = try {
+            view?.javaClass?.simpleName ?: root.javaClass.simpleName
+        } catch (_: Throwable) {
+            ""
+        }
+        val id = try {
+            if (view != null && view.id != View.NO_ID) {
+                view.resources.getResourceEntryName(view.id)
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        return "${name.ifBlank { "root" }}#${id ?: System.identityHashCode(root)}"
+    }
+
     // ---- verdict --------------------------------------------------------------------------------
 
     /**
@@ -843,16 +953,9 @@ internal object IosDiagBlock {
         scan.slots.any { it.fact.role == role && it.fact.drawable.contains("Ios") }
     }
 
-    internal fun parseBatteryCounts(line: String?): Pair<Int, Int> {
-        if (line.isNullOrBlank()) return 0 to 0
-        val installs = BATTERY_INSTALLS.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-        val failures = BATTERY_FAILURES.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-        return installs to failures
-    }
-
-    private fun batteryCounts(): Pair<Int, Int> = try {
-        val line = IosBatteryV2.diagnosticLines().firstOrNull { it.contains("installs=") }
-        parseBatteryCounts(line)
+    /** The battery owner's own counters (R27): an int read, never a regex over diagnostic text. */
+    internal fun batteryCounts(): Pair<Int, Int> = try {
+        IosBatteryV2.installsForDiagnostics to IosBatteryV2.failuresForDiagnostics
     } catch (_: Throwable) {
         0 to 0
     }
@@ -873,6 +976,7 @@ internal object IosDiagBlock {
         val out = ArrayList<String>()
         out.addAll(IosDiag.snapshot("m:root:"))
         out.addAll(IosDiag.snapshot("m:roots"))
+        out.addAll(IosDiag.snapshot("m:registry:"))
         out.addAll(IosDiag.snapshot("m:compose:"))
         out.addAll(IosDiag.snapshot("m:blacklist"))
         out.addAll(IosDiag.snapshot("m:hide:"))

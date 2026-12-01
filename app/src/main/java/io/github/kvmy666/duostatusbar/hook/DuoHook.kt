@@ -269,7 +269,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // reaches; their tree is what shows where the shade element actually sits (Issue #1).
         { listOf("shade window" to shadeRoot, "shade header" to shadeHeader) },
         // Read live: a status sampled during the attach delay must say `pending`, not `false`.
-        { attachPending }
+        { attachPending },
+        // R27: the directly adopted keyguard root is more reliable than the structural fallback.
+        { keyguardRootForDiagnostics() },
+        // R27: the hide ledger and both surface registries feed the gated iOS dump. The host may be
+        // null (iOS mode tears the Duo host down), in which case the dump keeps the live inference.
+        { host?.hideFactsForDiagnostics().orEmpty() },
+        { surfaceSnapshotForDiagnostics() },
+        { host?.surfaceSnapshotForDiagnostics().orEmpty() }
     )
 
     /**

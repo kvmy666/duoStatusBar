@@ -32,6 +32,8 @@ internal object IosDiagFormat {
     private val SURFACE_STATES = setOf("ok", "pending", "failed", "unmeasured", "na")
     private val ROUTES = setOf("v2", "v3", "none")
     private val DEVICES = setOf("works", "degraded", "broken", "unsupported", "no_evidence")
+    private val REGISTRY_OWNERS = setOf("hook", "host")
+    private val REGISTRY_SURFACES = setOf("home", "keyguard", "shade", "qs")
 
     /** design.md §12 plus the extra reason words the lane brief adds. */
     internal val REASONS = setOf(
@@ -78,6 +80,29 @@ internal object IosDiagFormat {
             "$name=$state"
         }
         return "ios surface roots: $body"
+    }
+
+    /**
+     * §3.10a: one registry snapshot line per owner and surface.
+     *
+     * The registry's `shade` token is [io.github.kvmy666.duostatusbar.hook.surface.StatusSurface.SHADE_HEADER],
+     * i.e. the **shade header** — not the shade window that `ios surface roots` calls `shade`. Keep the
+     * two lines distinct when reading a report. [root] is already a bounded `Class#id` token or `none`.
+     */
+    fun surfaceRegistry(
+        owner: String,
+        surface: String,
+        generation: Long,
+        live: Boolean,
+        element: Boolean,
+        root: String
+    ): String {
+        val who = pick(owner, REGISTRY_OWNERS, "none")
+        val name = pick(surface, REGISTRY_SURFACES, "none")
+        val rootToken = if (root.isBlank()) "none" else token(root, "none", 64)
+        val line = "ios surface registry: owner=$who surface=$name generation=$generation " +
+            "live=${if (live) "yes" else "no"} element=${if (element) "yes" else "no"} root=$rootToken"
+        return bounded(line, MAX_LINE)
     }
 
     // ---- §3.2/§3.3 slot inventory ----------------------------------------------------------------

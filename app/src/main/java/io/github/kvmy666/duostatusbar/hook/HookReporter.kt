@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.View
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.ProcessIdentity
+import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -18,7 +19,15 @@ internal class HookReporter(
     /** Other windows the module draws into (shade/keyguard window, shade header), for the dump. */
     private val extraRoots: () -> List<Pair<String, View?>> = { emptyList() },
     /** True while an attach is still queued/retrying; a sampled status then says `pending`. */
-    private val attachPending: () -> Boolean = { false }
+    private val attachPending: () -> Boolean = { false },
+    /** R27: the hook's direct keyguard root, preferred over the shade-derived fallback in the dump. */
+    private val keyguardRoot: () -> View? = { null },
+    /** R27: the hider's recorded applied/reasserts/culprit facts, for the gated `ios hide` line. */
+    private val hideFacts: () -> List<HideSlotFact> = { emptyList() },
+    /** R27: the hook-owned surface registry snapshot (`owner=hook`). */
+    private val hookSurfaces: () -> List<SurfaceSnapshot> = { emptyList() },
+    /** R27: the host-owned surface registry snapshot (`owner=host`). */
+    private val hostSurfaces: () -> List<SurfaceSnapshot> = { emptyList() }
 ) {
 
     /** The debug diagnostic dump is written to the log once per process, not on every settings change. */
@@ -90,7 +99,11 @@ internal class HookReporter(
             extraRoots(),
             extrasSnapshot,
             iosLines,
-            attachPending = pending
+            attachPending = pending,
+            keyguardRoot = keyguardRoot(),
+            hideFacts = hideFacts(),
+            hookSurfaces = hookSurfaces(),
+            hostSurfaces = hostSurfaces()
         )
         // The module's own log rides along, so the report carries the module's lines even on a device
         // where the app cannot run `su` to read LSPosed's log file. Read before logging the tree, so the

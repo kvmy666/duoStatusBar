@@ -36,6 +36,58 @@ class IosSurfaceRootsTest {
         return root
     }
 
+    /** A class whose simple name satisfies [io.github.kvmy666.duostatusbar.hook.ContainerFinder.findBar]. */
+    private class KeyguardStatusBarFrame(context: Context) : FrameLayout(context)
+
+    @Test
+    fun `a direct keyguard root wins over the structural fallback`() {
+        val shade = KeyguardStatusBarFrame(activity)
+        val direct = FrameLayout(activity)
+
+        val surfaces = IosSurfaceRoots.resolve(
+            context,
+            null,
+            listOf("shade window" to shade),
+            rom,
+            directKeyguard = direct
+        )
+
+        assertSame(direct, surfaces.first { it.name == "keyguard" }.root)
+    }
+
+    @Test
+    fun `the structural keyguard fallback still resolves without a direct root`() {
+        val shade = KeyguardStatusBarFrame(activity)
+
+        val surfaces = IosSurfaceRoots.resolve(
+            context,
+            null,
+            listOf("shade window" to shade),
+            rom
+        )
+
+        assertSame(shade, surfaces.first { it.name == "keyguard" }.root)
+    }
+
+    @Test
+    fun `an unlocked detached direct keyguard root is kept and reported not attached`() {
+        val direct = FrameLayout(context)
+
+        val surfaces = IosSurfaceRoots.resolve(
+            context,
+            null,
+            emptyList(),
+            rom,
+            directKeyguard = direct
+        )
+        val fact = IosSurfaceRoots.facts(surfaces).first { it.name == "keyguard" }
+
+        assertSame("the direct root is not discarded when it is unattached", direct,
+            surfaces.first { it.name == "keyguard" }.root)
+        assertEquals(false, fact.attached)
+        assertEquals("none", fact.rootClass)
+    }
+
     @Test
     fun `names and order are fixed`() {
         val surfaces = IosSurfaceRoots.resolve(context, attachedRoot(), emptyList(), rom)

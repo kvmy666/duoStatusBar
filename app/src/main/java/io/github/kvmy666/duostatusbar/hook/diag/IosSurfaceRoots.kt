@@ -38,7 +38,9 @@ internal object IosSurfaceRoots {
         context: Context,
         home: View?,
         extras: List<Pair<String, View?>>,
-        rom: RomAdapter
+        rom: RomAdapter,
+        /** R27: the hook's directly adopted keyguard root, preferred over the shade-derived fallback. */
+        directKeyguard: View? = null
     ): List<IosSurface> = try {
         val shade = pick(extras, SHADE, exclude = HEADER)
         val header = pick(extras, HEADER)
@@ -47,7 +49,9 @@ internal object IosSurfaceRoots {
         } catch (_: Throwable) {
             null
         }
-        val keyguard = resolveKeyguard(context, rom, finder, shade)
+        // The direct root is authoritative; the GONE/unattached fact is kept by [facts] (an unlocked
+        // keyguard may legitimately be GONE), so it is never replaced by a structural guess.
+        val keyguard = directKeyguard ?: resolveKeyguard(context, rom, finder, shade)
         val qs = resolveQs(finder, shade)
         listOf(
             IosSurface(HOME, home),
