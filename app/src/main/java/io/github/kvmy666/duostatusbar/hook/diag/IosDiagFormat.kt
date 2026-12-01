@@ -31,9 +31,10 @@ internal object IosDiagFormat {
     private val SURFACE_HIDES = setOf("proven", "failed", "stock", "none")
     private val SURFACE_STATES = setOf("ok", "pending", "failed", "unmeasured", "na")
     private val ROUTES = setOf("v2", "v3", "none")
-    private val DEVICES = setOf("works", "degraded", "broken", "unsupported", "no_evidence")
+    private val DEVICES = setOf("works", "degraded", "broken", "unsupported", "no_evidence", "n/a")
     private val REGISTRY_OWNERS = setOf("hook", "host")
     private val REGISTRY_SURFACES = setOf("home", "keyguard", "shade", "qs")
+    private const val NA_SURFACES = "home:na,keyguard:na,shade:na,qs:na"
 
     /** design.md §12 plus the extra reason words the lane brief adds. */
     internal val REASONS = setOf(
@@ -150,8 +151,15 @@ internal object IosDiagFormat {
 
     fun blacklist(b: IosBlacklistFact): String {
         val value = if (b.keys.isEmpty()) "none" else token(b.keys.joinToString(","), "none", 64)
+        val owned = b.keys.size
+        fun slot(name: String): String = if (name in b.keys) "yes" else "no"
+        // `count` is the reported/owned keys so it always agrees with `value=` and the four booleans;
+        // `total` keeps the raw parsed token count, making any unknown-token gap explicit without
+        // ever printing an unknown token.
         return "ios blacklist: readable=${if (b.readable) "yes" else "no"} value=$value " +
-            "count=${b.count} honored=${pick(b.honored, YES_NO_UNKNOWN, "unknown")}"
+            "count=$owned owned=$owned total=${b.count} battery=${slot("battery")} " +
+            "wifi=${slot("wifi")} mobile=${slot("mobile")} airplane=${slot("airplane")} " +
+            "honored=${pick(b.honored, YES_NO_UNKNOWN, "unknown")}"
     }
 
     // ---- §3.7 tint -------------------------------------------------------------------------------
@@ -288,11 +296,19 @@ internal object IosDiagFormat {
         if (items.isEmpty()) "none" else token(items.joinToString(","), "none", 64)
 
     fun verdict(facts: IosVerdictFacts, result: IosVerdictResult): String {
-        val line = "ios verdict: family=${token(facts.family)} route=${routeToken(facts.route)} " +
-            "device=${pick(result.device, DEVICES, "no_evidence")} surfaces=${surfacesField(facts)} " +
-            "hide=${pick(facts.hide, SURFACE_HIDES, "none")} pieces=${piecesField(facts)} " +
+        // In Duo mode iOS was never requested: the whole verdict is not applicable, so no field may
+        // read as a failed iOS attempt (`hide=failed`, `device=no_evidence`).
+        val na = result.device == "n/a"
+        val route = if (na) "n/a" else routeToken(facts.route)
+        val surfaces = if (na) NA_SURFACES else surfacesField(facts)
+        val hide = if (na) "n/a" else pick(facts.hide, SURFACE_HIDES, "none")
+        val pieces = if (na) "n/a" else piecesField(facts)
+        val tint = if (na) "n/a" else tintValue(facts)
+        val line = "ios verdict: family=${token(facts.family)} route=$route " +
+            "device=${pick(result.device, DEVICES, "no_evidence")} surfaces=$surfaces " +
+            "hide=$hide pieces=$pieces " +
             "doubled=${listField(facts.doubled)} blanks=${listField(facts.blanks)} " +
-            "readers=${readersField(facts.readers)} tint=${tintValue(facts)} " +
+            "readers=${readersField(facts.readers)} tint=$tint " +
             "reason=${reasonToken(result.reason)}"
         // The install id is appended last so the reason is never pushed out of the bound; a blank id
         // (the default) keeps the exact historical line.

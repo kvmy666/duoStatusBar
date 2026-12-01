@@ -22,8 +22,10 @@ internal object IosVerdict {
     fun evaluate(facts: IosVerdictFacts): IosVerdictResult {
         val route = IosDiagFormat.routeToken(facts.route)
         return when {
+            // iOS was never requested (Duo mode): the verdict is not applicable regardless of whether
+            // the module loaded, so a pre-load Duo dump must never read as `no_evidence`.
+            !facts.iosRequested -> result(facts, "n/a", "not_observed")
             !facts.moduleLoaded -> result(facts, "no_evidence", "no_evidence")
-            !facts.iosRequested -> result(facts, "no_evidence", "not_observed")
             !facts.supportedFamily -> result(facts, "unsupported", "unsupported_family")
             route == "v2" -> v2(facts)
             route == "v3" -> v3(facts)
