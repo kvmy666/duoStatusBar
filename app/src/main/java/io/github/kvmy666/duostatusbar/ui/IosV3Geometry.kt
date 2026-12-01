@@ -157,13 +157,12 @@ fun iosV3Gaps(
  *
  * Each piece's scale grows its drawn width symmetrically about its centre, so the extent that eats
  * into the gap on each side is `leaf * (scalePercent - 100) / 200`. Horizontal offsets move the
- * pieces before the gap is measured, and Y offsets do not affect horizontal gaps:
+ * pieces before the gap is measured, and Y offsets do not affect horizontal gaps. Positive X is
+ * physically right, so moving the right piece +X grows the gap by +X, while moving the left piece
+ * +X shrinks it by the same amount; the gap is the directional `right.leftEdge - left.rightEdge`:
  *
- *     gapPx = basePx + (left.xDp - right.xDp) * density - leftExtent - rightExtent
+ *     gapPx = basePx + (right.xDp - left.xDp) * density - leftExtent - rightExtent
  *     result = gapPx / density
- *
- * Note: the task text wrote `(right.xDp - left.xDp)`, but the binding numeric fixture (wifi x=10,
- * battery x=0 -> +28.125 px) and its own extent note only hold for `(left - right)`; see the test.
  */
 fun iosV3GapDp(
     left: IosV3PiecePlacement,
@@ -176,7 +175,7 @@ fun iosV3GapDp(
     val basePx = (leftGeometry.gapPx + rightGeometry.gapPx) / 2f
     val leftExtent = leftGeometry.leafWidthPx * (left.scalePercent - 100) / 200f
     val rightExtent = rightGeometry.leafWidthPx * (right.scalePercent - 100) / 200f
-    val gapPx = basePx + (left.xDp - right.xDp) * density - leftExtent - rightExtent
+    val gapPx = basePx + (right.xDp - left.xDp) * density - leftExtent - rightExtent
     return gapPx / density
 }
 

@@ -33,6 +33,16 @@ class IosV3GeometryTest {
         IosV3PreviewPiece.BATTERY to IosV3SlotGeometry(outerWidthPx = 89, leafWidthPx = 72)
     )
 
+    /**
+     * Direction cases pin `basePx = 17` px, so every slot's own gap (`outer - leaf`) is 17 px:
+     * cell 67 - 50, wifi 63 - 46, battery 89 - 72. That isolates the directional offset term.
+     */
+    private fun base17Geometry(): Map<IosV3PreviewPiece, IosV3SlotGeometry> = mapOf(
+        IosV3PreviewPiece.CELL to IosV3SlotGeometry(outerWidthPx = 67, leafWidthPx = 50),
+        IosV3PreviewPiece.WIFI to IosV3SlotGeometry(outerWidthPx = 63, leafWidthPx = 46),
+        IosV3PreviewPiece.BATTERY to IosV3SlotGeometry(outerWidthPx = 89, leafWidthPx = 72)
+    )
+
     @Test
     fun `real home dump parses outer and leaf widths`() {
         val parsed = parseIosSlotGeometry(homeLine, IosV3PreviewSurface.HOME)
@@ -66,28 +76,59 @@ class IosV3GeometryTest {
         assertNull(parsed[IosV3PreviewPiece.CELL])
     }
 
+    // Q4's "gap between each piece and its neighbour" is directional: positive X is physically
+    // right, so moving the RIGHT piece +X grows the gap and moving the LEFT piece +X shrinks it.
     @Test
-    fun `gap numbers match the module geometry at density 2_8125`() {
+    fun `moving the right piece right grows the cell to wifi gap`() {
+        // CELL is left, WIFI is right. base = 17 px.
+        // gapPx = 17 + (wifi.x 10 - cell.x 0) * 2.8125 = 45.125 px -> 16.044 dp (grows).
         val placements = listOf(
             IosV3PiecePlacement(IosV3PreviewPiece.CELL, xDp = 0),
             IosV3PiecePlacement(IosV3PreviewPiece.WIFI, xDp = 10),
+            IosV3PiecePlacement(IosV3PreviewPiece.BATTERY)
+        )
+        val gaps = iosV3Gaps(placements, base17Geometry(), density = 2.8125f)
+        assertEquals(16.044f, gaps[0].gapDp!!, 0.01f)
+    }
+
+    @Test
+    fun `moving the right piece right shrinks the wifi to battery gap into overlap`() {
+        // WIFI is left, BATTERY is right. base = 17 px.
+        // gapPx = 17 + (battery.x 0 - wifi.x 10) * 2.8125 = -11.125 px -> -3.956 dp.
+        // Negative is allowed: the pieces cross.
+        val placements = listOf(
+            IosV3PiecePlacement(IosV3PreviewPiece.CELL),
+            IosV3PiecePlacement(IosV3PreviewPiece.WIFI, xDp = 10),
             IosV3PiecePlacement(IosV3PreviewPiece.BATTERY, xDp = 0)
         )
-        val gaps = iosV3Gaps(placements, geometry(), density = 2.8125f)
-        val wifiBattery = gaps[1]
+        val gaps = iosV3Gaps(placements, base17Geometry(), density = 2.8125f)
+        assertEquals(-3.956f, gaps[1].gapDp!!, 0.01f)
+    }
 
-        // base = (wifi gap 17 + battery gap 17) / 2 = 17 px
-        // offset = (wifi.x 10 - battery.x 0) dp * 2.8125 px/dp = 28.125 px
-        // gapPx = 17 + 28.125 = 45.125 px; 45.125 / 2.8125 = 16.044 dp
-        assertEquals(16.044f, wifiBattery.gapDp!!, 0.01f)
-
+    @Test
+    fun `scaling the right piece up eats the wifi to battery gap`() {
         // Battery at 150 % grows its leaf on both sides: 72 * (150 - 100) / 200 = 18 px.
-        // gapPx = 45.125 - 18 = 27.125 px; 27.125 / 2.8125 = 9.644 dp
-        val scaled = placements.map {
-            if (it.piece == IosV3PreviewPiece.BATTERY) it.copy(scalePercent = 150) else it
-        }
-        val scaledGap = iosV3Gaps(scaled, geometry(), density = 2.8125f)[1]
-        assertEquals(9.644f, scaledGap.gapDp!!, 0.01f)
+        // gapPx = 17 - 18 = -1 px; -1 / 2.8125 = -0.356 dp.
+        val placements = listOf(
+            IosV3PiecePlacement(IosV3PreviewPiece.CELL),
+            IosV3PiecePlacement(IosV3PreviewPiece.WIFI, xDp = 0),
+            IosV3PiecePlacement(IosV3PreviewPiece.BATTERY, scalePercent = 150)
+        )
+        val gaps = iosV3Gaps(placements, base17Geometry(), density = 2.8125f)
+        assertEquals(-0.356f, gaps[1].gapDp!!, 0.01f)
+    }
+
+    @Test
+    fun `moving the left piece left grows the wifi to battery gap`() {
+        // WIFI is left, BATTERY is right. base = 17 px.
+        // gapPx = 17 + (battery.x 0 - wifi.x -10) * 2.8125 = 45.125 px -> 16.044 dp.
+        val placements = listOf(
+            IosV3PiecePlacement(IosV3PreviewPiece.CELL),
+            IosV3PiecePlacement(IosV3PreviewPiece.WIFI, xDp = -10),
+            IosV3PiecePlacement(IosV3PreviewPiece.BATTERY, xDp = 0)
+        )
+        val gaps = iosV3Gaps(placements, base17Geometry(), density = 2.8125f)
+        assertEquals(16.044f, gaps[1].gapDp!!, 0.01f)
     }
 
     @Test
