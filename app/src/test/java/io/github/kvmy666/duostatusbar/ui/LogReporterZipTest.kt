@@ -7,6 +7,7 @@ import io.github.kvmy666.duostatusbar.settings.AutoReportCollected
 import io.github.kvmy666.duostatusbar.settings.AutoReportManager
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -65,6 +66,26 @@ class LogReporterZipTest {
             assertNotNull(zf.getEntry("diagnostics.txt"))
             assertNotNull(zf.getEntry("module-log.txt"))
             assertNotNull(zf.getEntry("logcat.txt"))
+        }
+    }
+
+    @Test
+    fun `zip manifest carries the same install id as DuoPrefs`() {
+        val context = RuntimeEnvironment.getApplication()
+        val file = writeReportZip(
+            context,
+            report = "diag",
+            logs = "logs",
+            status = "status",
+            dump = "dump"
+        )
+        assertNotNull(file)
+        val expected = DuoPrefs.installId(context)
+        ZipFile(file!!).use { zf ->
+            val m = JSONObject(
+                zf.getInputStream(zf.getEntry("manifest.json")).bufferedReader().readText()
+            )
+            assertEquals(expected, m.getString("installId"))
         }
     }
 

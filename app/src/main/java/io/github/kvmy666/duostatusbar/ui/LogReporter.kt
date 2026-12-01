@@ -732,6 +732,8 @@ internal fun writeReportZip(
             generatedAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date()),
             appVersion = "${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
             buildType = BuildConfig.BUILD_TYPE,
+            // An id-read failure must never lose the ZIP: the manifest simply carries no id then.
+            installId = runCatching { DuoPrefs.installId(context) }.getOrDefault(""),
             device = device,
             adapter = adapter,
             diagnostics = report,

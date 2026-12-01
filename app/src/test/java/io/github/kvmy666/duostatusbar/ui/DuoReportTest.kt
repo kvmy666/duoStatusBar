@@ -155,6 +155,31 @@ class DuoReportTest {
     }
 
     @Test
+    fun manifestCarriesInstallId() {
+        val id = "12345678-1234-1234-1234-123456789abc"
+        val dest = File(tmp.root, "install-id.zip")
+        DuoReport.writeZip(dest, inputs().copy(installId = id))
+        ZipFile(dest).use { zf ->
+            val m = JSONObject(
+                zf.getInputStream(zf.getEntry("manifest.json")).bufferedReader().readText()
+            )
+            assertEquals(id, m.getString("installId"))
+        }
+    }
+
+    @Test
+    fun manifestInstallIdDefaultsToEmpty() {
+        val dest = File(tmp.root, "install-id-default.zip")
+        DuoReport.writeZip(dest, inputs())
+        ZipFile(dest).use { zf ->
+            val m = JSONObject(
+                zf.getInputStream(zf.getEntry("manifest.json")).bufferedReader().readText()
+            )
+            assertEquals("", m.getString("installId"))
+        }
+    }
+
+    @Test
     fun textEntryContentsRoundTrip() {
         val dest = File(tmp.root, "contents.zip")
         DuoReport.writeZip(dest, inputs())

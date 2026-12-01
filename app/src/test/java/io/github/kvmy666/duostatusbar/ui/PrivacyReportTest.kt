@@ -3,7 +3,9 @@ package io.github.kvmy666.duostatusbar.ui
 import android.content.Context
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.hook.Diag
+import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -126,6 +128,25 @@ class PrivacyReportTest {
             assertNoSecret(text, "manifest.json")
             assertTrue("ordinary diagnostics must survive: $text", text.contains("crash records"))
         }
+    }
+
+    @Test
+    fun `the install id is the opaque DuoPrefs id and is never logged`() {
+        val id = DuoPrefs.installId(context)
+        assertTrue(
+            "the install id must be an opaque UUID: $id",
+            id.matches(Regex("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"))
+        )
+        L.clearRecentForTest()
+        val dest = File(tmp.root, "install-id-privacy.zip")
+        DuoReport.writeZip(dest, inputs().copy(installId = id))
+        ZipFile(dest).use { zf ->
+            val manifest = JSONObject(
+                zf.getInputStream(zf.getEntry("manifest.json")).bufferedReader().readText()
+            )
+            assertEquals(id, manifest.getString("installId"))
+        }
+        assertFalse("the install id must not be logged: ${L.recentText()}", L.recentText().contains(id))
     }
 
     @Test
