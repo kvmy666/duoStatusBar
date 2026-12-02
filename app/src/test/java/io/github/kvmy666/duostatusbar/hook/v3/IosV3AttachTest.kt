@@ -11,6 +11,7 @@ import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,11 +70,35 @@ internal class ConstraintLayout(context: Context) : ViewGroup(context) {
     protected override fun generateDefaultLayoutParams(): LayoutParams =
         ConstraintLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 
+    /** Like androidx: copy the battery's params, including the constraint fields and margins. */
+    override fun generateLayoutParams(p: LayoutParams?): LayoutParams {
+        val copy = ConstraintLayoutParams(
+            p?.width ?: ViewGroup.LayoutParams.WRAP_CONTENT,
+            p?.height ?: ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        if (p is ConstraintLayoutParams) {
+            copy.endToEnd = p.endToEnd
+            copy.topToTop = p.topToTop
+            copy.bottomToBottom = p.bottomToBottom
+        }
+        val margins = p as? ViewGroup.MarginLayoutParams
+        if (margins != null) {
+            copy.setMargins(
+                margins.leftMargin,
+                margins.topMargin,
+                margins.rightMargin,
+                margins.bottomMargin
+            )
+        }
+        return copy
+    }
+
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         for (i in 0 until childCount) getChildAt(i).layout(l, t, r, b)
     }
 
-    internal class ConstraintLayoutParams(width: Int, height: Int) : LayoutParams(width, height) {
+    internal class ConstraintLayoutParams(width: Int, height: Int) :
+        ViewGroup.MarginLayoutParams(width, height) {
         @JvmField var endToEnd: Int = -1
         @JvmField var topToTop: Int = -1
         @JvmField var bottomToBottom: Int = -1
@@ -85,11 +110,34 @@ internal class LegacyConstraintLayout(context: Context) : ViewGroup(context) {
     protected override fun generateDefaultLayoutParams(): LayoutParams =
         LegacyParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 
+    override fun generateLayoutParams(p: LayoutParams?): LayoutParams {
+        val copy = LegacyParams(
+            p?.width ?: ViewGroup.LayoutParams.WRAP_CONTENT,
+            p?.height ?: ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        if (p is LegacyParams) {
+            copy.endToEndOf = p.endToEndOf
+            copy.topToTop = p.topToTop
+            copy.bottomToBottom = p.bottomToBottom
+        }
+        val margins = p as? ViewGroup.MarginLayoutParams
+        if (margins != null) {
+            copy.setMargins(
+                margins.leftMargin,
+                margins.topMargin,
+                margins.rightMargin,
+                margins.bottomMargin
+            )
+        }
+        return copy
+    }
+
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         for (i in 0 until childCount) getChildAt(i).layout(l, t, r, b)
     }
 
-    internal class LegacyParams(width: Int, height: Int) : LayoutParams(width, height) {
+    internal class LegacyParams(width: Int, height: Int) :
+        ViewGroup.MarginLayoutParams(width, height) {
         @JvmField var endToEndOf: Int = -1
         @JvmField var topToTop: Int = -1
         @JvmField var bottomToBottom: Int = -1
@@ -274,11 +322,17 @@ class IosV3AttachTest {
         assertEquals(row, result.parent)
     }
 
-    // attach-points §2 caveat: ConstraintLayout is bound by reflection, never a compile-time dependency.
+    // attach-points §2 caveat / R30 fix 4.3: the block copies the battery's own constraints, never a
+    // blind PARENT anchor, so it sits in the battery's place.
     @Test
-    fun `ConstraintLayout row binds constraints without crashing`() {
+    fun `ConstraintLayout row copies the battery constraints`() {
         val row = ConstraintLayout(context)
         val battery = BatteryMeterView(context)
+        battery.layoutParams = ConstraintLayout.ConstraintLayoutParams(64, 53).apply {
+            endToEnd = 0x7f0a0002
+            topToTop = 0x7f0a0001
+            bottomToBottom = 0x7f0a0001
+        }
         row.addView(battery)
         val block = View(context)
 
@@ -288,15 +342,22 @@ class IosV3AttachTest {
         assertEquals(IosV3AttachRoute.ROW, result.route)
         assertTrue(result.constrained)
         val lp = block.layoutParams as ConstraintLayout.ConstraintLayoutParams
-        assertEquals(0, lp.endToEnd)
-        assertEquals(0, lp.topToTop)
-        assertEquals(0, lp.bottomToBottom)
+        val batteryLp = battery.layoutParams as ConstraintLayout.ConstraintLayoutParams
+        assertEquals(batteryLp.endToEnd, lp.endToEnd)
+        assertEquals(batteryLp.topToTop, lp.topToTop)
+        assertEquals(batteryLp.bottomToBottom, lp.bottomToBottom)
+        assertNotEquals(0, lp.topToTop)
     }
 
     @Test
-    fun `ConstraintLayout binds the legacy endToEndOf field when endToEnd is absent`() {
+    fun `ConstraintLayout copies the legacy endToEndOf field when endToEnd is absent`() {
         val row = LegacyConstraintLayout(context)
         val battery = BatteryMeterView(context)
+        battery.layoutParams = LegacyConstraintLayout.LegacyParams(64, 53).apply {
+            endToEndOf = 0x7f0a0003
+            topToTop = 0x7f0a0001
+            bottomToBottom = 0x7f0a0001
+        }
         row.addView(battery)
         val block = View(context)
 
@@ -304,9 +365,10 @@ class IosV3AttachTest {
 
         assertTrue(result.constrained)
         val lp = block.layoutParams as LegacyConstraintLayout.LegacyParams
-        assertEquals(0, lp.endToEndOf)
-        assertEquals(0, lp.topToTop)
-        assertEquals(0, lp.bottomToBottom)
+        val batteryLp = battery.layoutParams as LegacyConstraintLayout.LegacyParams
+        assertEquals(batteryLp.endToEndOf, lp.endToEndOf)
+        assertEquals(batteryLp.topToTop, lp.topToTop)
+        assertEquals(batteryLp.bottomToBottom, lp.bottomToBottom)
     }
 
     @Test

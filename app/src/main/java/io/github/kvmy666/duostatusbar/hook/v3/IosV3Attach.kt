@@ -9,6 +9,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
 import android.widget.TextView
+import io.github.kvmy666.duostatusbar.L
 import java.util.Locale
 
 /**
@@ -60,6 +61,35 @@ internal sealed class IosV3FindResult {
  * `:458`/`:702` show the visible `69x63`/`64x53` nodes the block must follow.
  */
 internal object IosV3BatteryFinder {
+
+    /**
+     * R30 fix 4.2: describe an already adopted anchor by shape alone. The vendor (or our own hold) makes
+     * the node GONE/INVISIBLE/0x0, so the visible-only [find] cannot see it; the cached anchor is still
+     * the node the block replaced and must keep being used. [laidOut] is false: nothing is claimed about
+     * its current measurement.
+     */
+    fun nodeFor(anchor: View, surface: IosV3Surface): IosV3BatteryNode? {
+        val row = anchor.parent as? ViewGroup ?: return null
+        if (isOwnBlock(anchor) || isBatteryContainer(anchor)) return null
+        val kind = when {
+            isBatteryView(anchor) -> IosV3BatteryKind.CLASSIC
+            isComposeHost(anchor) -> IosV3BatteryKind.COMPOSE
+            isBatteryShape(anchor, row) -> IosV3BatteryKind.STRUCTURAL
+            else -> return null
+        }
+        return IosV3BatteryNode(
+            view = anchor,
+            kind = kind,
+            row = row,
+            idName = IosV3NodeNames.idName(anchor),
+            evidence = "anchor_cache",
+            laidOut = false
+        )
+    }
+
+    /** True when [anchor] is a shape this finder would have accepted when it was visible. */
+    fun isAdoptedAnchor(anchor: View, row: ViewGroup): Boolean =
+        !isOwnBlock(anchor) && !isBatteryContainer(anchor) && isBatteryShape(anchor, row)
 
     fun find(surface: IosV3Surface, root: View): IosV3FindResult {
         val classic = ArrayList<IosV3BatteryNode>()
@@ -226,7 +256,7 @@ internal object IosV3BatteryFinder {
         }
     }
 
-    private fun isComposeHost(v: View): Boolean {
+    internal fun isComposeHost(v: View): Boolean {
         val name = IosV3NodeNames.typeName(v)
         return name.endsWith("ComposeView") && !name.endsWith("AndroidComposeView")
     }
@@ -238,14 +268,36 @@ internal object IosV3BatteryFinder {
         return false
     }
 
-    private fun isBatteryContainer(v: View): Boolean {
+    /**
+     * Shape-only battery evidence for a cached anchor. Unlike [find] this ignores visibility and size:
+     * a cached node is ours even after it is GONE/0x0. An anonymous Compose host counts when it sits in
+     * the battery position of an icon row (AOSP 17 `shade_header_system_icons`).
+     */
+    internal fun isBatteryShape(v: View, row: ViewGroup): Boolean {
+        if (isIconContainer(v) || isBatteryContainer(v) || isOwnBlock(v)) return false
+        if (isBatteryView(v)) return true
+        val id = IosV3NodeNames.idName(v)
+        if (id.contains("battery") && !id.contains("container")) return true
+        if (structuralBatteryEvidence(v, row)) return true
+        if (isComposeHost(v)) {
+            if (!hasIconContainerChild(row)) return false
+            for (i in row.childCount - 1 downTo 0) {
+                val child = row.getChildAt(i)
+                if (isIconContainer(child) || isBatteryView(child) || isBatteryContainer(child)) continue
+                return child === v
+            }
+        }
+        return false
+    }
+
+    internal fun isBatteryContainer(v: View): Boolean {
         val name = IosV3NodeNames.typeName(v)
         val id = IosV3NodeNames.idName(v)
         return (name.contains("Battery") && name.contains("Container")) ||
             (id.contains("battery") && id.contains("container"))
     }
 
-    private fun isOwnBlock(v: View): Boolean {
+    internal fun isOwnBlock(v: View): Boolean {
         val name = IosV3NodeNames.typeName(v)
         return name == "IosBlockView" ||
             name.startsWith("Duo") ||
@@ -276,6 +328,120 @@ internal object IosV3NodeNames {
         val id = v.id
         if (id == View.NO_ID) return "-"
         return runCatching { v.resources.getResourceEntryName(id) }.getOrNull() ?: "-"
+    }
+}
+
+/**
+ * R30 fix 4: shade vs QS header identity by structure, never by the generic "shared" guess.
+ *
+ * OOS16 has a distinct shade header (`OplusQSSimpleHeader`) with its own `batteryRemainingIcon`
+ * (sysui-dump.txt:28633/28747) and a QS header inside `quick_qs_status_icons` (:36172/:36292). AOSP17
+ * has one `split_shade_status_bar` header with `shade_header_system_icons` and an anonymous Compose
+ * battery (last_dump.txt:142-148,211-263,272-330). The shade root is therefore the captured header when
+ * it holds a battery outside the QS containers, otherwise the header subtree around the shade battery.
+ * A window-wide root is refused while a distinct header child exists, and no shade battery means the
+ * surface refuses instead of stealing the QS node.
+ */
+internal object IosV3HeaderLocator {
+
+    private val QS_IDS = setOf("quick_qs_status_icons", "quick_settings_container")
+    private val QS_CLASSES = listOf("OplusQSRootView")
+
+    fun shadeRoot(preferred: View?, window: View?): ViewGroup? {
+        val preferredGroup = preferred as? ViewGroup
+        if (preferredGroup != null && preferredGroup !== window &&
+            containsBatteryOutsideQs(preferredGroup)
+        ) {
+            return preferredGroup
+        }
+        val root = window ?: preferred ?: return null
+        val battery = findBatteryOutsideQs(root) ?: return null
+        // A captured "header" that is really the whole window must not be returned as-is; climb to the
+        // highest ancestor below the window that does not also contain a QS container.
+        return headerFor(battery, root)
+    }
+
+    fun hasBatteryShape(root: View): Boolean = findBattery(root) != null
+
+    private fun containsBatteryOutsideQs(root: View): Boolean =
+        findBatteryOutsideQs(root) != null
+
+    private fun findBatteryOutsideQs(root: View): View? {
+        if (isQuickQsContainer(root)) return null
+        val row = root.parent as? ViewGroup
+        if (row != null && IosV3BatteryFinder.isBatteryShape(root, row)) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val child = root.getChildAt(i) ?: continue
+                if (isQuickQsContainer(child)) continue
+                findBatteryOutsideQs(child)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun findBattery(root: View): View? {
+        val row = root.parent as? ViewGroup
+        if (row != null && IosV3BatteryFinder.isBatteryShape(root, row)) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findBattery(root.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun headerFor(battery: View, window: View): ViewGroup? {
+        var candidate: View = battery
+        var parent = battery.parent as? ViewGroup
+        while (parent != null && parent !== window) {
+            if (containsQuickQs(parent)) break
+            candidate = parent
+            parent = parent.parent as? ViewGroup
+        }
+        return candidate as? ViewGroup
+    }
+
+    private fun containsQuickQs(root: View): Boolean {
+        if (isQuickQsContainer(root)) return true
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                if (containsQuickQs(root.getChildAt(i))) return true
+            }
+        }
+        return false
+    }
+
+    private fun isQuickQsContainer(v: View): Boolean {
+        val id = IosV3NodeNames.idName(v)
+        if (id in QS_IDS) return true
+        val name = IosV3NodeNames.typeName(v)
+        return QS_CLASSES.any { name.contains(it) }
+    }
+}
+
+/** Stable `Class#id` identity used by the header/proof lines. */
+internal object IosV3Identity {
+
+    fun of(view: View?): String {
+        if (view == null) return "-"
+        return IosV3NodeNames.typeName(view) + "#" + IosV3NodeNames.idName(view)
+    }
+
+    /** The nearest battery container below [root], or `-` when the row is already the header. */
+    fun containerOf(node: IosV3BatteryNode, root: View?): String {
+        var current: View? = node.row
+        while (current != null && current !== root) {
+            val name = IosV3NodeNames.typeName(current)
+            val id = IosV3NodeNames.idName(current)
+            if (name.contains("Container", ignoreCase = true) ||
+                id.contains("container", ignoreCase = true)
+            ) {
+                return of(current)
+            }
+            current = current.parent as? View
+        }
+        return if (node.row !== root) of(node.row) else "-"
     }
 }
 
@@ -316,7 +482,7 @@ internal object IosV3Inserter {
         if (block.parent != null) {
             return IosV3InsertResult(false, IosV3AttachRoute.NONE, "block_attached", -1, false, null)
         }
-        val (params, constrained) = paramsFor(parent, block)
+        val (params, constrained) = paramsFor(parent, block, battery)
         val batteryIndex = parent.indexOfChild(battery)
         val target = if (batteryIndex >= 0) batteryIndex + 1 else -1
         val added = runCatching { parent.addView(block, target, params) }.isSuccess
@@ -337,7 +503,7 @@ internal object IosV3Inserter {
     fun reappend(row: ViewGroup, battery: View, block: View): IosV3InsertResult {
         val parent = battery.parent as? ViewGroup ?: row
         (block.parent as? ViewGroup)?.removeView(block)
-        val (params, constrained) = paramsFor(parent, block)
+        val (params, constrained) = paramsFor(parent, block, battery)
         val batteryIndex = parent.indexOfChild(battery)
         val target = if (batteryIndex >= 0) batteryIndex + 1 else -1
         val added = runCatching { parent.addView(block, target, params) }.isSuccess
@@ -422,17 +588,69 @@ internal object IosV3Inserter {
 
     private fun paramsFor(
         parent: ViewGroup,
-        block: View
+        block: View,
+        battery: View
     ): Pair<ViewGroup.LayoutParams, Boolean> {
         if (IosV3NodeNames.typeName(parent).endsWith("ConstraintLayout")) {
-            val constrained = constraintParams(parent)
-            if (constrained != null) return constrained to true
+            // R30 fix 4.3: copy the battery's own LayoutParams (constraints + margins) so the block
+            // sits in the battery's place instead of an unconstrained PARENT fallback.
+            val copied = copyBatteryParams(parent, battery)
+            if (copied != null && hasConstraintFields(copied)) {
+                copyBlockSize(block, copied)
+                return copied to true
+            }
+            val fallback = constraintParams(parent)
+            L.i("v3 constraints=parent_fallback parent=${IosV3Identity.of(parent)}")
+            if (fallback != null) {
+                copyBlockSize(block, fallback)
+                return fallback to true
+            }
         }
         val existing = block.layoutParams ?: ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
         return existing to false
+    }
+
+    /**
+     * `ViewGroup.generateLayoutParams` is protected, so the vendor copy is reached by reflection on the
+     * concrete parent class (and its superclasses). This is the androidx-supported copy that carries the
+     * battery's constraint fields and margins into the block.
+     */
+    private fun copyBatteryParams(parent: ViewGroup, battery: View): ViewGroup.LayoutParams? {
+        val batteryParams = battery.layoutParams ?: return null
+        var type: Class<*>? = parent.javaClass
+        while (type != null) {
+            val method = runCatching {
+                type.getDeclaredMethod("generateLayoutParams", ViewGroup.LayoutParams::class.java)
+            }.getOrNull()
+            if (method != null) {
+                return runCatching {
+                    method.isAccessible = true
+                    method.invoke(parent, batteryParams) as? ViewGroup.LayoutParams
+                }.getOrNull()
+            }
+            type = type.superclass
+        }
+        return null
+    }
+
+    /** The block keeps the size the engine measured; only the placement fields are copied. */
+    private fun copyBlockSize(block: View, target: ViewGroup.LayoutParams) {
+        val own = block.layoutParams
+        if (own != null) {
+            target.width = own.width
+            target.height = own.height
+        }
+    }
+
+    private fun hasConstraintFields(params: ViewGroup.LayoutParams): Boolean {
+        val type = params.javaClass
+        return runCatching { type.getField("endToEnd") }.isSuccess ||
+            runCatching { type.getField("endToEndOf") }.isSuccess ||
+            runCatching { type.getField("topToTop") }.isSuccess ||
+            runCatching { type.getField("bottomToBottom") }.isSuccess
     }
 
     private fun constraintParams(parent: ViewGroup): ViewGroup.LayoutParams? = runCatching {

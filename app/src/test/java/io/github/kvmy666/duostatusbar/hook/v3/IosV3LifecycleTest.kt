@@ -165,6 +165,7 @@ class IosV3LifecycleTest {
         val old = lifecycle.blockForTest(IosV3Surface.HOME)!!
 
         batteryA.visibility = View.GONE
+        root.removeView(rowA) // the vendor replaced the row, not just a sibling appearing
         val rowB = LinearLayout(context)
         val batteryB = BatteryMeterView(context)
         rowB.addView(batteryB)
@@ -247,10 +248,11 @@ class IosV3LifecycleTest {
         assertEquals(0, lifecycle.reassertCountForTest(IosV3Surface.HOME))
     }
 
-    // attach-points §8 / R28 risk 3: the Samsung One UI 9 classic stub hides and the visible Compose
-    // node is born after it; the block follows the visible node without a rebuild.
+    // R30 fix 4.2: the row is still the same and visible, so a newly visible sibling must not replace
+    // the battery node we adopted (its GONE stub is our own hide). The block stays after the stored
+    // anchor and nothing is rebuilt.
     @Test
-    fun `visible compose battery born after classic stub reappends`() {
+    fun `a newly visible sibling does not replace the adopted anchor`() {
         val row = LinearLayout(context)
         val icons = StatusIconContainer(context)
         val classic = BatteryMeterView(context)
@@ -272,10 +274,10 @@ class IosV3LifecycleTest {
         val result = lifecycle.verify(IosV3Surface.HOME)
 
         assertTrue(result is IosV3Adoption.Same)
-        assertEquals(row.indexOfChild(compose) + 1, row.indexOfChild(block))
+        assertEquals(row.indexOfChild(classic) + 1, row.indexOfChild(block))
         assertEquals(1, lifecycle.createdCountForTest(IosV3Surface.HOME))
-        assertEquals(1, lifecycle.reassertCountForTest(IosV3Surface.HOME))
-        assertEquals("visible_battery_born", proofs.last().attachReason)
+        assertEquals(0, lifecycle.reassertCountForTest(IosV3Surface.HOME))
+        assertEquals("anchor_hidden", proofs.last().attachReason)
     }
 
     // Our own hide sets the anchor GONE; verify must keep the same block on the stored anchor instead
@@ -426,8 +428,8 @@ class IosV3LifecycleTest {
             verdict = "ok"
         )
         assertEquals(
-            "v3 attach: surface=home row=LinearLayout battery=BatteryMeterView id=battery " +
-                "index=1 route=row reason=attached " +
+                "v3 attach: surface=home row=LinearLayout header=- container=- " +
+                "battery=BatteryMeterView id=battery index=1 route=row reason=attached " +
                 "hide=battery:view,wifi:-,mobile:-,data:- " +
                 "hideReason=battery:-,wifi:-,mobile:-,data:- tint=seed capsule=parent " +
                 "reasserts=0 beta=off creations=0 verdict=ok",

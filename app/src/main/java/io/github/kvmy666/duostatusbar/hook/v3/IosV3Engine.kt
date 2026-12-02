@@ -347,10 +347,16 @@ internal class IosV3Engine(
         val size = selectedSize
         if (size.source == IosV3SizeSource.NONE) return false
         if (root != null && attachedRoot !== root) return false
-        // R29 fast path: the runtime calls this on every shade layout/attach pass. Once this exact
-        // placement/config has been applied to a block that is still in the hierarchy there is nothing
-        // to remeasure or relayout.
-        if (lastPlacement == placement && lastConfig == config && block.parent != null) return true
+        // A detached block is not laid out anymore: let the runtime re-attach it instead of poking a
+        // view that is not in the hierarchy.
+        if (block.parent == null) return false
+        // R29/R30 fast path: only skip when this exact placement/config was applied *and* the on-screen
+        // delta was proven. A pending/failed measurement must be retried.
+        if (lastPlacement == placement && lastConfig == config &&
+            placementApplier().isProven(block, placement)
+        ) {
+            return true
+        }
         return try {
             layoutConfig = config
             val metrics = IosBlockGeometry.measure(
@@ -409,6 +415,14 @@ internal class IosV3Engine(
     @Synchronized
     internal fun attachedRow(): ViewGroup? = if (attached) attachedNode?.row else null
 
+    /** R30: the adopted battery view, cached by the runtime and re-used after we hide it. */
+    @Synchronized
+    internal fun attachedBatteryView(): View? = if (attached) attachedNode?.view else null
+
+    /** R30: the surface root this engine's block was attached into (structural identity check). */
+    @Synchronized
+    internal fun attachedRootView(): View? = if (attached) attachedRoot else null
+
     /**
      * Attaches one block after the visible battery anchor on [parent], hides the stock occupants,
      * seeds the tint and records the proof. Refuses without touching [parent] when the engine is not
@@ -437,15 +451,31 @@ internal class IosV3Engine(
         val allowed = runCatching { capabilityGate(family) }.getOrDefault(false)
         if (!allowed) return AttachResult.Refused("capability_off")
 
-        val result = try {
+        // R30 fix 4.2: an anchor adopted on an earlier pass stays the node even after our hide made it
+        // GONE/0x0. Only a detached/replaced anchor falls back to the visible-only finder.
+        val cached = anchor?.let { candidate ->
+            val row = candidate.parent as? ViewGroup
+            if (row != null && isInRoot(candidate, parent) &&
+                IosV3BatteryFinder.isAdoptedAnchor(candidate, row)
+            ) {
+                IosV3BatteryFinder.nodeFor(candidate, surface)
+            } else {
+                null
+            }
+        }
+        val node = cached ?: when (val result = try {
             IosV3BatteryFinder.find(surface, parent)
         } catch (_: Throwable) {
             return refuseAttach(surface, "find_threw")
-        }
-        val node = when (result) {
+        }) {
             is IosV3FindResult.Found -> result.node
             is IosV3FindResult.None -> return refuseAttach(surface, result.reason)
         }
+        // R30 fix 4.4: one stable header line per real attach so a report can quote the identity.
+        L.i(
+            "v3 header: surface=${surfaceKey()} header=${IosV3Identity.of(parent)} " +
+                "battery=${IosV3Identity.of(node.view)} root=${IosV3Identity.of(parent)}"
+        )
         // R30: measure the stock Wi-Fi/mobile drawn ink BEFORE the hide pass; its 63 px box
         // (`phone-v3b/m.txt:397`) is only the log's boxPx, never the size.
         measuredBoxPx = node.view.height.takeIf { it > 0 }
@@ -471,7 +501,7 @@ internal class IosV3Engine(
         lastMetrics = metrics
         layoutConfig = config
 
-        val adoption = lifecycle().adopt(surface, parent)
+        val adoption = lifecycle().adopt(surface, parent, node)
         val block: View
         val baseProof: IosV3ProofData
         when (adoption) {
@@ -601,21 +631,8 @@ internal class IosV3Engine(
                 val base = when (verified) {
                     is IosV3Adoption.Attached -> verified.proof
                     is IosV3Adoption.Same -> {
-                        // Only a *visible* node that differs from the attached one means the vendor
-                        // re-showed the battery under a new view; then the hide pass must follow it.
-                        // Our own hidden anchor has no visible node, so the existing hide snapshots stay.
-                        if (root != null) {
-                            val visible = foundNode(verifySurface, root)
-                            if (visible != null && visible.view !== attachedNode?.view) {
-                                bindWatchers(verifySurface, visible, view ?: verified.block)
-                                attachedNode = visible
-                                remeasureStockInk(root, visible.view)
-                                val pass = hidePass(verifySurface, root, visible)
-                                hideRoutesSnapshot = pass.routes
-                                hideReasonsSnapshot = pass.reasons
-                                hideFailuresSnapshot = pass.failures
-                            }
-                        }
+                        // R30 fix 4.2: the lifecycle keeps the adopted node on the same row/root, so a
+                        // newly visible sibling must not steal the hide pass or replace the anchor.
                         verified.proof
                     }
                     is IosV3Adoption.None -> {
@@ -686,9 +703,6 @@ internal class IosV3Engine(
     private fun findNode(surface: IosV3Surface, root: View): IosV3FindResult =
         runCatching { IosV3BatteryFinder.find(surface, root) }
             .getOrElse { IosV3FindResult.None("find_threw") }
-
-    private fun foundNode(surface: IosV3Surface, root: View): IosV3BatteryNode? =
-        (findNode(surface, root) as? IosV3FindResult.Found)?.node
 
     /** Rebinds the row watcher and tint receiver to the node/block that currently owns the slot. */
     private fun bindWatchers(surface: IosV3Surface, node: IosV3BatteryNode, block: View) {
@@ -889,6 +903,8 @@ internal class IosV3Engine(
         val reasserts =
             (lifecycle?.reassertCountForTest(base.surface) ?: 0) + (hider?.reasserts() ?: 0)
         return base.copy(
+            header = IosV3Identity.of(attachedRoot),
+            container = IosV3Identity.containerOf(node, attachedRoot),
             hideRoutes = routes,
             hideReasons = reasons,
             hideFailures = failures,
@@ -1003,6 +1019,16 @@ internal class IosV3Engine(
 
     private fun density(): Float =
         appContext.resources?.displayMetrics?.density?.takeIf { it.isFinite() && it > 0f } ?: 1f
+
+    /** True when [view] is [root] or one of its descendants (a replaced anchor is not re-used). */
+    private fun isInRoot(view: View, root: View): Boolean {
+        var node: View? = view
+        while (node != null) {
+            if (node === root) return true
+            node = node.parent as? View
+        }
+        return false
+    }
 
     private fun endAligned(parent: ViewGroup): Boolean {
         val gravity = when (parent) {

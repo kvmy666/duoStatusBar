@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.hook.ActiveRegistry
 import io.github.kvmy666.duostatusbar.hook.BarTint
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
@@ -41,6 +42,8 @@ internal class IosV3Runtime(
         runCatching { settings() }.getOrNull() ?: ModuleSettings.DEFAULT
 
     private var engines: Map<IosV3Surface, IosV3Engine> = emptyMap()
+    /** R30 fix 4.2: the battery node adopted per surface, re-used after our hide makes it 0x0/GONE. */
+    private val anchors: MutableMap<IosV3Surface, View> = HashMap()
     private var removal: (() -> Unit)? = null
     private var started: Boolean = false
 
@@ -78,6 +81,7 @@ internal class IosV3Runtime(
         // Publish the stopped state before dropping the engines so the last status is not a stale attach.
         publishSurfaces()
         engines = emptyMap()
+        anchors.clear()
         removal?.invoke()
         removal = null
         started = false
@@ -96,15 +100,23 @@ internal class IosV3Runtime(
                 val engine = engines[surface] ?: continue
                 val root = runCatching { rootFor(surface) }.getOrNull()
                 if (root == null) {
-                    if (surface == IosV3Surface.QS) {
-                        runCatching { engine.noteUnavailable("no_battery_row") }
+                    when (surface) {
+                        IosV3Surface.SHADE -> runCatching { engine.noteUnavailable("no_shade_battery") }
+                        IosV3Surface.QS -> runCatching { engine.noteUnavailable("no_battery_row") }
+                        else -> Unit
                     }
                     continue
                 }
                 if (surface == IosV3Surface.QS) {
-                    val shadeRow = runCatching { shadeEngine?.attachedRow() }.getOrNull()
-                    if (shadeRow != null && isDescendant(shadeRow, root)) {
-                        runCatching { engine.noteUnavailable("shared_with_shade") }
+                    val shadeRootView = runCatching { shadeEngine?.attachedRootView() }.getOrNull()
+                    if (shadeRootView != null && shadeRootView === root) {
+                        // R30 fix 4: only a genuinely identical root identity is one shared row; two
+                        // structurally distinct headers each keep their own block.
+                        L.i(
+                            "v3 shared_row_proven: surface=qs header=${IosV3Identity.of(root)} " +
+                                "root=${IosV3Identity.of(shadeRootView)}"
+                        )
+                        runCatching { engine.noteUnavailable("shared_row_proven") }
                         continue
                     }
                 }
@@ -115,9 +127,14 @@ internal class IosV3Runtime(
                 val applied = runCatching { engine.applyLayout(root, placement, config) }
                     .getOrDefault(false)
                 val attachedNow = if (!applied) {
+                    val anchor = anchors[surface]
                     val result = runCatching {
-                        engine.attach(surface, root, null, placement, config)
+                        engine.attach(surface, root, anchor, placement, config)
                     }.getOrNull()
+                    if (result == AttachResult.Attached) {
+                        runCatching { engine.attachedBatteryView() }.getOrNull()
+                            ?.let { anchors[surface] = it }
+                    }
                     result == AttachResult.Attached
                 } else {
                     // Late vendor icons (Wi-Fi/mobile) can appear after the one-shot attach pass.
@@ -208,15 +225,6 @@ internal class IosV3Runtime(
             BarTint.readSurfaceTint(root).takeIf { it != 0 } ?: BarTint.fgColor(context)
         }.getOrNull() ?: return
         runCatching { engine.setTint(tint) }
-    }
-
-    private fun isDescendant(child: View, ancestor: View): Boolean {
-        var node: View? = child
-        while (node != null) {
-            if (node === ancestor) return true
-            node = node.parent as? View
-        }
-        return false
     }
 
     /**

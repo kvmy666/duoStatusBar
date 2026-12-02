@@ -37,6 +37,7 @@ import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Capabilities
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3HeaderLocator
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
@@ -1027,9 +1028,11 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         val view = when (surface) {
             IosV3Surface.HOME -> liveStatusBarRoot() ?: statusBarRoot
             IosV3Surface.KEYGUARD -> keyguardRoot ?: shadeRoot?.let { resolveKeyguardRoot(it) }
-            // Prefer the whole shade window: on AOSP 17 the header battery is GONE (vis=4) while the
-            // visible shade battery lives in the window as `battery_meter_composable_view`.
-            IosV3Surface.SHADE -> shadeRoot ?: shadeHeader
+            // R30 fix 4: the shade root is the real shade header (captured, or found structurally around
+            // a battery outside the QS containers), never the whole shade window. OOS16 has
+            // OplusQSSimpleHeader/batteryRemainingIcon (sysui-dump.txt:28633/28747); AOSP17 has
+            // split_shade_status_bar/shade_header_system_icons (last_dump.txt:142-148,211-263,272-330).
+            IosV3Surface.SHADE -> IosV3HeaderLocator.shadeRoot(shadeHeader, shadeRoot)
             IosV3Surface.QS -> app?.let { ctx ->
                 shadeRoot?.let { ContainerFinder(ctx, rom, LogOnce()).findVisibleQuickQsCluster(it) }
             }

@@ -12,6 +12,10 @@ package io.github.kvmy666.duostatusbar.hook.v3
 internal data class IosV3ProofData(
     val surface: IosV3Surface,
     val rowClass: String,
+    /** R30: `Class#id` of the structural header root the block was attached under (fix 4). */
+    val header: String = "-",
+    /** R30: `Class#id` of the nearest battery container, or `-` when the row is the header. */
+    val container: String = "-",
     val batteryClass: String,
     val batteryId: String,
     val index: Int,
@@ -47,6 +51,8 @@ internal object IosV3Proof {
     fun line(p: IosV3ProofData): String = buildString {
         append("v3 attach: surface=").append(p.surface.name.lowercase())
         append(" row=").append(p.rowClass)
+        append(" header=").append(p.header)
+        append(" container=").append(p.container)
         append(" battery=").append(p.batteryClass)
         append(" id=").append(p.batteryId)
         append(" index=").append(p.index)

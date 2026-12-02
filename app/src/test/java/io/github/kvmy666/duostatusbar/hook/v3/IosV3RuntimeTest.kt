@@ -17,6 +17,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -202,7 +203,7 @@ class IosV3RuntimeTest {
     }
 
     @Test
-    fun `a qs root containing the shade row is skipped as shared`() {
+    fun `the same root identity refuses qs with shared_row_proven`() {
         val shadeRoot = FrameLayout(context)
         val shadeRow = row()
         shadeRoot.addView(shadeRow)
@@ -220,11 +221,97 @@ class IosV3RuntimeTest {
 
         assertEquals("the shared row must not be doubled", 1, countBlocks(shadeRow))
         val qs = runtime!!.engineForTest(IosV3Surface.QS)!!
-        assertEquals("shared_with_shade", qs.snapshot().reason)
+        assertEquals("shared_row_proven", qs.snapshot().reason)
         assertTrue(
             L.recentText(),
-            L.recentText().contains("v3 attach: none surface=qs reason=shared_with_shade")
+            L.recentText().contains("v3 attach: none surface=qs reason=shared_row_proven")
         )
+        assertTrue(
+            L.recentText(),
+            L.recentText().contains("shared_row_proven")
+        )
+    }
+
+    // Fix 4: two structurally distinct headers (a shade header FrameLayout and a QS root) each attach
+    // their own block with their own per-surface X.
+    @Test
+    fun `two distinct headers each use their own placement`() {
+        val shadeRoot = FrameLayout(context)
+        val shadeRow = row()
+        shadeRoot.addView(shadeRow)
+        val qsRoot = FrameLayout(context)
+        val qsRow = row()
+        qsRoot.addView(qsRow)
+        L.clearRecentForTest()
+
+        ModeKeyController.resetForTest()
+        ModeKeyController.register(Mode.IOS, ModeFactory {
+            object : io.github.kvmy666.duostatusbar.hook.ModeRuntime {
+                override val mode = Mode.IOS
+                override fun start() = Unit
+                override fun stop() = Unit
+            }
+        })
+        ModeKeyController.enter(Mode.IOS)
+        val persistent = settings().copy(iosV3ShadeX = 10, iosV3QsX = 20)
+        val freshRegistry = ActiveRegistry()
+        registry = freshRegistry
+        val runtime = IosV3Runtime(
+            context = context,
+            registry = freshRegistry,
+            classLoader = context.classLoader,
+            systemUiPackage = "com.android.systemui",
+            family = { "oxygenos" },
+            rootFor = { surface ->
+                when (surface) {
+                    IosV3Surface.SHADE -> shadeRoot
+                    IosV3Surface.QS -> qsRoot
+                    else -> null
+                }
+            },
+            settings = { persistent },
+            beta = { true },
+            clockId = 0
+        )
+        this.runtime = runtime
+        runtime.start()
+        layout(shadeRow)
+        layout(qsRow)
+
+        val density = context.resources.displayMetrics.density
+        assertEquals(10f * density, shadeRow.translationX, 0.5f)
+        assertEquals(20f * density, qsRow.translationX, 0.5f)
+        assertEquals("each distinct header owns one block", 1, countBlocks(shadeRow))
+        assertEquals(1, countBlocks(qsRow))
+    }
+
+    // Fix 4.2: once the battery is GONE/0x0, a later attach reuses the cached anchor instead of
+    // refusing the surface or finding some other visible node.
+    @Test
+    fun `a later attach reuses the hidden battery anchor`() {
+        val home = row()
+        enterIos(
+            mapOf(
+                IosV3Surface.HOME to home,
+                IosV3Surface.KEYGUARD to null,
+                IosV3Surface.SHADE to null,
+                IosV3Surface.QS to null
+            )
+        )
+        val runtime = runtime!!
+        val engine = runtime.engineForTest(IosV3Surface.HOME)!!
+        val battery = home.getChildAt(1) as BatteryMeterView
+        assertSame(battery, engine.attachedBatteryView())
+
+        val block = findBlock(home)!!
+        home.removeView(block)
+        battery.visibility = View.GONE
+
+        runtime.attachPass()
+
+        assertEquals("only one block after the cached re-attach", 1, countBlocks(home))
+        assertSame("the adopted battery node is reused", battery, engine.attachedBatteryView())
+        assertTrue(IosV3Status.surfaces["home"]?.attached == true)
     }
 
     @Test
@@ -245,7 +332,9 @@ class IosV3RuntimeTest {
         val marginEndBefore =
             (block.layoutParams as ViewGroup.MarginLayoutParams).marginEnd
 
-        runtime.applySettings(settings().copy(iosV3HomeScale = 150, iosV3HomeX = 10))
+        // Negative X moves the end-aligned block left; a right-aligned row with no end margin cannot
+        // move right without the row-translation fallback, which is covered by the placement tests.
+        runtime.applySettings(settings().copy(iosV3HomeScale = 150, iosV3HomeX = -10))
 
         assertEquals("one block only", 1, countBlocks(home))
         assertEquals("the same view stays attached", block, findBlock(home))
@@ -290,6 +379,14 @@ class IosV3RuntimeTest {
         assertTrue(registry!!.empty)
         assertFalse(hasBlock(home))
         assertFalse(IosV3Status.active)
+    }
+
+    private fun layout(row: ViewGroup) {
+        row.measure(
+            View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(53, View.MeasureSpec.EXACTLY)
+        )
+        row.layout(0, 0, 300, 53)
     }
 
     private fun findBlock(root: View): IosBlockView? {

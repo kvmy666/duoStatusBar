@@ -471,8 +471,10 @@ class IosV3EngineTest {
         assertEquals(2, row.childCount)
     }
 
+    // R30 fix 4.2: the adopted classic anchor stays the node on the same row; a newly born visible
+    // sibling must not steal the block or the hide pass.
     @Test
-    fun `a compose battery born after a gone classic stub is followed on state`() {
+    fun `a compose battery born after a gone classic stub does not replace the anchor`() {
         val gateway = FakeGateway(raw())
         val engine = build(gateway, prover = { true })
         enterIos()
@@ -496,10 +498,9 @@ class IosV3EngineTest {
         gateway.raw = raw(level = 79)
         gateway.trigger()
 
-        assertEquals(row.indexOfChild(compose) + 1, row.indexOfChild(block))
+        assertEquals(row.indexOfChild(classic) + 1, row.indexOfChild(block))
         assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
         assertEquals(View.VISIBLE, compose.visibility)
-        assertEquals(0, compose.layoutParams.width)
         engine.stop()
     }
 
@@ -831,7 +832,8 @@ class IosV3EngineTest {
         enterIos()
         val parent = LinearLayout(context).apply { gravity = Gravity.RIGHT }
 
-        assertEquals(AttachResult.Attached, engine.attachForTest(parent, placement = IosV3Placement(2f, 1f)))
+        // A negative X grows the end margin on an end-aligned row (X is screen-right positive).
+        assertEquals(AttachResult.Attached, engine.attachForTest(parent, placement = IosV3Placement(-2f, 1f)))
         assertEquals(1, parent.childCount)
         val first = parent.getChildAt(0) as IosBlockView
 
@@ -841,7 +843,7 @@ class IosV3EngineTest {
         assertEquals(metrics.drawWidth, first.layoutParams.width)
         assertEquals(metrics.drawHeight, first.layoutParams.height)
         val margin = (first.layoutParams as android.view.ViewGroup.MarginLayoutParams).rightMargin
-        assertEquals(IosV3PlacementModel.marginPx(0, 2f, density), margin)
+        assertEquals(IosV3PlacementModel.endMarginPx(0, -2f, density), margin)
         assertEquals(IosV3PlacementModel.translationYPx(1f, density), first.translationY, 0.01f)
 
         assertEquals(AttachResult.Attached, engine.attachForTest(parent))
@@ -1045,7 +1047,7 @@ class IosV3EngineTest {
 
         val changed = engine.applyLayout(
             row,
-            IosV3Placement(10f, 0f),
+            IosV3Placement(-10f, 0f),
             IosV3LayoutConfig(simple = true, blockScale = 1.5f)
         )
 
@@ -1113,7 +1115,7 @@ class IosV3EngineTest {
         val params = block.layoutParams as android.view.ViewGroup.MarginLayoutParams
         val endBefore = params.marginEnd
 
-        assertTrue(engine.applyLayout(row, IosV3Placement(12f, 0f), config))
+        assertTrue(engine.applyLayout(row, IosV3Placement(-12f, 0f), config))
 
         assertSame(block, row.getChildAt(row.indexOfChild(battery) + 1))
         assertTrue("the changed x must move the end margin", params.marginEnd > endBefore)
@@ -1136,7 +1138,7 @@ class IosV3EngineTest {
         batteryA.layout(0, 0, 64, 53)
 
         assertTrue(engine.start())
-        val placement = IosV3Placement(12f, 0f)
+        val placement = IosV3Placement(-12f, 0f)
         val config = IosV3LayoutConfig()
         assertEquals(
             AttachResult.Attached,

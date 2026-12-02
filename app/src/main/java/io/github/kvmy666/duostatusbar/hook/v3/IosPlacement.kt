@@ -5,19 +5,24 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import io.github.kvmy666.duostatusbar.L
-import io.github.kvmy666.duostatusbar.hook.LogOnce
 import java.util.WeakHashMap
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
  * Per-surface X/Y placement (brainstorm Q4/Q7, design §8, contract R29-L1 task B).
  *
  * The settings are dp measured from the recommended place: the former stock battery position is
- * `(0, 0)` (Q4). X is applied to the row's end margin (or start margin for a start-aligned row) so a
- * right-aligned row lays the block and the siblings after it out together with the same gap; Y is a
- * translation so only the block moves. That is the owner's "the neighbours are linked to the block"
- * rule (Q7). Whether a vendor row honours margins is UNVERIFIED (R28); the applier reports the reason
- * but never claims vendor support.
+ * `(0, 0)` (Q4) and positive X is screen-right, matching the live preview. X is first applied to the
+ * row's end margin (or start margin for a start-aligned row) so a right-aligned row lays the block and
+ * the siblings after it out together with the same gap; Y is a translation so only the block moves. That
+ * is the owner's "the neighbours are linked to the block" rule (Q7).
+ *
+ * R30 fix 5: a margin is not trusted. After a real layout pass the block's on-screen x delta is compared
+ * with the requested `xDp * density` (±1 px). A row whose `onLayout` ignores margins (the vendor
+ * `EndSideContentLayout` shape) fails that check; the margin is undone and the whole row is translated,
+ * which moves the block and its linked siblings together and preserves their gaps. Every applied change
+ * logs its requested/measured/route values.
  */
 internal data class IosV3Placement(val xDp: Float, val yDp: Float) {
     companion object {
@@ -31,8 +36,32 @@ internal object IosV3PlacementModel {
     fun endAligned(gravity: Int): Boolean =
         (gravity and Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT
 
-    /** Adds `xDp` at the display density to a base margin; rounds and never goes below zero. */
+    /** Legacy additive margin helper (kept for the pure model tests). */
     fun marginPx(basePx: Int, xDp: Float, density: Float): Int {
+        if (!density.isFinite() || density <= 0f || !xDp.isFinite()) {
+            return basePx.coerceAtLeast(0)
+        }
+        val px = basePx + xDp * density
+        if (!px.isFinite()) return basePx.coerceAtLeast(0)
+        return px.roundToInt().coerceAtLeast(0)
+    }
+
+    /**
+     * Screen-right positive: on an end-aligned row the end margin shrinks as X grows (the content packs
+     * from the end), and clamps at zero. A clamped move is caught by the on-screen check and falls back
+     * to the row translation.
+     */
+    fun endMarginPx(basePx: Int, xDp: Float, density: Float): Int {
+        if (!density.isFinite() || density <= 0f || !xDp.isFinite()) {
+            return basePx.coerceAtLeast(0)
+        }
+        val px = basePx - xDp * density
+        if (!px.isFinite()) return basePx.coerceAtLeast(0)
+        return px.roundToInt().coerceAtLeast(0)
+    }
+
+    /** Screen-right positive on a start-aligned row: the start margin grows with X. */
+    fun startMarginPx(basePx: Int, xDp: Float, density: Float): Int {
         if (!density.isFinite() || density <= 0f || !xDp.isFinite()) {
             return basePx.coerceAtLeast(0)
         }
@@ -58,9 +87,6 @@ internal object IosV3PlacementModel {
         return topPx < 0f || bottomPx > barHeightPx
     }
 
-    /** The placement line is worth writing only when the block actually leaves the bar. */
-    fun shouldLog(leaveBar: Boolean): Boolean = leaveBar
-
     /** Horizontal gap between two piece rects; negative when they overlap (Q4 advanced readout). */
     fun gapPx(a: RectF, b: RectF): Float =
         maxOf(a.left, b.left) - minOf(a.right, b.right)
@@ -72,17 +98,21 @@ internal data class Applied(val applied: Boolean, val reason: String)
 /**
  * Applies and fully restores a placement on a live row child.
  *
- * The original `MarginLayoutParams` margins (start/end/left/right) and `translationY` are stored once
- * per view; every apply recomputes from those originals so repeated settings never accumulate. Only
- * the end (or start) margin is changed, and `requestLayout()` is called once and only when a margin
- * actually changed. The view is never reparented or removed (AGENTS rule 14). Keys are weak, so a
- * discarded surface cannot be kept alive by this map.
+ * The original margins, `translationY` and the row's own `translationX` are stored once per view; every
+ * apply recomputes from those originals so repeated settings never accumulate. Only the end (or start)
+ * margin is changed and `requestLayout()` is called once; the row itself is never reparented or removed.
+ * A one-shot `OnLayoutChangeListener` verifies the real on-screen delta after the layout pass. If the
+ * margin was ignored or clamped, the margin is undone and the row is translated by the requested px,
+ * moving the block and every linked sibling with it. Keys are weak, so a discarded surface cannot be
+ * kept alive by this map.
  *
- * @param surfaceKey name used in the one-shot line, set by the engine per surface.
+ * @param surfaceKey name used in the per-change placement line, set by the engine per surface.
  */
 internal class IosV3PlacementApplier(
     private val surfaceKey: String = "unknown"
 ) {
+
+    private enum class Route { NONE, MARGIN, ROW_TRANSLATION, FAILED }
 
     private class Stored(
         val startMargin: Int,
@@ -90,11 +120,30 @@ internal class IosV3PlacementApplier(
         val leftMargin: Int,
         val rightMargin: Int,
         val translationY: Float,
+        val rowTranslationX: Float,
+        var row: ViewGroup,
         var endAligned: Boolean
+    ) {
+        var requested: IosV3Placement = IosV3Placement.NONE
+        var appliedTargetPx: Int = 0
+        var appliedRoute: Route = Route.NONE
+        var lastScreenX: Int? = null
+        var proven: Boolean = false
+        var pending: Pending? = null
+        var listener: View.OnLayoutChangeListener? = null
+    }
+
+    private class Pending(
+        val baselineX: Int,
+        val expectedAbsoluteX: Int,
+        val targetPx: Int,
+        val placement: IosV3Placement,
+        val requestedXDp: Float,
+        val requestedYDp: Float,
+        var phase: Int
     )
 
     private val stored = WeakHashMap<View, Stored>()
-    private val once = LogOnce()
 
     fun apply(
         block: View,
@@ -108,76 +157,174 @@ internal class IosV3PlacementApplier(
         val density = block.resources?.displayMetrics?.density ?: 0f
         if (!density.isFinite() || density <= 0f) return Applied(false, "bad_density")
 
-        val original = stored.getOrPut(block) {
-            Stored(
-                lp.marginStart,
-                lp.marginEnd,
-                lp.leftMargin,
-                lp.rightMargin,
-                block.translationY,
-                endAligned
+        var original = stored[block]
+        if (original == null || original.row !== row) {
+            original = Stored(
+                startMargin = lp.marginStart,
+                endMargin = lp.marginEnd,
+                leftMargin = lp.leftMargin,
+                rightMargin = lp.rightMargin,
+                translationY = block.translationY,
+                rowTranslationX = row.translationX,
+                row = row,
+                endAligned = endAligned
             )
+            stored[block] = original
         }
         original.endAligned = endAligned
 
         val xDp = if (placement.xDp.isFinite()) placement.xDp else 0f
         val yDp = if (placement.yDp.isFinite()) placement.yDp else 0f
+        val targetPx = (xDp * density).roundToInt()
+
+        // A same-request apply that is still waiting for its layout must not restart the probe.
+        val waiting = original.pending
+        if (waiting != null && waiting.placement == placement && !original.proven) {
+            block.translationY = IosV3PlacementModel.translationYPx(yDp, density)
+            return Applied(true, "pending")
+        }
+
+        val referenceBase = (original.lastScreenX ?: block.onScreenX()) - original.appliedTargetPx
+        // Undo a previous row-translation fallback before measuring the new margin request.
+        runCatching { original.row.translationX = original.rowTranslationX }
+        block.translationY = IosV3PlacementModel.translationYPx(yDp, density)
 
         val marginChanged = if (endAligned) {
             applyEnd(lp, original, xDp, density)
         } else {
             applyStart(lp, original, xDp, density)
         }
+        original.requested = placement
+        original.proven = false
 
-        val translation = IosV3PlacementModel.translationYPx(yDp, density)
-        block.translationY = translation
-        if (marginChanged) block.requestLayout()
-
-        val leaveBar = IosV3PlacementModel.leavesBar(
-            block.top + translation,
-            block.bottom + translation,
-            barHeightPx
+        clearListener(block, original)
+        original.pending = Pending(
+            baselineX = referenceBase,
+            expectedAbsoluteX = referenceBase + targetPx,
+            targetPx = targetPx,
+            placement = placement,
+            requestedXDp = xDp,
+            requestedYDp = yDp,
+            phase = PHASE_MARGIN
         )
-        // One line per surface at the leaving transition; in-bar moves are silent (log noise fix).
-        if (IosV3PlacementModel.shouldLog(leaveBar)) {
-            once.once("v3-placement:$surfaceKey:leaveBar") {
-                L.i(
-                    "v3 placement: surface=$surfaceKey x=$xDp y=$yDp " +
-                        "leaveBar=yes"
-                )
-            }
+        val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            verify(block, original)
         }
-        return Applied(true, if (marginChanged) "margin" else "translation")
+        original.listener = listener
+        runCatching { row.addOnLayoutChangeListener(listener) }
+        if (marginChanged) runCatching { block.requestLayout() }
+        runCatching { row.requestLayout() }
+        return Applied(true, "margin")
     }
 
-    /** Restores every stored view exactly (margins and translation) and clears the map. Idempotent. */
+    /** True only when this exact placement was applied and its measured delta was proven. */
+    fun isProven(block: View, placement: IosV3Placement): Boolean {
+        val state = stored[block] ?: return false
+        return state.proven && state.requested == placement && block.parent === state.row
+    }
+
+    /** Restores every stored view exactly (margins, translations) and clears the map. Idempotent. */
     fun restore() {
         if (stored.isEmpty()) return
         val entries = stored.entries.map { it.key to it.value }
         stored.clear()
         for ((view, original) in entries) {
+            clearListener(view, original)
             val lp = view.layoutParams as? ViewGroup.MarginLayoutParams ?: continue
             lp.marginStart = original.startMargin
             lp.marginEnd = original.endMargin
             lp.leftMargin = original.leftMargin
             lp.rightMargin = original.rightMargin
             view.translationY = original.translationY
-            view.requestLayout()
+            runCatching { original.row.translationX = original.rowTranslationX }
+            runCatching { view.requestLayout() }
         }
     }
 
-    /** The placement currently applied to [block], relative to its stored originals (tests/app). */
-    fun current(block: View): IosV3Placement {
-        val original = stored[block] ?: return IosV3Placement.NONE
-        val lp = block.layoutParams as? ViewGroup.MarginLayoutParams ?: return IosV3Placement.NONE
-        val density = block.resources?.displayMetrics?.density ?: 0f
-        if (!density.isFinite() || density <= 0f) return IosV3Placement.NONE
-        val xPx = if (original.endAligned) {
-            lp.rightMargin - original.rightMargin
-        } else {
-            lp.leftMargin - original.leftMargin
+    /** The placement currently requested for [block] (tests/app). */
+    fun current(block: View): IosV3Placement = stored[block]?.requested ?: IosV3Placement.NONE
+
+    private fun verify(block: View, original: Stored) {
+        val pending = original.pending ?: return
+        val current = block.onScreenX()
+        val onExpected = abs(current - pending.expectedAbsoluteX) <= 1
+        when (pending.phase) {
+            PHASE_MARGIN -> {
+                if (onExpected) {
+                    finish(block, original, pending, Route.MARGIN, current - pending.baselineX)
+                    return
+                }
+                val measured = current - pending.baselineX
+                log(pending, measured, "failed", "margin_delta")
+                val lp = block.layoutParams as? ViewGroup.MarginLayoutParams
+                if (lp == null) {
+                    finish(block, original, pending, Route.FAILED, measured, "no_margin")
+                    return
+                }
+                // Undo the margin and move the whole row instead: the block and its linked siblings
+                // follow the same px, so their gaps are preserved.
+                restoreMargins(lp, original)
+                original.row.translationX = original.rowTranslationX + pending.targetPx
+                pending.phase = PHASE_FALLBACK
+                val after = block.onScreenX()
+                if (abs(after - pending.expectedAbsoluteX) <= 1) {
+                    finish(block, original, pending, Route.ROW_TRANSLATION, after - pending.baselineX)
+                } else {
+                    runCatching { original.row.requestLayout() }
+                }
+            }
+            PHASE_FALLBACK -> {
+                if (onExpected) {
+                    finish(
+                        block,
+                        original,
+                        pending,
+                        Route.ROW_TRANSLATION,
+                        current - pending.baselineX
+                    )
+                } else {
+                    finish(
+                        block,
+                        original,
+                        pending,
+                        Route.FAILED,
+                        current - pending.baselineX,
+                        "no_move"
+                    )
+                }
+            }
         }
-        return IosV3Placement(xPx / density, block.translationY / density)
+    }
+
+    private fun finish(
+        block: View,
+        original: Stored,
+        pending: Pending,
+        route: Route,
+        measured: Int,
+        reason: String = if (route == Route.MARGIN) "applied" else "margin_ignored"
+    ) {
+        clearListener(block, original)
+        original.pending = null
+        original.appliedTargetPx = pending.targetPx
+        original.appliedRoute = route
+        original.proven = route == Route.MARGIN || route == Route.ROW_TRANSLATION
+        if (original.proven) original.lastScreenX = block.onScreenX()
+        log(pending, measured, route.token, reason)
+    }
+
+    private fun clearListener(block: View, original: Stored) {
+        val listener = original.listener ?: return
+        original.listener = null
+        runCatching { original.row.removeOnLayoutChangeListener(listener) }
+    }
+
+    private fun log(pending: Pending, measured: Int, route: String, reason: String) {
+        L.i(
+            "v3 placement: surface=$surfaceKey requested=${pending.requestedXDp} " +
+                "measured=$measured route=$route reason=$reason " +
+                "x=${pending.requestedXDp} y=${pending.requestedYDp}"
+        )
     }
 
     private fun applyEnd(
@@ -187,14 +334,14 @@ internal class IosV3PlacementApplier(
         density: Float
     ): Boolean {
         var changed = false
-        val right = IosV3PlacementModel.marginPx(original.rightMargin, xDp, density)
+        val right = IosV3PlacementModel.endMarginPx(original.rightMargin, xDp, density)
         if (right != lp.rightMargin) {
             lp.rightMargin = right
             changed = true
         }
         // Keep a defined relative margin in sync; never invent DEFINED on an absolute-only params.
         if (original.endMargin != DEFAULT_MARGIN_RELATIVE) {
-            val end = IosV3PlacementModel.marginPx(original.endMargin, xDp, density)
+            val end = IosV3PlacementModel.endMarginPx(original.endMargin, xDp, density)
             if (end != lp.marginEnd) {
                 lp.marginEnd = end
                 changed = true
@@ -211,13 +358,13 @@ internal class IosV3PlacementApplier(
         density: Float
     ): Boolean {
         var changed = false
-        val left = IosV3PlacementModel.marginPx(original.leftMargin, xDp, density)
+        val left = IosV3PlacementModel.startMarginPx(original.leftMargin, xDp, density)
         if (left != lp.leftMargin) {
             lp.leftMargin = left
             changed = true
         }
         if (original.startMargin != DEFAULT_MARGIN_RELATIVE) {
-            val start = IosV3PlacementModel.marginPx(original.startMargin, xDp, density)
+            val start = IosV3PlacementModel.startMarginPx(original.startMargin, xDp, density)
             if (start != lp.marginStart) {
                 lp.marginStart = start
                 changed = true
@@ -225,6 +372,16 @@ internal class IosV3PlacementApplier(
         }
         changed = restoreEnd(lp, original) || changed
         return changed
+    }
+
+    private fun restoreMargins(
+        lp: ViewGroup.MarginLayoutParams,
+        original: Stored
+    ) {
+        lp.marginStart = original.startMargin
+        lp.marginEnd = original.endMargin
+        lp.leftMargin = original.leftMargin
+        lp.rightMargin = original.rightMargin
     }
 
     private fun restoreStart(lp: ViewGroup.MarginLayoutParams, original: Stored): Boolean {
@@ -253,8 +410,38 @@ internal class IosV3PlacementApplier(
         return changed
     }
 
+    /**
+     * On-screen x. In SystemUI the block is in a window, so this is the platform value. A view that is
+     * not attached yet (unit fixtures, the brief window before SystemUI attaches the bar) reports 0 from
+     * `getLocationOnScreen`, so fall back to the laid-out left edges plus every ancestor translation.
+     */
+    private fun View.onScreenX(): Int {
+        if (isAttachedToWindow) {
+            val location = IntArray(2)
+            getLocationOnScreen(location)
+            return location[0]
+        }
+        var x = 0f
+        var node: View? = this
+        while (node != null) {
+            x += node.left + node.translationX
+            node = node.parent as? View
+        }
+        return x.roundToInt()
+    }
+
+    private val Route.token: String
+        get() = when (this) {
+            Route.MARGIN -> "margin"
+            Route.ROW_TRANSLATION -> "row_translation"
+            Route.FAILED -> "failed"
+            Route.NONE -> "none"
+        }
+
     private companion object {
         /** `ViewGroup.MarginLayoutParams.DEFAULT_MARGIN_RELATIVE` is not public; it is Int.MIN_VALUE. */
         const val DEFAULT_MARGIN_RELATIVE = Int.MIN_VALUE
+        const val PHASE_MARGIN = 0
+        const val PHASE_FALLBACK = 1
     }
 }

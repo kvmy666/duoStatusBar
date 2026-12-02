@@ -1,0 +1,321 @@
+package io.github.kvmy666.duostatusbar.hook.v3
+
+import android.content.Context
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.L
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.math.abs
+
+/** The OOS16 `OplusQSRootView` shape: a battery inside must never be taken as the shade battery. */
+internal class OplusQSRootView(context: Context) : FrameLayout(context)
+
+/**
+ * A row whose `onLayout` ignores child margins, like the vendor `EndSideContentLayout` that only lays
+ * out its own children. X cannot move the block through a margin here, so the placement must fall back
+ * to a row translation and move the linked siblings with it (R30 fix 5).
+ */
+internal class MarginIgnoringEndSideContentLayout(context: Context) : ViewGroup(context) {
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        var width = 0
+        var height = 0
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            val params = child.layoutParams
+            val childWidth = params?.width?.takeIf { it > 0 } ?: 20
+            val childHeight = params?.height?.takeIf { it > 0 } ?: 20
+            child.measure(
+                MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(childHeight, MeasureSpec.EXACTLY)
+            )
+            width += child.measuredWidth
+            height = maxOf(height, child.measuredHeight)
+        }
+        setMeasuredDimension(
+            resolveSize(width, widthMeasureSpec),
+            resolveSize(height, heightMeasureSpec)
+        )
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        var x = 0
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            child.layout(x, 0, x + child.measuredWidth, child.measuredHeight)
+            x += child.measuredWidth
+        }
+    }
+}
+
+/**
+ * R30 fix 4/5: the shade/QS headers are separate roots identified by structure, the adopted battery is
+ * reused after we hide it, and X is proven with the on-screen delta (margin first, row translation as the
+ * fallback). Evidence: OOS16 shade header `OplusQSSimpleHeader` has its own `batteryRemainingIcon`
+ * (sysui-dump.txt:28633/28747), the QS block lives in `quick_qs_status_icons` (:36172/:36292) and
+ * AOSP17 has one `split_shade_status_bar` header with an anonymous Compose battery
+ * (last_dump.txt:142-148,211-263,272-330). Density is 420 dpi = 2.625 so 16 dp = 42 px exactly.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "420dpi")
+class IosV3HeaderPlacementTest {
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val density: Float get() = context.resources.displayMetrics.density
+
+    @Test
+    fun `density is 2_625 for the 42 px X assertions`() {
+        assertEquals(2.625f, density, 0f)
+    }
+
+    private fun rowWith(battery: View): LinearLayout {
+        val row = LinearLayout(context)
+        row.addView(battery)
+        row.addView(View(context).apply { layoutParams = ViewGroup.MarginLayoutParams(20, 20) })
+        return row
+    }
+
+    // OOS16: the shade header has its own batteryRemainingIcon; the QS battery is a different subtree
+    // and must not be picked as the shade anchor.
+    @Test
+    fun `shade uses its own header even when the window contains a qs battery`() {
+        val window = FrameLayout(context)
+        val shadeHeader = FrameLayout(context)
+        val shadeBattery = BatteryMeterView(context)
+        val shadeRow = rowWith(shadeBattery)
+        shadeHeader.addView(shadeRow)
+        val qsRoot = OplusQSRootView(context)
+        val qsBattery = BatteryMeterView(context)
+        qsRoot.addView(rowWith(qsBattery))
+        window.addView(shadeHeader)
+        window.addView(qsRoot)
+
+        val found = IosV3HeaderLocator.shadeRoot(shadeHeader, window)
+
+        assertSame(shadeHeader, found)
+    }
+
+    // Structural path: no captured header, but one subtree holds the battery outside the QS root.
+    @Test
+    fun `shade finds the header subtree structurally and never the qs container`() {
+        val window = FrameLayout(context)
+        val sharedAncestor = FrameLayout(context)
+        val shadeHeader = FrameLayout(context)
+        val shadeBattery = BatteryMeterView(context)
+        shadeHeader.addView(rowWith(shadeBattery))
+        val qsRoot = OplusQSRootView(context)
+        qsRoot.addView(rowWith(BatteryMeterView(context)))
+        sharedAncestor.addView(shadeHeader)
+        sharedAncestor.addView(qsRoot)
+        window.addView(sharedAncestor)
+
+        val found = IosV3HeaderLocator.shadeRoot(null, window)
+
+        assertSame(shadeHeader, found)
+    }
+
+    // AOSP17: the anonymous Compose battery sits in the header's icon row and has no id.
+    @Test
+    fun `anonymous compose battery makes a header structural`() {
+        val window = FrameLayout(context)
+        val header = FrameLayout(context)
+        val row = LinearLayout(context)
+        row.addView(StatusIconContainer(context))
+        row.addView(ComposeView(context))
+        header.addView(row)
+        window.addView(header)
+
+        assertTrue(IosV3HeaderLocator.hasBatteryShape(header))
+        assertSame(header, IosV3HeaderLocator.shadeRoot(null, window))
+    }
+
+    @Test
+    fun `no shade battery refuses instead of stealing the qs node`() {
+        val window = FrameLayout(context)
+        val qsRoot = OplusQSRootView(context)
+        qsRoot.addView(rowWith(BatteryMeterView(context)))
+        window.addView(qsRoot)
+
+        assertNull(IosV3HeaderLocator.shadeRoot(null, window))
+    }
+
+    // A captured "header" that is really the whole shade window must not be used when a distinct child
+    // header exists inside it (fix 4: never the whole window when a header subtree exists).
+    @Test
+    fun `whole window is not accepted as the header when a child header exists`() {
+        val window = FrameLayout(context)
+        val shadeHeader = FrameLayout(context)
+        shadeHeader.addView(rowWith(BatteryMeterView(context)))
+        val qsRoot = OplusQSRootView(context)
+        qsRoot.addView(rowWith(BatteryMeterView(context)))
+        window.addView(shadeHeader)
+        window.addView(qsRoot)
+
+        val found = IosV3HeaderLocator.shadeRoot(window, window)
+
+        assertSame(shadeHeader, found)
+    }
+
+    // Fix 4.2: an attached but GONE/0x0 anchor still describes the node we adopted.
+    @Test
+    fun `nodeFor reads a hidden battery by shape only`() {
+        val row = LinearLayout(context)
+        val battery = BatteryMeterView(context)
+        row.addView(battery)
+        battery.visibility = View.GONE
+        battery.layout(0, 0, 0, 0)
+
+        val node = IosV3BatteryFinder.nodeFor(battery, IosV3Surface.SHADE)
+
+        assertNotNull(node)
+        assertEquals(IosV3BatteryKind.CLASSIC, node!!.kind)
+        assertSame(battery, node.view)
+        assertSame(row, node.row)
+        assertFalse("a cached node is not claimed laid out", node.laidOut)
+    }
+
+    // Fix 4.3: the QS ConstraintLayout block copies the battery's constraints, not PARENT.
+    @Test
+    fun `constraint block copies the battery constraints`() {
+        val parent = ConstraintLayout(context)
+        val battery = BatteryMeterView(context)
+        battery.layoutParams = ConstraintLayout.ConstraintLayoutParams(20, 20).apply {
+            topToTop = 0x7f0a0001
+            bottomToBottom = 0x7f0a0001
+            endToEnd = 0x7f0a0002
+        }
+        parent.addView(battery)
+        val block = View(context)
+
+        val result = IosV3Inserter.insert(parent, battery, block)
+
+        assertTrue(result.inserted)
+        assertTrue(result.constrained)
+        val lp = block.layoutParams as ConstraintLayout.ConstraintLayoutParams
+        val batteryLp = battery.layoutParams as ConstraintLayout.ConstraintLayoutParams
+        assertEquals(batteryLp.topToTop, lp.topToTop)
+        assertEquals(batteryLp.bottomToBottom, lp.bottomToBottom)
+        assertEquals(batteryLp.endToEnd, lp.endToEnd)
+        assertTrue(
+            "at least one copied anchor is not PARENT",
+            lp.topToTop != 0 || lp.bottomToBottom != 0 || lp.endToEnd != 0
+        )
+    }
+
+    // Fix 5: the vendor EndSideContentLayout ignores the margin; the block and its linked siblings must
+    // still move by 16 dp = 42 px through the row translation, and every change is logged.
+    @Test
+    fun `ignored end margin falls back to moving the row and its siblings by 42 px`() {
+        L.clearRecentForTest()
+        val row = MarginIgnoringEndSideContentLayout(context)
+        val before = View(context).apply { layoutParams = ViewGroup.MarginLayoutParams(20, 20) }
+        val block = View(context).apply { layoutParams = ViewGroup.MarginLayoutParams(20, 20) }
+        val after = View(context).apply { layoutParams = ViewGroup.MarginLayoutParams(20, 20) }
+        row.addView(before)
+        row.addView(block)
+        row.addView(after)
+        layout(row, 300, 30)
+        val block0 = block.onScreenX()
+        val sibling0 = after.onScreenX()
+        val applier = IosV3PlacementApplier("home")
+
+        applier.apply(block, row, IosV3Placement(16f, 0f), endAligned = true, barHeightPx = 30)
+        layout(row, 300, 30)
+
+        assertEquals(42f, (block.onScreenX() - block0).toFloat(), 1f)
+        assertEquals(42f, (after.onScreenX() - sibling0).toFloat(), 1f)
+        val log = L.recentText()
+        assertTrue(log, log.contains("v3 placement: surface=home"))
+        assertTrue(log, log.contains("requested=16.0"))
+        assertTrue(log, log.contains("route=row_translation"))
+        assertTrue(log, log.contains("measured=42"))
+
+        applier.restore()
+        assertEquals("the row translation is restored exactly", 0f, row.translationX, 0f)
+    }
+
+    // Fix 5: a row that honours margins moves the block and the siblings by 42 px and says so.
+    @Test
+    fun `margin route proves a 42 px delta on a linear row`() {
+        L.clearRecentForTest()
+        val row = LinearLayout(context).apply { gravity = Gravity.START }
+        val block = View(context).apply { layoutParams = ViewGroup.MarginLayoutParams(20, 20) }
+        val sibling = View(context).apply { layoutParams = ViewGroup.MarginLayoutParams(20, 20) }
+        row.addView(block)
+        row.addView(sibling)
+        layout(row, 300, 30)
+        val block0 = block.onScreenX()
+        val sibling0 = sibling.onScreenX()
+        val applier = IosV3PlacementApplier("home")
+
+        applier.apply(block, row, IosV3Placement(16f, 0f), endAligned = false, barHeightPx = 30)
+        layout(row, 300, 30)
+
+        assertEquals(42f, (block.onScreenX() - block0).toFloat(), 1f)
+        assertEquals(42f, (sibling.onScreenX() - sibling0).toFloat(), 1f)
+        val log = L.recentText()
+        assertTrue(log, log.contains("route=margin"))
+        assertTrue(log, log.contains("requested=16.0"))
+        assertTrue(log, log.contains("measured=42"))
+    }
+
+    // Fix 5.2: every applied change is logged, not only the first one.
+    @Test
+    fun `two applies write two placement lines`() {
+        L.clearRecentForTest()
+        val row = LinearLayout(context).apply { gravity = Gravity.START }
+        val block = View(context).apply { layoutParams = ViewGroup.MarginLayoutParams(20, 20) }
+        row.addView(block)
+        layout(row, 300, 30)
+        val applier = IosV3PlacementApplier("home")
+
+        applier.apply(block, row, IosV3Placement(16f, 0f), endAligned = false, barHeightPx = 30)
+        layout(row, 300, 30)
+        applier.apply(block, row, IosV3Placement(8f, 0f), endAligned = false, barHeightPx = 30)
+        layout(row, 300, 30)
+
+        val lines = Regex("v3 placement: surface=home").findAll(L.recentText()).count()
+        assertEquals(2, lines)
+    }
+
+    private fun View.onScreenX(): Int {
+        if (isAttachedToWindow) {
+            val location = IntArray(2)
+            getLocationOnScreen(location)
+            return location[0]
+        }
+        // Robolectric fixtures are not attached to a window; use the same laid-out + translated x the
+        // production applier falls back to.
+        var x = 0f
+        var node: View? = this
+        while (node != null) {
+            x += node.left + node.translationX
+            node = node.parent as? View
+        }
+        return x.toInt()
+    }
+
+    private fun layout(row: ViewGroup, width: Int, height: Int) {
+        row.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+        )
+        row.layout(0, 0, width, height)
+    }
+
+    @Suppress("unused")
+    private fun absoluteDelta(a: Int, b: Int): Int = abs(a - b)
+}

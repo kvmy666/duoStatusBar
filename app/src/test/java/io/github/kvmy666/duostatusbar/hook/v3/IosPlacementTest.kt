@@ -80,7 +80,7 @@ class IosPlacementTest {
     }
 
     @Test
-    fun `end aligned margin moves the block and the earlier siblings together`() {
+    fun `a negative end margin move shifts the block and the earlier siblings together`() {
         val row = horizontal(Gravity.END)
         val a = block()
         val b = block()
@@ -95,7 +95,9 @@ class IosPlacementTest {
         val b0 = b.left
         val blk0 = blk.left
 
-        val applied = applier().apply(blk, row, IosV3Placement(8f, 0f), endAligned = true, barHeightPx = 30)
+        // X is screen-right positive: a negative X grows the end margin, moving the end-packed block
+        // (and its linked siblings) left by 16 px.
+        val applied = applier().apply(blk, row, IosV3Placement(-8f, 0f), endAligned = true, barHeightPx = 30)
 
         assertTrue(applied.applied)
         assertEquals(4 + 16, lp.rightMargin)
@@ -187,7 +189,7 @@ class IosPlacementTest {
     }
 
     @Test
-    fun `a negative x clamps at zero margin`() {
+    fun `a positive x clamps the end margin at zero`() {
         val row = horizontal(Gravity.END)
         val blk = block()
         row.addView(blk)
@@ -195,7 +197,8 @@ class IosPlacementTest {
         lp.rightMargin = 4
         layout(row, 300, 30)
 
-        applier().apply(blk, row, IosV3Placement(-8f, 0f), endAligned = true, barHeightPx = 30)
+        // Screen-right X reduces the end margin; it can never go below zero.
+        applier().apply(blk, row, IosV3Placement(8f, 0f), endAligned = true, barHeightPx = 30)
 
         assertEquals(0, lp.rightMargin)
     }
@@ -222,40 +225,34 @@ class IosPlacementTest {
         row.addView(blk)
         layout(row, 300, 30)
 
-        val applied = applier().apply(blk, row, IosV3Placement(8f, 0f), endAligned = true, barHeightPx = 30)
+        val applied = applier().apply(blk, row, IosV3Placement(-8f, 0f), endAligned = true, barHeightPx = 30)
 
         assertTrue(applied.applied)
         assertEquals(16, params(blk).rightMargin)
     }
 
+    // R30 fix 5.2: every applied change is logged after a real layout pass, not only a one-shot
+    // "left the bar" transition.
     @Test
-    fun `only leaving the bar is worth a log line`() {
-        assertFalse(IosV3PlacementModel.shouldLog(leaveBar = false))
-        assertTrue(IosV3PlacementModel.shouldLog(leaveBar = true))
-    }
-
-    @Test
-    fun `in-bar moves do not log and the leaving transition logs once`() {
+    fun `each applied change logs its requested measured route`() {
         L.clearRecentForTest()
-        val row = horizontal(Gravity.END)
+        val row = horizontal(Gravity.START)
         val blk = block()
         row.addView(blk)
         layout(row, 300, 30)
         val applier = applier()
 
-        applier.apply(blk, row, IosV3Placement(8f, 0f), endAligned = true, barHeightPx = 30)
+        applier.apply(blk, row, IosV3Placement(8f, 0f), endAligned = false, barHeightPx = 30)
         layout(row, 300, 30)
-        assertFalse("an in-bar move logged", L.recentText().contains("v3 placement"))
+        val first = L.recentText()
+        assertTrue(first, first.contains("v3 placement: surface=home"))
+        assertTrue(first, first.contains("requested=8.0"))
+        assertTrue(first, first.contains("route=margin"))
 
-        applier.apply(blk, row, IosV3Placement(8f, -5f), endAligned = true, barHeightPx = 30)
-        val leaving = L.recentText()
-        assertEquals(1, Regex("v3 placement: surface=home").findAll(leaving).count())
-        assertTrue(leaving.contains("leaveBar=yes"))
-
-        // A second leaving move on the same surface reuses the one-shot key.
-        applier.apply(blk, row, IosV3Placement(12f, -5f), endAligned = true, barHeightPx = 30)
+        applier.apply(blk, row, IosV3Placement(12f, 0f), endAligned = false, barHeightPx = 30)
+        layout(row, 300, 30)
         assertEquals(
-            1,
+            2,
             Regex("v3 placement: surface=home").findAll(L.recentText()).count()
         )
     }

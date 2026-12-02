@@ -49,10 +49,14 @@ internal class IosV3SurfaceLifecycle(
     private val reasserts = HashMap<IosV3Surface, Int>()
 
     @Synchronized
-    fun adopt(surface: IosV3Surface, root: View): IosV3Adoption {
+    fun adopt(
+        surface: IosV3Surface,
+        root: View,
+        cachedAnchor: IosV3BatteryNode? = null
+    ): IosV3Adoption {
         val existing = entries[surface]
         var hiddenFallback = false
-        val node = when (val result = IosV3BatteryFinder.find(surface, root)) {
+        val node = cachedAnchor ?: when (val result = IosV3BatteryFinder.find(surface, root)) {
             is IosV3FindResult.Found -> result.node
             is IosV3FindResult.None -> {
                 // Our own hide makes the anchor GONE, so the visible-only finder misses it. Fall back to
@@ -109,16 +113,22 @@ internal class IosV3SurfaceLifecycle(
     @Synchronized
     fun verify(surface: IosV3Surface): IosV3Adoption {
         val entry = entries[surface] ?: return IosV3Adoption.None("not_adopted")
-        var hiddenFallback = false
-        val node = when (val result = IosV3BatteryFinder.find(surface, entry.root)) {
-            is IosV3FindResult.Found -> result.node
-            is IosV3FindResult.None -> {
-                // A GONE anchor is ours, not a lost one: reuse it without restoring visibility.
-                val anchor = hiddenAnchor(entry) ?: return IosV3Adoption.None(result.reason)
-                hiddenFallback = true
-                anchor
+        // R30 fix 4.2: while the row and root are still the live adopted ones, keep the stored node even
+        // if it is now GONE/0x0 (our hide) and even if a new visible sibling appears. Only a detached or
+        // hidden/replaced row rebind adopts a different node.
+        val stored = entry.node
+        val rowLive = stored.view.parent === entry.row &&
+            isAttachedTo(stored.view, entry.root) &&
+            IosV3BatteryFinder.effectivelyVisible(entry.row, entry.root)
+        val node = if (rowLive) {
+            stored
+        } else {
+            when (val result = IosV3BatteryFinder.find(surface, entry.root)) {
+                is IosV3FindResult.Found -> result.node
+                is IosV3FindResult.None -> return adopt(surface, entry.root)
             }
         }
+        val hiddenFallback = node === stored && !IosV3BatteryFinder.effectivelyVisible(stored.view, entry.root)
         if (node.row !== entry.row) {
             // The row changed under us: adopt the new row so it owns exactly one block (no leak, no
             // gap). Do not remove the old block here: adopt keeps it until the new block is inserted.
@@ -241,6 +251,8 @@ internal class IosV3SurfaceLifecycle(
         return IosV3ProofData(
             surface = surface,
             rowClass = IosV3NodeNames.typeName(node.row),
+            header = IosV3Identity.of(entry.root),
+            container = IosV3Identity.containerOf(node, entry.root),
             batteryClass = IosV3NodeNames.typeName(node.view),
             batteryId = node.idName,
             index = parent?.indexOfChild(entry.block) ?: -1,
