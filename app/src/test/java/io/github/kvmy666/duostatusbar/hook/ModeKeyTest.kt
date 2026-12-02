@@ -293,6 +293,38 @@ class ModeKeyTest {
     }
 
     @Test
+    fun `ios to off to duo without a factory then off leaves no v3 owner and is a final no-op`() {
+        // R30 fix 7 regression contract: stopping v3 (IOS -> OFF), trying DUO with no factory, then
+        // OFF must stop the v3 runtime once, leave no registry leftovers and end OFF; a second OFF
+        // enter is a no-op. If this holds, leaveV3 needs no change.
+        val key = ModeKey()
+        val v3 = FakeRuntime(Mode.IOS)
+        key.register(Mode.IOS, FakeFactory(v3))
+
+        val entered = key.enter(Mode.IOS)
+        assertTrue(entered.built)
+        assertEquals(1, v3.starts)
+
+        val off = key.enter(Mode.OFF)
+        assertTrue(off.stopped)
+        assertTrue(off.leftovers.isEmpty())
+        assertEquals(1, v3.stops)
+        assertEquals(Mode.OFF, key.current())
+
+        val duo = key.enter(Mode.DUO)
+        assertEquals("no_factory", duo.error)
+        assertTrue(duo.leftovers.isEmpty())
+        assertEquals(Mode.OFF, key.current())
+
+        val again = key.enter(Mode.OFF)
+        assertFalse(again.stopped)
+        assertFalse(again.built)
+        assertTrue(again.leftovers.isEmpty())
+        assertEquals(1, v3.stops)
+        assertEquals(Mode.OFF, key.current())
+    }
+
+    @Test
     fun `production DuoHook registers the ios factory but never constructs the v3 engine`() {
         val code = duoHookSource().readText()
         assertFalse("DuoHook must not construct an engine", code.contains("IosV3Engine"))

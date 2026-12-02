@@ -86,6 +86,16 @@ class IosStatusIconRefreshTest {
     }
 
     @Test
+    fun `only a fresh non-samsung activation requests the extra pass`() {
+        // R30 fix 7: a fresh V2 activation after v3 stopped must repaint the already-bound leaves on
+        // OxygenOS, but a settings tick (synchronous=false) must not, and Samsung keeps its cadence.
+        assertTrue(shouldRequestActivation("oxygenos", synchronous = true))
+        assertFalse(shouldRequestActivation("oxygenos", synchronous = false))
+        assertFalse(shouldRequestActivation("samsung", synchronous = true))
+        assertFalse(shouldRequestActivation("samsung", synchronous = false))
+    }
+
+    @Test
     fun `a refresh after the map is ready replaces a previously stock icon`() {
         // A loader that served stock before the map existed and glyphs afterwards.
         class FakeLoader {

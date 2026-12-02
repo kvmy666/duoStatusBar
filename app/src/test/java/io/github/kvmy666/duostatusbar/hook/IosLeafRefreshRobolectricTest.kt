@@ -7,6 +7,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.L
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -113,6 +114,32 @@ class IosLeafRefreshRobolectricTest {
                 it == "ios v2 leaves: family=samsung leaves=2 reloaded=1 failed=0 skipped=1 " +
                     "roles=wifi:1,cell:1,label:0"
             }
+        )
+    }
+
+    @Test
+    fun `a fresh oxygenos activation reloads an already bound leaf`() {
+        // R30 fix 7: after v3 stops and V2 activates again, the map is published but the leaf bound
+        // before it still holds stock. The activation pass must clear and re-ask Resources.
+        val root = FrameLayout(context)
+        val wifi = RecordingView(context).apply { id = 0x7f0a0001 }
+        IosLeafBinds.roleForTest(wifi, "wifi_signal")
+        IosLeafBinds.recordForTest(wifi, 42)
+        root.addView(wifi)
+
+        IosStatusIconRefresh.bindRoots { listOf(root) }
+        L.clearRecentForTest()
+        IosStatusIconRefresh.requestActivation("oxygenos")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf("drawable:null", "resource:42"), wifi.calls)
+        val log = L.recentText()
+        assertTrue(
+            "expected the activation refresh line, got $log",
+            log.contains(
+                "ios v2 refresh: family=oxygenos pass=activation " +
+                    "leaves=1 reloaded=1 failed=0 skipped=0"
+            )
         )
     }
 

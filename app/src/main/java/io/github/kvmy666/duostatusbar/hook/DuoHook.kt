@@ -1168,6 +1168,13 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // onPublished request from a synchronous engine build.
             runCatching { IosStatusIconRefresh.request(rom.id) }
                 .onFailure { IosV2Log.failureOnce("duohook.refresh.activate", it) }
+            // R30 fix 7: a fresh non-Samsung activation (the route was not already V2, e.g. beta off
+            // after v3 stopped) publishes the map but never reloads the leaves bound before it. Repaint
+            // them once; a settings tick and Samsung keep their existing cadence.
+            if (shouldRequestActivation(rom.id, synchronous)) {
+                runCatching { IosStatusIconRefresh.requestActivation(rom.id) }
+                    .onFailure { IosV2Log.failureOnce("duohook.refresh.activation", it) }
+            }
             Breadcrumb.step("ios:v2-active")
             // R6/D13/D14: a successful activation clears any earlier route refusal.
             IosAvailability.routeFailed = false

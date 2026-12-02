@@ -36,6 +36,14 @@ internal fun isSignalSlot(slot: String?): Boolean {
 }
 
 /**
+ * R30 fix 7: only a fresh non-Samsung activation (the route was not already V2) needs the extra leaf
+ * repaint pass. A settings tick after V2 is already live passes `synchronous=false`, and Samsung owns
+ * its own request cadence, so neither asks for the activation pass.
+ */
+internal fun shouldRequestActivation(family: String, synchronous: Boolean): Boolean =
+    synchronous && family != "samsung"
+
+/**
  * R17C: reloads the mapped, signal or glyph targets. A reload that throws counts as failed and the
  * pass continues, so one bad view can never stop the rest of the bar from picking up the published
  * map. [force] is the last-resort pass that refreshes every collected status target (see [runPosted]).
@@ -83,6 +91,14 @@ internal object IosStatusIconRefresh : IosDiagnosticSource {
     private var rootsProvider: (() -> List<View>)? = null
 
     private val pending = AtomicBoolean(false)
+
+    /**
+     * R30 fix 7: the family of the next posted pass when it was requested by a fresh activation. It is
+     * consumed by [runPosted] so the activation line is logged once per coalesced pass and the frozen
+     * Samsung counters stay untouched.
+     */
+    @Volatile
+    private var pendingActivationFamily: String? = null
 
     @Volatile
     private var requests = 0
@@ -153,9 +169,37 @@ internal object IosStatusIconRefresh : IosDiagnosticSource {
         }
     }
 
+    /**
+     * R30 fix 7: one coalesced repaint pass on a fresh V2 activation for a non-Samsung family.
+     *
+     * A fresh activation after v3 stopped publishes the resource map but the Wi-Fi/cell leaves bound
+     * before it still hold their stock drawables; unlike Samsung's `StatusBarIconView`, nothing else
+     * reloads them, so the bar stays stock until a System UI restart. The caller gates this with
+     * [shouldRequestActivation], so a settings tick never reaches it. Samsung keeps [request].
+     */
+    fun requestActivation(family: String) {
+        if (family == FAMILY) return
+        try {
+            pendingActivationFamily = family
+            if (!pending.compareAndSet(false, true)) return
+            try {
+                handler.post { runPosted() }
+            } catch (t: Throwable) {
+                pending.set(false)
+                pendingActivationFamily = null
+                IosV2Log.failureOnce("refresh.postActivation", t)
+            }
+        } catch (t: Throwable) {
+            pendingActivationFamily = null
+            IosV2Log.failureOnce("refresh.requestActivation", t)
+        }
+    }
+
     /** The posted body; package-visible for a test seam, but every Android call is guarded. */
     internal fun runPosted() {
         pending.set(false)
+        val activationFamily = pendingActivationFamily
+        pendingActivationFamily = null
         try {
             lastMode = if (IosResourceEngine.isActive) "live" else "stock"
             val provider = rootsProvider
@@ -186,6 +230,17 @@ internal object IosStatusIconRefresh : IosDiagnosticSource {
             } catch (t: Throwable) {
                 IosV2Log.failureOnce("refresh.leafPass", t)
                 RefreshResult(0, 0, 0)
+            }
+            if (activationFamily != null) {
+                // R30 fix 7: the activation pass has its own line and leaves the frozen Samsung
+                // counters/diagnostics untouched. Logcat only: a healthy OxygenOS boot also activates
+                // V2 freshly, so a diagnostic dump line here would grow the frozen OOS baseline.
+                L.i(
+                    "ios v2 refresh: family=$activationFamily pass=activation " +
+                        "leaves=${collected.leafCount} reloaded=${leafResult.reloaded} " +
+                        "failed=${leafResult.failed} skipped=${collected.leafSkipped}"
+                )
+                return
             }
             lastFallback = fallback
             lastIcons = result.icons
