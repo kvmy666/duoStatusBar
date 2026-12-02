@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -190,6 +191,10 @@ fun GlassSlider(
     onValueChange: (Float) -> Unit
 ) {
     val backdrop = LocalGlassBackdrop.current
+    // A pointer gesture keeps the lambda captured when its coroutine started, and the slider is
+    // reused by every preview surface with identical keys, so the raw parameter would stay bound to
+    // the surface that was selected first. Read the latest callback at gesture time instead.
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
     if (backdrop == null) {
         // Fallback limitation: the Material Slider keeps its own whole-track drag. Replacing it
         // with the thumb-only hit target would duplicate the whole glass slider; left as-is only
@@ -218,7 +223,7 @@ fun GlassSlider(
                 progressBarRangeInfo = ProgressBarRangeInfo(value, range, steps)
                 if (enabled) {
                     setProgress { target ->
-                        onValueChange(target.coerceIn(range.start, range.endInclusive))
+                        currentOnValueChange(target.coerceIn(range.start, range.endInclusive))
                         true
                     }
                 }
@@ -319,7 +324,7 @@ fun GlassSlider(
                             detectTapGestures { offset ->
                                 val newValue = sliderValueAt(offset.x, trackWidth.roundToInt(), thumbPx, range.start, range.endInclusive, steps)
                                 dragFraction = ((newValue - range.start) / span).coerceIn(0f, 1f)
-                                onValueChange(newValue)
+                                currentOnValueChange(newValue)
                             }
                         }
                         launch {
@@ -329,14 +334,14 @@ fun GlassSlider(
                                     val travel = (trackWidth - thumbPx).coerceAtLeast(1f)
                                     dragFraction = (offset.x / travel).coerceIn(0f, 1f)
                                     val snapped = snapFraction(dragFraction)
-                                    onValueChange(range.start + snapped * span)
+                                    currentOnValueChange(range.start + snapped * span)
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
                                     val travel = (trackWidth - thumbPx).coerceAtLeast(1f)
                                     dragFraction = (dragFraction + dragAmount / travel).coerceIn(0f, 1f)
                                     val snapped = snapFraction(dragFraction)
-                                    onValueChange(range.start + snapped * span)
+                                    currentOnValueChange(range.start + snapped * span)
                                 },
                                 onDragEnd = { dragging = false },
                                 onDragCancel = { dragging = false }

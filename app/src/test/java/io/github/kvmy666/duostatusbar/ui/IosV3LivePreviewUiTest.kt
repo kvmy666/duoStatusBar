@@ -1,18 +1,26 @@
 package io.github.kvmy666.duostatusbar.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -139,5 +147,93 @@ class IosV3LivePreviewUiTest {
 
         compose.onNodeWithText("Back").performClick()
         assertEquals(1, backCount)
+    }
+
+    @Test
+    fun `scale slider writes the selected surface after a tab switch, not home`() {
+        var latest by mutableStateOf(DuoSettings(iosV3Mode = DuoPrefs.IOS_V3_SIMPLE))
+        compose.setContent {
+            CompositionLocalProvider(LocalGlassBackdrop provides rememberLayerBackdrop()) {
+                IosV3LivePreviewScreen(
+                    settings = latest,
+                    onUpdate = { latest = it },
+                    onBack = {},
+                    moduleDump = ""
+                )
+            }
+        }
+
+        // Simple mode has X (0), Y (1) and Block size (2); drive the glass pointer path, not
+        // semantics. Touching HOME first starts that slider's pointer coroutine, which is the state
+        // the device is in when the user switches tabs: the stale callback only shows up afterwards.
+        val homeScale = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))[2]
+        homeScale.performScrollTo()
+        homeScale.performTouchInput {
+            click(Offset(width * 0.25f, height / 2f))
+        }
+        compose.waitForIdle()
+        assertNotEquals("sanity: HOME's own scale slider still works", 100, latest.iosV3HomeScale)
+
+        compose.onNodeWithText("Back to recommended").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals("reset before the tab switch", 100, latest.iosV3HomeScale)
+
+        compose.onNodeWithText("Lock screen").performScrollTo().performClick()
+        compose.waitForIdle()
+
+        val scaleSlider = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))[2]
+        scaleSlider.performScrollTo()
+        scaleSlider.performTouchInput {
+            click(Offset(width * 0.75f, height / 2f))
+        }
+        compose.waitForIdle()
+
+        assertNotEquals(
+            "the selected surface's scale must move",
+            100,
+            latest.iosV3KeyguardScale
+        )
+        assertEquals("home must not move from a keyguard slider", 100, latest.iosV3HomeScale)
+    }
+
+    @Test
+    fun `x slider on the lock screen writes keyguard x, not home x`() {
+        var latest by mutableStateOf(DuoSettings(iosV3Mode = DuoPrefs.IOS_V3_SIMPLE))
+        compose.setContent {
+            CompositionLocalProvider(LocalGlassBackdrop provides rememberLayerBackdrop()) {
+                IosV3LivePreviewScreen(
+                    settings = latest,
+                    onUpdate = { latest = it },
+                    onBack = {},
+                    moduleDump = ""
+                )
+            }
+        }
+
+        // Start HOME's X pointer coroutine, then reset so the boundary is unambiguous.
+        val homeX = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))[0]
+        homeX.performScrollTo()
+        homeX.performTouchInput {
+            click(Offset(width * 0.25f, height / 2f))
+        }
+        compose.waitForIdle()
+        assertNotEquals("sanity: HOME's own X slider still works", 0, latest.iosV3HomeX)
+
+        compose.onNodeWithText("Back to recommended").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals("reset before the tab switch", 0, latest.iosV3HomeX)
+
+        compose.onNodeWithText("Lock screen").performScrollTo().performClick()
+        compose.waitForIdle()
+
+        val xSlider = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))[0]
+        xSlider.performScrollTo()
+        xSlider.performTouchInput {
+            click(Offset(width * 0.75f, height / 2f))
+        }
+        compose.waitForIdle()
+
+        assertNotEquals("the selected surface's X must move", 0, latest.iosV3KeyguardX)
+        assertEquals("home X must not move from a keyguard slider", 0, latest.iosV3HomeX)
     }
 }
