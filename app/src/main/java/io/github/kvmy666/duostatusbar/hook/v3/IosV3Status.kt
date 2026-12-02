@@ -4,7 +4,15 @@ package io.github.kvmy666.duostatusbar.hook.v3
 internal data class IosV3SurfaceStatus(
     val attached: Boolean,
     val reason: String,
-    val creations: Int
+    val creations: Int,
+    /** R29: the engine's last hide routes, keyed by piece (`battery`/`wifi`/`mobile`/`data`). */
+    val hideRoutes: Map<String, String> = emptyMap(),
+    /** R29: every named hide refusal from the last pass, so the verdict can fail honestly. */
+    val hideFailures: List<String> = emptyList(),
+    /** R29: where the block's tint came from (`seed`/`receiver`/`none`). */
+    val tintSource: String = "none",
+    /** R29: the engine's last proof verdict (`ok`, `failed:<reason>` or `unavailable`). */
+    val proof: String = "unavailable"
 )
 
 /**

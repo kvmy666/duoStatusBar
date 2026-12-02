@@ -54,7 +54,15 @@ internal data class IosV3EngineSnapshot(
     val attached: Boolean,
     val reason: String,
     /** R29: the number of blocks this engine created, surfaced to the diagnostics verdict. */
-    val creations: Int
+    val creations: Int,
+    /** R29: the engine's last hide routes, keyed by piece (`battery`/`wifi`/`mobile`/`data`). */
+    val hideRoutes: Map<String, String> = emptyMap(),
+    /** R29: every named hide refusal from the last pass, so the verdict can fail honestly. */
+    val hideFailures: List<String> = emptyList(),
+    /** R29: where the block's tint came from (`seed`/`receiver`/`none`). */
+    val tintSource: String = "none",
+    /** R29: the engine's last proof verdict (`ok`, `failed:<reason>` or `unavailable`). */
+    val proof: String = "unavailable"
 )
 
 /** Closed outcome of an [IosV3Engine.attach] call. */
@@ -383,7 +391,11 @@ internal class IosV3Engine(
         hideActive = hideActive,
         attached = attached,
         reason = reason,
-        creations = creations
+        creations = creations,
+        hideRoutes = hideRoutesSnapshot,
+        hideFailures = hideFailuresSnapshot,
+        tintSource = tintSourceSnapshot,
+        proof = lastProof?.verdict ?: "unavailable"
     )
 
     /**

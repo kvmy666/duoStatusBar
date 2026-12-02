@@ -171,7 +171,11 @@ internal class IosV3Runtime(
             published[surface.name.lowercase()] = IosV3SurfaceStatus(
                 attached = snapshot.attached,
                 reason = snapshot.reason,
-                creations = snapshot.creations
+                creations = snapshot.creations,
+                hideRoutes = snapshot.hideRoutes,
+                hideFailures = snapshot.hideFailures,
+                tintSource = snapshot.tintSource,
+                proof = snapshot.proof
             )
         }
         IosV3Status.publish(published)

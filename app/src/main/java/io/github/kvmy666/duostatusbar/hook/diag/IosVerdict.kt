@@ -19,6 +19,9 @@ internal object IosVerdict {
 
     private val CORE = listOf("wifi", "cell", "label", "battery")
 
+    /** The pieces v3 must draw; the label leaf is optional (an absent label is stock, not a failure). */
+    private val V3_REQUIRED = listOf("wifi", "cell", "battery")
+
     fun evaluate(facts: IosVerdictFacts): IosVerdictResult {
         val route = IosDiagFormat.routeToken(facts.route)
         return when {
@@ -89,10 +92,20 @@ internal object IosVerdict {
         val surfacesOk = required.all { surfaces[it] == "ok" }
 
         val byName = pieces(facts)
-        val piecesOk = byName.values.all { piece ->
+        val piecesOk = V3_REQUIRED.all { name ->
+            val piece = byName[name]
             piece != null && IosDiagFormat.pieceValue(piece, false) == "ok"
         }
-        val readersOk = IosDiagFormat.readersOk(facts.readers)
+        // The label reader is only required while the label piece is actually drawn; an absent label
+        // with a `none` reader is the stock state and must not block `works`.
+        val labelDrawn = byName["label"]?.let {
+            IosDiagFormat.pieceValue(it, false) == "ok"
+        } == true
+        val readersOk = if (labelDrawn) {
+            IosDiagFormat.readersOk(facts.readers)
+        } else {
+            IosDiagFormat.readersOkCore(facts.readers)
+        }
         val tintOk = IosDiagFormat.tintValue(facts) == "ok"
 
         if (surfacesOk && facts.hide == "proven" && piecesOk && readersOk && tintOk) {
@@ -106,11 +119,13 @@ internal object IosVerdict {
             return result(facts, "degraded", "proof_not_ready")
         }
         if (!tintOk) return result(facts, "degraded", "tint_missing")
-        val pieceFailed = byName.values.any { piece ->
+        val pieceFailed = V3_REQUIRED.any { name ->
+            val piece = byName[name]
             piece == null || IosDiagFormat.pieceValue(piece, false) == "failed"
         }
         if (pieceFailed) return result(facts, "degraded", "proof_failed")
-        val pieceStock = byName.values.any { piece ->
+        val pieceStock = V3_REQUIRED.any { name ->
+            val piece = byName[name]
             piece == null || IosDiagFormat.pieceValue(piece, false) == "stock"
         }
         if (pieceStock) return result(facts, "degraded", "stock_unreadable")

@@ -188,10 +188,30 @@ class IosVerdictTest {
 
     @Test
     fun `v3 with a stock piece is degraded`() {
-        val facts = withPiece(baseV3(), "label", IosPieceFact("label", 0, 1, false, false, 0, 0))
+        val facts = withPiece(baseV3(), "cell", IosPieceFact("cell", 0, 1, false, false, 0, 0))
         val result = IosVerdict.evaluate(facts)
         assertEquals("degraded", result.device)
         assertEquals("stock_unreadable", result.reason)
+    }
+
+    @Test
+    fun `v3 with an absent label and a none label reader is still works`() {
+        val facts = withPiece(
+            baseV3().copy(readers = IosReadersFact("live", "live", "live", "none", 2)),
+            "label",
+            IosPieceFact("label", 0, 1, false, false, 0, 0)
+        )
+        val result = IosVerdict.evaluate(facts)
+        assertEquals("works", result.device)
+        assertEquals("none", result.reason)
+    }
+
+    @Test
+    fun `v3 with a stale core reader is degraded`() {
+        val facts = baseV3().copy(readers = IosReadersFact("stale", "live", "live", "stock", 2))
+        val result = IosVerdict.evaluate(facts)
+        assertEquals("degraded", result.device)
+        assertEquals("reader_stale", result.reason)
     }
 
     @Test

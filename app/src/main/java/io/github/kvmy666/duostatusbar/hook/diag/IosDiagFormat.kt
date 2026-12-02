@@ -279,6 +279,13 @@ internal object IosDiagFormat {
 
     internal fun readersOk(r: IosReadersFact): Boolean = readerValues(r).all { it == "ok" }
 
+    /** The three readers every v3 row needs; the optional label reader is checked separately. */
+    internal fun readersOkCore(r: IosReadersFact): Boolean = listOf(
+        readerValue("wifi", r.wifi),
+        readerValue("cell", r.cell),
+        readerValue("battery", r.battery)
+    ).all { it == "ok" }
+
     internal fun readersField(r: IosReadersFact): String = listOf(
         "wifi" to r.wifi,
         "cell" to r.cell,

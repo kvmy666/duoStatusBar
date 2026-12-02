@@ -245,8 +245,87 @@ class IosDiagBlockTest {
         assertTrue("verdict: $verdict", verdict!!.contains("route=v3"))
         assertTrue(
             "the v3 statuses must drive the surfaces field, not the v2 facts: $verdict",
-            verdict.contains("surfaces=home:ok,keyguard:unmeasured,shade:failed,qs:unmeasured")
+            verdict.contains("surfaces=home:ok,keyguard:unmeasured,shade:failed,qs:na")
         )
+    }
+
+    /** The final AOSP emulator's v3 surface facts: three attached surfaces and a QS refusal. */
+    private fun publishEmulatorV3(
+        proof: String = "ok",
+        hideFailures: List<String> = emptyList()
+    ) {
+        val routes = mapOf(
+            "battery" to "compose",
+            "wifi" to "view",
+            "mobile" to "view",
+            "data" to "none"
+        )
+        fun attachedStatus(): IosV3SurfaceStatus = IosV3SurfaceStatus(
+            attached = true,
+            reason = "anchor_hidden",
+            creations = 1,
+            hideRoutes = routes,
+            hideFailures = hideFailures,
+            tintSource = "seed",
+            proof = proof
+        )
+        IosV3Status.publish(
+            mapOf(
+                "home" to attachedStatus(),
+                "keyguard" to attachedStatus(),
+                "shade" to attachedStatus(),
+                "qs" to IosV3SurfaceStatus(
+                    attached = false,
+                    reason = "no_battery_row",
+                    creations = 0
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `the v3 proof facts make the emulator dump works`() {
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        publishEmulatorV3()
+        IosDiagBlock.setReadersForTest(IosReadersFact("live", "live", "live", "none", 2))
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("aosp"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertTrue(
+            "the v3 proof must drive the verdict: $verdict",
+            verdict!!.contains("route=v3 beta=on device=works")
+        )
+        assertTrue(
+            "surfaces: $verdict",
+            verdict.contains("surfaces=home:ok,keyguard:ok,shade:ok,qs:na")
+        )
+        assertTrue("hide: $verdict", verdict.contains("hide=proven"))
+        assertTrue(
+            "pieces: $verdict",
+            verdict.contains("pieces=wifi:ok,cell:ok,label:stock,battery:ok")
+        )
+        assertTrue("tint: $verdict", verdict.contains("tint=ok"))
+        assertTrue("reason: $verdict", verdict.contains("reason=none"))
+    }
+
+    @Test
+    fun `a failed v3 proof is never works`() {
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        publishEmulatorV3(proof = "failed:battery:hide_threw", hideFailures = listOf("battery:hide_threw"))
+        IosDiagBlock.setReadersForTest(IosReadersFact("live", "live", "live", "none", 2))
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("aosp"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertFalse("a failed v3 proof must not be works: $verdict", verdict!!.contains("device=works"))
+        assertTrue("the hide must read failed: $verdict", verdict.contains("hide=failed"))
     }
 
     @Test

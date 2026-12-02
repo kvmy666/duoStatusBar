@@ -59,6 +59,12 @@ internal object IosDiagBlock {
     /** The surfaces the v3 verdict reports; the v3 status map uses the same names. */
     private val V3_SURFACES = listOf("home", "keyguard", "shade", "qs")
 
+    /** The v3 surfaces whose block must be attached for the route to be proven. */
+    private val V3_REQUIRED_SURFACES = listOf("home", "keyguard", "shade")
+
+    /** Hide routes that prove the stock piece was replaced rather than left as stock. */
+    private val V3_VISIBLE_ROUTES = setOf("view", "compose", "blacklist")
+
     /** One surface's generation state; the weak root reference is why a bar tree is never leaked. */
     private class SurfaceEntry {
         var rootRef: WeakReference<View>? = null
@@ -356,6 +362,11 @@ internal object IosDiagBlock {
         }
     } catch (_: Throwable) {
         storedModule()
+    }
+
+    /** Test seam: publish the readers fact the verdict should consume, without a live device read. */
+    internal fun setReadersForTest(fact: IosReadersFact) {
+        lastReaders = fact
     }
 
     fun resetForTest() {
@@ -668,16 +679,84 @@ internal object IosDiagBlock {
     /**
      * Maps one published v3 surface status onto the verdict vocabulary. A missing status was never
      * published (unmeasured); a missing battery row/node or a row shared with the shade is an expected
-     * refusal on this image (unmeasured); every other refusal is a real failure.
+     * refusal on the required surfaces (unmeasured) and on QS is not applicable at all, so `works`
+     * stays reachable; every other refusal is a real failure.
      */
-    private fun v3SurfaceState(status: IosV3SurfaceStatus?): String {
+    private fun v3SurfaceState(name: String, status: IosV3SurfaceStatus?): String {
         if (status == null) return "unmeasured"
         if (status.attached) return "ok"
         return when (status.reason) {
-            "no_battery_row", "no_battery_node", "shared_with_shade" -> "unmeasured"
+            "no_battery_row", "no_battery_node", "shared_with_shade" ->
+                if (name == "qs") "na" else "unmeasured"
             else -> "failed"
         }
     }
+
+    /** The v3 hide aggregate: a named hide refusal or a failed proof wins over a clean pass. */
+    private fun v3Hide(statuses: List<IosV3SurfaceStatus>): String {
+        if (statuses.isEmpty()) return "none"
+        val failed = statuses.any { status ->
+            status.hideFailures.isNotEmpty() || status.proof.startsWith("failed")
+        }
+        return if (failed) "failed" else "proven"
+    }
+
+    /**
+     * Builds the v3 pieces from the engine's own hide routes. A piece is visible when any attached
+     * required surface routed its stock node away; an absent piece (`none`/`no_visible_node`) is stock,
+     * not a failure. The battery carries the installed/installs contract the verdict requires.
+     */
+    private fun v3Pieces(statuses: List<IosV3SurfaceStatus>): List<IosPieceFact> {
+        val mapping = listOf(
+            "wifi" to "wifi",
+            "cell" to "mobile",
+            "label" to "data",
+            "battery" to "battery"
+        )
+        return mapping.map { (piece, key) ->
+            val visible = statuses.any { status -> status.hideRoutes[key] in V3_VISIBLE_ROUTES }
+            if (piece == "battery") {
+                val failures = if (statuses.any { status ->
+                        status.hideFailures.any { it.startsWith("battery") }
+                    }
+                ) {
+                    1
+                } else {
+                    0
+                }
+                IosPieceFact(
+                    piece = piece,
+                    resolved = 1,
+                    total = 1,
+                    visible = visible,
+                    installed = visible,
+                    installs = if (visible) 1 else 0,
+                    failures = failures
+                )
+            } else {
+                IosPieceFact(
+                    piece = piece,
+                    resolved = 1,
+                    total = 1,
+                    visible = visible,
+                    installed = false,
+                    installs = 0,
+                    failures = 0
+                )
+            }
+        }
+    }
+
+    /** `ok` only when at least one required surface attached and every attached one captured a tint. */
+    private fun v3Tint(statuses: List<IosV3SurfaceStatus>): String =
+        if (statuses.isNotEmpty() && statuses.all {
+                it.tintSource.isNotBlank() && it.tintSource != "none"
+            }
+        ) {
+            "ok"
+        } else {
+            "missing"
+        }
 
     private fun culpritOf(view: View): String {
         val name = try {
@@ -857,10 +936,16 @@ internal object IosDiagBlock {
             activeFamily.isNotEmpty() && installed -> "v2"
             else -> "none"
         }
-        val supported = try {
-            CapabilityTable.legacyGate(family, "engine")
-        } catch (_: Throwable) {
-            false
+        // The beta opt-in is the v3 capability override: once the v3 route is live, the frozen V2
+        // capability table no longer decides whether the run is supported.
+        val supported = if (route == "v3") {
+            true
+        } else {
+            try {
+                CapabilityTable.legacyGate(family, "engine")
+            } catch (_: Throwable) {
+                false
+            }
         }
         val iosRequested = settings?.iosMode == true
         val readers = lastReaders ?: run {
@@ -872,6 +957,25 @@ internal object IosDiagBlock {
             readerData(context, settings, scans, stocks).fact
         }
 
+        // A v3 report must use the engine's own per-surface outcome, not the v2 inventory: a surface
+        // that refused before attaching has no v2 core row to prove it either way.
+        val v3SurfaceStatuses = if (route == "v3") {
+            try {
+                IosV3Status.surfaces
+            } catch (_: Throwable) {
+                emptyMap()
+            }
+        } else {
+            emptyMap()
+        }
+        val v3Attached = if (route == "v3") {
+            V3_REQUIRED_SURFACES.mapNotNull { name ->
+                v3SurfaceStatuses[name]?.takeIf { it.attached }
+            }
+        } else {
+            emptyList()
+        }
+
         val coverage = try {
             IosResourceEngine.coverageForDiagnostics
         } catch (_: Throwable) {
@@ -881,25 +985,29 @@ internal object IosDiagBlock {
         val visibleMobile = scans.sumOf { scan ->
             scan.slots.count { it.fact.role == "mobile" && it.fact.drawable.contains("Ios") }
         }
-        val pieces = listOf("wifi", "cell", "label", "battery").map { name ->
-            val cov = byPiece[name]
-            val visible = when (name) {
-                "wifi" -> anyIos(scans, "wifi")
-                "cell" -> visibleMobile > 0 && readers.subs <= visibleMobile
-                "label" -> anyIos(scans, "data")
-                "battery" -> anyIos(scans, "battery")
-                else -> false
+        val pieces = if (route == "v3") {
+            v3Pieces(v3Attached)
+        } else {
+            listOf("wifi", "cell", "label", "battery").map { name ->
+                val cov = byPiece[name]
+                val visible = when (name) {
+                    "wifi" -> anyIos(scans, "wifi")
+                    "cell" -> visibleMobile > 0 && readers.subs <= visibleMobile
+                    "label" -> anyIos(scans, "data")
+                    "battery" -> anyIos(scans, "battery")
+                    else -> false
+                }
+                val counts = if (name == "battery") batteryCounts() else 0 to 0
+                IosPieceFact(
+                    piece = name,
+                    resolved = cov?.resolved ?: 0,
+                    total = cov?.total ?: 0,
+                    visible = visible,
+                    installed = name == "battery" && installed,
+                    installs = counts.first,
+                    failures = counts.second
+                )
             }
-            val counts = if (name == "battery") batteryCounts() else 0 to 0
-            IosPieceFact(
-                piece = name,
-                resolved = cov?.resolved ?: 0,
-                total = cov?.total ?: 0,
-                visible = visible,
-                installed = name == "battery" && installed,
-                installs = counts.first,
-                failures = counts.second
-            )
         }
 
         val doubled = ArrayList<String>(2)
@@ -935,25 +1043,12 @@ internal object IosDiagBlock {
 
         val tint = when (route) {
             "v2" -> "na"
-            "v3" -> if (ordered.all { surface ->
-                    tints.any { it.surface == surface.name && it.color != "none" }
-                }) {
-                "ok"
-            } else {
-                "missing"
-            }
+            "v3" -> v3Tint(v3Attached)
             else -> "na"
         }
 
-        // A v3 report must use the engine's own per-surface outcome, not the v2 inventory: a surface
-        // that refused before attaching has no v2 core row to prove it either way.
-        val v3SurfaceStatuses = try {
-            IosV3Status.surfaces
-        } catch (_: Throwable) {
-            emptyMap()
-        }
         val surfaceStates = if (route == "v3") {
-            V3_SURFACES.associateWith { name -> v3SurfaceState(v3SurfaceStatuses[name]) }
+            V3_SURFACES.associateWith { name -> v3SurfaceState(name, v3SurfaceStatuses[name]) }
         } else {
             surfaceFacts.associate { fact ->
                 val coreStates = perSurfaceCore[fact.name].orEmpty()
@@ -983,7 +1078,7 @@ internal object IosDiagBlock {
             supportedFamily = supported,
             moduleLoaded = true,
             surfaces = surfaceStates,
-            hide = hideAggregate,
+            hide = if (route == "v3") v3Hide(v3Attached) else hideAggregate,
             pieces = pieces,
             doubled = doubled.distinct(),
             blanks = blanks.distinct(),
