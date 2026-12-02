@@ -313,10 +313,39 @@ internal fun IosV3LivePreviewScreen(
     // quickly. Every edit is applied to this optimistic copy (and pushed to the parent) so a keyguard
     // edit can never rewrite the home placement a previous callback already committed.
     var liveSettings by remember { mutableStateOf(settings) }
-    LaunchedEffect(settings) { liveSettings = settings }
+    // R30 addendum 1: [DuoSettings] carries no revision, so ordering is kept locally. Every local
+    // commit bumps [localEditSeq]; [awaitingEcho] stays set until the parent's `settings` parameter
+    // is structurally equal to the value we just pushed (the echo). While it is set, every external
+    // emission is older than the local edit and is ignored — a slider that snapped back to 100 was
+    // exactly such a late emission replacing the newer local value. Once the echo arrives the external
+    // source has caught up, so later external changes are adopted again.
+    var localEditSeq by remember { mutableStateOf(0L) }
+    var awaitingEcho by remember { mutableStateOf(false) }
+    LaunchedEffect(settings) {
+        val seqAtStart = localEditSeq
+        val incoming = settings
+        // A local edit landed after this effect started: it is newer than the incoming snapshot.
+        if (localEditSeq != seqAtStart) return@LaunchedEffect
+        if (incoming == liveSettings) {
+            // The parent echoed the last local edit (or nothing changed); external is caught up.
+            awaitingEcho = false
+            return@LaunchedEffect
+        }
+        // No echo yet, so this emission can predate the local edit; never let it replace it.
+        if (awaitingEcho) return@LaunchedEffect
+        liveSettings = incoming
+    }
     fun commit(transform: (DuoSettings) -> DuoSettings) {
         val next = transform(liveSettings)
+        localEditSeq += 1
+        if (next == liveSettings) {
+            // No visible change: keep the existing callback behaviour without arming an echo that
+            // would never arrive (the parent value is unchanged).
+            onUpdate(next)
+            return
+        }
         liveSettings = next
+        awaitingEcho = true
         onUpdate(next)
     }
     val advanced = DuoPrefs.normalizeIosV3Mode(liveSettings.iosV3Mode) == DuoPrefs.IOS_V3_ADVANCED

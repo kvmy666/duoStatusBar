@@ -282,4 +282,68 @@ class IosV3LivePreviewUiTest {
         )
         assertNotEquals("the keyguard X edit lands", 0, latest!!.iosV3KeyguardX)
     }
+
+    // R30 addendum 1: an external `settings` emission that predates a local edit must never replace
+    // the optimistic value. [DuoSettings] has no revision field, so the parent's parameter value is
+    // the ordering signal: the older emission keeps home at 100, the parent echo equals the local
+    // edit, and a value after that echo is a genuinely newer external revision.
+    @Test
+    fun `a stale external emission after a local edit cannot snap the preview back`() {
+        var external by mutableStateOf(
+            DuoSettings(
+                iosV3Mode = DuoPrefs.IOS_V3_SIMPLE,
+                iosV3HomeScale = 100,
+                edgePadding = 100
+            )
+        )
+        var latest: DuoSettings? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalGlassBackdrop provides rememberLayerBackdrop()) {
+                IosV3LivePreviewScreen(
+                    settings = external,
+                    // Deliberately does not update `external`: this models a parent that is still on
+                    // the previous revision while the local edit is being pushed.
+                    onUpdate = { latest = it },
+                    onBack = {},
+                    moduleDump = ""
+                )
+            }
+        }
+
+        // Simple mode has X (0), Y (1) and Block size (2). Edit home scale through the real slider.
+        val homeScale = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))[2]
+        homeScale.performScrollTo()
+        homeScale.performTouchInput {
+            click(Offset(width * 2f / 3f, height / 2f))
+        }
+        compose.waitForIdle()
+        val localScale = latest!!.iosV3HomeScale
+        assertNotEquals("sanity: the home scale moved", 100, localScale)
+        compose.onNodeWithText("Block size: $localScale%").assertExists()
+
+        // A late emission from the previous revision: home is still 100.
+        compose.runOnIdle { external = external.copy(edgePadding = 40) }
+        compose.waitForIdle()
+
+        assertEquals(
+            "a stale external emission must not overwrite the last local edit",
+            localScale,
+            latest!!.iosV3HomeScale
+        )
+        compose.onNodeWithText("Block size: $localScale%").assertExists()
+        assertTrue(
+            "the preview must keep the local scale instead of the stale 100",
+            compose.onAllNodesWithText("Block size: 100%").fetchSemanticsNodes().isEmpty()
+        )
+
+        // The parent echoes the local edit; the guard is released.
+        compose.runOnIdle { external = latest!! }
+        compose.waitForIdle()
+        compose.onNodeWithText("Block size: $localScale%").assertExists()
+
+        // A genuinely newer external revision is adopted, so the guard is not a permanent freeze.
+        compose.runOnIdle { external = latest!!.copy(iosV3HomeScale = 120, edgePadding = 60) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Block size: 120%").assertExists()
+    }
 }
