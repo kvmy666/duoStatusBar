@@ -8,6 +8,14 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import java.util.IdentityHashMap
 
 /**
+ * R29: the v3 engine owns the block *and* its structural hiding, so the legacy V2 structural hide must
+ * not run while v3 is active. Its stale INVISIBLE host would make the v3 visible-only finder refuse the
+ * shade battery (`no_battery_node`). Pure decision so it can be tested without a view or the real hider;
+ * the caller restores [IosStructuralBattery] instead when this returns false.
+ */
+internal fun iosStructuralHideApplies(iosV3Active: Boolean): Boolean = !iosV3Active
+
+/**
  * Hides the stock battery on the keyguard/shade bars when it is drawn by a structural Compose host.
  *
  * Report 20261130-010945 measured iOS mode with `owner=ios stage=0`: the keyguard bar had a GONE/0x0

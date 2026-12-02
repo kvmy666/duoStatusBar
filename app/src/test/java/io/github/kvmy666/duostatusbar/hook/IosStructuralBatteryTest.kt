@@ -11,6 +11,8 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.hook.rom.RomDetection
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,6 +73,14 @@ class IosStructuralBatteryTest {
 
     /** The shade header bar, the second bar of the same shade window. */
     private class FakeShadeHeader(context: Context) : FrameLayout(context)
+
+    @Test
+    fun `v3 active never applies the structural hide`() {
+        // R29: the v3 engine owns the block and its own hiding; a V2 INVISIBLE host makes the
+        // visible-only finder refuse the shade battery. The decision is pure, so no hider is faked.
+        assertFalse(iosStructuralHideApplies(iosV3Active = true))
+        assertTrue(iosStructuralHideApplies(iosV3Active = false))
+    }
 
     @Test
     fun `a GONE battery stub and a visible Compose host hide the host and restore it`() {

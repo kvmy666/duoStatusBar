@@ -955,6 +955,118 @@ class IosV3EngineTest {
         assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
     }
 
+    // R29: the runtime calls applyLayout on every attach pass. Once this exact placement/config is
+    // applied to a block that is still in the hierarchy, the call must be a no-op success.
+    @Test
+    fun `applyLayout with the same placement and config is a no-op success`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val row = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+        val battery = BatteryMeterView(context)
+        row.addView(battery)
+        row.layout(0, 0, 125, 53)
+        battery.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        val placement = IosV3Placement(10f, 0f)
+        val config = IosV3LayoutConfig(simple = true, blockScale = 1.2f)
+        assertEquals(
+            AttachResult.Attached,
+            engine.attach(IosV3Surface.HOME, row, battery, placement, config)
+        )
+        val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+        val params = block.layoutParams as android.view.ViewGroup.MarginLayoutParams
+        val endBefore = params.marginEnd
+        val widthBefore = params.width
+
+        assertTrue(engine.applyLayout(row, placement, config))
+
+        assertSame("the same block must stay attached", block, row.getChildAt(row.indexOfChild(battery) + 1))
+        assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
+        assertSame("no layout params were re-created", params, block.layoutParams)
+        assertEquals("the end margin is unchanged", endBefore, params.marginEnd)
+        assertEquals("the width is unchanged", widthBefore, params.width)
+        engine.stop()
+    }
+
+    // R29: a changed placement must still leave the fast path and move the same block.
+    @Test
+    fun `applyLayout with a changed placement moves the same block`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val row = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+        val battery = BatteryMeterView(context)
+        row.addView(battery)
+        row.layout(0, 0, 125, 53)
+        battery.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        val config = IosV3LayoutConfig()
+        assertEquals(
+            AttachResult.Attached,
+            engine.attach(IosV3Surface.HOME, row, battery, IosV3Placement.NONE, config)
+        )
+        val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+        val params = block.layoutParams as android.view.ViewGroup.MarginLayoutParams
+        val endBefore = params.marginEnd
+
+        assertTrue(engine.applyLayout(row, IosV3Placement(12f, 0f), config))
+
+        assertSame(block, row.getChildAt(row.indexOfChild(battery) + 1))
+        assertTrue("the changed x must move the end margin", params.marginEnd > endBefore)
+        engine.stop()
+    }
+
+    // R29: a vendor row rebind creates a new block; the fast path must not hide the placement from it.
+    @Test
+    fun `a new block after a row rebind gets the placement applied`() {
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true })
+        enterIos()
+        val root = FrameLayout(context)
+        val rowA = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+        val batteryA = BatteryMeterView(context)
+        rowA.addView(batteryA)
+        root.addView(rowA)
+        root.layout(0, 0, 300, 100)
+        rowA.layout(0, 0, 125, 53)
+        batteryA.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        val placement = IosV3Placement(12f, 0f)
+        val config = IosV3LayoutConfig()
+        assertEquals(
+            AttachResult.Attached,
+            engine.attach(IosV3Surface.HOME, root, batteryA, placement, config)
+        )
+
+        // Vendor replaces the row; the state verify adopts row B and creates a new block.
+        root.removeView(rowA)
+        val rowB = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+        val batteryB = ReplacedBatteryMeterView(context)
+        rowB.addView(batteryB)
+        root.addView(rowB)
+        rowB.layout(0, 0, 125, 53)
+        batteryB.layout(0, 0, 64, 53)
+        gateway.raw = raw(level = 79)
+        gateway.trigger()
+
+        val blocks = mutableListOf<IosBlockView>()
+        collectBlocks(root, blocks)
+        assertEquals(1, blocks.size)
+        val newBlock = blocks.single()
+        val params = newBlock.layoutParams as android.view.ViewGroup.MarginLayoutParams
+        assertEquals("the rebind has not applied a placement yet", 0, params.marginEnd)
+
+        assertTrue(engine.applyLayout(root, placement, config))
+
+        assertTrue(
+            "the placement must reach the new block",
+            params.marginEnd > 0
+        )
+        engine.stop()
+    }
+
     // A replaced surface root must not look like an in-place update: applyLayout returns false so the
     // runtime re-attaches, and attach moves the single block from A to B.
     @Test

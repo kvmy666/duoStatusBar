@@ -161,6 +161,14 @@ internal class IosV3Engine(
     private var lastFollow: IosV3Follow? = null
     private var lastProof: IosV3ProofData? = null
 
+    /**
+     * R29: the placement/config already applied to the live block. [applyLayout] returns true without
+     * remeasuring or relayout when both are equal and the block is still in the hierarchy; every path
+     * that can replace the block (new block, row rebind, detach, stop) clears them so it is re-applied.
+     */
+    private var lastPlacement: IosV3Placement? = null
+    private var lastConfig: IosV3LayoutConfig? = null
+
     private var attachedSurface: IosV3Surface? = null
     private var attachedRoot: ViewGroup? = null
     private var attachedNode: IosV3BatteryNode? = null
@@ -246,6 +254,8 @@ internal class IosV3Engine(
         runCatching { hideController?.deactivate() }
         applier = null
         layoutConfig = IosV3LayoutConfig()
+        lastPlacement = null
+        lastConfig = null
         lastState = null
         lastMetrics = null
         lastFollow = null
@@ -325,6 +335,10 @@ internal class IosV3Engine(
         val size = selectedSize
         if (size.source == IosV3SizeSource.NONE) return false
         if (root != null && attachedRoot !== root) return false
+        // R29 fast path: the runtime calls this on every shade layout/attach pass. Once this exact
+        // placement/config has been applied to a block that is still in the hierarchy there is nothing
+        // to remeasure or relayout.
+        if (lastPlacement == placement && lastConfig == config && block.parent != null) return true
         return try {
             layoutConfig = config
             val metrics = IosBlockGeometry.measure(
@@ -350,6 +364,8 @@ internal class IosV3Engine(
                 endAligned(node.row),
                 node.row.height
             )
+            lastPlacement = placement
+            lastConfig = config
             true
         } catch (_: Throwable) {
             false
@@ -467,6 +483,8 @@ internal class IosV3Engine(
             endAligned(node.row),
             node.row.height
         )
+        lastPlacement = placement
+        lastConfig = config
 
         bindWatchers(surface, node, block)
 
@@ -611,6 +629,10 @@ internal class IosV3Engine(
 
     /** One row/block rebind after a vendor row replacement; every listener and the hide pass follow it. */
     private fun rebindRow(surface: IosV3Surface, block: View) {
+        // The vendor replaced the row: the new block has no placement applied yet, so the next
+        // applyLayout must do the real work instead of taking the fast path.
+        lastPlacement = null
+        lastConfig = null
         val updated = block as? IosBlockView
         if (updated != null) {
             view = updated
@@ -805,6 +827,8 @@ internal class IosV3Engine(
         attachedSurface = null
         attachedRoot = null
         attachedNode = null
+        lastPlacement = null
+        lastConfig = null
         lastProof = null
         hideRoutesSnapshot = emptyMap()
         hideReasonsSnapshot = emptyMap()
@@ -870,6 +894,9 @@ internal class IosV3Engine(
     private fun hider(): IosV3ViewHider = hider ?: IosV3ViewHider().also { hider = it }
 
     private fun newBlock(): IosBlockView {
+        // A fresh block has no placement yet; never let the fast path skip applying it.
+        lastPlacement = null
+        lastConfig = null
         creations++
         val block = IosBlockView(appContext)
         val state = lastState

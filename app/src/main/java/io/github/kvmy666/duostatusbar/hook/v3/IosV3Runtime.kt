@@ -114,13 +114,19 @@ internal class IosV3Runtime(
                     .getOrDefault(IosV3LayoutConfig())
                 val applied = runCatching { engine.applyLayout(root, placement, config) }
                     .getOrDefault(false)
-                if (!applied) {
-                    runCatching { engine.attach(surface, root, null, placement, config) }
+                val attachedNow = if (!applied) {
+                    val result = runCatching {
+                        engine.attach(surface, root, null, placement, config)
+                    }.getOrNull()
+                    result == AttachResult.Attached
                 } else {
                     // Late vendor icons (Wi-Fi/mobile) can appear after the one-shot attach pass.
                     runCatching { engine.rehideLatePieces() }
+                    false
                 }
-                seedTint(engine, root)
+                // R29: seed the tint only on the pass that actually attached a block. An already
+                // attached pass is a no-op here; BarTint's settled listener is the tint update path.
+                if (attachedNow) seedTint(engine, root)
             }
         } catch (_: Throwable) {
         } finally {

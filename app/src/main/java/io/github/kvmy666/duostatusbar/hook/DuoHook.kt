@@ -364,6 +364,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             IosV3Status.beta = iosSettings.iosV3Beta
             val next = featureSetFor(snapshot, override, iosReady(iosSettings), false)
             if (next.iosRuntime && iosSettings.iosV3Beta) {
+                // R29: a stale structural hide from an earlier V2/partial state must not block the v3
+                // visible-only finder before the runtime's first attach pass (the runtime starts inside
+                // the key enter below, and that start already attaches).
+                runCatching { IosStructuralBattery.restore() }
                 commitFeatures(stage, snapshot, override, next, snap.revision)
                 logOnce.once("settings-ios-v3-on") { L.i("settings apply: iOS v3 beta on") }
                 // Mutual exclusivity: no V2 owner may survive beside the v3 block. A live drag that
@@ -1695,6 +1699,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 v3Settings = iosSettings
                 IosV3Status.beta = iosSettings.iosV3Beta
                 if (iosSettings.iosV3Beta) {
+                    // R29: drop any stale structural hide before the runtime starts and attaches.
+                    runCatching { IosStructuralBattery.restore() }
                     installHooksOnce()
                     if (ModeKeyController.current() != Mode.IOS) {
                         val proof = ModeKeyController.enter(Mode.IOS)
@@ -2483,16 +2489,25 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 refreshKeyguardRoot(shade)
                 attachExtraBars(shade)
                 if (ios) {
-                    // L1 merge note (report 20261130-010945): the keyguard/shade bar draws its stock
-                    // battery with a structural Compose host that has no View equivalent, so iOS had
-                    // nothing hiding it. Apply to each bar once per pass, deduplicated by identity.
-                    val seen = java.util.Collections.newSetFromMap(
-                        java.util.IdentityHashMap<View, Boolean>()
-                    )
-                    for (bar in listOfNotNull(shade, shadeHeader, keyguardRoot)) {
-                        if (seen.add(bar)) IosStructuralBattery.apply(bar, bar.context, rom)
+                    if (iosStructuralHideApplies(IosV3Status.active)) {
+                        // L1 merge note (report 20261130-010945): the keyguard/shade bar draws its
+                        // stock battery with a structural Compose host that has no View equivalent, so
+                        // iOS had nothing hiding it. Apply to each bar once per pass, deduplicated by
+                        // identity.
+                        val seen = java.util.Collections.newSetFromMap(
+                            java.util.IdentityHashMap<View, Boolean>()
+                        )
+                        for (bar in listOfNotNull(shade, shadeHeader, keyguardRoot)) {
+                            if (seen.add(bar)) IosStructuralBattery.apply(bar, bar.context, rom)
+                        }
+                    } else {
+                        // R29: v3 owns the structural hide. Undo any stale V2 INVISIBLE so the
+                        // visible-only finder can reach the Compose battery host. Idempotent.
+                        runCatching { IosStructuralBattery.restore() }
                     }
-                    v3Attach()
+                    // R29: no v3 attach here. This listener fires per shade layout frame, and the
+                    // block is an in-row child that tracks the header during the pull; attach only
+                    // needs the debounced settle below (plus the panel-expand edge).
                 }
                 if (duo) {
                     // R3 A1/A6: every Duo call below is gated on a live host. While iOS owns the bar
