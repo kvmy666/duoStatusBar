@@ -61,7 +61,7 @@ internal data class IosV3EngineSnapshot(
     val hideFailures: List<String> = emptyList(),
     /** R29: where the block's tint came from (`seed`/`receiver`/`none`). */
     val tintSource: String = "none",
-    /** R29: the engine's last proof verdict (`ok`, `failed:<reason>` or `unavailable`). */
+    /** R29: the engine's last proof verdict (`ok`, `pending:<reason>`, `failed:<reason>` or `unavailable`). */
     val proof: String = "unavailable"
 )
 
@@ -756,6 +756,13 @@ internal class IosV3Engine(
                 }
             }
         }
+        val ensured = runCatching { hider().ensureIgnoredSlots(surface, parent) }
+            .getOrElse { IosV3IgnoredEnsure(failures = listOf("ignored_slots:ensure_threw")) }
+        for ((piece, route) in ensured.routes) {
+            routes[piece] = route
+            reasons[piece] = "ignored_slots"
+        }
+        failures += ensured.failures
         if (blacklistNeeded) applyHide()?.let { failures += it }
         return IosV3HidePass(routes, reasons, failures)
     }
@@ -793,6 +800,20 @@ internal class IosV3Engine(
             reasons[piece] = decision.reason
             failures.removeAll { it.startsWith("$piece:") }
             if (outcome != null) failures += outcome.failures else failures += "$piece:hide_threw"
+            changed = true
+        }
+        // R30 fix 1: the leaves this hider already made GONE are invisible to the route above. Put their
+        // slots on the container's own ignore list now, exactly as the visible IGNORED_SLOTS route does.
+        val ensured = runCatching { hider().ensureIgnoredSlots(surface, root) }
+            .getOrElse { IosV3IgnoredEnsure(failures = listOf("ignored_slots:ensure_threw")) }
+        for ((piece, route) in ensured.routes) {
+            routes[piece] = route
+            reasons[piece] = "ignored_slots"
+            failures.removeAll { it.startsWith("$piece:") }
+            changed = true
+        }
+        if (ensured.failures.isNotEmpty()) {
+            failures += ensured.failures
             changed = true
         }
         if (!changed) return

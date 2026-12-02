@@ -254,6 +254,13 @@ internal class IosV3PlacementApplier(
     private fun verify(block: View, original: Stored) {
         val pending = original.pending ?: return
         val current = block.onScreenX()
+        // R30 fix 3: X=0 asks for no movement. A fresh block/row can still be shifted by the system (a
+        // new row, a re-layout), and asserting a delta there produced false `margin_delta` failures.
+        // Accept the post-layout position as the new baseline and never fail this request.
+        if (pending.targetPx == 0) {
+            finishBaseline(block, original, pending, current)
+            return
+        }
         val onExpected = abs(current - pending.expectedAbsoluteX) <= 1
         when (pending.phase) {
             PHASE_MARGIN -> {
@@ -301,6 +308,21 @@ internal class IosV3PlacementApplier(
                 }
             }
         }
+    }
+
+    /**
+     * R30 fix 3: a `targetPx == 0` request is proven by accepting wherever the layout put the block.
+     * The new on-screen X becomes the reference for the next nonzero request; no delta is asserted and
+     * no failure is possible. Logged once when the layout listener fires.
+     */
+    private fun finishBaseline(block: View, original: Stored, pending: Pending, current: Int) {
+        clearListener(block, original)
+        original.pending = null
+        original.appliedTargetPx = 0
+        original.appliedRoute = Route.MARGIN
+        original.proven = true
+        original.lastScreenX = current
+        log(pending, 0, Route.MARGIN.token, "baseline")
     }
 
     private fun finish(

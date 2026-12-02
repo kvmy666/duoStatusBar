@@ -5,9 +5,9 @@ package io.github.kvmy666.duostatusbar.hook.v3
  * attach-points §10). Only class names, resource-entry ids and stable tokens are stored: no PII, no
  * vendor/model/SDK/pixel literal.
  *
- * [verdict] is strict: `ok` only when the block is attached, measured and has no hide failure;
- * otherwise `failed:<reason>`. Work that has not been proven on a device is written as
- * `unverified`/`pending`, never as success.
+ * [verdict] is strict: `ok` only when the block is attached, measured and has no hide failure.
+ * An attached block that has not been measured yet is `pending:unmeasured`: unproven work is never
+ * written as a failure and never as success. Everything else is `failed:<reason>`.
  */
 internal data class IosV3ProofData(
     val surface: IosV3Surface,
@@ -42,8 +42,10 @@ internal object IosV3Proof {
     /** Strict verdict: no success without attachment, a measured block and a clean hide pass. */
     fun verdict(attached: Boolean, measured: Boolean, hideFailures: List<String>): String {
         if (!attached) return "failed:not_attached"
-        if (!measured) return "failed:unmeasured"
+        // A named hide refusal is a real failure even before the first layout; pending is only for a
+        // clean attach that has not been measured yet.
         if (hideFailures.isNotEmpty()) return "failed:" + hideFailures.joinToString(",")
+        if (!measured) return "pending:unmeasured"
         return "ok"
     }
 

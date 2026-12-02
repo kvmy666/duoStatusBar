@@ -474,6 +474,42 @@ class IosV3EngineTest {
         assertEquals(4, row.childCount)
     }
 
+    // R30 fix 2: the first attach happens before the block's first layout, so its proof is pending
+    // (unproven work is never failed and never success). The next measured proof is `ok`.
+    @Test
+    fun `the first proof is pending and the measured proof is ok`() {
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val battery = BatteryMeterView(context)
+        val data = View(context).apply { tag = "mobile_type" }
+        row.addView(battery)
+        row.addView(data)
+        row.layout(0, 0, 125, 53)
+        battery.layout(0, 0, 64, 53)
+        data.layout(0, 0, 8, 8)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        assertEquals(
+            "an unmeasured block is pending, not failed and not ok",
+            "pending:unmeasured",
+            engine.snapshot().proof
+        )
+        assertFalse(L.recentText().contains("verdict=failed:unmeasured"))
+
+        val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+        block.layout(0, 0, block.layoutParams.width, block.layoutParams.height)
+        gateway.raw = raw(level = 79)
+        gateway.trigger()
+
+        assertEquals("the settled measured proof", "ok", engine.snapshot().proof)
+        assertTrue(L.recentText(), L.recentText().contains("verdict=ok"))
+        engine.stop()
+    }
+
     // R30 review fix 3: a rebind may fall back to intrinsic/view/leaf ink. A non-alpha fallback must not
     // overwrite the alpha-measured stock ink the resolver keeps using.
     @Test
@@ -1351,6 +1387,91 @@ class IosV3EngineTest {
         assertEquals(View.VISIBLE, mobile.visibility)
         assertEquals("stop restores only our slots", listOf("alarm_clock"), container.mIgnoredSlots)
         assertEquals("stop restores the stock width", 190, container.width)
+    }
+
+    @Test
+    fun `a tracked gone wifi and mobile become ignored slots on a later pass`() {
+        // R30 fix 1: the first pass can route wifi/mobile as VIEW and leave them GONE. The rehide pass
+        // only sees visible leaves, so the engine must add the tracked GONE leaves' slots to the
+        // container's ignore list and report `ignored_slots` for both instead of leaving home wide.
+        val pending = ArrayDeque<Runnable>()
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true }, proofPost = { _, runnable -> pending += runnable })
+        enterIos()
+        val row = LinearLayout(context)
+        val plain = FrameLayout(context)
+        val wifi = EngineSlotWifiView(context)
+        val mobile = EngineSlotMobileView(context)
+        val battery = BatteryMeterView(context)
+        val data = View(context).apply { tag = "mobile_type" }
+        wifi.layoutParams = FrameLayout.LayoutParams(63, 63)
+        mobile.layoutParams = FrameLayout.LayoutParams(63, 63)
+        battery.layoutParams = LinearLayout.LayoutParams(64, 53)
+        plain.addView(wifi)
+        plain.addView(mobile)
+        row.addView(plain)
+        row.addView(battery)
+        row.addView(data)
+        row.layout(0, 0, 300, 63)
+        val wSpec = View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY)
+        val hSpec = View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        plain.measure(wSpec, hSpec)
+        plain.layout(0, 0, 190, 63)
+        wifi.layout(0, 0, 63, 63)
+        mobile.layout(0, 0, 63, 63)
+        battery.layout(0, 0, 64, 53)
+        data.layout(0, 0, 8, 8)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        assertEquals(View.GONE, wifi.visibility)
+        assertEquals(View.GONE, mobile.visibility)
+        assertEquals("view", engine.snapshot().hideRoutes["wifi"])
+        assertEquals("view", engine.snapshot().hideRoutes["mobile"])
+        // The held battery proves its 0x0 only after a layout pass; do it before the queued proof runs.
+        battery.layout(0, 0, 0, 0)
+
+        // The vendor replaces the plain wrapper with the real icon container; our GONE leaves move in.
+        row.removeView(plain)
+        plain.removeView(wifi)
+        plain.removeView(mobile)
+        val container = EngineIgnoringStatusIconContainer(context)
+        row.addView(container, 0)
+        container.addView(wifi)
+        container.addView(mobile)
+        container.measure(wSpec, hSpec)
+        container.layout(0, 0, 190, 63)
+
+        L.clearRecentForTest()
+        engine.rehideLatePieces()
+        while (pending.isNotEmpty()) pending.removeFirst().run()
+
+        val snapshot = engine.snapshot()
+        assertEquals("ignored_slots", snapshot.hideRoutes["wifi"])
+        assertEquals("ignored_slots", snapshot.hideRoutes["mobile"])
+        assertTrue(container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
+        assertFalse("airplane is never added", container.mIgnoredSlots.contains("airplane"))
+        assertTrue("a pre-existing vendor slot stays", container.mIgnoredSlots.contains("alarm_clock"))
+        assertEquals("the tracked GONE leaves release their width", 108, container.width)
+        assertTrue("a proven upgrade is not a failure: ${snapshot.hideFailures}", snapshot.hideFailures.isEmpty())
+
+        val log = L.recentText()
+        assertTrue(
+            "the second pass ends with both slots ignored: $log",
+            log.contains("hide=battery:hold,wifi:ignored_slots,mobile:ignored_slots")
+        )
+        assertTrue(
+            "the width proof names both facts: $log",
+            log.contains("route=ignored_slots state=proven reason=ignored_slots") &&
+                log.contains("widthBefore=190 widthAfter=108")
+        )
+
+        engine.stop()
+        assertEquals("stop releases only our slots", listOf("alarm_clock"), container.mIgnoredSlots)
+        assertEquals("stop restores the stock width", 190, container.width)
+        assertEquals(View.VISIBLE, wifi.visibility)
+        assertEquals(View.VISIBLE, mobile.visibility)
     }
 
     @Test

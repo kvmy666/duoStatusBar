@@ -180,6 +180,50 @@ internal fun withPiecePlacement(
 }
 
 /**
+ * R30 fix 4: applies one surface edit to the *latest* settings, never a stale composition snapshot.
+ * A missing axis keeps the value currently stored for that surface, so a keyguard X edit cannot
+ * rewrite the home scale a previous callback already committed.
+ */
+internal fun withSurfaceEdit(
+    latest: DuoSettings,
+    surface: IosV3PreviewSurface,
+    xDp: Int? = null,
+    yDp: Int? = null,
+    scalePercent: Int? = null
+): DuoSettings {
+    val current = surfacePlacement(latest, surface)
+    return withSurfacePlacement(
+        latest,
+        surface,
+        current.copy(
+            xDp = xDp ?: current.xDp,
+            yDp = yDp ?: current.yDp,
+            scalePercent = scalePercent ?: current.scalePercent
+        )
+    )
+}
+
+/** Piece counterpart of [withSurfaceEdit]; only the supplied axes change. */
+internal fun withPieceEdit(
+    latest: DuoSettings,
+    piece: IosV3PreviewPiece,
+    xDp: Int? = null,
+    yDp: Int? = null,
+    scalePercent: Int? = null
+): DuoSettings {
+    val current = piecePlacement(latest, piece)
+    return withPiecePlacement(
+        latest,
+        piece,
+        current.copy(
+            xDp = xDp ?: current.xDp,
+            yDp = yDp ?: current.yDp,
+            scalePercent = scalePercent ?: current.scalePercent
+        )
+    )
+}
+
+/**
  * "Back to recommended": every surface and every piece returns to 0 / 0 / 100.
  *
  * The mode is a choice, not a placement, and every non-v3 setting is preserved.
@@ -265,7 +309,17 @@ internal fun IosV3LivePreviewScreen(
     val surface = IosV3PreviewSurface.fromKey(surfaceKey)
     val selectedPiece = IosV3PreviewPiece.entries.firstOrNull { it.name == pieceKey }
         ?: IosV3PreviewPiece.CELL
-    val advanced = DuoPrefs.normalizeIosV3Mode(settings.iosV3Mode) == DuoPrefs.IOS_V3_ADVANCED
+    // R30 fix 4: the composition's `settings` parameter can be a frame behind when two edits land
+    // quickly. Every edit is applied to this optimistic copy (and pushed to the parent) so a keyguard
+    // edit can never rewrite the home placement a previous callback already committed.
+    var liveSettings by remember { mutableStateOf(settings) }
+    LaunchedEffect(settings) { liveSettings = settings }
+    fun commit(transform: (DuoSettings) -> DuoSettings) {
+        val next = transform(liveSettings)
+        liveSettings = next
+        onUpdate(next)
+    }
+    val advanced = DuoPrefs.normalizeIosV3Mode(liveSettings.iosV3Mode) == DuoPrefs.IOS_V3_ADVANCED
 
     Column(
         modifier = modifier
@@ -297,19 +351,19 @@ internal fun IosV3LivePreviewScreen(
                 DuoPrefs.IOS_V3_SIMPLE to stringResource(R.string.settings_ios_v3_simple),
                 DuoPrefs.IOS_V3_ADVANCED to stringResource(R.string.settings_ios_v3_advanced)
             ),
-            selectedKey = DuoPrefs.normalizeIosV3Mode(settings.iosV3Mode),
+            selectedKey = DuoPrefs.normalizeIosV3Mode(liveSettings.iosV3Mode),
             enabled = true
-        ) { onUpdate(settings.copy(iosV3Mode = it)) }
+        ) { mode -> commit { it.copy(iosV3Mode = mode) } }
 
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             PreviewBox(
-                settings = settings,
+                settings = liveSettings,
                 surface = surface,
                 advanced = advanced,
                 backgroundRes = iosV3PreviewBackgroundRes(context, surface),
                 screenWidthDp = screenWidthDp,
                 density = density,
-                onUpdate = onUpdate
+                onUpdate = { transform -> commit(transform) }
             )
         }
         Text(
@@ -319,11 +373,11 @@ internal fun IosV3LivePreviewScreen(
         )
 
         PlacementControls(
-            settings = settings,
+            settings = liveSettings,
             surface = surface,
             selectedPiece = selectedPiece,
             advanced = advanced,
-            onUpdate = onUpdate,
+            onUpdate = { transform -> commit(transform) },
             onSelectPiece = { pieceKey = it.name }
         )
 
@@ -331,9 +385,9 @@ internal fun IosV3LivePreviewScreen(
             val geometry = remember(moduleDump, surface) { parseIosSlotGeometry(moduleDump, surface) }
             val gaps = iosV3Gaps(
                 placements = listOf(
-                    piecePlacement(settings, IosV3PreviewPiece.CELL),
-                    piecePlacement(settings, IosV3PreviewPiece.WIFI),
-                    piecePlacement(settings, IosV3PreviewPiece.BATTERY)
+                    piecePlacement(liveSettings, IosV3PreviewPiece.CELL),
+                    piecePlacement(liveSettings, IosV3PreviewPiece.WIFI),
+                    piecePlacement(liveSettings, IosV3PreviewPiece.BATTERY)
                 ),
                 geometry = geometry,
                 density = density
@@ -356,7 +410,7 @@ internal fun IosV3LivePreviewScreen(
         }
 
         OutlinedButton(
-            onClick = { onUpdate(resetIosV3Placement(settings)) },
+            onClick = { commit { resetIosV3Placement(it) } },
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(stringResource(R.string.ios_v3_back_to_recommended))
@@ -421,7 +475,7 @@ private fun PreviewBox(
     @DrawableRes backgroundRes: Int,
     screenWidthDp: Int,
     density: Float,
-    onUpdate: (DuoSettings) -> Unit
+    onUpdate: ((DuoSettings) -> DuoSettings) -> Unit
 ) {
     BoxWithConstraints(
         modifier = Modifier
@@ -533,7 +587,7 @@ private fun PreviewBlock(
     advanced: Boolean,
     transform: IosV3PreviewTransform,
     density: Float,
-    onUpdate: (DuoSettings) -> Unit,
+    onUpdate: ((DuoSettings) -> DuoSettings) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val placement = surfacePlacement(settings, surface)
@@ -543,7 +597,6 @@ private fun PreviewBlock(
         dragX = placement.xDp.toFloat()
         dragY = placement.yDp.toFloat()
     }
-    val currentSettings by rememberUpdatedState(settings)
     val currentPlacement by rememberUpdatedState(placement)
 
     fun moveSurface(byX: Float, byY: Float) {
@@ -562,13 +615,7 @@ private fun PreviewBlock(
         if (nx == p.xDp && ny == p.yDp) return
         dragX = nx.toFloat()
         dragY = ny.toFloat()
-        onUpdate(
-            withSurfacePlacement(
-                currentSettings,
-                surface,
-                IosV3SurfacePlacement(nx, ny, p.scalePercent)
-            )
-        )
+        onUpdate { current -> withSurfaceEdit(current, surface, xDp = nx, yDp = ny) }
     }
 
     val surfaceOffsetX = transform.dpToPreview(currentPlacement.xDp.toFloat()).dp
@@ -633,7 +680,7 @@ private fun PieceGlyph(
     advanced: Boolean,
     transform: IosV3PreviewTransform,
     density: Float,
-    onUpdate: (DuoSettings) -> Unit
+    onUpdate: ((DuoSettings) -> DuoSettings) -> Unit
 ) {
     val kind = when (piece) {
         IosV3PreviewPiece.CELL -> IosIconKind.CELL
@@ -647,7 +694,6 @@ private fun PieceGlyph(
         dragX = placement.xDp.toFloat()
         dragY = placement.yDp.toFloat()
     }
-    val currentSettings by rememberUpdatedState(settings)
     val currentPlacement by rememberUpdatedState(placement)
 
     fun movePiece(byX: Float, byY: Float) {
@@ -666,7 +712,7 @@ private fun PieceGlyph(
         if (nx == p.xDp && ny == p.yDp) return
         dragX = nx.toFloat()
         dragY = ny.toFloat()
-        onUpdate(withPiecePlacement(currentSettings, piece, p.copy(xDp = nx, yDp = ny)))
+        onUpdate { current -> withPieceEdit(current, piece, xDp = nx, yDp = ny) }
     }
 
     val offsetX = transform.dpToPreview(currentPlacement.xDp.toFloat()).dp
@@ -728,7 +774,7 @@ private fun PlacementControls(
     surface: IosV3PreviewSurface,
     selectedPiece: IosV3PreviewPiece,
     advanced: Boolean,
-    onUpdate: (DuoSettings) -> Unit,
+    onUpdate: ((DuoSettings) -> DuoSettings) -> Unit,
     onSelectPiece: (IosV3PreviewPiece) -> Unit
 ) {
     val placement = surfacePlacement(settings, surface)
@@ -760,13 +806,13 @@ private fun PlacementControls(
             value = placement.xDp.toFloat(),
             range = DuoPrefs.MIN_IOS_V3_OFFSET_DP.toFloat()..DuoPrefs.MAX_IOS_V3_OFFSET_DP.toFloat(),
             steps = 479
-        ) { onUpdate(withSurfacePlacement(settings, surface, placement.copy(xDp = it.roundToInt()))) }
+        ) { onUpdate { current -> withSurfaceEdit(current, surface, xDp = it.roundToInt()) } }
         LabelledSlider(
             label = stringResource(R.string.ios_v3_axis_y),
             value = placement.yDp.toFloat(),
             range = DuoPrefs.MIN_IOS_V3_OFFSET_DP.toFloat()..DuoPrefs.MAX_IOS_V3_OFFSET_DP.toFloat(),
             steps = 479
-        ) { onUpdate(withSurfacePlacement(settings, surface, placement.copy(yDp = it.roundToInt()))) }
+        ) { onUpdate { current -> withSurfaceEdit(current, surface, yDp = it.roundToInt()) } }
         if (!advanced) {
             LabelledSlider(
                 label = "${stringResource(R.string.ios_v3_block_size)}: ${placement.scalePercent}%",
@@ -774,13 +820,9 @@ private fun PlacementControls(
                 range = DuoPrefs.MIN_IOS_V3_SCALE.toFloat()..DuoPrefs.MAX_IOS_V3_SCALE.toFloat(),
                 steps = 149
             ) {
-                onUpdate(
-                    withSurfacePlacement(
-                        settings,
-                        surface,
-                        placement.copy(scalePercent = it.roundToInt())
-                    )
-                )
+                onUpdate { current ->
+                    withSurfaceEdit(current, surface, scalePercent = it.roundToInt())
+                }
             }
         }
 
@@ -828,9 +870,9 @@ private fun PlacementControls(
                 range = DuoPrefs.MIN_IOS_V3_OFFSET_DP.toFloat()..DuoPrefs.MAX_IOS_V3_OFFSET_DP.toFloat(),
                 steps = 479
             ) {
-                onUpdate(
-                    withPiecePlacement(settings, selectedPiece, piece.copy(xDp = it.roundToInt()))
-                )
+                onUpdate { current ->
+                    withPieceEdit(current, selectedPiece, xDp = it.roundToInt())
+                }
             }
             LabelledSlider(
                 label = stringResource(R.string.ios_v3_axis_y),
@@ -838,9 +880,9 @@ private fun PlacementControls(
                 range = DuoPrefs.MIN_IOS_V3_OFFSET_DP.toFloat()..DuoPrefs.MAX_IOS_V3_OFFSET_DP.toFloat(),
                 steps = 479
             ) {
-                onUpdate(
-                    withPiecePlacement(settings, selectedPiece, piece.copy(yDp = it.roundToInt()))
-                )
+                onUpdate { current ->
+                    withPieceEdit(current, selectedPiece, yDp = it.roundToInt())
+                }
             }
             LabelledSlider(
                 label = "${stringResource(R.string.ios_v3_piece_size)}: ${piece.scalePercent}%",
@@ -848,13 +890,9 @@ private fun PlacementControls(
                 range = DuoPrefs.MIN_IOS_V3_SCALE.toFloat()..DuoPrefs.MAX_IOS_V3_SCALE.toFloat(),
                 steps = 149
             ) {
-                onUpdate(
-                    withPiecePlacement(
-                        settings,
-                        selectedPiece,
-                        piece.copy(scalePercent = it.roundToInt())
-                    )
-                )
+                onUpdate { current ->
+                    withPieceEdit(current, selectedPiece, scalePercent = it.roundToInt())
+                }
             }
         }
     }

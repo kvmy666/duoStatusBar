@@ -154,6 +154,24 @@ class IosV3LivePreviewSettingsTest {
     }
 
     @Test
+    fun `two rapid edits on different surfaces merge from the latest settings`() {
+        // R30 fix 4: the live preview applies every edit to its optimistic latest copy. A keyguard X
+        // edit must not rewrite the home scale (the emulator wrote home_scale 100 back).
+        var live = DuoSettings()
+        live = withSurfaceEdit(live, IosV3PreviewSurface.HOME, scalePercent = 150)
+        live = withSurfaceEdit(live, IosV3PreviewSurface.KEYGUARD, xDp = 16)
+
+        assertEquals("home scale survives a keyguard X edit", 150, live.iosV3HomeScale)
+        assertEquals(16, live.iosV3KeyguardX)
+
+        live = withPieceEdit(live, IosV3PreviewPiece.WIFI, scalePercent = 120)
+        live = withPieceEdit(live, IosV3PreviewPiece.CELL, xDp = -9)
+
+        assertEquals("Wi-Fi scale survives a cell X edit", 120, live.iosV3WifiScale)
+        assertEquals(-9, live.iosV3CellX)
+    }
+
+    @Test
     fun `recommended zone strictly contains the 100 percent block on all four sides`() {
         val blockLeft = 120f
         val blockTop = 24f

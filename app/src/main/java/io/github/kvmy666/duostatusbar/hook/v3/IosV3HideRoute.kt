@@ -34,6 +34,16 @@ internal data class IosV3HideDecision(
     val slots: List<String> = emptyList()
 )
 
+/**
+ * R30 fix 1: what [IosV3ViewHider.ensureIgnoredSlots] proved after a pass. [routes] holds the pieces
+ * now covered by the container's own ignore list (`ignored_slots`); [failures] names a container that
+ * advertised the list but could not accept a slot.
+ */
+internal data class IosV3IgnoredEnsure(
+    val routes: Map<String, String> = emptyMap(),
+    val failures: List<String> = emptyList()
+)
+
 /** What [IosV3ViewHider.hide] actually did: the nodes now GONE, and every named refusal. */
 internal data class IosV3HideOutcome(
     val hidden: List<View>,
@@ -605,6 +615,113 @@ internal class IosV3ViewHider(
             hidden += node
         }
         return hidden to failures
+    }
+
+    /**
+     * R30 fix 1: after a hide/rehide pass, put the Wi-Fi/mobile leaves this hider already hid (tracked
+     * in [originals] as `GONE`) onto their container's own ignore list. The visible-only router cannot
+     * see them anymore, so without this the home `statusIcons` keeps the space of the GONE leaf forever
+     * (190 px vs the keyguard's 108 px). Only `wifi`/`mobile` are ever added: an airplane/data leaf is
+     * refused by construction, and every pre-existing vendor slot stays untouched.
+     *
+     * A slot that is merely listed is not proof; one `post` per surface/piece logs the measured width
+     * before/after. A container that has already ignored the slot (no slot was newly added) is proven
+     * without requiring a second shrink, because the earlier pass already released the space.
+     */
+    fun ensureIgnoredSlots(surface: IosV3Surface, root: View): IosV3IgnoredEnsure {
+        val tracked = synchronized(originals) {
+            originals.keys.filter { it.visibility == View.GONE && isUnder(it, root) }
+        }
+        if (tracked.isEmpty()) return IosV3IgnoredEnsure()
+
+        val grouped = LinkedHashMap<ViewGroup, LinkedHashSet<String>>()
+        for (node in tracked) {
+            val slot = IosV3IgnoredSlots.readSlot(node) ?: continue
+            if (slot != "wifi" && slot != "mobile") continue
+            val container = IosV3IgnoredSlots.findSupportedContainer(node) ?: continue
+            grouped.getOrPut(container) { LinkedHashSet() } += slot
+        }
+        if (grouped.isEmpty()) return IosV3IgnoredEnsure()
+
+        val routes = LinkedHashMap<String, String>()
+        val failures = ArrayList<String>()
+        for ((container, slots) in grouped) {
+            val widthBefore = container.width
+            val result = runCatching { ignoredSlots.apply(container, slots) }.getOrElse {
+                IosV3IgnoredSlots.Result(false, emptyList(), "apply_threw", "view")
+            }
+            if (!result.applied) {
+                for (slot in slots) {
+                    failures += "$slot:ignored_slots_unavailable"
+                    logEnsure(
+                        surface, slot, "failed", result.reason, slots,
+                        widthBefore, container.width, container
+                    )
+                }
+                continue
+            }
+            for (slot in slots) routes[slot] = "ignored_slots"
+            val added = result.addedSlots.toSet()
+            postProof(container) {
+                val widthAfter = container.width
+                for (slot in slots) {
+                    val state: String
+                    val reason: String
+                    if (widthBefore <= 0) {
+                        // A late piece/re-inflated container may not be measured yet: pending, not failed.
+                        state = "unmeasured"
+                        reason = "container_unmeasured"
+                    } else if (widthAfter < widthBefore) {
+                        state = "proven"
+                        reason = "ignored_slots"
+                    } else if (slot !in added) {
+                        // The slot was already ignored (by us on an earlier pass or by the vendor), so the
+                        // strip already released the space; there is no second shrink to observe.
+                        state = "proven"
+                        reason = "ignored_slots"
+                    } else {
+                        state = "failed"
+                        reason = "width_unchanged"
+                    }
+                    logEnsure(surface, slot, state, reason, slots, widthBefore, widthAfter, container)
+                    if (state == "failed") {
+                        runCatching { ignoredSlots.release(container, result.addedSlots) }
+                        runCatching { onProofFailure("$slot:width_unchanged") }
+                    }
+                }
+            }
+        }
+        return IosV3IgnoredEnsure(routes, failures)
+    }
+
+    private fun logEnsure(
+        surface: IosV3Surface,
+        piece: String,
+        state: String,
+        reason: String,
+        slots: Collection<String>,
+        widthBefore: Int,
+        widthAfter: Int,
+        container: View
+    ) {
+        logOnce.once("ensure|${surface.name}|$piece|$state|$reason") {
+            L.i(
+                "v3 hide: surface=${surface.name.lowercase()} piece=$piece route=ignored_slots " +
+                    "state=$state reason=$reason slots=${slots.joinToString(",")} " +
+                    "widthBefore=$widthBefore widthAfter=$widthAfter " +
+                    "container=${containerLabel(container)}"
+            )
+        }
+    }
+
+    /** True when [view] is [root] or one of its descendants. */
+    private fun isUnder(view: View, root: View): Boolean {
+        var node: View? = view
+        while (node != null) {
+            if (node === root) return true
+            node = node.parent as? View
+        }
+        return false
     }
 
     /** Re-hides only nodes we already hid that the vendor re-showed; returns how many. */

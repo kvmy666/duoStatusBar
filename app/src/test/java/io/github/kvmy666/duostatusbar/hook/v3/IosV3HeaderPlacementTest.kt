@@ -62,6 +62,48 @@ internal class MarginIgnoringEndSideContentLayout(context: Context) : ViewGroup(
 }
 
 /**
+ * A start-aligned row that honours child margins and can simulate a system-induced horizontal shift
+ * (a new row or a relayout that moves the whole header). Used by the R30 fix 3 baseline test.
+ */
+internal class ShiftingMarginRow(context: Context) : ViewGroup(context) {
+
+    var originX: Int = 0
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        var width = 0
+        var height = 0
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            val lp = child.layoutParams as? MarginLayoutParams
+            val childWidth = lp?.width?.takeIf { it > 0 } ?: 20
+            val childHeight = lp?.height?.takeIf { it > 0 } ?: 20
+            child.measure(
+                MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(childHeight, MeasureSpec.EXACTLY)
+            )
+            width += (lp?.leftMargin ?: 0) + child.measuredWidth + (lp?.rightMargin ?: 0)
+            height = maxOf(height, child.measuredHeight + (lp?.topMargin ?: 0) + (lp?.bottomMargin ?: 0))
+        }
+        setMeasuredDimension(
+            resolveSize(width, widthMeasureSpec),
+            resolveSize(height, heightMeasureSpec)
+        )
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        var cursor = originX
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            val lp = child.layoutParams as? MarginLayoutParams
+            val start = lp?.leftMargin ?: 0
+            val childX = cursor + start
+            child.layout(childX, 0, childX + child.measuredWidth, child.measuredHeight)
+            cursor = childX + child.measuredWidth + (lp?.rightMargin ?: 0)
+        }
+    }
+}
+
+/**
  * R30 fix 4/5: the shade/QS headers are separate roots identified by structure, the adopted battery is
  * reused after we hide it, and X is proven with the on-screen delta (margin first, row translation as the
  * fallback). Evidence: OOS16 shade header `OplusQSSimpleHeader` has its own `batteryRemainingIcon`
@@ -294,6 +336,48 @@ class IosV3HeaderPlacementTest {
         assertTrue(log, log.contains("route=margin"))
         assertTrue(log, log.contains("requested=16.0"))
         assertTrue(log, log.contains("measured=42"))
+    }
+
+    // R30 fix 3: X=0 asks for no movement. A fresh block/row can be shifted by the system (-86 px here);
+    // the post-layout position becomes the baseline, never a `margin_delta` failure. A later +16 dp
+    // (42 px at 2.625) still proves the real move.
+    @Test
+    fun `zero x accepts a system shift as the baseline and the next 16dp proves 42 px`() {
+        L.clearRecentForTest()
+        val row = ShiftingMarginRow(context)
+        val block = View(context).apply { layoutParams = ViewGroup.MarginLayoutParams(20, 20) }
+        row.addView(block)
+        layout(row, 300, 30)
+        val applier = IosV3PlacementApplier("keyguard")
+
+        applier.apply(block, row, IosV3Placement.NONE, endAligned = false, barHeightPx = 30)
+        row.originX = -86
+        layout(row, 300, 30)
+
+        assertTrue(
+            "a zero request must be accepted at the shifted position: ${L.recentText()}",
+            applier.isProven(block, IosV3Placement.NONE)
+        )
+        val first = L.recentText()
+        assertTrue(first, first.contains("requested=0.0"))
+        assertTrue(first, first.contains("measured=0 route=margin reason=baseline"))
+        assertFalse("zero X must never be a placement failure: $first", first.contains("route=failed"))
+
+        val before = block.onScreenX()
+        applier.apply(block, row, IosV3Placement(16f, 0f), endAligned = false, barHeightPx = 30)
+        layout(row, 300, 30)
+
+        assertEquals(
+            "the nonzero request still proves its 42 px",
+            42.0,
+            (block.onScreenX() - before).toDouble(),
+            1.0
+        )
+        assertTrue(applier.isProven(block, IosV3Placement(16f, 0f)))
+        val second = L.recentText()
+        assertTrue(second, second.contains("route=margin"))
+        assertTrue(second, second.contains("measured=42"))
+        assertFalse(second, second.contains("route=failed"))
     }
 
     // Fix 5.2: every applied change is logged, not only the first one.

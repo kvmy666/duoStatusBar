@@ -585,6 +585,76 @@ class IosV3HideRouteTest {
     }
 
     @Test
+    fun `tracked gone wifi and mobile get the ignore slots and a 190 to 108 shrink`() {
+        // R30 fix 1: the first pass may route VIEW and leave the leaf GONE; a later pass cannot see it
+        // with the visible-only router. ensureIgnoredSlots must put the tracked GONE leaves on the
+        // container's own ignore list, prove the shrink, keep the vendor slot and never add airplane.
+        val container = IgnoringStatusIconContainer(context)
+        val wifi = laid(IgnoredSlotWifiView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        val mobile = laid(IgnoredSlotMobileView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        val airplane = laid(AirplaneModeView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(24, 24)
+        }
+        container.addView(wifi)
+        container.addView(mobile)
+        container.addView(airplane)
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 190, 63)
+        val root = root().apply { addView(container) }
+
+        val pending = ArrayDeque<() -> Unit>()
+        val hider = IosV3ViewHider(postProof = { _, runnable -> pending += { runnable.run() } })
+        // Simulate the first pass that routed the leaves as VIEW before the ignore list was usable.
+        hider.hide(
+            IosV3HideDecision(
+                IosV3Surface.HOME, "wifi", IosV3HideRouteKind.VIEW,
+                listOf(wifi), "visible_leaf", true
+            )
+        )
+        hider.hide(
+            IosV3HideDecision(
+                IosV3Surface.HOME, "mobile", IosV3HideRouteKind.VIEW,
+                listOf(mobile), "visible_leaf", true
+            )
+        )
+        assertEquals(View.GONE, wifi.visibility)
+        assertEquals(View.GONE, mobile.visibility)
+
+        L.clearRecentForTest()
+        val ensured = hider.ensureIgnoredSlots(IosV3Surface.HOME, root)
+        while (pending.isNotEmpty()) pending.removeFirst()()
+
+        assertEquals(mapOf("wifi" to "ignored_slots", "mobile" to "ignored_slots"), ensured.routes)
+        assertTrue("a supported container must not fail: ${ensured.failures}", ensured.failures.isEmpty())
+        assertTrue(container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
+        assertFalse("airplane is never added", container.mIgnoredSlots.contains("airplane"))
+        assertTrue("a pre-existing vendor slot stays", container.mIgnoredSlots.contains("alarm_clock"))
+        assertEquals("the tracked GONE leaves release their width", 108, container.width)
+
+        val log = L.recentText()
+        assertTrue(
+            "a shrink is proof: $log",
+            log.contains("route=ignored_slots state=proven reason=ignored_slots")
+        )
+        assertTrue("the widths are logged: $log", log.contains("widthBefore=190 widthAfter=108"))
+        assertFalse("the GONE leaves do not need a second hide", log.contains("state=failed"))
+
+        hider.restoreAll()
+
+        assertEquals("release restores only our slots", listOf("alarm_clock"), container.mIgnoredSlots)
+        assertEquals("release restores the stock width", 190, container.width)
+        assertEquals(View.VISIBLE, wifi.visibility)
+        assertEquals(View.VISIBLE, mobile.visibility)
+    }
+
+    @Test
     fun `the AOSP17 field only container is routed through its Set`() {
         val container = FieldOnlyStatusIconContainer(context)
         val wifi = laid(IgnoredSlotWifiView(context)).apply {

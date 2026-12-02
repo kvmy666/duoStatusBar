@@ -236,4 +236,50 @@ class IosV3LivePreviewUiTest {
         assertNotEquals("the selected surface's X must move", 0, latest.iosV3KeyguardX)
         assertEquals("home X must not move from a keyguard slider", 0, latest.iosV3HomeX)
     }
+
+    // R30 fix 4: the composition's `settings` parameter can stay a frame behind (the emulator's app
+    // wrote home_scale 100 back from a keyguard edit). The preview keeps an optimistic local copy, so
+    // the later keyguard edit must merge onto the earlier home scale instead of rewriting it.
+    @Test
+    fun `a keyguard x edit keeps the home scale from an earlier edit with a stale settings parameter`() {
+        val stale = DuoSettings(iosV3Mode = DuoPrefs.IOS_V3_SIMPLE, iosV3HomeScale = 100)
+        var latest: DuoSettings? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalGlassBackdrop provides rememberLayerBackdrop()) {
+                IosV3LivePreviewScreen(
+                    settings = stale,
+                    onUpdate = { latest = it },
+                    onBack = {},
+                    moduleDump = ""
+                )
+            }
+        }
+
+        // Simple mode has X (0), Y (1) and Block size (2). Set home scale first.
+        val homeScale = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))[2]
+        homeScale.performScrollTo()
+        homeScale.performTouchInput {
+            click(Offset(width * 0.75f, height / 2f))
+        }
+        compose.waitForIdle()
+        val homeScaleAfter = latest!!.iosV3HomeScale
+        assertNotEquals("sanity: the home scale moved", 100, homeScaleAfter)
+
+        // The parent settings never change (stale parameter); switch surface and edit keyguard X.
+        compose.onNodeWithText("Lock screen").performScrollTo().performClick()
+        compose.waitForIdle()
+        val keyguardX = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))[0]
+        keyguardX.performScrollTo()
+        keyguardX.performTouchInput {
+            click(Offset(width * 0.75f, height / 2f))
+        }
+        compose.waitForIdle()
+
+        assertEquals(
+            "the keyguard edit must not rewrite the earlier home scale",
+            homeScaleAfter,
+            latest!!.iosV3HomeScale
+        )
+        assertNotEquals("the keyguard X edit lands", 0, latest!!.iosV3KeyguardX)
+    }
 }
