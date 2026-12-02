@@ -191,8 +191,11 @@ internal class IosV3Engine(
     private var hideActive: Boolean = false
     private var reason: String = "stopped"
 
-    /** R29: the stock battery height measured at attach, the first size source. */
-    private var measuredStockHeight: Int? = null
+    /** R30: the stock Wi-Fi/mobile drawn ink measured at attach, the first size source. */
+    private var measuredStockInk: Int? = null
+
+    /** R30: the stock battery box measured at attach; the size log's `boxPx`, never the size. */
+    private var measuredBoxPx: Int? = null
 
     /** R29: how many blocks this engine ever created, carried on every proof line. */
     private var creations: Int = 0
@@ -271,7 +274,8 @@ internal class IosV3Engine(
         selectedSize = IosV3Size(IosV3SizeSource.NONE, 0f, "none")
         active = false
         attached = false
-        measuredStockHeight = null
+        measuredStockInk = null
+        measuredBoxPx = null
         reason = "stopped"
     }
 
@@ -442,8 +446,10 @@ internal class IosV3Engine(
             is IosV3FindResult.Found -> result.node
             is IosV3FindResult.None -> return refuseAttach(surface, result.reason)
         }
-        // R29: the stock battery's own measured height is the first size source.
-        measuredStockHeight = node.view.height.takeIf { it > 0 }
+        // R30: measure the stock Wi-Fi/mobile drawn ink BEFORE the hide pass; its 63 px box
+        // (`phone-v3b/m.txt:397`) is only the log's boxPx, never the size.
+        measuredBoxPx = node.view.height.takeIf { it > 0 }
+        remeasureStockInk(parent, node.view)
 
         val state = lastState ?: try {
             ensureSource().snapshot().also { lastState = it }
@@ -603,6 +609,7 @@ internal class IosV3Engine(
                             if (visible != null && visible.view !== attachedNode?.view) {
                                 bindWatchers(verifySurface, visible, view ?: verified.block)
                                 attachedNode = visible
+                                remeasureStockInk(root, visible.view)
                                 val pass = hidePass(verifySurface, root, visible)
                                 hideRoutesSnapshot = pass.routes
                                 hideReasonsSnapshot = pass.reasons
@@ -662,6 +669,7 @@ internal class IosV3Engine(
         when (val found = findNode(surface, root)) {
             is IosV3FindResult.Found -> {
                 attachedNode = found.node
+                remeasureStockInk(root, found.node.view)
                 bindWatchers(surface, found.node, block)
                 // Never restore the old row's hidden nodes: the whole-root hide pass hides the new
                 // node while the previously hidden ones stay GONE, so a surviving old row cannot
@@ -846,6 +854,9 @@ internal class IosV3Engine(
         hideReasonsSnapshot = emptyMap()
         hideFailuresSnapshot = emptyList()
         tintSourceSnapshot = "seed"
+        // A detached block has no proven stock row: force the next attach/rebind to measure again.
+        measuredStockInk = null
+        measuredBoxPx = null
     }
 
     private fun refuse(reason: String): Boolean {
@@ -939,9 +950,27 @@ internal class IosV3Engine(
         executor = stateExecutor
     ).also { source = it }
 
+    /**
+     * Measures and caches the stock Wi-Fi/mobile drawn ink. A null measurement leaves the cache
+     * intact: after the hide pass those stock icons are gone, so re-measuring must never erase the
+     * value the resolver keeps using across state passes. A new attach/row rebind calls this again.
+     */
+    private fun remeasureStockInk(root: View, battery: View) {
+        val ink = runCatching { IosV3Ink.measure(root, battery) }.getOrNull() ?: return
+        ink.px.takeIf { it > 0 }?.let { measuredStockInk = it }
+        measuredBoxPx = battery.height.takeIf { it > 0 }
+            ?: ink.boxPx.takeIf { it > 0 }
+            ?: measuredBoxPx
+    }
+
     private fun resolver(): IosV3SizeResolver =
-        resolver ?: IosV3SizeResolver(systemUiPackage) { measuredStockHeight ?: stockHeightProvider() }
-            .also { resolver = it }
+        resolver ?: IosV3SizeResolver(
+            systemUiPackage,
+            // R30: the cached ink wins; the old stock-height seam stays as a fallback for tests that
+            // attach without a live stock icon row (production passes null here).
+            { measuredStockInk ?: stockHeightProvider() },
+            { measuredBoxPx }
+        ).also { resolver = it }
 
     private fun placementApplier(): IosV3PlacementApplier =
         applier ?: IosV3PlacementApplier(surfaceKey()).also { applier = it }

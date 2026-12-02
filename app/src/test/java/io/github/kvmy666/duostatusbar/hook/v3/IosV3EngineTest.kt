@@ -1,12 +1,17 @@
 package io.github.kvmy666.duostatusbar.hook.v3
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.drawable.BitmapDrawable
 import android.os.BatteryManager
 import android.telephony.TelephonyManager
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.L
@@ -32,9 +37,18 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** A second classic battery shape so the proof can name the row that replaced the first one. */
 private class ReplacedBatteryMeterView(context: Context) : View(context)
+
+/** A visible stock Wi-Fi leaf whose simple name carries the `wifi`/`wifiview` shape token. */
+private class EngineFakeWifiView(context: Context) : FrameLayout(context) {
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        // A real laid-out leaf sizes its icon; keep the fake child at the leaf size without a measure pass.
+        getChildAt(0)?.layout(0, 0, r - l, b - t)
+    }
+}
 
 /**
  * A classic battery shape (the simple name carries the finder's `BatteryMeterView` token) that counts
@@ -62,6 +76,7 @@ private class VisibilityCountingBatteryMeterView(context: Context) : View(contex
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class IosV3EngineTest {
 
     private val direct = Executor { it.run() }
@@ -193,6 +208,29 @@ class IosV3EngineTest {
         return engine
     }
 
+    /**
+     * A fake stock Wi-Fi leaf with [inkPx] of opaque rows inside a [boxPx] tall drawable. The drawn
+     * ink, not the box, is the iPhone v3 size on the owner's phone (`phone-v3b/m.txt:397` logs 63,
+     * the box; the brief/V2 size is ~35).
+     */
+    private fun fakeWifi(inkPx: Int, boxPx: Int): EngineFakeWifiView {
+        val bitmap = Bitmap.createBitmap(20, boxPx, Bitmap.Config.ARGB_8888)
+        val paint = Paint().apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+        val top = (boxPx - inkPx) / 2
+        Canvas(bitmap).drawRect(5f, top.toFloat(), 15f, (top + inkPx).toFloat(), paint)
+        val image = ImageView(context).apply {
+            setImageDrawable(BitmapDrawable(context.resources, bitmap))
+            layout(0, 0, 20, boxPx)
+        }
+        return EngineFakeWifiView(context).apply {
+            addView(image)
+            layout(0, 0, 20, boxPx)
+        }
+    }
+
     @Test
     fun `start refuses off and duo, and starts only in ios`() {
         val gateway = FakeGateway(raw())
@@ -240,7 +278,7 @@ class IosV3EngineTest {
         assertTrue(description.contains("SIM 1"))
         assertTrue(description.contains("SIM 2"))
         assertTrue(description.contains("80 percent"))
-        assertEquals(IosV3SizeSource.STOCK_ICON, engine.snapshot().sizeSource)
+        assertEquals(IosV3SizeSource.STOCK_INK, engine.snapshot().sizeSource)
         assertEquals(3, engine.snapshot().pieces)
         assertTrue(engine.snapshot().attached)
     }
@@ -303,13 +341,18 @@ class IosV3EngineTest {
         enterIos()
         val row = LinearLayout(context)
         val icons = StatusIconContainer(context)
+        // R30 fix 3: the size must come from this Wi-Fi drawable's 35 px ink, not the 53 px box
+        // (`phone-v3b/m.txt:397` logged the box as 63; `sysui-dump.txt:37346` is the box).
+        val wifi = fakeWifi(inkPx = 35, boxPx = 63)
         val battery = BatteryMeterView(context)
         val data = View(context).apply { tag = "mobile_type" }
         row.addView(icons)
+        row.addView(wifi)
         row.addView(battery)
         row.addView(data)
         row.layout(0, 0, 125, 53)
         icons.layout(0, 0, 53, 53)
+        wifi.layout(0, 0, 20, 63)
         battery.layout(0, 0, 64, 53)
         data.layout(0, 0, 8, 8)
 
@@ -321,6 +364,7 @@ class IosV3EngineTest {
         val block = row.getChildAt(index) as IosBlockView
         assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
         assertEquals(View.GONE, battery.visibility)
+        assertEquals(View.GONE, wifi.visibility)
         assertEquals(View.GONE, data.visibility)
 
         block.layout(0, 0, block.layoutParams.width, block.layoutParams.height)
@@ -333,12 +377,16 @@ class IosV3EngineTest {
         assertTrue(log, log.contains("tint=seed"))
         assertTrue(
             log,
-            log.contains("hide=battery:view,wifi:blacklist,mobile:blacklist,data:view")
+            log.contains("v3 size: source=STOCK_INK inkPx=35 boxPx=53 surface=home")
+        )
+        assertTrue(
+            log,
+            log.contains("hide=battery:view,wifi:view,mobile:blacklist,data:view")
         )
         assertTrue(
             log,
             log.contains(
-                "hideReason=battery:visible_leaf,wifi:blacklist_complement," +
+                "hideReason=battery:visible_leaf,wifi:visible_leaf," +
                     "mobile:blacklist_complement,data:visible_leaf"
             )
         )
@@ -346,9 +394,10 @@ class IosV3EngineTest {
         engine.stop()
 
         assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(View.VISIBLE, wifi.visibility)
         assertEquals(View.VISIBLE, data.visibility)
         assertNull(block.parent)
-        assertEquals(3, row.childCount)
+        assertEquals(4, row.childCount)
     }
 
     @Test
