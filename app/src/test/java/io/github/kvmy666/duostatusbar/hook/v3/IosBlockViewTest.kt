@@ -3,11 +3,13 @@ package io.github.kvmy666.duostatusbar.hook.v3
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -174,6 +176,100 @@ class IosBlockViewTest {
         view.draw(Canvas(Bitmap.createBitmap(metrics.drawWidth, metrics.drawHeight, Bitmap.Config.ARGB_8888)))
         assertEquals("the second draw must reuse the cache", afterSet, renderCount(view))
         assertTrue("setBlock must have rendered the cache at least once", afterSet >= 1)
+    }
+
+    /**
+     * R30 review fix 2: a scaled view (or ancestor) must not blit the rasterised bitmap, because the
+     * bitmap is filtered by the ancestor transform and the glyphs blur. The direct renderer is used
+     * instead and the cache is neither rebuilt nor consumed.
+     */
+    @Test
+    fun `a scaled block renders directly and leaves the cache untouched`() {
+        val state = state()
+        val metrics = metrics(state)
+        val view = IosBlockView(context)
+        view.setBlock(state, metrics, lowThreshold = 20, percentInside = false)
+        view.layout(0, 0, metrics.drawWidth, metrics.drawHeight)
+        view.scaleX = 1.5f
+        view.scaleY = 1.5f
+
+        val cacheBefore = cacheOf(view) ?: throw AssertionError("expected a cache")
+        // Poison the cache: a blit would draw magenta, the direct renderer ignores it.
+        cacheBefore.eraseColor(Color.MAGENTA)
+        val rendersBefore = renderCount(view)
+
+        val actual = Bitmap.createBitmap(metrics.drawWidth, metrics.drawHeight, Bitmap.Config.ARGB_8888)
+        drawOnDraw(view, Canvas(actual))
+
+        assertSame("the cache must not be rebuilt or replaced", cacheBefore, cacheOf(view))
+        assertEquals("the direct renderer must not touch the cache counter", rendersBefore, renderCount(view))
+        val expected = Bitmap.createBitmap(metrics.drawWidth, metrics.drawHeight, Bitmap.Config.ARGB_8888)
+        IosBlockRenderer.draw(Canvas(expected), state, metrics, lowThreshold = 20, percentInside = false)
+        assertSamePixels(expected, actual)
+    }
+
+    /** R30 review fix 2: at 1:1 the block still blits the cached bitmap. */
+    @Test
+    fun `an unscaled block blits the cached bitmap`() {
+        val state = state()
+        val metrics = metrics(state)
+        val view = IosBlockView(context)
+        view.setBlock(state, metrics, lowThreshold = 20, percentInside = false)
+        view.layout(0, 0, metrics.drawWidth, metrics.drawHeight)
+        val cache = cacheOf(view) ?: throw AssertionError("expected a cache")
+        cache.eraseColor(Color.MAGENTA)
+        val rendersBefore = renderCount(view)
+
+        val actual = Bitmap.createBitmap(metrics.drawWidth, metrics.drawHeight, Bitmap.Config.ARGB_8888)
+        drawOnDraw(view, Canvas(actual))
+
+        assertEquals("the unscaled path must blit the cache", Color.MAGENTA, actual.getPixel(0, 0))
+        assertEquals(
+            "the unscaled path must blit the far corner too",
+            Color.MAGENTA,
+            actual.getPixel(metrics.drawWidth - 1, metrics.drawHeight - 1)
+        )
+        assertSame("the cache must not be replaced", cache, cacheOf(view))
+        assertEquals("blitting must not re-render", rendersBefore, renderCount(view))
+    }
+
+    private fun drawOnDraw(view: IosBlockView, canvas: Canvas) {
+        val method = IosBlockView::class.java.getDeclaredMethod("onDraw", Canvas::class.java)
+        method.isAccessible = true
+        method.invoke(view, canvas)
+    }
+
+    private fun cacheOf(view: IosBlockView): Bitmap? {
+        val field = IosBlockView::class.java.getDeclaredField("cache")
+        field.isAccessible = true
+        return field.get(view) as Bitmap?
+    }
+
+    private fun assertSamePixels(expected: Bitmap, actual: Bitmap) {
+        assertEquals(expected.width, actual.width)
+        assertEquals(expected.height, actual.height)
+        for (y in 0 until expected.height) {
+            for (x in 0 until expected.width) {
+                val want = expected.getPixel(x, y)
+                val got = actual.getPixel(x, y)
+                assertEquals(
+                    "red at $x,$y",
+                    Color.red(want).toDouble(), Color.red(got).toDouble(), 1.0
+                )
+                assertEquals(
+                    "green at $x,$y",
+                    Color.green(want).toDouble(), Color.green(got).toDouble(), 1.0
+                )
+                assertEquals(
+                    "blue at $x,$y",
+                    Color.blue(want).toDouble(), Color.blue(got).toDouble(), 1.0
+                )
+                assertEquals(
+                    "alpha at $x,$y",
+                    Color.alpha(want).toDouble(), Color.alpha(got).toDouble(), 1.0
+                )
+            }
+        }
     }
 
     private fun renderCount(view: IosBlockView): Int {

@@ -14,7 +14,13 @@ import io.github.kvmy666.duostatusbar.hook.IosMapping
  * accessibility description and invalidates only when the visual input actually differs. The block is
  * static between those changes, so it is rasterised once into an ARGB_8888 [cache] and [onDraw] only
  * blits that bitmap; there is no per-frame path/saveLayer replay. The cache is rebuilt on every visual
- * change, reused while the size is unchanged, and recycled on a size change or [teardown].
+ * change and reused while the size is unchanged. It is never `recycle()`d: a display list recorded from
+ * an earlier [onDraw] may still be consumed by the render thread after the view dropped its reference,
+ * so the bitmap is simply released to the GC on a size change or [teardown].
+ *
+ * A view (or any ancestor) scaled away from 1:1 is rendered directly with [IosBlockRenderer.draw]
+ * instead of blitting: the bitmap would be filtered by the ancestor transform and blur, while the
+ * vector renderer stays crisp. The cache is left untouched on that path.
  *
  * It writes no layout params and never resizes a live view (AGENTS C2); [onMeasure] reports the
  * geometry's own `drawWidth x drawHeight`, so the owner sizes the view once at attach.
@@ -83,8 +89,33 @@ internal class IosBlockView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val currentState = state
+        val currentMetrics = metrics
+        if (currentState == null || currentMetrics == null) return
+        // A scaled block must stay crisp: a cached bitmap would be filtered by the ancestor transform,
+        // so render through the vector path and leave the cache alone (R30 review fix 2).
+        if (isScaledForDraw()) {
+            IosBlockRenderer.draw(
+                canvas,
+                currentState,
+                currentMetrics,
+                lowThreshold,
+                percentInside
+            )
+            return
+        }
         // One blit; the block does not animate between setBlock changes (R30 perf addendum 2).
         cache?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+    }
+
+    /** True when this view or any ancestor is scaled away from 1:1, where a bitmap blit would blur. */
+    private fun isScaledForDraw(): Boolean {
+        var node: View? = this
+        while (node != null) {
+            if (node.scaleX != 1f || node.scaleY != 1f) return true
+            node = node.parent as? View
+        }
+        return false
     }
 
     /** Clears the snapshot, metrics and description; the view draws and measures nothing afterwards. */
@@ -98,8 +129,8 @@ internal class IosBlockView(context: Context) : View(context) {
 
     /**
      * Renders the static block once. A same-size change reuses the existing bitmap (cleared first); a
-     * size change or an empty/metrics-less state recycles it. A 0x0 block keeps no cache and draws
-     * nothing, exactly as the direct renderer did.
+     * size change or an empty/metrics-less state drops the reference. A 0x0 block keeps no cache and
+     * draws nothing, exactly as the direct renderer did.
      */
     private fun rebuildCache(sizeChanged: Boolean) {
         val currentState = state
@@ -128,7 +159,8 @@ internal class IosBlockView(context: Context) : View(context) {
     }
 
     private fun clearCache() {
-        cache?.recycle()
+        // Never recycle: a display list from an earlier draw may still be read by the render thread.
+        // Dropping the reference lets GC reclaim the bitmap once that display list is gone.
         cache = null
     }
 }

@@ -147,8 +147,12 @@ internal class IosV3PlacementApplier(
 
     private val stored = WeakHashMap<View, Stored>()
 
-    /** Reused screen-location buffer; `onScreenX()` is called once per layout check, never per frame. */
-    private val screenLocation = IntArray(2)
+    /**
+     * Per-thread screen-location buffer; `onScreenX()` is called once per layout check, never per
+     * frame. `apply()` may run off the UI thread while the layout listener verifies on the UI thread,
+     * so a single shared `IntArray` could be written by both at once.
+     */
+    private val screenLocation: ThreadLocal<IntArray> = ThreadLocal.withInitial { IntArray(2) }
 
     /** A failed proof repeats on every settle; log it once per surface/route/reason only. */
     private val failureLog = LogOnce()
@@ -192,16 +196,25 @@ internal class IosV3PlacementApplier(
             return Applied(true, "pending")
         }
 
-        val referenceBase = (original.lastScreenX ?: block.onScreenX()) - original.appliedTargetPx
-        // Undo a previous row-translation fallback before measuring the new margin request.
-        runCatching { original.row.translationX = original.rowTranslationX }
         block.translationY = IosV3PlacementModel.translationYPx(yDp, density)
-
         val marginChanged = if (endAligned) {
             applyEnd(lp, original, xDp, density)
         } else {
             applyStart(lp, original, xDp, density)
         }
+
+        // R30 review fix 4: an unchanged placement that the last layout pass already proved needs no
+        // second probe. Clearing the proof and installing a one-shot listener here would leave it
+        // unproven forever on a ROM whose margin path never requests a layout pass.
+        if (original.proven && original.requested == placement &&
+            original.pending == null && !marginChanged
+        ) {
+            return Applied(true, "margin")
+        }
+
+        val referenceBase = (original.lastScreenX ?: block.onScreenX()) - original.appliedTargetPx
+        // Undo a previous row-translation fallback before measuring the new margin request.
+        runCatching { original.row.translationX = original.rowTranslationX }
         val wasProven = original.proven
         original.requested = placement
         original.proven = false
@@ -475,8 +488,9 @@ internal class IosV3PlacementApplier(
      */
     private fun View.onScreenX(): Int {
         if (isAttachedToWindow) {
-            getLocationOnScreen(screenLocation)
-            return screenLocation[0]
+            val location = screenLocation.get() ?: IntArray(2)
+            getLocationOnScreen(location)
+            return location[0]
         }
         var x = 0f
         var node: View? = this

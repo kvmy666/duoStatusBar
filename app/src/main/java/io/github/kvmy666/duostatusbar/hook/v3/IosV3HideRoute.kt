@@ -595,7 +595,9 @@ internal class IosV3ViewHider(
                     reason = "width_unchanged"
                 }
             }
-            if (shrunk) markProven(container, slots)
+            // Only the slots this call added are attributable to this shrink; a container-wide shrink
+            // does not prove a pre-existing slot that was merely requested.
+            if (shrunk) markProven(container, result.addedSlots)
             logOnce.once("ignored-post|${decision.surface}|${decision.piece}|$state|$reason") {
                 L.i(
                     "v3 hide: surface=${decision.surface.name.lowercase()} piece=${decision.piece} " +
@@ -678,9 +680,14 @@ internal class IosV3ViewHider(
         val failures = ArrayList<String>()
         for ((container, slots) in grouped) {
             val cachedProven = provenFor(container)
-            if (slots.all { it in cachedProven }) {
-                // Nothing to apply and nothing to measure: this exact set is already proven for this
-                // container, so skip the reflection write and the post (R30 perf addendum 2).
+            // The proof cache is only a shortcut while the same container still lists the slots. A
+            // vendor reset can clear the list without replacing the view, so always re-read it.
+            val currentlyIgnored = IosV3IgnoredSlots.readIgnored(container)
+            if (slots.all { it in cachedProven } &&
+                currentlyIgnored != null && slots.all { it in currentlyIgnored }
+            ) {
+                // Nothing to apply and nothing to measure: this exact set is proven for this container
+                // and is still listed, so skip the reflection write and the post (R30 perf addendum 2).
                 for (slot in slots) routes[slot] = "ignored_slots"
                 continue
             }
@@ -703,7 +710,9 @@ internal class IosV3ViewHider(
             postProof(container) {
                 val widthAfter = container.width
                 val shrunk = widthBefore > 0 && widthAfter < widthBefore
-                if (shrunk) markProven(container, slots)
+                // Only the slots this call added are attributable to this shrink; a pre-existing slot
+                // that was merely requested is not proven by a container-wide shrink.
+                if (shrunk) markProven(container, added)
                 for (slot in slots) {
                     val state: String
                     val reason: String

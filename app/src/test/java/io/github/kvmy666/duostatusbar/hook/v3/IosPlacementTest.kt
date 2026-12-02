@@ -380,6 +380,43 @@ class IosPlacementTest {
         assertEquals("restore removes the pending listener", 0, row.listeners)
     }
 
+    // R30 review fix 4: an unchanged placement the last layout already proved must keep its proof and
+    // must not install another listener. Before the guard, apply() cleared `proven` and waited for a
+    // layout pass that a margin path never requests, so isProven() went false forever.
+    @Test
+    fun `an unchanged proven placement keeps its proof and installs no listener`() {
+        val row = CountingRow(context)
+        val block = block()
+        row.addView(block)
+        layout(row, 300, 30)
+        val applier = applier()
+        val placement = IosV3Placement(8f, 0f)
+
+        applier.apply(block, row, placement, endAligned = false, barHeightPx = 30)
+        layout(row, 300, 30)
+        assertTrue("the first apply must prove", applier.isProven(block, placement))
+        assertEquals("the proof removes its one-shot listener", 0, row.listeners)
+
+        val again = applier.apply(block, row, placement, endAligned = false, barHeightPx = 30)
+
+        assertTrue(again.applied)
+        assertEquals("margin", again.reason)
+        assertTrue("the proof must survive an unchanged apply", applier.isProven(block, placement))
+        assertEquals("no listener is needed without a change", 0, row.listeners)
+    }
+
+    // R30 review fix 4: apply() may run off the UI thread while the layout listener verifies on UI, so
+    // the screen-location buffer must be per thread, never one shared IntArray.
+    @Test
+    fun `the on screen location buffer is thread local`() {
+        val field = IosV3PlacementApplier::class.java.getDeclaredField("screenLocation")
+        field.isAccessible = true
+        assertTrue(
+            "each thread must get its own screen-location buffer, found ${field.type}",
+            ThreadLocal::class.java.isAssignableFrom(field.type)
+        )
+    }
+
     /** A block whose on-screen x is fixed, so neither margin nor row translation can ever reach it. */
     private class FixedLocationBlock(context: Context, private val fixedX: Int) : View(context) {
         override fun isAttachedToWindow(): Boolean = true

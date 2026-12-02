@@ -1257,15 +1257,24 @@ def build_markdown(stats: dict, generated_at: str) -> str:
     )
     lines.append("")
 
-    if totals["strictSource"]["module"] > 0 or totals["strictWorks"] > 0:
+    module_verdicts = totals["strictSource"]["module"]
+    if module_verdicts > 0 or totals["strictWorks"] > 0:
         counts = totals["strictCounts"]
         lines.append("## Strict verdict")
         lines.append("")
         lines.append(
             "Strict device verdicts are computed from module `ios verdict:` lines "
-            "(module verdict lines present: %d)." % totals["strictSource"]["module"]
+            "(module verdict lines present: %d)." % module_verdicts
         )
         lines.append("")
+        if module_verdicts == 0 and totals["strictWorks"] > 0:
+            lines.append(
+                "Consistency warning: strict works=%d but module verdict lines=%d; "
+                "a works count cannot come from a module source that is absent, so the "
+                "strict source and the works count disagree."
+                % (totals["strictWorks"], module_verdicts)
+            )
+            lines.append("")
         lines.append("| Strict verdict | Count |")
         lines.append("|---|---:|")
         for label in ("works", "degraded", "broken", "unsupported", "no_evidence",
@@ -1832,6 +1841,41 @@ def run_self_test() -> int:
               "## Strict verdict cannot be computed" in strict_off_md
               and "## Strict verdict\n" not in strict_off_md,
               strict_off_md[:200])
+
+        # module=1, works=0: the section is still computed from the module source.
+        strict_zero_works = copy.deepcopy(stats)
+        strict_zero_works["totals"]["strictWorks"] = 0
+        strict_zero_works["totals"]["strictSource"] = {"module": 1, "none": 0}
+        strict_zero_works["totals"]["strictCounts"] = {
+            "works": 0, "degraded": 1, "broken": 0, "unsupported": 0,
+            "no_evidence": 0, "UNVERIFIED": stats["totals"]["reports"] - 1,
+        }
+        strict_zero_md = build_markdown(strict_zero_works, stats["generatedAt"])
+        check("markdown/strict_module_without_works_matches_json",
+              "## Strict verdict\n" in strict_zero_md
+              and "## Strict verdict cannot be computed" not in strict_zero_md
+              and "Strict works: 0." in strict_zero_md
+              and "| module | 1 |" in strict_zero_md
+              and "Consistency warning:" not in strict_zero_md,
+              strict_zero_md[:200])
+
+        # module=0, works=1: contradictory, keep the section and warn instead of hiding it.
+        strict_contradiction = copy.deepcopy(stats)
+        strict_contradiction["totals"]["strictWorks"] = 1
+        strict_contradiction["totals"]["strictSource"] = {
+            "module": 0, "none": stats["totals"]["reports"]
+        }
+        strict_contradiction["totals"]["strictCounts"] = {
+            "works": 1, "degraded": 0, "broken": 0, "unsupported": 0,
+            "no_evidence": 0, "UNVERIFIED": stats["totals"]["reports"] - 1,
+        }
+        strict_contradiction_md = build_markdown(strict_contradiction, stats["generatedAt"])
+        check("markdown/strict_works_without_module_warns",
+              "## Strict verdict\n" in strict_contradiction_md
+              and "## Strict verdict cannot be computed" not in strict_contradiction_md
+              and "Consistency warning:" in strict_contradiction_md
+              and "Strict works: 1." in strict_contradiction_md,
+              strict_contradiction_md[:300])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

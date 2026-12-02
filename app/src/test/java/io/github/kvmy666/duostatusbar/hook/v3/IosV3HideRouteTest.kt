@@ -516,6 +516,31 @@ class IosV3HideRouteTest {
         }
     }
 
+    /**
+     * Lists `wifi` already but only `mobile` makes it shrink, so a shrink can prove only the slot this
+     * pass actually added (`mobile`), never the pre-existing `wifi`.
+     */
+    private class PartiallyPreIgnoredStatusIconContainer(context: Context) : FrameLayout(context) {
+        @JvmField
+        val mIgnoredSlots: MutableList<String> = mutableListOf("alarm_clock", "wifi")
+        var addCalls: Int = 0
+
+        fun addIgnoredSlot(slot: String) {
+            addCalls++
+            if (!mIgnoredSlots.contains(slot)) mIgnoredSlots.add(slot)
+            applyMeasuredWidth()
+        }
+
+        fun removeIgnoredSlot(slot: String) {
+            if (mIgnoredSlots.remove(slot)) applyMeasuredWidth()
+        }
+
+        private fun applyMeasuredWidth() {
+            val width = if (mIgnoredSlots.contains("mobile")) 108 else 190
+            layout(0, 0, width, 63)
+        }
+    }
+
     /** A container that already lists the slot but never shrank for it: never proof by itself. */
     private class PreIgnoredStatusIconContainer(context: Context) : FrameLayout(context) {
         @JvmField
@@ -717,6 +742,122 @@ class IosV3HideRouteTest {
         assertEquals(mapOf("wifi" to "ignored_slots", "mobile" to "ignored_slots"), second.routes)
         assertEquals("a proven slot must not be re-applied", addsAfterFirst, container.addCalls)
         assertTrue("a proven slot must not post another proof", pending.isEmpty())
+    }
+
+    // R30 review fix 3: the proven-slot cache is valid only while the same container still lists the
+    // slot. A vendor reset can clear the list without replacing the view, so the cache alone must not
+    // skip the apply.
+    @Test
+    fun `a vendor reset of the same container re-adds a proven slot`() {
+        val container = IgnoringStatusIconContainer(context)
+        val wifi = laid(IgnoredSlotWifiView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        val mobile = laid(IgnoredSlotMobileView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        container.addView(wifi)
+        container.addView(mobile)
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 190, 63)
+        val root = root().apply { addView(container) }
+
+        val pending = ArrayDeque<() -> Unit>()
+        val hider = IosV3ViewHider(postProof = { _, runnable -> pending += { runnable.run() } })
+        hider.hide(
+            IosV3HideDecision(
+                IosV3Surface.HOME, "wifi", IosV3HideRouteKind.VIEW,
+                listOf(wifi), "visible_leaf", true
+            )
+        )
+        hider.hide(
+            IosV3HideDecision(
+                IosV3Surface.HOME, "mobile", IosV3HideRouteKind.VIEW,
+                listOf(mobile), "visible_leaf", true
+            )
+        )
+
+        hider.ensureIgnoredSlots(IosV3Surface.HOME, root)
+        while (pending.isNotEmpty()) pending.removeFirst()()
+        assertEquals("the first pass proves the shrink", 108, container.width)
+        val addsAfterFirst = container.addCalls
+
+        // The vendor clears the same container's list and returns it to the stock width.
+        container.mIgnoredSlots.clear()
+        container.mIgnoredSlots.add("alarm_clock")
+        container.layout(0, 0, 190, 63)
+
+        val second = hider.ensureIgnoredSlots(IosV3Surface.HOME, root)
+        while (pending.isNotEmpty()) pending.removeFirst()()
+
+        assertEquals(
+            "a cleared list must be re-applied, not skipped by the proof cache",
+            addsAfterFirst + 2,
+            container.addCalls
+        )
+        assertTrue(container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
+        assertEquals(mapOf("wifi" to "ignored_slots", "mobile" to "ignored_slots"), second.routes)
+        assertEquals("the re-added slots shrink the container again", 108, container.width)
+    }
+
+    // R30 review fix 3: a container-wide shrink does not prove a slot this call did not add. Only the
+    // slots in result.addedSlots are cached as proven.
+    @Test
+    fun `a shrink marks only the slot this pass added as proven`() {
+        val container = PartiallyPreIgnoredStatusIconContainer(context)
+        val wifi = laid(IgnoredSlotWifiView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        val mobile = laid(IgnoredSlotMobileView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        container.addView(wifi)
+        container.addView(mobile)
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 190, 63)
+        val root = root().apply { addView(container) }
+
+        val pending = ArrayDeque<() -> Unit>()
+        val hider = IosV3ViewHider(postProof = { _, runnable -> pending += { runnable.run() } })
+        hider.hide(
+            IosV3HideDecision(
+                IosV3Surface.HOME, "wifi", IosV3HideRouteKind.VIEW,
+                listOf(wifi), "visible_leaf", true
+            )
+        )
+        hider.hide(
+            IosV3HideDecision(
+                IosV3Surface.HOME, "mobile", IosV3HideRouteKind.VIEW,
+                listOf(mobile), "visible_leaf", true
+            )
+        )
+
+        hider.ensureIgnoredSlots(IosV3Surface.HOME, root)
+        while (pending.isNotEmpty()) pending.removeFirst()()
+        assertEquals("only the added mobile slot shrinks it", 108, container.width)
+
+        // `wifi` was already listed, so the shrink must not have cached it as proven. A direct hide of
+        // that pre-existing slot therefore stays unmeasured, never `proven`.
+        L.clearRecentForTest()
+        val wifiDecision = IosV3HideDecision(
+            IosV3Surface.HOME, "wifi", IosV3HideRouteKind.IGNORED_SLOTS,
+            listOf(wifi), "ignored_slots", true, container, listOf("wifi")
+        )
+        hider.hide(wifiDecision)
+        while (pending.isNotEmpty()) pending.removeFirst()()
+
+        val log = L.recentText()
+        assertFalse("an unadded slot must not be cached as proven: $log", log.contains("state=proven"))
+        assertTrue(
+            "the pre-existing slot stays unmeasured: $log",
+            log.contains("already_ignored_unproven")
+        )
     }
 
     // R30 addendum 2: a slot that is already in the vendor list but was never measured to shrink is not
