@@ -119,6 +119,23 @@ internal class IosV3IgnoredSlots {
         if (remove(container, added)) runCatching { container.requestLayout() }
     }
 
+    /**
+     * Removes only [slots] from the set this object added on [container], leaving any other tracked
+     * slot for a later release. Used when one piece's proof fails so a sibling piece keeps its hide.
+     */
+    fun release(container: ViewGroup, slots: Collection<String>) {
+        val wanted = slots.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        if (wanted.isEmpty()) return
+        val dropped = synchronized(tracked) {
+            val current = tracked[container] ?: return
+            val mine = current.filter { it in wanted }
+            val left = current.filterNot { it in wanted }.toMutableList()
+            if (left.isEmpty()) tracked.remove(container) else tracked[container] = left
+            mine
+        }
+        if (dropped.isNotEmpty() && remove(container, dropped)) runCatching { container.requestLayout() }
+    }
+
     /** Releases every tracked container; used by the engine on stop/detach. */
     fun releaseAll() {
         val containers = synchronized(tracked) { tracked.keys.toList() }
@@ -138,9 +155,12 @@ internal class IosV3IgnoredSlots {
                     addOne.invoke(container, slot)
                     added += slot
                 } catch (_: Throwable) {
-                    // Roll back the slots this call already added so nothing is left behind or tracked.
-                    runCatching { remove(container, added) }
-                    return Result(false, emptyList(), "mutation_failed", "add_slot")
+                    // Roll back what this call added. Anything the rollback could not prove removed
+                    // stays in `addedSlots` so release() can retry it; `added` never holds a
+                    // pre-existing slot, because toAdd already excludes them.
+                    val removed = removeSlots(container, added)
+                    val stuck = added.filterNot { it in removed }
+                    return Result(false, stuck, "mutation_failed", "add_slot")
                 }
             }
             return Result(true, added, "ignored_slots", "add_slot")
@@ -152,7 +172,9 @@ internal class IosV3IgnoredSlots {
                 addMany.invoke(container, ArrayList(toAdd))
                 Result(true, toAdd, "ignored_slots", "add_slots")
             } catch (_: Throwable) {
-                Result(false, emptyList(), "mutation_failed", "add_slots")
+                // The plural call may have added part of the list before it threw: return every
+                // attempted slot so release() removes them.
+                Result(false, toAdd, "mutation_failed", "add_slots")
             }
         }
 
@@ -165,7 +187,8 @@ internal class IosV3IgnoredSlots {
                 setMany.invoke(container, ArrayList(union))
                 Result(true, toAdd, "ignored_slots", "set_slots")
             } catch (_: Throwable) {
-                Result(false, emptyList(), "mutation_failed", "set_slots")
+                // The setter may have written part of the union: track the attempted slots for release.
+                Result(false, toAdd, "mutation_failed", "set_slots")
             }
         }
 
@@ -176,32 +199,45 @@ internal class IosV3IgnoredSlots {
                 (collection as MutableCollection<Any?>).addAll(toAdd)
                 Result(true, toAdd, "ignored_slots", "field")
             } catch (_: Throwable) {
-                Result(false, emptyList(), "mutation_failed", "field")
+                // addAll may have inserted some elements before throwing: track the attempted slots.
+                Result(false, toAdd, "mutation_failed", "field")
             }
         }
 
         return Result(false, emptyList(), "container_without_ignored_slots", "view")
     }
 
-    private fun remove(container: ViewGroup, added: List<String>): Boolean {
+    /**
+     * Removes [added] through the first shape that works, returning the slots it actually removed so a
+     * caller can keep a slot that could not be removed tracked for a retry.
+     */
+    private fun removeSlots(container: ViewGroup, added: List<String>): Set<String> {
+        if (added.isEmpty()) return emptySet()
+        val removed = LinkedHashSet<String>()
+        val pending = ArrayList(added)
+
         val removeOne = findMethod(container, "removeIgnoredSlot", String::class.java)
         if (removeOne != null) {
-            var all = true
-            for (slot in added) {
+            val left = ArrayList<String>()
+            for (slot in pending) {
                 try {
                     removeOne.invoke(container, slot)
+                    removed += slot
                 } catch (_: Throwable) {
-                    all = false
+                    left += slot
                 }
             }
-            if (all) return true
+            if (left.isEmpty()) return removed
+            pending.clear()
+            pending.addAll(left)
         }
 
         val removeMany = findCollectionMethod(container, "removeIgnoredSlots")
         if (removeMany != null) {
             try {
-                removeMany.invoke(container, ArrayList(added))
-                return true
+                removeMany.invoke(container, ArrayList(pending))
+                removed += pending
+                return removed
             } catch (_: Throwable) {
             }
         }
@@ -211,8 +247,9 @@ internal class IosV3IgnoredSlots {
             val current = readIgnored(container)
             if (current != null) {
                 try {
-                    setMany.invoke(container, ArrayList(current - added.toSet()))
-                    return true
+                    setMany.invoke(container, ArrayList(current - pending.toSet()))
+                    removed += pending
+                    return removed
                 } catch (_: Throwable) {
                 }
             }
@@ -222,13 +259,16 @@ internal class IosV3IgnoredSlots {
         if (collection is MutableCollection<*>) {
             try {
                 @Suppress("UNCHECKED_CAST")
-                (collection as MutableCollection<Any?>).removeAll(added)
-                return true
+                val mutable = collection as MutableCollection<Any?>
+                for (slot in pending) if (mutable.remove(slot)) removed += slot
             } catch (_: Throwable) {
             }
         }
-        return false
+        return removed
     }
+
+    private fun remove(container: ViewGroup, added: List<String>): Boolean =
+        removeSlots(container, added).isNotEmpty()
 
     companion object {
 

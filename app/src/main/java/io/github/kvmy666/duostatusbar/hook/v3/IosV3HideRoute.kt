@@ -544,9 +544,19 @@ internal class IosV3ViewHider(
             val widthAfter = container.width
             // Extra fact only: the slot is in the list we just wrote, so this can never be the proof.
             val childrenHidden = decision.nodes.all { ignoredChildHidden(container, it) }
-            val shrunk = widthAfter < widthBefore
-            val state = if (shrunk) "proven" else "failed"
-            val reason = if (shrunk) "ignored_slots" else "width_unchanged"
+            val state: String
+            val reason: String
+            if (widthBefore <= 0) {
+                // B1: a late piece or a re-inflated container may not be measured yet. An unmeasured
+                // container cannot prove a shrink, so this is not a failure: keep the slots and the
+                // GONE leaves, and let the next measured hide/rehide pass prove the shrink.
+                state = "unmeasured"
+                reason = "container_unmeasured"
+            } else {
+                val shrunk = widthAfter < widthBefore
+                state = if (shrunk) "proven" else "failed"
+                reason = if (shrunk) "ignored_slots" else "width_unchanged"
+            }
             logOnce.once("ignored-post|${decision.surface}|${decision.piece}|$state|$reason") {
                 L.i(
                     "v3 hide: surface=${decision.surface.name.lowercase()} piece=${decision.piece} " +
@@ -555,7 +565,13 @@ internal class IosV3ViewHider(
                         "container=$containerLabel"
                 )
             }
-            if (!shrunk) runCatching { onProofFailure("${decision.piece}:width_unchanged") }
+            if (state == "failed") {
+                // B3: a measured non-shrink must not leave the route half-applied. Release exactly the
+                // slots this call added (pre-existing vendor slots stay), keep the leaves GONE as the
+                // view fallback, and report the failed proof.
+                runCatching { ignoredSlots.release(container, result.addedSlots) }
+                runCatching { onProofFailure("${decision.piece}:width_unchanged") }
+            }
         }
         return IosV3HideOutcome(
             hidden,

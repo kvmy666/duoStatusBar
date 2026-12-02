@@ -278,4 +278,104 @@ class IosV3IgnoredSlotsTest {
         slots.release(container)
         assertTrue("nothing is tracked, so release is a no-op", container.mIgnoredSlots.contains("alarm_clock"))
     }
+
+    /** Plural add adds the first slot, then throws: a partial plural mutation must be tracked. */
+    private class FailingPluralStatusIconContainer(context: Context) : FrameLayout(context) {
+        @JvmField
+        val mIgnoredSlots: MutableList<String> = mutableListOf("alarm_clock")
+        var removeCalls: Int = 0
+
+        fun addIgnoredSlots(slots: List<String>) {
+            for ((index, slot) in slots.withIndex()) {
+                if (index == 1) throw IllegalStateException("plural boom")
+                if (!mIgnoredSlots.contains(slot)) mIgnoredSlots.add(slot)
+            }
+        }
+
+        fun removeIgnoredSlot(slot: String) {
+            removeCalls++
+            mIgnoredSlots.remove(slot)
+        }
+    }
+
+    /** A mutable list whose addAll commits one element and then throws. */
+    private class ExplodingAddCollection(
+        private val backing: MutableList<String>
+    ) : AbstractMutableList<String>() {
+        override val size: Int get() = backing.size
+        override fun get(index: Int): String = backing[index]
+        override fun add(index: Int, element: String) {
+            backing.add(index, element)
+        }
+
+        override fun removeAt(index: Int): String = backing.removeAt(index)
+        override fun set(index: Int, element: String): String = backing.set(index, element)
+
+        override fun addAll(elements: Collection<String>): Boolean {
+            backing.add(elements.first())
+            throw IllegalStateException("field boom")
+        }
+    }
+
+    /** Field-only container whose field addAll partially mutates and then throws. */
+    private class FailingFieldStatusIconContainer(context: Context) : FrameLayout(context) {
+        @JvmField
+        val mIgnoredSlots: MutableList<String> = ExplodingAddCollection(mutableListOf("alarm_clock"))
+    }
+
+    @Test
+    fun `a plural add failure tracks the attempted slots so release removes them`() {
+        // B2: addIgnoredSlots(List) may commit part of the list before throwing; those attempted slots
+        // must reach `addedSlots` so release() retries them, never silently staying in the vendor list.
+        val container = FailingPluralStatusIconContainer(context)
+        val slots = IosV3IgnoredSlots()
+
+        val result = slots.apply(container, listOf("wifi", "mobile"))
+
+        assertFalse(result.applied)
+        assertEquals("mutation_failed", result.reason)
+        assertEquals("add_slots", result.route)
+        assertEquals(
+            "every attempted slot is tracked for release",
+            setOf("wifi", "mobile"),
+            result.addedSlots.toSet()
+        )
+        assertTrue("the committed slot stays until release", container.mIgnoredSlots.contains("wifi"))
+
+        slots.release(container)
+
+        assertEquals(
+            "release removes what the failed plural add left",
+            listOf("alarm_clock"),
+            container.mIgnoredSlots
+        )
+        assertTrue("a pre-existing slot is never removed", container.mIgnoredSlots.contains("alarm_clock"))
+    }
+
+    @Test
+    fun `a field add failure tracks the attempted slots so release removes them`() {
+        // B2: the public-field path may also partially insert before addAll throws.
+        val container = FailingFieldStatusIconContainer(context)
+        val slots = IosV3IgnoredSlots()
+
+        val result = slots.apply(container, listOf("wifi", "mobile"))
+
+        assertFalse(result.applied)
+        assertEquals("mutation_failed", result.reason)
+        assertEquals("field", result.route)
+        assertEquals(
+            "every attempted slot is tracked for release",
+            setOf("wifi", "mobile"),
+            result.addedSlots.toSet()
+        )
+        assertTrue("the committed slot stays until release", container.mIgnoredSlots.contains("wifi"))
+
+        slots.release(container)
+
+        assertEquals(
+            "release removes what the failed field addAll left",
+            listOf("alarm_clock"),
+            container.mIgnoredSlots
+        )
+    }
 }

@@ -105,8 +105,8 @@ container. The proof reads `visibleState`/`mVisibleState`, the ignore list and t
 width (OOS16 home `statusIcons` 190 → 108). One UI 9 has no decoded tree and stays on view/compose.
 
 The v3 log is additive and uses stable keys:
-`v3 hide: surface=… piece=… route=view|compose|ignored_slots|hold|blacklist|none state=proven|narrowed|failed reason=…`
-(with `slots=`, `widthBefore=`, `widthAfter=`, `heightBefore=`, `container=` where measured) and
+`v3 hide: surface=… piece=… route=view|compose|ignored_slots|hold|blacklist|none state=proven|narrowed|unmeasured|failed reason=…`
+(with `slots=`, `widthBefore=`, `widthAfter=`, `heightBefore=`, `childState=`, `container=` where measured) and
 `v3 attach: … hide=battery:hold,wifi:ignored_slots,mobile:ignored_slots,data:view … verdict=ok|failed:…`.
 `state=narrowed` is the view fallback that did not use the ignore list; it is never a proven route. With
 the beta off there is no `v3 attach:`/`v3 hide:` line and the legacy `ios hide:` path is unchanged.

@@ -710,6 +710,20 @@ class IosV3HideRouteTest {
         }
     }
 
+    /** A re-inflated container that has not been measured yet: width stays 0 until a real layout. */
+    private class UnmeasuredStatusIconContainer(context: Context) : FrameLayout(context) {
+        @JvmField
+        val mIgnoredSlots: MutableList<String> = mutableListOf("alarm_clock")
+
+        fun addIgnoredSlot(slot: String) {
+            if (!mIgnoredSlots.contains(slot)) mIgnoredSlots.add(slot)
+        }
+
+        fun removeIgnoredSlot(slot: String) {
+            mIgnoredSlots.remove(slot)
+        }
+    }
+
     @Test
     fun `an unchanged container width fails the slot proof even when the slot is listed`() {
         // R30 review fix 1: the slot is in the ignore list we just wrote, so that alone must never be
@@ -776,5 +790,109 @@ class IosV3HideRouteTest {
         assertTrue("a measured shrink is proof: $log", log.contains("state=proven reason=ignored_slots"))
         assertTrue("the shrink is logged: $log", log.contains("widthBefore=190 widthAfter=108"))
         assertTrue("a proven hide reports no failure: $failures", failures.isEmpty())
+    }
+
+    @Test
+    fun `an unmeasured container is not a failed hide and a later measured pass proves`() {
+        // B1: a late piece/re-inflated container may be 0 px wide at attach. It cannot prove a shrink,
+        // but that is not a failure: keep the slots/GONE and let the next measured pass prove it.
+        val unmeasured = UnmeasuredStatusIconContainer(context)
+        val wifi = laid(IgnoredSlotWifiView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        unmeasured.addView(wifi)
+        val root = root().apply { addView(unmeasured) }
+        val decision = route(root = root, piece = "wifi")
+        assertEquals(IosV3HideRouteKind.IGNORED_SLOTS, decision.kind)
+
+        val failures = mutableListOf<String>()
+        val pending = ArrayDeque<() -> Unit>()
+        val hider = IosV3ViewHider(
+            onProofFailure = { failures += it },
+            postProof = { _, runnable -> pending += { runnable.run() } }
+        )
+        L.clearRecentForTest()
+        val outcome = hider.hide(decision)
+        while (pending.isNotEmpty()) pending.removeFirst()()
+
+        assertTrue("an unmeasured container is not a failure: $failures", failures.isEmpty())
+        assertTrue(
+            "an unmeasured container is not a failed outcome: ${outcome.failures}",
+            outcome.failures.isEmpty()
+        )
+        val log = L.recentText()
+        assertTrue(
+            "the unmeasured state is named: $log",
+            log.contains("route=ignored_slots state=unmeasured reason=container_unmeasured")
+        )
+        assertFalse("an unmeasured container never claims proven: $log", log.contains("state=proven"))
+        assertTrue("the slots are kept for the next measured pass", unmeasured.mIgnoredSlots.contains("wifi"))
+        assertEquals("the leaves stay GONE as the fallback", View.GONE, wifi.visibility)
+
+        // A later measured pass with the real 190 -> 108 shrink is the proof.
+        val measured = ShrinkingStatusIconContainer(context)
+        val measuredWifi = laid(IgnoredSlotWifiView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        measured.addView(measuredWifi)
+        val measuredRoot = root().apply { addView(measured) }
+        measured.measure(
+            View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        measured.layout(0, 0, 190, 63)
+        val measuredDecision = route(root = measuredRoot, piece = "wifi")
+        assertEquals(IosV3HideRouteKind.IGNORED_SLOTS, measuredDecision.kind)
+
+        L.clearRecentForTest()
+        hider.hide(measuredDecision)
+        while (pending.isNotEmpty()) pending.removeFirst()()
+
+        val provenLog = L.recentText()
+        assertTrue(
+            "the later measured pass proves: $provenLog",
+            provenLog.contains("state=proven reason=ignored_slots")
+        )
+        assertTrue("the later measured pass reports no failure: $failures", failures.isEmpty())
+        assertEquals("the measured shrink is the proof", 108, measured.width)
+    }
+
+    @Test
+    fun `a failed width proof releases the added slots and keeps the leaves gone`() {
+        // B3: a measured non-shrink must not leave the ignore list half-applied. Release exactly the
+        // slots this call added, keep the leaves GONE as the view fallback, and fail the proof.
+        val container = StubbornStatusIconContainer(context)
+        val wifi = laid(IgnoredSlotWifiView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        container.addView(wifi)
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 190, 63)
+        val root = root().apply { addView(container) }
+        val decision = route(root = root, piece = "wifi")
+        assertEquals(IosV3HideRouteKind.IGNORED_SLOTS, decision.kind)
+
+        val failures = mutableListOf<String>()
+        val pending = ArrayDeque<() -> Unit>()
+        val hider = IosV3ViewHider(
+            onProofFailure = { failures += it },
+            postProof = { _, runnable -> pending += { runnable.run() } }
+        )
+        L.clearRecentForTest()
+        hider.hide(decision)
+        while (pending.isNotEmpty()) pending.removeFirst()()
+
+        val log = L.recentText()
+        assertTrue("the failed proof stays failed: $log", log.contains("state=failed reason=width_unchanged"))
+        assertEquals(listOf("wifi:width_unchanged"), failures)
+        assertEquals(
+            "the half-applied slot is released and the vendor slot stays",
+            listOf("alarm_clock"),
+            container.mIgnoredSlots
+        )
+        assertEquals("the leaves stay GONE as the view fallback", View.GONE, wifi.visibility)
     }
 }
