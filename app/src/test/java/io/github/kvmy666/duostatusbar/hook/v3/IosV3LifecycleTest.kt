@@ -408,7 +408,7 @@ class IosV3LifecycleTest {
     @Test
     fun `proof verdict is strict and the line carries every field`() {
         assertEquals("failed:not_attached", IosV3Proof.verdict(false, true, emptyList()))
-        assertEquals("failed:unmeasured", IosV3Proof.verdict(true, false, emptyList()))
+        assertEquals("pending:unmeasured", IosV3Proof.verdict(true, false, emptyList()))
         assertEquals("failed:hide_route_none", IosV3Proof.verdict(true, true, listOf("hide_route_none")))
         assertEquals("ok", IosV3Proof.verdict(true, true, emptyList()))
 
