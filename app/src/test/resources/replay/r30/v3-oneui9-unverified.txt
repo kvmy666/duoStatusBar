@@ -1,0 +1,8 @@
+# source: R30 — One UI 9 has no decoded tree; the view/compose route stays and nothing is promoted (UNVERIFIED)
+rom adapter:
+  id=oneui9
+  iosMode=true
+v3 hide: surface=home piece=mobile route=view state=narrowed reason=compose_unverified
+v3 hide: surface=home piece=mobile route=compose state=proven reason=compose_unit
+v3 attach: surface=home row=PhoneStatusBarView#status_bar header=KeyguardStatusBarView#keyguard_header container=LinearLayout#statusIcons battery=BatteryMeterView#battery id=battery index=3 route=anchor reason=attached hide=battery:hold,wifi:view,mobile:compose,data:view hideReason=battery:0x0,wifi:visible_leaf,mobile:compose_unit,data:visible_leaf tint=seed capsule=ok reasserts=0 beta=on creations=1 verdict=pending
+ios verdict: family=oneui9 route=v3 device=unverified surfaces=home:pending,keyguard:unmeasured,shade:unmeasured,qs:na doubled=none blanks=none reason=none

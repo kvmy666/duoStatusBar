@@ -255,9 +255,9 @@ class IosDiagBlockTest {
         hideFailures: List<String> = emptyList()
     ) {
         val routes = mapOf(
-            "battery" to "compose",
-            "wifi" to "view",
-            "mobile" to "view",
+            "battery" to "hold",
+            "wifi" to "ignored_slots",
+            "mobile" to "ignored_slots",
             "data" to "none"
         )
         fun attachedStatus(): IosV3SurfaceStatus = IosV3SurfaceStatus(
@@ -325,6 +325,50 @@ class IosDiagBlockTest {
         val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
         assertNotNull("a verdict line must be emitted: $module", verdict)
         assertFalse("a failed v3 proof must not be works: $verdict", verdict!!.contains("device=works"))
+        assertTrue("the hide must read failed: $verdict", verdict.contains("hide=failed"))
+    }
+
+    @Test
+    fun `an ignored slot unavailable v3 hide is never works`() {
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        publishEmulatorV3(
+            proof = "failed:wifi:ignored_slots_unavailable",
+            hideFailures = listOf("wifi:ignored_slots_unavailable")
+        )
+        IosDiagBlock.setReadersForTest(IosReadersFact("live", "live", "live", "none", 2))
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("aosp"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertFalse(
+            "ignored_slots_unavailable must not be works: $verdict",
+            verdict!!.contains("device=works")
+        )
+        assertTrue("the hide must read failed: $verdict", verdict.contains("hide=failed"))
+    }
+
+    @Test
+    fun `a battery hold that does not reach zero is never works`() {
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        publishEmulatorV3(
+            proof = "failed:battery:not_zero",
+            hideFailures = listOf("battery:not_zero")
+        )
+        IosDiagBlock.setReadersForTest(IosReadersFact("live", "live", "live", "none", 2))
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("aosp"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertFalse(
+            "a battery that did not reach 0x0 must not be works: $verdict",
+            verdict!!.contains("device=works")
+        )
         assertTrue("the hide must read failed: $verdict", verdict.contains("hide=failed"))
     }
 

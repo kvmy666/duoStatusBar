@@ -62,8 +62,13 @@ internal object IosDiagBlock {
     /** The v3 surfaces whose block must be attached for the route to be proven. */
     private val V3_REQUIRED_SURFACES = listOf("home", "keyguard", "shade")
 
-    /** Hide routes that prove the stock piece was replaced rather than left as stock. */
-    private val V3_VISIBLE_ROUTES = setOf("view", "compose", "blacklist")
+    /**
+     * Hide routes that prove the stock piece was replaced rather than left as stock. R30 adds the
+     * container ignore list (`ignored_slots`) and the visible 0x0 battery hold; without them a correctly
+     * hidden v3 bar reported `stock_unreadable`.
+     */
+    private val V3_VISIBLE_ROUTES =
+        setOf("view", "compose", "ignored_slots", "hold", "blacklist")
 
     /** One surface's generation state; the weak root reference is why a bar tree is never leaked. */
     private class SurfaceEntry {

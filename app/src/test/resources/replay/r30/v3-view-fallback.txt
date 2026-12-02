@@ -1,0 +1,8 @@
+# source: R30 fix 1 — vivo OriginOS 6 AOSP FQCN has the ignore list; a bare BlockableLinearLayout does not (vendor-sysui/vivo-originos6-a16)
+rom adapter:
+  id=vivo
+  iosMode=true
+v3 hide: surface=home piece=wifi route=view state=narrowed reason=container_without_ignored_slots
+v3 hide: surface=home piece=wifi route=view state=proven reason=visible_leaf
+v3 attach: surface=home row=PhoneStatusBarView#status_bar header=KeyguardStatusBarView#keyguard_header container=BlockableLinearLayout#statusIcons battery=BatteryMeterView#battery id=battery index=3 route=anchor reason=attached hide=battery:hold,wifi:view,mobile:view,data:view hideReason=battery:0x0,wifi:visible_leaf,mobile:visible_leaf,data:visible_leaf tint=seed capsule=ok reasserts=0 beta=on creations=1 verdict=ok
+ios verdict: family=vivo route=v3 device=works surfaces=home:ok,keyguard:ok,shade:ok,qs:na doubled=none blanks=none reason=agree

@@ -1,0 +1,9 @@
+# source: R30 fix 1/2 — OOS16 home statusIcons 190 -> 108 and a battery held at 0x0 (vendor-sysui/oos16-live)
+rom adapter:
+  id=oxygenos
+  iosMode=true
+v3 hide: surface=home piece=wifi route=ignored_slots state=proven reason=ignored_slots slots=wifi widthBefore=190 widthAfter=108 container=StatusIconContainer#statusIcons
+v3 hide: surface=home piece=mobile route=ignored_slots state=proven reason=ignored_slots slots=mobile widthBefore=190 widthAfter=108 container=StatusIconContainer#statusIcons
+v3 hide: surface=home piece=battery route=hold state=proven reason=0x0 widthBefore=63 heightBefore=63 container=BatteryMeterView#battery
+v3 attach: surface=home row=PhoneStatusBarView#status_bar header=KeyguardStatusBarView#keyguard_header container=LinearLayout#system_icons battery=BatteryMeterView#battery id=battery index=3 route=anchor reason=attached hide=battery:hold,wifi:ignored_slots,mobile:ignored_slots,data:view hideReason=battery:0x0,wifi:ignored_slots,mobile:ignored_slots,data:visible_leaf tint=seed capsule=ok reasserts=0 beta=on creations=1 verdict=ok
+ios verdict: family=oxygenos route=v3 device=works surfaces=home:ok,keyguard:ok,shade:ok,qs:na doubled=none blanks=none reason=agree

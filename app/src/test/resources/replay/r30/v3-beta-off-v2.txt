@@ -1,0 +1,6 @@
+# source: R30 — beta off: no v3 attach/hide; the legacy ios hide path is unchanged and the verdict is v2
+rom adapter:
+  id=samsung
+  iosMode=true
+ios hide: surface=home slot=wifi occ=1 route=view state=proven reason=none culprit=none reasserts=0 blacklist=absent honored=unknown
+ios verdict: family=samsung route=v2 device=degraded surfaces=home:ok doubled=none blanks=none reason=none

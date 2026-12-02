@@ -1,6 +1,7 @@
 package io.github.kvmy666.duostatusbar.hook.v3
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume
@@ -60,6 +61,155 @@ class IosHideReplayTest {
         )
         assertEquals(1, parsed.hides.size)
         assertEquals(null, parsed.hides.single().piece)
+    }
+
+    private fun fixture(name: String): String {
+        val rel = "src/test/resources/replay/r30/$name"
+        val file = listOf(File(rel), File("app/$rel"), File("../$rel"))
+            .firstOrNull { it.isFile }
+            ?: throw AssertionError("$rel not found from ${File(".").absolutePath}")
+        return file.readText()
+    }
+
+    private val ignoredSlotFailures =
+        setOf("ignored_slots_unavailable", "width_unchanged", "apply_threw")
+    private val holdFailures = setOf("not_zero", "hold_no_params", "airplane_refused")
+
+    /**
+     * The R30 route contract applied to every parsed `v3 hide:` row: an ignored slot is Wi-Fi/mobile
+     * only, lists its own piece, never airplane, and proves `ignored_slots`; a hold is the battery and
+     * proves `0x0`. A failed row may only name the measured refusal tokens.
+     */
+    private fun assertV3Rules(replay: IosV3Replay) {
+        for (hide in replay.hides) {
+            assertTrue(
+                "unsupported v3 route ${hide.route} for ${hide.piece}",
+                hide.route in IosV3ReplayParser.ROUTES
+            )
+            when (hide.route) {
+                "ignored_slots" -> {
+                    assertTrue(
+                        "ignored_slots only hides wifi/mobile, got ${hide.piece}",
+                        hide.piece == "wifi" || hide.piece == "mobile"
+                    )
+                    assertTrue(
+                        "ignored_slots must list ${hide.piece}: ${hide.slots}",
+                        hide.slots.contains(hide.piece)
+                    )
+                    assertFalse(
+                        "airplane is never ignored: ${hide.slots}",
+                        hide.slots.contains("airplane")
+                    )
+                    if (hide.state == "proven") {
+                        assertEquals(
+                            "a proven ignored slot names its reason",
+                            "ignored_slots",
+                            hide.reason
+                        )
+                    } else {
+                        assertTrue(
+                            "a failed ignored slot must name a refusal: ${hide.failures}",
+                            hide.failures.isNotEmpty() &&
+                                hide.failures.all { it in ignoredSlotFailures }
+                        )
+                    }
+                }
+                "hold" -> {
+                    assertEquals("hold is only the battery", "battery", hide.piece)
+                    if (hide.state == "proven") {
+                        assertEquals("a proven hold is 0x0", "0x0", hide.reason)
+                    } else {
+                        assertTrue(
+                            "a failed hold must name a refusal: ${hide.failures}",
+                            hide.failures.isNotEmpty() && hide.failures.all { it in holdFailures }
+                        )
+                    }
+                }
+                // view/compose (and blacklist/none) are accepted legacy fallbacks, never enforced.
+                else -> Unit
+            }
+        }
+    }
+
+    @Test
+    fun `the R30 ignored slots and battery hold fixture is enforced`() {
+        val replay = IosV3ReplayParser.parse(fixture("v3-ignored-hold.txt"))
+        assertV3Rules(replay)
+
+        val wifi = replay.hides.single { it.piece == "wifi" }
+        assertEquals("ignored_slots", wifi.route)
+        assertEquals("proven", wifi.state)
+        assertEquals("ignored_slots", wifi.reason)
+        assertEquals(listOf("wifi"), wifi.slots)
+        assertEquals(190, wifi.widthBefore)
+        assertEquals(108, wifi.widthAfter)
+        assertTrue(
+            "the container must be the icon container: ${wifi.container}",
+            wifi.container!!.contains("StatusIconContainer")
+        )
+
+        val mobile = replay.hides.single { it.piece == "mobile" }
+        assertEquals("ignored_slots", mobile.route)
+        assertEquals(listOf("mobile"), mobile.slots)
+
+        val battery = replay.hides.single { it.piece == "battery" }
+        assertEquals("hold", battery.route)
+        assertEquals("0x0", battery.reason)
+
+        val attach = replay.attaches.single()
+        assertEquals("hold", attach.hide["battery"])
+        assertEquals("ignored_slots", attach.hide["wifi"])
+        assertEquals("ignored_slots", attach.hide["mobile"])
+        assertEquals("view", attach.hide["data"])
+        assertEquals("ok", attach.verdict)
+        assertEquals("on", attach.beta)
+    }
+
+    @Test
+    fun `the R30 view fallback fixture keeps a plain BlockableLinearLayout on view`() {
+        val replay = IosV3ReplayParser.parse(fixture("v3-view-fallback.txt"))
+        assertV3Rules(replay)
+
+        val wifi = replay.hides.last { it.piece == "wifi" }
+        assertEquals("view", wifi.route)
+        assertEquals("proven", wifi.state)
+        assertEquals("visible_leaf", wifi.reason)
+        assertEquals("view", replay.attaches.single().hide["wifi"])
+        assertEquals("ok", replay.attaches.single().verdict)
+    }
+
+    @Test
+    fun `the R30 One UI 9 fixture stays unverified and never works`() {
+        val text = fixture("v3-oneui9-unverified.txt")
+        val replay = IosV3ReplayParser.parse(text)
+        assertV3Rules(replay)
+
+        val narrow = replay.hides.single { it.state == "narrowed" }
+        assertEquals("compose_unverified", narrow.reason)
+        assertTrue("One UI 9 keeps view/compose", narrow.route == "view" || narrow.route == "compose")
+        val attachMobile = replay.attaches.single().hide["mobile"]
+        assertTrue("One UI 9 keeps view/compose: $attachMobile",
+            attachMobile == "view" || attachMobile == "compose")
+        assertFalse("One UI 9 must never claim works", text.contains("device=works"))
+        assertTrue("One UI 9 is unverified", replay.attaches.single().verdict != "ok")
+    }
+
+    @Test
+    fun `the R30 beta off fixture keeps the legacy ios hide path exact`() {
+        val text = fixture("v3-beta-off-v2.txt")
+        val legacy = IosHideReplay.parse(text)
+        assertEquals(1, legacy.hides.size)
+        val hide = legacy.hides.single()
+        assertEquals("wifi", hide.piece)
+        assertEquals("home", hide.surface)
+        assertEquals("view", hide.route)
+        assertEquals("proven", hide.state)
+        assertTrue("the verdict stays v2", text.contains("route=v2"))
+
+        val v3 = IosV3ReplayParser.parse(text)
+        assertTrue("beta off emits no v3 hide", v3.hides.isEmpty())
+        assertTrue("beta off emits no v3 attach", v3.attaches.isEmpty())
+        assertV3Rules(v3)
     }
 
     @Test
@@ -154,8 +304,8 @@ class IosHideReplayTest {
                 "u1202Dumps=$u1202Dumps u1202Observed=$u1202Observed u1202Distinct=${u1202Seen.size}"
         )
         assertTrue(
-            "the brief claims at least 89 dumps, actual=${dumps.size}",
-            dumps.size >= 89
+            "the R30 evidence corpus holds 217 dumps, actual=${dumps.size}",
+            dumps.size >= 217
         )
         assertTrue("at least one OxygenOS dump must be present, actual=$oxygenos", oxygenos >= 1)
         assertTrue("u1202 must be present", u1202Dumps > 0)

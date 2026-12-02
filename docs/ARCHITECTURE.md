@@ -111,6 +111,24 @@ settings preview only.
 | `hook/DuoHook.kt` | Lifecycle integration: activates the v2 engine and its owners, keeps the two modes exclusive, and never routes iOS through the Duo attach path |
 | `hook/Diag.kt` | Additive `module:` line `iosMode=... iosAttempts=...`; `iosAttempts` is a frozen compatibility field and is always `0` |
 
+### 2.2 iOS v3 hide routes (R30, beta)
+
+The v3 engine is the beta path beside v2. It attaches a block per surface and routes each piece through
+one of five tokens; every decision carries a stable reason and a named failure, and the dump carries
+`v3 hide:` / `v3 attach:` lines. With the beta off, on OxygenOS (v2 freeze) and whenever Duo draws, the
+v2 path and the frozen dump are unchanged.
+
+| Piece | Route | Fallback | Notes |
+|---|---|---|---|
+| wifi / mobile | `ignored_slots` | `view` | container ignore list (`mIgnoredSlots`/`ignoredSlots` + add/remove/set); GONE leaf as the safety net; the container reclaims width (OOS16 190 → 108) |
+| wifi / mobile | `view` / `compose` | `none` | families without the list, a bare `BlockableLinearLayout`, or One UI 9 |
+| data | `view` | `none` | separate leaf; an absent label is not a failure |
+| battery | `hold` | `none` | VISIBLE 0×0, never GONE |
+| airplane | `stock` | `none` | always the system icon |
+
+The matrix (`IosHideMatrix`) owns the planned route/fallback/tier; the runtime owns the measured result.
+`state=narrowed` marks a view fallback that did not use the ignore list and is never counted as proven.
+
 ---
 
 ## 3. Attach sequence (LSPosed load → first pixel)
@@ -496,6 +514,9 @@ Two different "stock icon hider" files exist:
 | Container | Adapter id missing | Anchor walk → role scan, which can resolve an unmeasured ROM and attach there; the stock bar is left only when both fallbacks fail | **C6** (`ContainerFinder.kt:48-84,83-84`) |
 | Container | Vendor container ignores injected children | Plain `FrameLayout` overlay anchored on the battery | **C7** (`DuoIconHost.kt:2949-2974`) |
 | Container | `GONE` legacy strip | Skip it | **C6** (`ContainerFinder.kt:58-64`) |
+| v3 hide | Ignore list unavailable (`ignored_slots_unavailable`), width unchanged (`width_unchanged`) or apply threw (`apply_threw`) | Fall over to the view route, log the named refusal; the verdict is never `works` | R30 |
+| v3 hide | Battery hold does not reach 0×0 (`not_zero`), has no params (`hold_no_params`), or the node is airplane (`airplane_refused`) | Keep the stock bar alive, log the named failure; the verdict is never `works` | R30 |
+| v3 hide | One UI 9 tree undecoded | Keep view/compose, report UNVERIFIED, never promote the matrix | R30 |
 | Attach | No strip after 6 attempts | Report + diagnostic dump; stock bar untouched | `DuoHook.kt:561-573` |
 | Attach box | Element attached but the box is 0×0 or not drawable | Kick layout and retry 6 frames, then fall back; a non-drawing or wrongly-parented candidate is rejected before stock is hidden; an attached Rive (bound or still polling) on a not-shown main bar (behind QS/keyguard) is kept and drawn when the bar appears instead of being replaced by Canvas; a Canvas fallback that never gets a box restores stock and tears itself down | 2.0.2 (`DuoIconHost.kt:3015-3021,3094-3131`; `:999-1004,3231-3244`) |
 | Panel hand-off | Main copy not drawable on collapse/reveal | Keep the outgoing copy; retry the guard for 6 frames, then keep the main copy or fall back to Canvas | 2.0.2 (`DuoIconHost.kt:1187-1258,821-842,3133-3138`) |
@@ -685,6 +706,7 @@ These are the architectural form of the C/M registry (full registry: `AGENTS.md`
 | Perf budget | Manual only; no CI step |
 | Old-scene internals / property parity | `scene_old.rml` internals remain **UNVERIFIED**, but `tools/check-rive-shipped.sh` verifies the scene and `RivePropertyParityTest` checks its property names |
 | `RivePropertyParityTest` assertions | Covered at `RivePropertyParityTest.kt:67-101` |
+| One UI 9 v3 hide tree / ignored-slot shape | **UNVERIFIED**; keep the view/compose route and do not promote the matrix (`IosHideMatrix` `oneui9` tier) |
 | LSPosed's exact `handleLoadPackage` thread; cross-thread safety of inline tint/flashlight/screenshot callbacks | **UNVERIFIED** |
 | Deployment relationship between `relay` and `report-bot` | **UNVERIFIED** (separate codebases; no link found) |
 | Branch/release model | Current branch `chore/restructure-review` at `4275ebf` (2.0.2); broader release model **UNVERIFIED**. |

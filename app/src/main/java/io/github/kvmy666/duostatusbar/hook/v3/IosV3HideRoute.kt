@@ -225,9 +225,11 @@ internal object IosV3HideRouter {
         reason: String
     ): IosV3HideDecision? {
         ignoredLog.once("${surface.name}|$piece|$reason") {
+            // This is a narrowing note, not a proven hide: the view route still has to run. Logging
+            // `state=proven` here made the replay count a route that never happened.
             L.i(
                 "v3 hide: surface=${surface.name.lowercase()} piece=$piece route=view " +
-                    "state=proven reason=$reason"
+                    "state=narrowed reason=$reason"
             )
         }
         return null

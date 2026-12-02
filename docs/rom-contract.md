@@ -19,7 +19,9 @@ better and add tests, but they must not change any of the following.
 3. **Reflection targets and their exact names/values.** `ActivityThread.mInitialApplication`,
    `mBoundApplication.appContext` (and **never** `mSystemContext` — its package is `android`, which the
    provider rejects), `WindowManagerGlobal.mViews` / `mView`, window types `2000`/`2040`,
-   `TelephonyManager.createForSubscriptionId`, `StatusBarIconView.getSlot`/`getSlotTag`.
+   `TelephonyManager.createForSubscriptionId`, `StatusBarIconView.getSlot`/`getSlotTag`, and the v3
+   icon-container ignore list (`mIgnoredSlots`/`ignoredSlots`, `addIgnoredSlot`/`addIgnoredSlots`,
+   `removeIgnoredSlot`/`removeIgnoredSlots`, `setIgnoredSlots`, `visibleState`/`mVisibleState`).
 4. **Hooked class names.** `android.app.Application`, `com.android.systemui.SystemUIApplication`,
    `com.android.systemui.MiuiSystemUIApplication`, `android.view.WindowManagerImpl.addView`,
    `com.android.systemui.statusbar.phone.StatusIconContainer`,
@@ -27,6 +29,9 @@ better and add tests, but they must not change any of the following.
    `StatusBarIconView.onDarkChanged` / `setIconColor`.
 5. **Hiding semantics.** `GONE` + 0×0 for replaced icons; `INVISIBLE` (keep layout) for the measured
    anchor; never hide a strip the element is not drawing in; `restore()` puts everything back exactly.
+   v3: VIEW/COMPOSE hide the visible leaf with `GONE` and restore its exact visibility; IGNORED_SLOTS
+   also `GONE`s the leaf as the immediate safety net but hides through the container's own ignore list so
+   the container can reclaim width; HOLD keeps the battery `VISIBLE` and measures it 0×0, never `GONE`.
 6. **Stage precedence.** `duo_statusbar_stage` (adb override) → app settings → off. Keys unchanged.
 7. **Settings provider contract.** Authority `io.github.kvmy666.duostatusbar.settings`, and the column set
    and order in `DuoPrefs.COLUMNS` / `DuoSettingsProvider.rowFor`. `COLUMNS` is 155 columns: 77
@@ -79,6 +84,32 @@ better and add tests, but they must not change any of the following.
     unknown or opaque families are skipped and the stock icon stays (fail silent). `Diag` adds one line to
     the `module:` section, `iosMode=... iosAttempts=...`; `iosAttempts` is a frozen compatibility field
     and is always `0`; no existing line changes.
+
+### iOS v3 hide routes (R30)
+
+The v3 beta path is additive beside v2. With the beta off, on OxygenOS (v2 freeze) and on any Duo run,
+the v2/frozen behaviour is unchanged. The hide route tokens are fixed:
+
+| Route | Meaning | Restore |
+|---|---|---|
+| `view` / `compose` | `GONE` the visible leaf; a visible `SingleBindableStatusBarComposeIconView` is one Compose unit | exact original visibility |
+| `ignored_slots` | add the piece's `wifi`/`mobile` slot to the icon container's own ignore list and `GONE` the leaf as the immediate safety net; the container reclaims width on its next measure | remove only the slots this hider added |
+| `hold` | keep the battery `VISIBLE` and measure it 0×0 (never `GONE`) | restore the original layout params |
+| `blacklist` | in-memory complement only; no view is touched | none |
+| `none` | absent piece or a named refusal | none |
+
+`ignored_slots` is only Wi-Fi/mobile, never airplane, and only when the decoded corpus exposes the list
+(`mIgnoredSlots`/`ignoredSlots`, `addIgnoredSlot(s)`, `removeIgnoredSlot(s)`, `setIgnoredSlots`). A
+container without the list keeps the `view` route; a bare `BlockableLinearLayout` is not an ignored-slot
+container. The proof reads `visibleState`/`mVisibleState`, the ignore list and the measured container
+width (OOS16 home `statusIcons` 190 → 108). One UI 9 has no decoded tree and stays on view/compose.
+
+The v3 log is additive and uses stable keys:
+`v3 hide: surface=… piece=… route=view|compose|ignored_slots|hold|blacklist|none state=proven|narrowed|failed reason=…`
+(with `slots=`, `widthBefore=`, `widthAfter=`, `heightBefore=`, `container=` where measured) and
+`v3 attach: … hide=battery:hold,wifi:ignored_slots,mobile:ignored_slots,data:view … verdict=ok|failed:…`.
+`state=narrowed` is the view fallback that did not use the ignore list; it is never a proven route. With
+the beta off there is no `v3 attach:`/`v3 hide:` line and the legacy `ios hide:` path is unchanged.
 
 ## Safety procedure for every refactor phase
 

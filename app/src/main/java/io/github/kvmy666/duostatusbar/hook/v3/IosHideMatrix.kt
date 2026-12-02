@@ -1,12 +1,14 @@
 package io.github.kvmy666.duostatusbar.hook.v3
 
 /**
- * One cell of the hide-test matrix (design.md §3 A.2b:164-198).
+ * One cell of the hide-test matrix (design.md §3 A.2b:164-198, R30 hide routes).
  *
- * [route] is the planned hide route (`stock`, `slot`, `view`, `both`, `struct`, `compose`),
- * [expected] is the result the harness expects (`stock` or `hidden`), [tier] is the family's evidence
- * tier, and [reason] cites the design line the row came from. The matrix says what is planned; the tier
- * says whether the corpus proved it.
+ * [route] is the planned hide route (`stock`, `view`, `compose`, `ignored_slots`, `hold`),
+ * [fallback] is the route used when [route] is not supported on the live tree (`view` for an
+ * ignored-slot cell; `none` when there is no fallback), [expected] is the result the harness expects
+ * (`stock`, `hidden` or `unverified`), [tier] is the family's evidence tier, and [reason] cites the
+ * corpus directory under the relative `vendor-sysui/` tree plus the API shape found there. The matrix
+ * says what is planned; the tier says whether the corpus proved it.
  */
 internal data class IosHideCell(
     val family: String,
@@ -15,38 +17,52 @@ internal data class IosHideCell(
     val route: String,
     val expected: String,
     val tier: String,
-    val reason: String
+    val reason: String,
+    val fallback: String = "none"
 )
 
 /**
  * The family x surface x piece table behind the hide replay (design.md §3 A.2b).
  *
- * OxygenOS stays on the frozen V2 path, so every piece is `stock` there. On AOSP the Wi-Fi, cell and
- * data label are one Compose cluster that must be hidden whole and the battery is a structural host;
- * every other family plans slot-or-view for Wi-Fi/cell, a leaf view for the data label, and a structural
- * battery. An iOS airplane is always the system's own icon, on every family and surface. Keyguard, shade
- * and QS are `unverified` everywhere because no report covers them yet.
+ * OxygenOS stays on the frozen V2 path with beta off, so every piece is `stock` there. The battery is
+ * held at 0x0 (VISIBLE, never GONE) on every family; the data label is a leaf view; Wi-Fi and mobile use
+ * the icon container's own ignore list on the families whose decoded corpus has one (ColorOS/realme,
+ * Samsung One UI 7/8.5, HyperOS, vivo OriginOS, AOSP/Pixel, Flyme) and fall back to the view route.
+ * Honor/Motorola/Nothing keep the view route. A bare `BlockableLinearLayout` (vivo) and an undecoded One
+ * UI 9 tree are not promoted: the view/Compose route stays and the cell is `unverified`. An iOS airplane
+ * is always the system's own icon, on every family and surface. Keyguard, shade and QS remain
+ * `unverified` everywhere because no report covers them yet.
+ *
+ * Corpus paths below are relative to the read-only `vendor-sysui/` evidence tree, never absolute.
  */
 internal object IosHideMatrix {
 
     val FAMILIES = listOf(
         "oxygenos", "coloros", "samsung", "hyperos", "vivo",
-        "honor", "motorola", "nothing", "aosp"
+        "honor", "motorola", "nothing", "aosp", "flyme", "oneui9"
     )
     val SURFACES = listOf("home", "keyguard", "shade", "qs")
     val PIECES = listOf("wifi", "mobile", "data", "battery", "airplane")
-    val ROUTES = setOf("stock", "slot", "view", "both", "struct", "compose")
+    val ROUTES = setOf("stock", "view", "compose", "ignored_slots", "hold")
 
-    private val designLine = mapOf(
-        "oxygenos" to 172,
-        "coloros" to 173,
-        "samsung" to 174,
-        "hyperos" to 175,
-        "vivo" to 176,
-        "honor" to 177,
-        "motorola" to 178,
-        "nothing" to 179,
-        "aosp" to 180
+    /** Families whose decoded corpus exposes the icon container ignore list for Wi-Fi/mobile. */
+    private val IGNORED_SLOT_FAMILIES = setOf(
+        "coloros", "samsung", "hyperos", "vivo", "aosp", "flyme"
+    )
+
+    private val corpus = mapOf(
+        "oxygenos" to "vendor-sysui/oneplus-oos15-a15,vendor-sysui/oos16-live",
+        "coloros" to "vendor-sysui/oppo-coloros15-a15,vendor-sysui/realme-coloros17-a17," +
+            "vendor-sysui/realme-ui6-a15",
+        "samsung" to "vendor-sysui/samsung-oneui7-a15,vendor-sysui/samsung-oneui85-a16",
+        "hyperos" to "vendor-sysui/xiaomi-hyperos2-a15",
+        "vivo" to "vendor-sysui/vivo-originos6-a16",
+        "honor" to "vendor-sysui/honor-magicos9-a15,vendor-sysui/honor-magicos10-a16",
+        "motorola" to "vendor-sysui/motorola-a15,vendor-sysui/motorola-a16",
+        "nothing" to "vendor-sysui/nothing-os3-a15,vendor-sysui/nothing-os4-a16",
+        "aosp" to "vendor-sysui/google-pixel-a15,vendor-sysui/google-pixel-a16",
+        "flyme" to "vendor-sysui/meizu-flyme-a15",
+        "oneui9" to "vendor-sysui (One UI 9 tree not decoded; UNVERIFIED)"
     )
 
     private val homeTier = mapOf(
@@ -58,7 +74,9 @@ internal object IosHideMatrix {
         "honor" to "vendor-static",
         "motorola" to "vendor-static",
         "nothing" to "vendor-static",
-        "aosp" to "emulator"
+        "aosp" to "emulator",
+        "flyme" to "vendor-static",
+        "oneui9" to "unverified"
     )
 
     private val cells: List<IosHideCell> = buildList {
@@ -73,6 +91,7 @@ internal object IosHideMatrix {
                             surface = surface,
                             piece = piece,
                             route = route,
+                            fallback = if (route == "ignored_slots") "view" else "none",
                             expected = when {
                                 tier == "unverified" -> "unverified"
                                 route == "stock" -> "stock"
@@ -97,17 +116,30 @@ internal object IosHideMatrix {
         }
 
     private fun routeOf(family: String, piece: String): String = when {
+        // OxygenOS is frozen on the v2 path while the v3 beta is off: every piece stays stock.
         family == "oxygenos" || piece == "airplane" -> "stock"
-        family == "aosp" && piece != "battery" -> "compose"
-        piece == "battery" -> "struct"
+        piece == "battery" -> "hold"
         piece == "data" -> "view"
-        else -> "both"
+        family in IGNORED_SLOT_FAMILIES -> "ignored_slots"
+        else -> "view"
     }
 
     private fun reasonOf(family: String, surface: String): String {
-        val line = designLine.getValue(family)
+        val path = corpus.getValue(family)
+        val detail = when (family) {
+            "oxygenos" -> "v2 freeze (beta off)"
+            "coloros" -> "Set/ArrayList mIgnoredSlots + plural add/remove"
+            "samsung" -> "ArrayList mIgnoredSlots + add/remove (One UI 9 not decoded)"
+            "hyperos" -> "setIgnoredSlots/Set mIgnoredSlots"
+            "vivo" -> "blockable list; a bare BlockableLinearLayout falls back to view"
+            "honor", "motorola", "nothing" -> "no corpus ignore list; view route"
+            "aosp" -> "Set mIgnoredSlots field-only; live beta-on add/remove"
+            "flyme" -> "Set mIgnoredSlots + plural add/remove"
+            "oneui9" -> "no decoded tree; keep the view/compose route"
+            else -> "corpus"
+        }
         val caveat = if (surface == "home") "" else " ($surface unverified, no report)"
-        return "design.md §3 A.2b:$line$caveat"
+        return "$path: $detail$caveat"
     }
 }
 

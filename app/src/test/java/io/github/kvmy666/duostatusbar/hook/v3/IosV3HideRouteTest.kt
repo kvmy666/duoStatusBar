@@ -9,6 +9,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.L
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -51,6 +52,7 @@ class IosV3HideRouteTest {
     private class StatBatteryMeterView(context: Context) : View(context)
     private class ComposeView(context: Context) : FrameLayout(context)
     private class SignalClusterView(context: Context) : FrameLayout(context)
+    private class BlockableLinearLayout(context: Context) : LinearLayout(context)
     private class StatusIconContainer(context: Context) : FrameLayout(context)
     private class ModernStatusBarWifiView(context: Context) : FrameLayout(context)
     private class ModernStatusBarMobileView(context: Context) : View(context)
@@ -623,6 +625,44 @@ class IosV3HideRouteTest {
         assertEquals(View.GONE, wifi.visibility)
         hider.restoreAll()
         assertEquals(View.VISIBLE, wifi.visibility)
+    }
+
+    @Test
+    fun `a bare BlockableLinearLayout keeps the view route`() {
+        // vivo OriginOS 6: the AOSP FQCN extends BlockableLinearLayout and owns the list; a bare
+        // BlockableLinearLayout does not, so the ignored-slot route must fall back to view.
+        val container = BlockableLinearLayout(context)
+        val wifi = laid(IgnoredSlotWifiView(context))
+        container.addView(wifi)
+        val root = root().apply { addView(container) }
+
+        val decision = route(root = root, piece = "wifi")
+
+        assertEquals(IosV3HideRouteKind.VIEW, decision.kind)
+        assertNull(decision.container)
+    }
+
+    @Test
+    fun `a view fallback logs narrowed and never claims proven`() {
+        // R30 fix 1: the narrow note runs before the view route actually hides, so it must not report
+        // a proven route the replay parser would count.
+        val container = LinearLayout(context)
+        val wifi = laid(IgnoredSlotWifiView(context))
+        container.addView(wifi)
+        val root = root().apply { addView(container) }
+
+        L.clearRecentForTest()
+        val decision = route(surface = IosV3Surface.KEYGUARD, root = root, piece = "wifi")
+        assertEquals(IosV3HideRouteKind.VIEW, decision.kind)
+
+        val log = L.recentText()
+        assertTrue("the narrowing note must be logged: $log", log.contains("v3 hide:"))
+        assertTrue("the fallback must not claim proven: $log", log.contains("state=narrowed"))
+        assertFalse("the fallback must not claim proven: $log", log.contains("state=proven"))
+        assertTrue(
+            "the narrowing reason must be named: $log",
+            log.contains("reason=container_without_ignored_slots")
+        )
     }
 
     @Test
