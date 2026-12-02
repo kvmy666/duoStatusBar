@@ -679,4 +679,102 @@ class IosV3HideRouteTest {
         assertEquals(IosV3HideRouteKind.VIEW, decision.kind)
         assertNull(decision.container)
     }
+
+    /** Accepts the slot but re-lays out at the same width: the ignore list is not proof by itself. */
+    private class StubbornStatusIconContainer(context: Context) : FrameLayout(context) {
+        @JvmField
+        val mIgnoredSlots: MutableList<String> = mutableListOf("alarm_clock")
+
+        fun addIgnoredSlot(slot: String) {
+            if (!mIgnoredSlots.contains(slot)) mIgnoredSlots.add(slot)
+            layout(0, 0, 190, 63)
+        }
+
+        fun removeIgnoredSlot(slot: String) {
+            if (mIgnoredSlots.remove(slot)) layout(0, 0, 190, 63)
+        }
+    }
+
+    /** Accepts the slot and shrinks its measured width: this is the only accepted proof. */
+    private class ShrinkingStatusIconContainer(context: Context) : FrameLayout(context) {
+        @JvmField
+        val mIgnoredSlots: MutableList<String> = mutableListOf("alarm_clock")
+
+        fun addIgnoredSlot(slot: String) {
+            if (!mIgnoredSlots.contains(slot)) mIgnoredSlots.add(slot)
+            layout(0, 0, 108, 63)
+        }
+
+        fun removeIgnoredSlot(slot: String) {
+            if (mIgnoredSlots.remove(slot)) layout(0, 0, 190, 63)
+        }
+    }
+
+    @Test
+    fun `an unchanged container width fails the slot proof even when the slot is listed`() {
+        // R30 review fix 1: the slot is in the ignore list we just wrote, so that alone must never be
+        // called proof. Only a measured width shrink proves the stock strip released the space.
+        val container = StubbornStatusIconContainer(context)
+        val wifi = laid(IgnoredSlotWifiView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        container.addView(wifi)
+        val measureWidth = View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY)
+        val measureHeight = View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        container.measure(measureWidth, measureHeight)
+        container.layout(0, 0, 190, 63)
+        val root = root().apply { addView(container) }
+        val decision = route(root = root, piece = "wifi")
+        assertEquals(IosV3HideRouteKind.IGNORED_SLOTS, decision.kind)
+
+        val failures = mutableListOf<String>()
+        val pending = ArrayDeque<() -> Unit>()
+        val hider = IosV3ViewHider(
+            onProofFailure = { failures += it },
+            postProof = { _, runnable -> pending += { runnable.run() } }
+        )
+        L.clearRecentForTest()
+        hider.hide(decision)
+        assertTrue("the proof runs after a layout pass", pending.isNotEmpty())
+        while (pending.isNotEmpty()) pending.removeFirst()()
+
+        val log = L.recentText()
+        assertTrue(
+            "an unchanged width must fail the proof: $log",
+            log.contains("state=failed reason=width_unchanged")
+        )
+        assertFalse("a listed slot alone must not claim proven: $log", log.contains("state=proven"))
+        assertEquals(listOf("wifi:width_unchanged"), failures)
+    }
+
+    @Test
+    fun `a container whose width shrinks proves the slot hide`() {
+        val container = ShrinkingStatusIconContainer(context)
+        val wifi = laid(IgnoredSlotWifiView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        container.addView(wifi)
+        val measureWidth = View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY)
+        val measureHeight = View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        container.measure(measureWidth, measureHeight)
+        container.layout(0, 0, 190, 63)
+        val root = root().apply { addView(container) }
+        val decision = route(root = root, piece = "wifi")
+        assertEquals(IosV3HideRouteKind.IGNORED_SLOTS, decision.kind)
+
+        val failures = mutableListOf<String>()
+        val pending = ArrayDeque<() -> Unit>()
+        val hider = IosV3ViewHider(
+            onProofFailure = { failures += it },
+            postProof = { _, runnable -> pending += { runnable.run() } }
+        )
+        L.clearRecentForTest()
+        hider.hide(decision)
+        while (pending.isNotEmpty()) pending.removeFirst()()
+
+        val log = L.recentText()
+        assertTrue("a measured shrink is proof: $log", log.contains("state=proven reason=ignored_slots"))
+        assertTrue("the shrink is logged: $log", log.contains("widthBefore=190 widthAfter=108"))
+        assertTrue("a proven hide reports no failure: $failures", failures.isEmpty())
+    }
 }

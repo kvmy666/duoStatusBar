@@ -5,6 +5,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import io.github.kvmy666.duostatusbar.L
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -207,8 +208,14 @@ internal class IosV3PlacementApplier(
             requestedYDp = yDp,
             phase = PHASE_MARGIN
         )
+        // R30 review fix 5: the listener is stored in the WeakHashMap value, so it must not capture the
+        // block (the weak key) or the value strongly; either would keep a discarded surface alive.
+        val blockRef = WeakReference(block)
+        val stateRef = WeakReference(original)
         val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            verify(block, original)
+            val target = blockRef.get()
+            val state = stateRef.get()
+            if (target != null && state != null) verify(target, state)
         }
         original.listener = listener
         runCatching { row.addOnLayoutChangeListener(listener) }
@@ -306,10 +313,16 @@ internal class IosV3PlacementApplier(
     ) {
         clearListener(block, original)
         original.pending = null
-        original.appliedTargetPx = pending.targetPx
+        val failed = route == Route.FAILED
+        if (failed) {
+            // R30 review fix 4: a fallback that could not reach the target must not leave the row (and
+            // its linked siblings) translated; restore the exact original before the failure is final.
+            runCatching { original.row.translationX = original.rowTranslationX }
+        }
+        original.appliedTargetPx = if (failed) 0 else pending.targetPx
         original.appliedRoute = route
         original.proven = route == Route.MARGIN || route == Route.ROW_TRANSLATION
-        if (original.proven) original.lastScreenX = block.onScreenX()
+        if (original.proven || failed) original.lastScreenX = block.onScreenX()
         log(pending, measured, route.token, reason)
     }
 

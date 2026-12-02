@@ -265,6 +265,120 @@ class IosPlacementTest {
         assertFalse(text.contains("Choreographer"))
     }
 
+    // R30 review fix 4: a fallback that never reaches the target must undo its row translation before
+    // the failure is recorded, so the row and its siblings are not left shifted.
+    @Test
+    fun `a fallback that never reaches the target leaves the row untranslated and fails`() {
+        L.clearRecentForTest()
+        val row = MarginIgnoringEndSideContentLayout(context)
+        val block = FixedLocationBlock(context, fixedX = 100)
+        block.layoutParams = ViewGroup.MarginLayoutParams(20, 20)
+        row.addView(block)
+        layout(row, 300, 30)
+        val applier = applier()
+
+        applier.apply(block, row, IosV3Placement(-8f, 0f), endAligned = true, barHeightPx = 30)
+        layout(row, 300, 30)
+        // The fallback phase is proven by the next layout pass; force it so Robolectric dispatches the
+        // listener even though the row bounds did not change.
+        row.requestLayout()
+        layout(row, 300, 30)
+
+        assertEquals("a failed placement must not leave the row shifted", 0f, row.translationX, 0f)
+        val log = L.recentText()
+        assertTrue(log, log.contains("route=failed"))
+        assertTrue(log, log.contains("reason=no_move"))
+    }
+
+    @Test
+    fun `a successful row translation fallback keeps the shift until restore`() {
+        val row = MarginIgnoringEndSideContentLayout(context)
+        val block = block()
+        row.addView(block)
+        layout(row, 300, 30)
+        val applier = applier()
+
+        applier.apply(block, row, IosV3Placement(-8f, 0f), endAligned = true, barHeightPx = 30)
+        layout(row, 300, 30)
+
+        assertEquals("the successful fallback stays shifted", -16f, row.translationX, 0.01f)
+        applier.restore()
+        assertEquals("restore returns the row exactly", 0f, row.translationX, 0f)
+    }
+
+    // R30 review fix 5: the stored listener must not capture the block strongly, or the value defeats
+    // the weak key and keeps a discarded surface alive.
+    @Test
+    fun `the stored listener does not strongly reference the block`() {
+        val row = CountingRow(context)
+        val block = block()
+        row.addView(block)
+        layout(row, 300, 30)
+        val applier = applier()
+        applier.apply(block, row, IosV3Placement(8f, 0f), endAligned = false, barHeightPx = 30)
+
+        val storedField = IosV3PlacementApplier::class.java.getDeclaredField("stored")
+        storedField.isAccessible = true
+        val storedMap = storedField.get(applier) as Map<*, *>
+        val stored = storedMap[block] ?: throw AssertionError("no stored state for the block")
+        val listenerField = stored.javaClass.getDeclaredField("listener")
+        listenerField.isAccessible = true
+        val listener = listenerField.get(stored) ?: throw AssertionError("no listener stored")
+        val captured = listener.javaClass.declaredFields.mapNotNull { field ->
+            field.isAccessible = true
+            field.get(listener)
+        }
+
+        assertFalse(
+            "the listener must not capture the block strongly (that defeats the weak key)",
+            captured.any { it === block }
+        )
+    }
+
+    @Test
+    fun `exactly one listener is added and it is removed on finish and restore`() {
+        val row = CountingRow(context)
+        val block = block()
+        row.addView(block)
+        layout(row, 300, 30)
+        val applier = applier()
+
+        applier.apply(block, row, IosV3Placement(8f, 0f), endAligned = false, barHeightPx = 30)
+        assertEquals(1, row.listeners)
+        layout(row, 300, 30)
+        assertEquals("finish removes the one-shot listener", 0, row.listeners)
+
+        applier.apply(block, row, IosV3Placement(12f, 0f), endAligned = false, barHeightPx = 30)
+        assertEquals(1, row.listeners)
+        applier.restore()
+        assertEquals("restore removes the pending listener", 0, row.listeners)
+    }
+
+    /** A block whose on-screen x is fixed, so neither margin nor row translation can ever reach it. */
+    private class FixedLocationBlock(context: Context, private val fixedX: Int) : View(context) {
+        override fun isAttachedToWindow(): Boolean = true
+
+        override fun getLocationOnScreen(outLocation: IntArray) {
+            outLocation[0] = fixedX
+            outLocation[1] = 0
+        }
+    }
+
+    /** Counts live layout listeners so the one-shot registration/removal is observable. */
+    private class CountingRow(context: Context) : FrameLayout(context) {
+        var listeners: Int = 0
+
+        override fun addOnLayoutChangeListener(listener: View.OnLayoutChangeListener) {
+            listeners++
+            super.addOnLayoutChangeListener(listener)
+        }
+
+        override fun removeOnLayoutChangeListener(listener: View.OnLayoutChangeListener) {
+            listeners--
+            super.removeOnLayoutChangeListener(listener)
+        }
+    }
+
     private fun applier() = IosV3PlacementApplier("home")
 
     private fun block() = View(context).apply {

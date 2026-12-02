@@ -137,7 +137,9 @@ internal class IosV3Engine(
     private val familyProvider: () -> String = { "unknown" },
     private val capabilityGate: (String) -> Boolean = { IosV3Capabilities.enabled(it) },
     /** R29: copied into the proof so a dump says whether the v3 beta opt-in produced this run. */
-    private val beta: () -> Boolean = { false }
+    private val beta: () -> Boolean = { false },
+    /** Test seam: production leaves this null and the hider posts on the UI thread. */
+    private val proofPost: ((View, Runnable) -> Unit)? = null
 ) {
 
     private val appContext: Context = context.applicationContext ?: context
@@ -931,7 +933,11 @@ internal class IosV3Engine(
         ).also { lifecycle = it }
 
     private fun hider(): IosV3ViewHider = hider ?: IosV3ViewHider(
-        onProofFailure = ::onHiderProofFailure
+        onProofFailure = ::onHiderProofFailure,
+        postProof = proofPost ?: { view, runnable ->
+            view.post(runnable)
+            Unit
+        }
     ).also { hider = it }
 
     /**
@@ -997,13 +1003,22 @@ internal class IosV3Engine(
      * intact: after the hide pass those stock icons are gone, so re-measuring must never erase the
      * value the resolver keeps using across state passes. A new attach/row rebind calls this again.
      */
-    private fun remeasureStockInk(root: View, battery: View) {
+    internal fun remeasureStockInk(root: View, battery: View) {
         val ink = runCatching { IosV3Ink.measure(root, battery) }.getOrNull() ?: return
-        ink.px.takeIf { it > 0 }?.let { measuredStockInk = it }
+        // R30 review fix 3: ink() returns an intrinsic/view/leaf fallback when rasterisation fails, so a
+        // rebind after the hide must never replace a good alpha measurement with a box value. Only an
+        // alpha measurement may overwrite an existing cache; a fallback is used only when the cache is
+        // still empty. A null/failed measurement returns above and keeps the cache.
+        if (ink.px > 0 && (ink.source == INK_SOURCE_ALPHA || measuredStockInk == null)) {
+            measuredStockInk = ink.px
+        }
         measuredBoxPx = battery.height.takeIf { it > 0 }
             ?: ink.boxPx.takeIf { it > 0 }
             ?: measuredBoxPx
     }
+
+    /** Test-only read of the cached stock ink so a rebind cannot silently overwrite it. */
+    internal fun measuredStockInkForTest(): Int? = measuredStockInk
 
     private fun resolver(): IosV3SizeResolver =
         resolver ?: IosV3SizeResolver(
@@ -1048,6 +1063,9 @@ internal class IosV3Engine(
     )
 
     private companion object {
+        /** R30 fix 3: the only ink source that may overwrite an already measured cache. */
+        const val INK_SOURCE_ALPHA = "alpha"
+
         /** The slots the block replaces; airplane is deliberately absent (system-owned). */
         val HIDE_PIECES = listOf("battery", "wifi", "mobile", "data")
 

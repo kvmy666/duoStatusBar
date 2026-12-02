@@ -410,7 +410,12 @@ internal class IosV3ViewHider(
     private val ignoredSlots: IosV3IgnoredSlots = IosV3IgnoredSlots(),
     private val batteryHold: IosV3BatteryHold = IosV3BatteryHold(),
     /** R30: a post-layout proof failure (ignored width / battery not zero) must fail the engine proof. */
-    private val onProofFailure: (String) -> Unit = {}
+    private val onProofFailure: (String) -> Unit = {},
+    /** Test seam: production posts the probe on the UI thread; a test may queue it explicitly. */
+    private val postProof: (View, Runnable) -> Unit = { view, runnable ->
+        view.post(runnable)
+        Unit
+    }
 ) {
 
     private val originals: MutableMap<View, Int> =
@@ -468,7 +473,7 @@ internal class IosV3ViewHider(
         val heightBefore = view.height
         val container = IosV3NodeNames.typeName(view)
         batteryHold.hold(view)
-        view.post {
+        postProof(view) {
             val zero = view.width == 0 && view.height == 0
             val state = if (zero) "proven" else "failed"
             val reason = if (zero) "0x0" else "not_zero"
@@ -495,9 +500,10 @@ internal class IosV3ViewHider(
 
     /**
      * R30 fix 1: add the slot to the container's own ignore list, keep the leaves GONE as the immediate
-     * safety net, then prove after exactly one layout pass that the container shrank or the slot is in
-     * the ignore list / `visibleState=2`. If the list cannot be used, fail over to the view hide and
-     * record `ignored_slots_unavailable`.
+     * safety net, then prove after exactly one layout pass that the container's measured width actually
+     * shrank. A slot that is merely listed is not proof: the list is what this method just wrote. The
+     * child `visibleState` is logged as an extra fact only. If the list cannot be used, fail over to the
+     * view hide and record `ignored_slots_unavailable`.
      */
     private fun hideByIgnoredSlots(decision: IosV3HideDecision): IosV3HideOutcome {
         val container = decision.container
@@ -534,20 +540,22 @@ internal class IosV3ViewHider(
             )
         }
         val containerLabel = containerLabel(container)
-        container.post {
+        postProof(container) {
             val widthAfter = container.width
+            // Extra fact only: the slot is in the list we just wrote, so this can never be the proof.
             val childrenHidden = decision.nodes.all { ignoredChildHidden(container, it) }
             val shrunk = widthAfter < widthBefore
-            val state = if (childrenHidden || shrunk) "proven" else "failed"
-            val reason = if (state == "proven") "ignored_slots" else "width_unchanged"
+            val state = if (shrunk) "proven" else "failed"
+            val reason = if (shrunk) "ignored_slots" else "width_unchanged"
             logOnce.once("ignored-post|${decision.surface}|${decision.piece}|$state|$reason") {
                 L.i(
                     "v3 hide: surface=${decision.surface.name.lowercase()} piece=${decision.piece} " +
                         "route=ignored_slots state=$state reason=$reason slots=${slots.joinToString(",")} " +
-                        "widthBefore=$widthBefore widthAfter=$widthAfter container=$containerLabel"
+                        "widthBefore=$widthBefore widthAfter=$widthAfter childState=$childrenHidden " +
+                        "container=$containerLabel"
                 )
             }
-            if (state == "failed") runCatching { onProofFailure("${decision.piece}:width_unchanged") }
+            if (!shrunk) runCatching { onProofFailure("${decision.piece}:width_unchanged") }
         }
         return IosV3HideOutcome(
             hidden,

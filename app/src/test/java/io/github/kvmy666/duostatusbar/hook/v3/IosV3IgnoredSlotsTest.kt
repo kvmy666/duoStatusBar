@@ -195,4 +195,87 @@ class IosV3IgnoredSlotsTest {
         @JvmField
         var mSlot: String? = null
     }
+
+    /** HyperOS2-shaped: `setIgnoredSlots(List)` only, so the current slots cannot be read. */
+    private class SetterOnlyStatusIconContainer(context: Context) : FrameLayout(context) {
+        var setterCalls: Int = 0
+
+        fun setIgnoredSlots(slots: List<String>) {
+            setterCalls++
+        }
+    }
+
+    /** Method-only container with no readable field: an add would silently drop the vendor's slots. */
+    private class AddMethodOnlyStatusIconContainer(context: Context) : FrameLayout(context) {
+        val added: MutableList<String> = mutableListOf()
+        var addCalls: Int = 0
+
+        fun addIgnoredSlot(slot: String) {
+            addCalls++
+            added += slot
+        }
+    }
+
+    /** Adds the first slot, then throws on the next one, so a partial add must be rolled back. */
+    private class FailingAddStatusIconContainer(context: Context) : FrameLayout(context) {
+        @JvmField
+        val mIgnoredSlots: MutableList<String> = mutableListOf("alarm_clock")
+        var removeCalls: Int = 0
+
+        fun addIgnoredSlot(slot: String) {
+            if (slot == "mobile") throw IllegalStateException("add boom")
+            if (!mIgnoredSlots.contains(slot)) mIgnoredSlots.add(slot)
+        }
+
+        fun removeIgnoredSlot(slot: String) {
+            removeCalls++
+            mIgnoredSlots.remove(slot)
+        }
+    }
+
+    @Test
+    fun `a setter only container with no readable field is never mutated`() {
+        // R30 review fix 2: building the union from only wifi/mobile would drop the vendor's own slots.
+        val container = SetterOnlyStatusIconContainer(context)
+        val slots = IosV3IgnoredSlots()
+
+        val result = slots.apply(container, listOf("wifi"))
+
+        assertFalse("an unreadable list must not be overwritten", result.applied)
+        assertEquals("unknown_existing", result.reason)
+        assertEquals("view", result.route)
+        assertEquals("the setter must never run", 0, container.setterCalls)
+    }
+
+    @Test
+    fun `a method only container with no readable field is never mutated`() {
+        val container = AddMethodOnlyStatusIconContainer(context)
+        val slots = IosV3IgnoredSlots()
+
+        val result = slots.apply(container, listOf("wifi", "mobile"))
+
+        assertFalse("an unreadable list must not be added to", result.applied)
+        assertEquals("unknown_existing", result.reason)
+        assertEquals("view", result.route)
+        assertEquals("no add method may run", 0, container.addCalls)
+        assertTrue(container.added.isEmpty())
+    }
+
+    @Test
+    fun `a partial add failure rolls back the slots it already added`() {
+        val container = FailingAddStatusIconContainer(context)
+        val slots = IosV3IgnoredSlots()
+
+        val result = slots.apply(container, listOf("wifi", "mobile"))
+
+        assertFalse(result.applied)
+        assertEquals("mutation_failed", result.reason)
+        assertTrue("a rolled back slot is not tracked as ours", result.addedSlots.isEmpty())
+        assertEquals("the already-added slot is removed", 1, container.removeCalls)
+        assertFalse("wifi is not left behind", container.mIgnoredSlots.contains("wifi"))
+        assertTrue("a pre-existing slot is never removed", container.mIgnoredSlots.contains("alarm_clock"))
+
+        slots.release(container)
+        assertTrue("nothing is tracked, so release is a no-op", container.mIgnoredSlots.contains("alarm_clock"))
+    }
 }

@@ -74,8 +74,22 @@ internal class IosV3IgnoredSlots {
             )
         }
 
+        // R30 fix 2: when the current list cannot be read, every mutation shape (per-slot add, plural
+        // add, setter union, field) would either drop the vendor's slots or claim ones we did not add.
+        // Keep the view route instead of guessing; a container with no ignore-list API at all keeps its
+        // existing `container_without_ignored_slots` token.
         val existing = readIgnored(container)
-        val toAdd = if (existing == null) wanted else wanted.filterNot { it in existing }
+            ?: return Result(
+                applied = false,
+                addedSlots = emptyList(),
+                reason = if (supports(container)) {
+                    "unknown_existing"
+                } else {
+                    "container_without_ignored_slots"
+                },
+                route = "view"
+            )
+        val toAdd = wanted.filterNot { it in existing }
         if (toAdd.isEmpty()) {
             // The container already ignores them; nothing new to claim and nothing to add.
             return Result(true, emptyList(), "already_ignored", "existing")
@@ -124,7 +138,9 @@ internal class IosV3IgnoredSlots {
                     addOne.invoke(container, slot)
                     added += slot
                 } catch (_: Throwable) {
-                    return Result(false, added, "mutation_failed", "add_slot")
+                    // Roll back the slots this call already added so nothing is left behind or tracked.
+                    runCatching { remove(container, added) }
+                    return Result(false, emptyList(), "mutation_failed", "add_slot")
                 }
             }
             return Result(true, added, "ignored_slots", "add_slot")

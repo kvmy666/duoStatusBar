@@ -98,6 +98,38 @@ private class EngineSlotMobileView(context: Context) : FrameLayout(context) {
 }
 
 /**
+ * A drawable whose rasterisation always fails but whose intrinsic size is readable, so [IosV3Ink]
+ * returns its `intrinsic` fallback after an earlier `alpha` measurement.
+ */
+private class ThrowingIntrinsicDrawable(private val intrinsic: Int) : android.graphics.drawable.Drawable() {
+    override fun getIntrinsicWidth(): Int = intrinsic
+    override fun getIntrinsicHeight(): Int = intrinsic
+    override fun draw(canvas: Canvas) = throw IllegalStateException("no raster")
+
+    override fun setAlpha(alpha: Int) = Unit
+
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) = Unit
+
+    @Deprecated("Deprecated in Drawable")
+    override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+}
+
+/** Accepts an ignored slot but re-lays out at the same width: the slot alone is not proof. */
+private class EngineStubbornIgnoredContainer(context: Context) : FrameLayout(context) {
+    @JvmField
+    val mIgnoredSlots: MutableList<String> = mutableListOf("alarm_clock")
+
+    fun addIgnoredSlot(slot: String) {
+        if (!mIgnoredSlots.contains(slot)) mIgnoredSlots.add(slot)
+        layout(0, 0, 190, 63)
+    }
+
+    fun removeIgnoredSlot(slot: String) {
+        if (mIgnoredSlots.remove(slot)) layout(0, 0, 190, 63)
+    }
+}
+
+/**
  * R29 lane 1 engine assembly (`.pm/out-r29/contract.md` §Engine assembly).
  *
  * The engine owns one state source, one size resolver, one placement applier, the hide controller and
@@ -219,7 +251,8 @@ class IosV3EngineTest {
         capabilityGate: (String) -> Boolean = { true },
         familyProvider: () -> String = { "aosp" },
         lowThreshold: Int = IosMapping.FALLBACK_LOW_THRESHOLD,
-        beta: () -> Boolean = { false }
+        beta: () -> Boolean = { false },
+        proofPost: ((View, Runnable) -> Unit)? = null
     ): IosV3Engine {
         var hideCreated = 0
         val engine = IosV3Engine(
@@ -235,7 +268,8 @@ class IosV3EngineTest {
             userListProvider = userListProvider,
             familyProvider = familyProvider,
             capabilityGate = capabilityGate,
-            beta = beta
+            beta = beta,
+            proofPost = proofPost
         )
         engine.stateExecutor = direct
         this.engine = engine
@@ -438,6 +472,45 @@ class IosV3EngineTest {
         assertEquals(View.VISIBLE, data.visibility)
         assertNull(block.parent)
         assertEquals(4, row.childCount)
+    }
+
+    // R30 review fix 3: a rebind may fall back to intrinsic/view/leaf ink. A non-alpha fallback must not
+    // overwrite the alpha-measured stock ink the resolver keeps using.
+    @Test
+    fun `a non-alpha ink rebind never overwrites the measured alpha ink`() {
+        val engine = build()
+        enterIos()
+        val row = LinearLayout(context)
+        val battery = BatteryMeterView(context)
+        val alphaWifi = fakeWifi(inkPx = 35, boxPx = 63)
+        row.addView(alphaWifi)
+        row.addView(battery)
+        row.layout(0, 0, 125, 63)
+        alphaWifi.layout(0, 0, 20, 63)
+        battery.layout(0, 0, 64, 53)
+
+        engine.remeasureStockInk(row, battery)
+        assertEquals(35, engine.measuredStockInkForTest())
+
+        // The row rebind replaces the rasterisable leaf with one that only exposes intrinsic=63.
+        row.removeView(alphaWifi)
+        val fallbackWifi = EngineFakeWifiView(context).apply {
+            addView(ImageView(context).apply { setImageDrawable(ThrowingIntrinsicDrawable(63)) })
+            layout(0, 0, 20, 63)
+        }
+        row.addView(fallbackWifi)
+        fallbackWifi.layout(0, 0, 20, 63)
+        engine.remeasureStockInk(row, battery)
+        assertEquals(
+            "an intrinsic fallback must not overwrite the good alpha ink",
+            35,
+            engine.measuredStockInkForTest()
+        )
+
+        // A failed/missing measurement keeps the cache.
+        row.removeView(fallbackWifi)
+        engine.remeasureStockInk(row, battery)
+        assertEquals("a missing measurement keeps the last good ink", 35, engine.measuredStockInkForTest())
     }
 
     @Test
@@ -1318,6 +1391,47 @@ class IosV3EngineTest {
         )
         // The immediate safety hide still applied even though the ignore list failed.
         assertEquals(View.GONE, wifi.visibility)
+    }
+
+    @Test
+    fun `an ignored slot that does not shrink the container fails the verdict`() {
+        // R30 review fix 1: the container accepted wifi but its measured width stayed 190. The slot is in
+        // the list yet the layout never released the space, so the post-layout proof must fail the verdict.
+        val pending = ArrayDeque<Runnable>()
+        val engine = build(prover = { true }, proofPost = { _, runnable -> pending += runnable })
+        enterIos()
+        val row = LinearLayout(context)
+        val container = EngineStubbornIgnoredContainer(context)
+        val wifi = EngineSlotWifiView(context)
+        val battery = BatteryMeterView(context)
+        wifi.layoutParams = FrameLayout.LayoutParams(63, 63)
+        battery.layoutParams = LinearLayout.LayoutParams(64, 53)
+        container.addView(wifi)
+        row.addView(container)
+        row.addView(battery)
+        row.layout(0, 0, 300, 63)
+        container.layout(0, 0, 190, 63)
+        wifi.layout(0, 0, 63, 63)
+        battery.layout(0, 0, 64, 53)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+        block.layout(0, 0, block.layoutParams.width, block.layoutParams.height)
+
+        while (pending.isNotEmpty()) pending.removeFirst().run()
+
+        val log = L.recentText()
+        assertTrue(log, log.contains("state=failed reason=width_unchanged"))
+        assertTrue(
+            engine.snapshot().hideFailures.toString(),
+            engine.snapshot().hideFailures.contains("wifi:width_unchanged")
+        )
+        assertTrue(
+            "the width non-shrink must fail the proof: ${engine.snapshot().proof}",
+            engine.snapshot().proof.startsWith("failed")
+        )
     }
 
     @Test
