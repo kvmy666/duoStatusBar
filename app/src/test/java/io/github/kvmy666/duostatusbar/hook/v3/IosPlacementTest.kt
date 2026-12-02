@@ -218,6 +218,32 @@ class IosPlacementTest {
         assertEquals(5f, current.yDp, 0.01f)
     }
 
+    // R30 addendum 2: a proven, unchanged placement must not request another layout pass; the margin is
+    // already where it was and the probe never needs the row to re-lay-out. Before the guard, apply()
+    // called row.requestLayout() on every settle, which is the per-layout churn this change removes.
+    @Test
+    fun `a proven unchanged placement does not request another row layout`() {
+        val row = CountingRow(context)
+        val blk = block()
+        row.addView(blk)
+        layout(row, 300, 30)
+        val applier = applier()
+        val placement = IosV3Placement(8f, 0f)
+
+        applier.apply(blk, row, placement, endAligned = false, barHeightPx = 30)
+        layout(row, 300, 30)
+        if (!applier.isProven(blk, placement)) {
+            row.requestLayout()
+            layout(row, 300, 30)
+        }
+        assertTrue("the first apply must be proven before the cache hit is meaningful", applier.isProven(blk, placement))
+
+        val before = row.requests
+        applier.apply(blk, row, placement, endAligned = false, barHeightPx = 30)
+
+        assertEquals("an unchanged proven placement must not relayout", before, row.requests)
+    }
+
     @Test
     fun `a FrameLayout row is also a margin row`() {
         val row = FrameLayout(context)
@@ -367,6 +393,12 @@ class IosPlacementTest {
     /** Counts live layout listeners so the one-shot registration/removal is observable. */
     private class CountingRow(context: Context) : FrameLayout(context) {
         var listeners: Int = 0
+        var requests: Int = 0
+
+        override fun requestLayout() {
+            requests++
+            super.requestLayout()
+        }
 
         override fun addOnLayoutChangeListener(listener: View.OnLayoutChangeListener) {
             listeners++

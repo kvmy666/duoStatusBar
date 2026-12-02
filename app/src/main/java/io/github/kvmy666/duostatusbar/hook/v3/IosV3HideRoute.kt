@@ -432,6 +432,14 @@ internal class IosV3ViewHider(
         Collections.synchronizedMap(WeakHashMap<View, Int>())
     private val logOnce = LogOnce()
 
+    /**
+     * R30 perf addendum 2: slots previously proven by a measured shrink, per container. A settle that
+     * asks for an already-proven slot can skip the reflection apply and the post-proof entirely; a slot
+     * that is merely listed is never proof on its own. Weak keys keep a discarded surface collectable.
+     */
+    private val provenSlots: MutableMap<ViewGroup, MutableSet<String>> =
+        Collections.synchronizedMap(WeakHashMap<ViewGroup, MutableSet<String>>())
+
     @Volatile
     private var reassertCount: Int = 0
 
@@ -550,23 +558,44 @@ internal class IosV3ViewHider(
             )
         }
         val containerLabel = containerLabel(container)
+        // The cache is captured before this pass; a slot proven by an earlier measured shrink does not
+        // need a second shrink to stay proven.
+        val cachedProven = provenFor(container)
         postProof(container) {
             val widthAfter = container.width
             // Extra fact only: the slot is in the list we just wrote, so this can never be the proof.
             val childrenHidden = decision.nodes.all { ignoredChildHidden(container, it) }
+            val shrunk = widthBefore > 0 && widthAfter < widthBefore
             val state: String
             val reason: String
-            if (widthBefore <= 0) {
-                // B1: a late piece or a re-inflated container may not be measured yet. An unmeasured
-                // container cannot prove a shrink, so this is not a failure: keep the slots and the
-                // GONE leaves, and let the next measured hide/rehide pass prove the shrink.
-                state = "unmeasured"
-                reason = "container_unmeasured"
-            } else {
-                val shrunk = widthAfter < widthBefore
-                state = if (shrunk) "proven" else "failed"
-                reason = if (shrunk) "ignored_slots" else "width_unchanged"
+            when {
+                widthBefore <= 0 -> {
+                    // B1: a late piece or a re-inflated container may not be measured yet. An unmeasured
+                    // container cannot prove a shrink, so this is not a failure: keep the slots and the
+                    // GONE leaves, and let the next measured hide/rehide pass prove the shrink.
+                    state = "unmeasured"
+                    reason = "container_unmeasured"
+                }
+                shrunk -> {
+                    state = "proven"
+                    reason = "ignored_slots"
+                }
+                slots.all { it in cachedProven } -> {
+                    state = "proven"
+                    reason = "ignored_slots"
+                }
+                result.addedSlots.isEmpty() -> {
+                    // The slot was already listed but was never measured to shrink. That is not proof:
+                    // keep it pending, never fail a state we did not add.
+                    state = "unmeasured"
+                    reason = "already_ignored_unproven"
+                }
+                else -> {
+                    state = "failed"
+                    reason = "width_unchanged"
+                }
             }
+            if (shrunk) markProven(container, slots)
             logOnce.once("ignored-post|${decision.surface}|${decision.piece}|$state|$reason") {
                 L.i(
                     "v3 hide: surface=${decision.surface.name.lowercase()} piece=${decision.piece} " +
@@ -625,8 +654,10 @@ internal class IosV3ViewHider(
      * refused by construction, and every pre-existing vendor slot stays untouched.
      *
      * A slot that is merely listed is not proof; one `post` per surface/piece logs the measured width
-     * before/after. A container that has already ignored the slot (no slot was newly added) is proven
-     * without requiring a second shrink, because the earlier pass already released the space.
+     * before/after. A slot that was already proven by a measured shrink is cached, so a later settle
+     * that asks only for proven slots skips both the reflection apply and the post entirely. A slot that
+     * is already ignored but was never measured to shrink stays pending (`unmeasured`), never `proven`
+     * and never a failure.
      */
     fun ensureIgnoredSlots(surface: IosV3Surface, root: View): IosV3IgnoredEnsure {
         val tracked = synchronized(originals) {
@@ -646,6 +677,13 @@ internal class IosV3ViewHider(
         val routes = LinkedHashMap<String, String>()
         val failures = ArrayList<String>()
         for ((container, slots) in grouped) {
+            val cachedProven = provenFor(container)
+            if (slots.all { it in cachedProven }) {
+                // Nothing to apply and nothing to measure: this exact set is already proven for this
+                // container, so skip the reflection write and the post (R30 perf addendum 2).
+                for (slot in slots) routes[slot] = "ignored_slots"
+                continue
+            }
             val widthBefore = container.width
             val result = runCatching { ignoredSlots.apply(container, slots) }.getOrElse {
                 IosV3IgnoredSlots.Result(false, emptyList(), "apply_threw", "view")
@@ -664,24 +702,36 @@ internal class IosV3ViewHider(
             val added = result.addedSlots.toSet()
             postProof(container) {
                 val widthAfter = container.width
+                val shrunk = widthBefore > 0 && widthAfter < widthBefore
+                if (shrunk) markProven(container, slots)
                 for (slot in slots) {
                     val state: String
                     val reason: String
-                    if (widthBefore <= 0) {
-                        // A late piece/re-inflated container may not be measured yet: pending, not failed.
-                        state = "unmeasured"
-                        reason = "container_unmeasured"
-                    } else if (widthAfter < widthBefore) {
-                        state = "proven"
-                        reason = "ignored_slots"
-                    } else if (slot !in added) {
-                        // The slot was already ignored (by us on an earlier pass or by the vendor), so the
-                        // strip already released the space; there is no second shrink to observe.
-                        state = "proven"
-                        reason = "ignored_slots"
-                    } else {
-                        state = "failed"
-                        reason = "width_unchanged"
+                    when {
+                        widthBefore <= 0 -> {
+                            // A late piece/re-inflated container may not be measured yet: pending, not
+                            // failed.
+                            state = "unmeasured"
+                            reason = "container_unmeasured"
+                        }
+                        shrunk -> {
+                            state = "proven"
+                            reason = "ignored_slots"
+                        }
+                        slot in cachedProven -> {
+                            // Proven by an earlier measured shrink; no second shrink is required.
+                            state = "proven"
+                            reason = "ignored_slots"
+                        }
+                        slot !in added -> {
+                            // Already listed but never measured to shrink. Not proof: keep it pending.
+                            state = "unmeasured"
+                            reason = "already_ignored_unproven"
+                        }
+                        else -> {
+                            state = "failed"
+                            reason = "width_unchanged"
+                        }
                     }
                     logEnsure(surface, slot, state, reason, slots, widthBefore, widthAfter, container)
                     if (state == "failed") {
@@ -692,6 +742,20 @@ internal class IosV3ViewHider(
             }
         }
         return IosV3IgnoredEnsure(routes, failures)
+    }
+
+    /** Slots already proven for [container] by a measured shrink. */
+    private fun provenFor(container: ViewGroup): Set<String> =
+        synchronized(provenSlots) { provenSlots[container]?.toSet() ?: emptySet() }
+
+    /** Marks [slots] proven for [container]; only called after a measured `widthAfter < widthBefore`. */
+    private fun markProven(container: ViewGroup, slots: Collection<String>) {
+        synchronized(provenSlots) {
+            val current = provenSlots[container] ?: LinkedHashSet<String>().also {
+                provenSlots[container] = it
+            }
+            current += slots
+        }
     }
 
     private fun logEnsure(
@@ -744,6 +808,7 @@ internal class IosV3ViewHider(
         }
         for ((view, visibility) in snapshot) view.visibility = visibility
         synchronized(originals) { originals.clear() }
+        synchronized(provenSlots) { provenSlots.clear() }
         runCatching { ignoredSlots.releaseAll() }
         runCatching { batteryHold.releaseAll() }
     }

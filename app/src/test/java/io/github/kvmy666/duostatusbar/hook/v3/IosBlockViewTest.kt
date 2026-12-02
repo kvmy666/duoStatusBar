@@ -1,6 +1,8 @@
 package io.github.kvmy666.duostatusbar.hook.v3
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -11,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * [IosBlockView] is one Canvas view per surface (`.pm/out-r26/design.md` §9/§10): it exposes one
@@ -21,6 +24,7 @@ import org.robolectric.annotation.Config
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class IosBlockViewTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
@@ -113,5 +117,68 @@ class IosBlockViewTest {
         measure(view)
         assertEquals(0, view.measuredWidth)
         assertEquals(0, view.measuredHeight)
+    }
+
+    /**
+     * R30 addendum 2: the block is static between [IosBlockView.setBlock] changes, so it is rasterised
+     * once into a cache bitmap. Drawing the view must produce exactly the same pixels as the renderer on
+     * a fresh bitmap (no scaling, no extra paint), with a one-channel tolerance for rasterisation.
+     */
+    @Test
+    fun `cached bitmap matches the renderer pixel for pixel`() {
+        val state = state()
+        val metrics = metrics(state)
+        val view = IosBlockView(context)
+        view.setBlock(state, metrics, lowThreshold = 20, percentInside = false)
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(metrics.drawWidth, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(metrics.drawHeight, View.MeasureSpec.EXACTLY)
+        )
+        view.layout(0, 0, metrics.drawWidth, metrics.drawHeight)
+
+        val actual = Bitmap.createBitmap(metrics.drawWidth, metrics.drawHeight, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(actual))
+
+        val expected = Bitmap.createBitmap(metrics.drawWidth, metrics.drawHeight, Bitmap.Config.ARGB_8888)
+        IosBlockRenderer.draw(Canvas(expected), state, metrics, lowThreshold = 20, percentInside = false)
+
+        assertEquals(expected.width, actual.width)
+        assertEquals(expected.height, actual.height)
+        for (y in 0 until expected.height) {
+            for (x in 0 until expected.width) {
+                val want = expected.getPixel(x, y)
+                val got = actual.getPixel(x, y)
+                assertEquals("red at $x,$y", android.graphics.Color.red(want).toDouble(), android.graphics.Color.red(got).toDouble(), 1.0)
+                assertEquals("green at $x,$y", android.graphics.Color.green(want).toDouble(), android.graphics.Color.green(got).toDouble(), 1.0)
+                assertEquals("blue at $x,$y", android.graphics.Color.blue(want).toDouble(), android.graphics.Color.blue(got).toDouble(), 1.0)
+                assertEquals("alpha at $x,$y", android.graphics.Color.alpha(want).toDouble(), android.graphics.Color.alpha(got).toDouble(), 1.0)
+            }
+        }
+    }
+
+    /**
+     * R30 addendum 2: the second draw is a cache hit. Before the cache this failed because every
+     * [View.onDraw] re-ran the renderer.
+     */
+    @Test
+    fun `a second onDraw reuses the cached bitmap`() {
+        val state = state()
+        val metrics = metrics(state)
+        val view = IosBlockView(context)
+        view.setBlock(state, metrics, lowThreshold = 20, percentInside = false)
+        view.layout(0, 0, metrics.drawWidth, metrics.drawHeight)
+
+        val afterSet = renderCount(view)
+        view.draw(Canvas(Bitmap.createBitmap(metrics.drawWidth, metrics.drawHeight, Bitmap.Config.ARGB_8888)))
+        assertEquals("the first draw must not re-render", afterSet, renderCount(view))
+        view.draw(Canvas(Bitmap.createBitmap(metrics.drawWidth, metrics.drawHeight, Bitmap.Config.ARGB_8888)))
+        assertEquals("the second draw must reuse the cache", afterSet, renderCount(view))
+        assertTrue("setBlock must have rendered the cache at least once", afterSet >= 1)
+    }
+
+    private fun renderCount(view: IosBlockView): Int {
+        val field = IosBlockView::class.java.getDeclaredField("renderCount")
+        field.isAccessible = true
+        return field.getInt(view)
     }
 }

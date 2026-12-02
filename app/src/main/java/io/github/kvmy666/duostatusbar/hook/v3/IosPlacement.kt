@@ -5,6 +5,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.LogOnce
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -146,6 +147,12 @@ internal class IosV3PlacementApplier(
 
     private val stored = WeakHashMap<View, Stored>()
 
+    /** Reused screen-location buffer; `onScreenX()` is called once per layout check, never per frame. */
+    private val screenLocation = IntArray(2)
+
+    /** A failed proof repeats on every settle; log it once per surface/route/reason only. */
+    private val failureLog = LogOnce()
+
     fun apply(
         block: View,
         row: ViewGroup,
@@ -195,6 +202,7 @@ internal class IosV3PlacementApplier(
         } else {
             applyStart(lp, original, xDp, density)
         }
+        val wasProven = original.proven
         original.requested = placement
         original.proven = false
 
@@ -220,7 +228,10 @@ internal class IosV3PlacementApplier(
         original.listener = listener
         runCatching { row.addOnLayoutChangeListener(listener) }
         if (marginChanged) runCatching { block.requestLayout() }
-        runCatching { row.requestLayout() }
+        // A proven, unchanged placement needs no layout pass: nothing moved and the block is already
+        // where the last measured check proved it. Only a real change (or an unproven first attempt)
+        // has to ask the row to lay out again. (R30 perf addendum 2.)
+        if (marginChanged || !wasProven) runCatching { row.requestLayout() }
         return Applied(true, "margin")
     }
 
@@ -269,7 +280,7 @@ internal class IosV3PlacementApplier(
                     return
                 }
                 val measured = current - pending.baselineX
-                log(pending, measured, "failed", "margin_delta")
+                logFailure(pending, measured, "failed", "margin_delta")
                 val lp = block.layoutParams as? ViewGroup.MarginLayoutParams
                 if (lp == null) {
                     finish(block, original, pending, Route.FAILED, measured, "no_margin")
@@ -345,7 +356,12 @@ internal class IosV3PlacementApplier(
         original.appliedRoute = route
         original.proven = route == Route.MARGIN || route == Route.ROW_TRANSLATION
         if (original.proven || failed) original.lastScreenX = block.onScreenX()
-        log(pending, measured, route.token, reason)
+        if (failed) {
+            logFailure(pending, measured, route.token, reason)
+        } else {
+            // Every applied change keeps its requested/measured/route line.
+            log(pending, measured, route.token, reason)
+        }
     }
 
     private fun clearListener(block: View, original: Stored) {
@@ -360,6 +376,13 @@ internal class IosV3PlacementApplier(
                 "measured=$measured route=$route reason=$reason " +
                 "x=${pending.requestedXDp} y=${pending.requestedYDp}"
         )
+    }
+
+    /** A per-settle failure would otherwise flood the log; the first (surface, route, reason) wins. */
+    private fun logFailure(pending: Pending, measured: Int, route: String, reason: String) {
+        failureLog.once("$surfaceKey|$route|$reason") {
+            log(pending, measured, route, reason)
+        }
     }
 
     private fun applyEnd(
@@ -452,9 +475,8 @@ internal class IosV3PlacementApplier(
      */
     private fun View.onScreenX(): Int {
         if (isAttachedToWindow) {
-            val location = IntArray(2)
-            getLocationOnScreen(location)
-            return location[0]
+            getLocationOnScreen(screenLocation)
+            return screenLocation[0]
         }
         var x = 0f
         var node: View? = this

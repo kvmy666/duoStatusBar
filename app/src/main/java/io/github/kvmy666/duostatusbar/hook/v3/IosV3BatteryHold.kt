@@ -41,10 +41,14 @@ internal class IosV3BatteryHold {
             listener = rezeroListener(view)
         )
         synchronized(held) { held[view] = entry }
-        params.width = 0
-        params.height = 0
-        runCatching { view.layoutParams = params }
-        runCatching { view.requestLayout() }
+        // A view that already measures 0x0 needs neither a params write nor a layout request; it is
+        // still recorded and gets the re-zero listener for a later vendor restore (R30 perf addendum 2).
+        if (params.width != 0 || params.height != 0) {
+            params.width = 0
+            params.height = 0
+            runCatching { view.layoutParams = params }
+            runCatching { view.requestLayout() }
+        }
         runCatching { view.addOnLayoutChangeListener(entry.listener) }
     }
 

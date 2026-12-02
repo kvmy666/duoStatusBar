@@ -284,9 +284,10 @@ internal data class IosV3Follow(
 
 /**
  * Listens to the row (and the block) with an `OnLayoutChangeListener` only: no polling, no frame loop,
- * no `postDelayed` (attach-points §10 "RowChangeListener"). A layout change emits the width delta and
- * the follow state; when the block's parent is not the row, the row scale and effective alpha are copied
- * to it (`ancestor_scale`), otherwise the block inherits them (`inherited`).
+ * no `postDelayed` (attach-points §10 "RowChangeListener"). When the block's parent is not the row, the
+ * row scale and effective alpha are copied to it and a follow observation is emitted
+ * (`ancestor_scale`). When the block is a row child it inherits alpha/scale, so that observation is
+ * skipped entirely (R30 perf addendum 2; the engine has no consumer for it).
  */
 internal class IosV3RowWatcher(
     private val surface: IosV3Surface,
@@ -299,13 +300,15 @@ internal class IosV3RowWatcher(
     private val listener = View.OnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
         val currentRow = row ?: return@OnLayoutChangeListener
         val currentBlock = block ?: return@OnLayoutChangeListener
+        // The normal case: the block is a row child, so it inherits the row's alpha/scale and there is no
+        // consumer for an inside observation. Skip the ancestor walk, the scale Pair and the IosV3Follow
+        // allocation entirely (R30 perf addendum 2); only an outside/ancestor block needs them.
+        if (currentBlock.parent === currentRow) return@OnLayoutChangeListener
         val delta = IosV3FollowModel.widthDelta(oldRight - oldLeft, right - left)
-        val outside = currentBlock.parent !== currentRow
         val (scaleX, scaleY) = IosV3FollowModel.copyScaleIfOutside(currentRow, currentBlock)
         val alpha = IosV3FollowModel.effectiveAlpha(currentRow)
-        if (outside) currentBlock.alpha = alpha
-        val reason = if (outside) "ancestor_scale" else "inherited"
-        onFollow(IosV3Follow(delta, scaleX, scaleY, alpha, reason))
+        currentBlock.alpha = alpha
+        onFollow(IosV3Follow(delta, scaleX, scaleY, alpha, "ancestor_scale"))
     }
 
     fun attach(row: ViewGroup, block: View) {

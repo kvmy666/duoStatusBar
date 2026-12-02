@@ -31,11 +31,17 @@ class IosV3BatteryHoldTest {
     private class BatterySpy(context: Context) : View(context) {
         var visibilityWrites: Int = 0
         var goneWrites: Int = 0
+        var layoutRequests: Int = 0
 
         override fun setVisibility(visibility: Int) {
             visibilityWrites++
             if (visibility == View.GONE) goneWrites++
             super.setVisibility(visibility)
+        }
+
+        override fun requestLayout() {
+            layoutRequests++
+            super.requestLayout()
         }
     }
 
@@ -119,6 +125,29 @@ class IosV3BatteryHoldTest {
         hold.hold(view)
 
         assertEquals(0, hold.heldCount())
+        assertEquals(View.VISIBLE, view.visibility)
+    }
+
+    // R30 addendum 2: a battery whose layout params are already 0x0 needs no reassignment and no layout
+    // request; the hold still records it exactly once and attaches the re-zero listener.
+    @Test
+    fun `holding an already zero sized battery does not request a layout`() {
+        val view = battery()
+        view.layoutParams = ViewGroup.LayoutParams(0, 0)
+        val before = view.layoutRequests
+        val hold = IosV3BatteryHold()
+
+        hold.hold(view)
+        assertEquals("an already 0x0 view must not request a layout", before, view.layoutRequests)
+        assertEquals(1, hold.heldCount())
+
+        hold.hold(view)
+        assertEquals("a second hold is a recorded no-op", before, view.layoutRequests)
+        assertEquals(1, hold.heldCount())
+
+        // A zero layout must also return before any work; the listener stays for a vendor restore.
+        measureAndLayout(view, 0, 0)
+        assertEquals("a zero layout must not request another one", before, view.layoutRequests)
         assertEquals(View.VISIBLE, view.visibility)
     }
 }

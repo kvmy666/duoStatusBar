@@ -339,8 +339,10 @@ class IosV3LifecycleTest {
     }
 
     // attach-points §10 "RowChangeListener": layout delta, ancestor scale/alpha copy, no polling.
+    // R30 addendum 2: a block inside the row inherits alpha/scale, and the engine has no consumer for
+    // the inside observation, so the watcher skips the ancestor walk and the IosV3Follow allocation.
     @Test
-    fun `row watcher emits width delta and copies ancestor scale`() {
+    fun `row watcher emits only for the outside path and copies ancestor scale`() {
         val outer = FrameLayout(context)
         val row = LinearLayout(context)
         outer.addView(row)
@@ -357,8 +359,7 @@ class IosV3LifecycleTest {
         follows.clear()
         row.layout(0, 0, 130, 50)
 
-        assertEquals(30, follows.last().widthDelta)
-        assertEquals("inherited", follows.last().reason)
+        assertTrue("a row-placed block inherits alpha/scale; no observation is allocated", follows.isEmpty())
         assertEquals(1f, block.alpha, 0f) // row-placed: inherits the row alpha, own value untouched
 
         follows.clear()
@@ -366,6 +367,7 @@ class IosV3LifecycleTest {
         outer.addView(block)
         row.layout(0, 0, 140, 50)
 
+        assertEquals(10, follows.last().widthDelta)
         assertEquals("ancestor_scale", follows.last().reason)
         assertEquals(0.8f, block.scaleX, 0f)
         assertEquals(0.9f, block.scaleY, 0f)
