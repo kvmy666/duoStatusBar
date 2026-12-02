@@ -689,6 +689,11 @@ internal object IosDiagBlock {
      */
     private fun v3SurfaceState(name: String, status: IosV3SurfaceStatus?): String {
         if (status == null) return "unmeasured"
+        // A proof that has not settled is never `ok`, even once the block is attached: the first ~8 s of
+        // a fresh attach publish `pending:<reason>` and a report taken then must not claim the surface.
+        if (status.proof.startsWith("pending")) return "pending"
+        // A failed proof outranks attachment: the block may be attached while the hide/tint proof failed.
+        if (status.proof.startsWith("failed")) return "failed"
         if (status.attached) return "ok"
         return when (status.reason) {
             "no_battery_row", "no_battery_node", "shared_with_shade" ->
@@ -703,7 +708,14 @@ internal object IosDiagBlock {
         val failed = statuses.any { status ->
             status.hideFailures.isNotEmpty() || status.proof.startsWith("failed")
         }
-        return if (failed) "failed" else "proven"
+        // A proof still settling (`pending:<reason>`) cannot prove the hide; only a settled clean pass
+        // is `proven`. `pending` is not a proven token, so the verdict can never read hide=proven early.
+        val pending = statuses.any { status -> status.proof.startsWith("pending") }
+        return when {
+            failed -> "failed"
+            pending -> "pending"
+            else -> "proven"
+        }
     }
 
     /**

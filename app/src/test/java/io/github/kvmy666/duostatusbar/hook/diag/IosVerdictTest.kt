@@ -251,6 +251,17 @@ class IosVerdictTest {
     }
 
     @Test
+    fun `v3 with a pending required surface is degraded proof not ready and never works`() {
+        val facts = baseV3().copy(
+            surfaces = mapOf("home" to "pending", "keyguard" to "ok", "shade" to "ok", "qs" to "na")
+        )
+        val result = IosVerdict.evaluate(facts)
+        assertFalse("a pending surface must not be works: ${result.line}", result.device == "works")
+        assertEquals("degraded", result.device)
+        assertEquals("proof_not_ready", result.reason)
+    }
+
+    @Test
     fun `v3 requires qs when qs is not na`() {
         val facts = baseV3().copy(
             surfaces = mapOf("home" to "ok", "keyguard" to "ok", "shade" to "ok", "qs" to "pending")

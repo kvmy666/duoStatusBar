@@ -313,6 +313,26 @@ class IosDiagBlockTest {
     }
 
     @Test
+    fun `a pending v3 proof is pending and never works`() {
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        publishEmulatorV3(proof = "pending:unmeasured")
+        IosDiagBlock.setReadersForTest(IosReadersFact("live", "live", "live", "none", 2))
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("aosp"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertTrue(
+            "an attached surface with a pending proof is pending, not ok: $verdict",
+            verdict!!.contains("surfaces=home:pending,keyguard:pending,shade:pending,qs:na")
+        )
+        assertFalse("a pending proof must not read hide=proven: $verdict", verdict.contains("hide=proven"))
+        assertFalse("a pending proof must not be works: $verdict", verdict.contains("device=works"))
+    }
+
+    @Test
     fun `a failed v3 proof is never works`() {
         IosV3Status.active = true
         IosV3Status.beta = true
@@ -326,6 +346,10 @@ class IosDiagBlockTest {
         assertNotNull("a verdict line must be emitted: $module", verdict)
         assertFalse("a failed v3 proof must not be works: $verdict", verdict!!.contains("device=works"))
         assertTrue("the hide must read failed: $verdict", verdict.contains("hide=failed"))
+        assertTrue(
+            "a failed proof must mark its surfaces failed even when attached: $verdict",
+            verdict.contains("surfaces=home:failed,keyguard:failed,shade:failed,qs:na")
+        )
     }
 
     @Test
