@@ -25,6 +25,7 @@ Defaults: evidence=/home/abdulkarim/duoStatusBar/.pm/evidence, out=stdout.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -1256,26 +1257,49 @@ def build_markdown(stats: dict, generated_at: str) -> str:
     )
     lines.append("")
 
-    lines.append("## Strict verdict cannot be computed")
-    lines.append("")
-    lines.append(
-        "Today's evidence has %d `ios verdict:` line(s); strict device verdicts are "
-        "`UNVERIFIED` with `source=none`. Missing fields across the %d module-loaded "
-        "reports:" % (totals["strictSource"]["module"], totals["moduleLoaded"])
-    )
-    lines.append("")
-    lines.append("| Field | Loaded reports missing it |")
-    lines.append("|---|---:|")
-    for gap in GAP_FIELDS:
-        lines.append("| %s | %d |" % (gap, stats["gaps"].get(gap, 0)))
-    lines.append("")
-    lines.append(
-        "The logging upgrade (lane 1) must add `ios verdict:`, `ios epoch:`/install id, "
-        "`slots keyguard`, `ios surface roots:` (incl. QS), `ios slot:`, `ios stock:`, "
-        "`ios hide:`/`hide failed`, `ios tint:`, `ios state:`, `ios readers:`, and "
-        "`doubled=`/`blanks=` before a strict verdict can be counted."
-    )
-    lines.append("")
+    if totals["strictSource"]["module"] > 0 or totals["strictWorks"] > 0:
+        counts = totals["strictCounts"]
+        lines.append("## Strict verdict")
+        lines.append("")
+        lines.append(
+            "Strict device verdicts are computed from module `ios verdict:` lines "
+            "(module verdict lines present: %d)." % totals["strictSource"]["module"]
+        )
+        lines.append("")
+        lines.append("| Strict verdict | Count |")
+        lines.append("|---|---:|")
+        for label in ("works", "degraded", "broken", "unsupported", "no_evidence",
+                      "UNVERIFIED"):
+            lines.append("| %s | %d |" % (label, counts.get(label, 0)))
+        lines.append("")
+        lines.append("| Strict source | Count |")
+        lines.append("|---|---:|")
+        lines.append("| module | %d |" % totals["strictSource"]["module"])
+        lines.append("| none | %d |" % totals["strictSource"]["none"])
+        lines.append("")
+        lines.append("Strict works: %d." % totals["strictWorks"])
+        lines.append("")
+    else:
+        lines.append("## Strict verdict cannot be computed")
+        lines.append("")
+        lines.append(
+            "Today's evidence has %d `ios verdict:` line(s); strict device verdicts are "
+            "`UNVERIFIED` with `source=none`. Missing fields across the %d module-loaded "
+            "reports:" % (totals["strictSource"]["module"], totals["moduleLoaded"])
+        )
+        lines.append("")
+        lines.append("| Field | Loaded reports missing it |")
+        lines.append("|---|---:|")
+        for gap in GAP_FIELDS:
+            lines.append("| %s | %d |" % (gap, stats["gaps"].get(gap, 0)))
+        lines.append("")
+        lines.append(
+            "The logging upgrade (lane 1) must add `ios verdict:`, `ios epoch:`/install id, "
+            "`slots keyguard`, `ios surface roots:` (incl. QS), `ios slot:`, `ios stock:`, "
+            "`ios hide:`/`hide failed`, `ios tint:`, `ios state:`, `ios readers:`, and "
+            "`doubled=`/`blanks=` before a strict verdict can be counted."
+        )
+        lines.append("")
 
     lines.append("## Never-loaded reports (excluded from the denominator)")
     lines.append("")
@@ -1778,6 +1802,36 @@ def run_self_test() -> int:
               "Proxy V2 works are labelled strict=false; only strict works count." in md)
         check("markdown/population_notes",
               "Population note:" in md and "Never-loaded note:" in md)
+
+        # A computed strict source must render the same numbers as the JSON; only an absent
+        # source may fall back to the "cannot be computed" section.
+        strict_on = copy.deepcopy(stats)
+        strict_on["totals"]["strictWorks"] = 1
+        strict_on["totals"]["strictSource"] = {"module": 1, "none": 0}
+        strict_on["totals"]["strictCounts"] = {
+            "works": 1, "degraded": 0, "broken": 0, "unsupported": 0,
+            "no_evidence": 0, "UNVERIFIED": stats["totals"]["reports"] - 1,
+        }
+        strict_on_md = build_markdown(strict_on, stats["generatedAt"])
+        check("markdown/strict_verdict_matches_json",
+              "## Strict verdict\n" in strict_on_md
+              and "## Strict verdict cannot be computed" not in strict_on_md
+              and "Strict works: 1." in strict_on_md
+              and "| module | 1 |" in strict_on_md,
+              strict_on_md[:200])
+
+        strict_off = copy.deepcopy(stats)
+        strict_off["totals"]["strictWorks"] = 0
+        strict_off["totals"]["strictSource"] = {"module": 0, "none": stats["totals"]["reports"]}
+        strict_off["totals"]["strictCounts"] = {
+            "works": 0, "degraded": 0, "broken": 0, "unsupported": 0,
+            "no_evidence": 0, "UNVERIFIED": stats["totals"]["reports"],
+        }
+        strict_off_md = build_markdown(strict_off, stats["generatedAt"])
+        check("markdown/strict_verdict_absent_keeps_heading",
+              "## Strict verdict cannot be computed" in strict_off_md
+              and "## Strict verdict\n" not in strict_off_md,
+              strict_off_md[:200])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
