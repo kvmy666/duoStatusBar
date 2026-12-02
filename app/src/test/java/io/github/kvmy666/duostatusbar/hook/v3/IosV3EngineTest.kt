@@ -63,6 +63,40 @@ private class VisibilityCountingBatteryMeterView(context: Context) : View(contex
     }
 }
 
+/** oos16-shaped icon container; both ignored slots shrink the measured width from 190 to 108. */
+private class EngineIgnoringStatusIconContainer(context: Context) : FrameLayout(context) {
+    @JvmField
+    val mIgnoredSlots: MutableList<String> = mutableListOf("alarm_clock")
+
+    fun addIgnoredSlot(slot: String) {
+        if (!mIgnoredSlots.contains(slot)) mIgnoredSlots.add(slot)
+        applyMeasuredWidth()
+    }
+
+    fun removeIgnoredSlot(slot: String) {
+        if (mIgnoredSlots.remove(slot)) applyMeasuredWidth()
+    }
+
+    private fun applyMeasuredWidth() {
+        val width = if (mIgnoredSlots.contains("wifi") && mIgnoredSlots.contains("mobile")) 108 else 190
+        layout(0, 0, width, 63)
+    }
+}
+
+/** A container that advertises the ignore-list shape but cannot accept a slot (proof must fail). */
+private class EngineImmutableIgnoredContainer(context: Context) : FrameLayout(context) {
+    @JvmField
+    val mIgnoredSlots: Set<String> = setOf("alarm_clock")
+}
+
+private class EngineSlotWifiView(context: Context) : FrameLayout(context) {
+    fun getSlot(): String = "wifi"
+}
+
+private class EngineSlotMobileView(context: Context) : FrameLayout(context) {
+    fun getSlot(): String = "mobile"
+}
+
 /**
  * R29 lane 1 engine assembly (`.pm/out-r29/contract.md` §Engine assembly).
  *
@@ -344,7 +378,9 @@ class IosV3EngineTest {
         // R30 fix 3: the size must come from this Wi-Fi drawable's 35 px ink, not the 53 px box
         // (`phone-v3b/m.txt:397` logged the box as 63; `sysui-dump.txt:37346` is the box).
         val wifi = fakeWifi(inkPx = 35, boxPx = 63)
-        val battery = BatteryMeterView(context)
+        val battery = BatteryMeterView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
         val data = View(context).apply { tag = "mobile_type" }
         row.addView(icons)
         row.addView(wifi)
@@ -363,7 +399,10 @@ class IosV3EngineTest {
         val index = row.indexOfChild(battery) + 1
         val block = row.getChildAt(index) as IosBlockView
         assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
-        assertEquals(View.GONE, battery.visibility)
+        // R30 fix 2: the battery is held at 0x0 and stays VISIBLE; wifi/data keep the view hide.
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(0, battery.layoutParams.width)
+        assertEquals(0, battery.layoutParams.height)
         assertEquals(View.GONE, wifi.visibility)
         assertEquals(View.GONE, data.visibility)
 
@@ -381,12 +420,12 @@ class IosV3EngineTest {
         )
         assertTrue(
             log,
-            log.contains("hide=battery:view,wifi:view,mobile:blacklist,data:view")
+            log.contains("hide=battery:hold,wifi:view,mobile:blacklist,data:view")
         )
         assertTrue(
             log,
             log.contains(
-                "hideReason=battery:visible_leaf,wifi:visible_leaf," +
+                "hideReason=battery:battery_hold,wifi:visible_leaf," +
                     "mobile:blacklist_complement,data:visible_leaf"
             )
         )
@@ -394,6 +433,7 @@ class IosV3EngineTest {
         engine.stop()
 
         assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals("stop restores the stock battery width", 64, battery.layoutParams.width)
         assertEquals(View.VISIBLE, wifi.visibility)
         assertEquals(View.VISIBLE, data.visibility)
         assertNull(block.parent)
@@ -406,7 +446,9 @@ class IosV3EngineTest {
         enterIos()
         val row = LinearLayout(context)
         val icons = StatusIconContainer(context)
-        val compose = ComposeView(context)
+        val compose = ComposeView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(80, 34)
+        }
         row.addView(icons)
         row.addView(compose)
         row.layout(0, 0, 200, 58)
@@ -418,10 +460,14 @@ class IosV3EngineTest {
 
         val block = row.getChildAt(row.indexOfChild(compose) + 1)
         assertTrue(block is IosBlockView)
-        assertEquals(View.GONE, compose.visibility)
+        // R30 fix 2: the Compose battery is held at 0x0, never GONE.
+        assertEquals(View.VISIBLE, compose.visibility)
+        assertEquals(0, compose.layoutParams.width)
+        assertEquals(0, compose.layoutParams.height)
 
         engine.stop()
         assertEquals(View.VISIBLE, compose.visibility)
+        assertEquals(80, compose.layoutParams.width)
         assertEquals(2, row.childCount)
     }
 
@@ -452,14 +498,15 @@ class IosV3EngineTest {
 
         assertEquals(row.indexOfChild(compose) + 1, row.indexOfChild(block))
         assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
-        assertEquals(View.GONE, compose.visibility)
+        assertEquals(View.VISIBLE, compose.visibility)
+        assertEquals(0, compose.layoutParams.width)
         engine.stop()
     }
 
-    // A state push must not restore and re-hide our own GONE anchor: the lifecycle keeps the stored
-    // node, so no visibility write happens and the proof stays clean.
+    // A state push must not write visibility on our held battery: the lifecycle keeps the stored node,
+    // the hold keeps it VISIBLE at 0x0, and no visibility write happens.
     @Test
-    fun `a state push keeps our hidden anchor gone and writes no visibility`() {
+    fun `a state push keeps our held battery at zero and writes no visibility`() {
         val gateway = FakeGateway(raw())
         val engine = build(gateway, prover = { true })
         enterIos()
@@ -480,7 +527,8 @@ class IosV3EngineTest {
         assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
         val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
         block.layout(0, 0, block.layoutParams.width, block.layoutParams.height)
-        assertEquals(View.GONE, battery.visibility)
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(0, battery.layoutParams.width)
 
         battery.visibilityWrites = 0
         gateway.raw = raw(level = 79)
@@ -490,12 +538,13 @@ class IosV3EngineTest {
         gateway.trigger()
 
         assertEquals(0, battery.visibilityWrites)
-        assertEquals(View.GONE, battery.visibility)
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(0, battery.layoutParams.width)
         assertEquals(row.indexOfChild(battery) + 1, row.indexOfChild(block))
         assertEquals(row, block.parent)
         val log = L.recentText()
         assertTrue(log, log.contains("v3 attach:"))
-        assertTrue(log, log.contains("reason=anchor_hidden"))
+        assertTrue(log, log.contains("reason=same"))
         assertTrue(log, log.contains("verdict=ok"))
         assertFalse(log, log.contains("verify:"))
     }
@@ -554,7 +603,8 @@ class IosV3EngineTest {
         assertEquals(rowB, newBlock.parent)
         assertEquals(rowB.indexOfChild(batteryB) + 1, rowB.indexOfChild(newBlock))
         assertNull(oldBlock.parent)
-        assertEquals(View.GONE, batteryB.visibility)
+        assertEquals(View.VISIBLE, batteryB.visibility)
+        assertEquals("the new row's battery is held at zero", 0, batteryB.layoutParams.width)
 
         newBlock.layout(0, 0, newBlock.layoutParams.width, newBlock.layoutParams.height)
         gateway.raw = raw(level = 78)
@@ -567,7 +617,7 @@ class IosV3EngineTest {
     }
 
     // A row change where the old row survives (its ancestor hidden) must not restore the old stock
-    // battery: both batteries stay GONE and exactly one block remains (C9).
+    // battery: both batteries stay held at 0x0 and exactly one block remains (C9).
     @Test
     fun `a surviving old row does not restore its stock battery on a row change`() {
         val gateway = FakeGateway(raw())
@@ -584,7 +634,8 @@ class IosV3EngineTest {
 
         assertTrue(engine.start())
         assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, root, batteryA))
-        assertEquals(View.GONE, batteryA.visibility)
+        assertEquals(View.VISIBLE, batteryA.visibility)
+        assertEquals(0, batteryA.layoutParams.width)
 
         // Row A still exists but is hidden, so the visible finder picks row B.
         rowA.visibility = View.GONE
@@ -598,8 +649,10 @@ class IosV3EngineTest {
         gateway.raw = raw(level = 79)
         gateway.trigger()
 
-        assertEquals(View.GONE, batteryA.visibility)
-        assertEquals(View.GONE, batteryB.visibility)
+        assertEquals(View.VISIBLE, batteryA.visibility)
+        assertEquals(0, batteryA.layoutParams.width)
+        assertEquals(View.VISIBLE, batteryB.visibility)
+        assertEquals(0, batteryB.layoutParams.width)
         val blocks = mutableListOf<IosBlockView>()
         collectBlocks(root, blocks)
         assertEquals(1, blocks.size)
@@ -632,7 +685,8 @@ class IosV3EngineTest {
         assertEquals(1, blocks.size)
         assertNotSame(first, blocks.single())
         assertSame(row, blocks.single().parent)
-        assertEquals(View.GONE, battery.visibility)
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(0, battery.layoutParams.width)
         assertTrue(engine.snapshot().attached)
         engine.stop()
     }
@@ -1161,6 +1215,107 @@ class IosV3EngineTest {
         collectBlocks(rootB, movedB)
         assertEquals("exactly one block exists, on the new root", 1, movedB.size)
         engine.stop()
+    }
+
+    @Test
+    fun `attach proves ignored slots for wifi and mobile and holds the battery`() {
+        // R30 fix 1+2: wifi/mobile route through the container's own mIgnoredSlots; the battery is held
+        // at 0x0 (VISIBLE, never GONE) so its controllers keep updating. Evidence: oos16
+        // StatusIconContainer.onMeasure L278 and updateStates L415-416, and the 190 vs 108 px dump.
+        val engine = build(prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val container = EngineIgnoringStatusIconContainer(context)
+        val wifi = EngineSlotWifiView(context)
+        val mobile = EngineSlotMobileView(context)
+        val battery = BatteryMeterView(context)
+        val data = View(context).apply { tag = "mobile_type" }
+        wifi.layoutParams = FrameLayout.LayoutParams(63, 63)
+        mobile.layoutParams = FrameLayout.LayoutParams(63, 63)
+        battery.layoutParams = LinearLayout.LayoutParams(64, 53)
+        container.addView(wifi)
+        container.addView(mobile)
+        row.addView(container)
+        row.addView(battery)
+        row.addView(data)
+        row.layout(0, 0, 300, 63)
+        val wSpec = View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY)
+        val hSpec = View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        container.measure(wSpec, hSpec)
+        container.layout(0, 0, 190, 63)
+        wifi.layout(0, 0, 63, 63)
+        mobile.layout(0, 0, 63, 63)
+        battery.layout(0, 0, 64, 53)
+        data.layout(0, 0, 8, 8)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+
+        val log = L.recentText()
+        assertTrue(
+            log,
+            log.contains("hide=battery:hold,wifi:ignored_slots,mobile:ignored_slots,data:view")
+        )
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals("the battery is held at zero width", 0, battery.layoutParams.width)
+        assertEquals("the battery is held at zero height", 0, battery.layoutParams.height)
+        assertTrue(container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
+        assertTrue(container.mIgnoredSlots.contains("alarm_clock"))
+        assertEquals("the ignored slots shrink the container", 108, container.width)
+        assertEquals(View.GONE, wifi.visibility)
+        assertEquals(View.GONE, mobile.visibility)
+        assertTrue(engine.snapshot().hideFailures.isEmpty())
+
+        engine.stop()
+
+        assertEquals("stop restores the stock battery width", 64, battery.layoutParams.width)
+        assertEquals("stop restores the stock battery height", 53, battery.layoutParams.height)
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(View.VISIBLE, wifi.visibility)
+        assertEquals(View.VISIBLE, mobile.visibility)
+        assertEquals("stop restores only our slots", listOf("alarm_clock"), container.mIgnoredSlots)
+        assertEquals("stop restores the stock width", 190, container.width)
+    }
+
+    @Test
+    fun `a failed ignored slot apply is a named failure and fails the verdict`() {
+        // The container advertises the ignore-list field but cannot accept a slot: the hide must fall
+        // back to the view route, record `ignored_slots_unavailable`, and the verdict must fail.
+        val engine = build(prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val container = EngineImmutableIgnoredContainer(context)
+        val wifi = EngineSlotWifiView(context)
+        val battery = BatteryMeterView(context)
+        val data = View(context).apply { tag = "mobile_type" }
+        wifi.layoutParams = FrameLayout.LayoutParams(63, 63)
+        battery.layoutParams = LinearLayout.LayoutParams(64, 53)
+        container.addView(wifi)
+        row.addView(container)
+        row.addView(battery)
+        row.addView(data)
+        row.layout(0, 0, 300, 63)
+        val wSpec = View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY)
+        val hSpec = View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        container.measure(wSpec, hSpec)
+        container.layout(0, 0, 190, 63)
+        wifi.layout(0, 0, 63, 63)
+        battery.layout(0, 0, 64, 53)
+        data.layout(0, 0, 8, 8)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+
+        val log = L.recentText()
+        assertTrue(log, log.contains("verdict=failed"))
+        assertTrue(
+            engine.snapshot().hideFailures.toString(),
+            engine.snapshot().hideFailures.contains("wifi:ignored_slots_unavailable")
+        )
+        // The immediate safety hide still applied even though the ignore list failed.
+        assertEquals(View.GONE, wifi.visibility)
     }
 
     @Test

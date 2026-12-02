@@ -7,8 +7,12 @@ import io.github.kvmy666.duostatusbar.hook.LogOnce
 import java.util.Collections
 import java.util.WeakHashMap
 
-/** How a piece is hidden. [BLACKLIST] never touches a view; it is the in-memory complement only. */
-internal enum class IosV3HideRouteKind { VIEW, COMPOSE, BLACKLIST, NONE }
+/**
+ * How a piece is hidden. [BLACKLIST] never touches a view; it is the in-memory complement only.
+ * [IGNORED_SLOTS] adds the piece's slot to the icon container's own `mIgnoredSlots`; [HOLD] keeps the
+ * battery view alive at 0x0 (R30 fixes 1 and 2).
+ */
+internal enum class IosV3HideRouteKind { VIEW, COMPOSE, IGNORED_SLOTS, HOLD, BLACKLIST, NONE }
 
 /**
  * One hide decision for a surface/piece.
@@ -23,14 +27,25 @@ internal data class IosV3HideDecision(
     val kind: IosV3HideRouteKind,
     val nodes: List<View>,
     val reason: String,
-    val proven: Boolean
+    val proven: Boolean,
+    /** R30 fix 1: the icon container that owns the ignore list (only for [IosV3HideRouteKind.IGNORED_SLOTS]). */
+    val container: ViewGroup? = null,
+    /** R30 fix 1: the exact slots to add (`wifi`/`mobile`), never airplane. */
+    val slots: List<String> = emptyList()
 )
 
 /** What [IosV3ViewHider.hide] actually did: the nodes now GONE, and every named refusal. */
 internal data class IosV3HideOutcome(
     val hidden: List<View>,
     val failures: List<String>,
-    val reason: String
+    val reason: String,
+    /** R30 fix 1: the container/slots the ignored-slot route acted on, for the richer proof line. */
+    val container: ViewGroup? = null,
+    val slots: List<String> = emptyList(),
+    /** R30 fix 1/2: the measured width before/after, and the battery height before, for the report. */
+    val widthBefore: Int = 0,
+    val widthAfter: Int = -1,
+    val heightBefore: Int = 0
 )
 
 /**
@@ -57,6 +72,9 @@ internal object IosV3HideRouter {
     private const val PIECE_DATA = "data"
     private const val PIECE_BATTERY = "battery"
     private const val PIECE_AIRPLANE = "airplane"
+
+    /** One narrowing line per surface+piece when a visible node cannot use the container ignore list. */
+    private val ignoredLog = LogOnce()
 
     /** Lower-cased class-name shapes that mean "this node is the leaf even though it is a ViewGroup". */
     private val LEAF_TOKENS = listOf(
@@ -96,6 +114,9 @@ internal object IosV3HideRouter {
                 if (nodes.isEmpty()) {
                     complementOrNone(surface, normalized, blacklistProven, "no_visible_node")
                 } else {
+                    if (normalized == PIECE_WIFI || normalized == PIECE_MOBILE) {
+                        routeIgnored(surface, normalized, nodes)?.let { return it }
+                    }
                     val composeUnit = normalized == PIECE_MOBILE && nodes.any(::isComposeMobileStack)
                     IosV3HideDecision(
                         surface,
@@ -146,17 +167,70 @@ internal object IosV3HideRouter {
         val view = battery?.view
         val kind = battery?.kind
         if (view != null && kind != null && isVisible(view) && isBatteryLeaf(view, kind)) {
-            val compose = kind == IosV3BatteryKind.COMPOSE || isComposeHost(view)
+            // R30 fix 2: every battery (classic, Compose or structural) is held at 0x0, never GONE.
             return IosV3HideDecision(
                 surface,
                 PIECE_BATTERY,
-                if (compose) IosV3HideRouteKind.COMPOSE else IosV3HideRouteKind.VIEW,
+                IosV3HideRouteKind.HOLD,
                 listOf(view),
-                if (kind == IosV3BatteryKind.STRUCTURAL) "structural_leaf" else "visible_leaf",
+                "battery_hold",
                 true
             )
         }
         return complementOrNone(surface, PIECE_BATTERY, blacklistProven, "no_visible_node")
+    }
+
+    /**
+     * The container ignore-list route. Every candidate must read the same slot as the requested piece
+     * and sit under one ancestor that exposes the ignore list; otherwise the safe view route wins.
+     * `mobile` covers both subIds because the container keys by the slot string, and a Compose mobile
+     * stack stays on the view/Compose route (One UI 9 trees are still UNVERIFIED).
+     */
+    private fun routeIgnored(
+        surface: IosV3Surface,
+        piece: String,
+        nodes: List<View>
+    ): IosV3HideDecision? {
+        // One UI 9's Compose stack has no verified tree; keep the view/Compose route and say why.
+        if (nodes.any(::isComposeMobileStack)) return narrow(surface, piece, "compose_unverified")
+        var container: ViewGroup? = null
+        val slots = LinkedHashSet<String>()
+        for (node in nodes) {
+            val slot = IosV3IgnoredSlots.readSlot(node)
+                ?: return narrow(surface, piece, "slot_unreadable")
+            if (slot != piece) return narrow(surface, piece, "slot_mismatch")
+            val owner = IosV3IgnoredSlots.findSupportedContainer(node)
+                ?: return narrow(surface, piece, "container_without_ignored_slots")
+            if (container == null) container = owner
+            else if (container !== owner) return narrow(surface, piece, "mixed_containers")
+            slots += slot
+        }
+        val owner = container ?: return narrow(surface, piece, "no_container")
+        return IosV3HideDecision(
+            surface,
+            piece,
+            IosV3HideRouteKind.IGNORED_SLOTS,
+            nodes,
+            "ignored_slots",
+            true,
+            owner,
+            slots.toList()
+        )
+    }
+
+    /** Records why the ignore list was not used; the view route still runs, so this is not a failure. */
+    private fun narrow(
+        surface: IosV3Surface,
+        piece: String,
+        reason: String
+    ): IosV3HideDecision? {
+        ignoredLog.once("${surface.name}|$piece|$reason") {
+            L.i(
+                "v3 hide: surface=${surface.name.lowercase()} piece=$piece route=view " +
+                    "state=proven reason=$reason"
+            )
+        }
+        return null
     }
 
     private fun complementOrNone(
@@ -330,7 +404,12 @@ internal object IosV3HideRouter {
  * delayed callback: the engine calls [reassertIfNeeded] on a real state/layout change.
  * One diagnostic line is emitted per distinct decision key (AGENTS C4: `L` only, never the platform Log).
  */
-internal class IosV3ViewHider {
+internal class IosV3ViewHider(
+    private val ignoredSlots: IosV3IgnoredSlots = IosV3IgnoredSlots(),
+    private val batteryHold: IosV3BatteryHold = IosV3BatteryHold(),
+    /** R30: a post-layout proof failure (ignored width / battery not zero) must fail the engine proof. */
+    private val onProofFailure: (String) -> Unit = {}
+) {
 
     private val originals: MutableMap<View, Int> =
         Collections.synchronizedMap(WeakHashMap<View, Int>())
@@ -340,47 +419,166 @@ internal class IosV3ViewHider {
     private var reassertCount: Int = 0
 
     /** Hides every valid node in [decision]; returns what was hidden and every named refusal. */
-    fun hide(decision: IosV3HideDecision): IosV3HideOutcome {
-        val hidden = ArrayList<View>()
-        val failures = ArrayList<String>()
-        when (decision.kind) {
-            IosV3HideRouteKind.NONE -> {
-                if (!decision.proven) failures += "${decision.piece}:${decision.reason}"
-            }
-            IosV3HideRouteKind.BLACKLIST -> {
-                // Lane 1's in-memory augmenter owns this route; no view is touched here.
-            }
-            IosV3HideRouteKind.VIEW, IosV3HideRouteKind.COMPOSE -> {
-                for (node in decision.nodes) {
-                    val refusal = refusal(node)
-                    if (refusal != null) {
-                        failures += "${decision.piece}:$refusal"
-                        continue
-                    }
-                    val tracked = synchronized(originals) { originals.containsKey(node) }
-                    // The vendor already hid this node (not us): it is already hidden, so there is
-                    // nothing to do and nothing to fail. Only a node we hid is re-asserted here.
-                    if (!tracked && node.visibility != View.VISIBLE) continue
-                    synchronized(originals) {
-                        if (!originals.containsKey(node)) originals[node] = node.visibility
-                    }
-                    node.visibility = View.GONE
-                    hidden += node
-                }
-            }
+    fun hide(decision: IosV3HideDecision): IosV3HideOutcome = when (decision.kind) {
+        IosV3HideRouteKind.NONE -> {
+            val failures = if (decision.proven) emptyList() else listOf("${decision.piece}:${decision.reason}")
+            val reason = if (failures.isEmpty()) decision.reason else failures.joinToString(";")
+            val state = if (failures.isEmpty() && decision.proven) "proven" else "failed"
+            log(decision, state, reason, emptyList())
+            IosV3HideOutcome(emptyList(), failures, reason)
         }
-        val reason = if (failures.isEmpty()) decision.reason else failures.joinToString(";")
-        val state = if (failures.isEmpty() && decision.proven) "proven" else "failed"
-        logOnce.once(
-            "surface=${decision.surface.name}|piece=${decision.piece}|route=${decision.kind}|" +
-                "state=$state|reason=$reason"
-        ) {
-            L.i(
-                "v3 hide: surface=${decision.surface.name.lowercase()} piece=${decision.piece} " +
-                    "route=${decision.kind.name.lowercase()} state=$state reason=$reason"
+        IosV3HideRouteKind.BLACKLIST -> {
+            // Lane 1's in-memory augmenter owns this route; no view is touched here.
+            IosV3HideOutcome(emptyList(), emptyList(), decision.reason)
+        }
+        IosV3HideRouteKind.HOLD -> hideBattery(decision)
+        IosV3HideRouteKind.IGNORED_SLOTS -> hideByIgnoredSlots(decision)
+        IosV3HideRouteKind.VIEW, IosV3HideRouteKind.COMPOSE -> {
+            val (hidden, failures) = hideLeaves(decision)
+            val reason = if (failures.isEmpty()) decision.reason else failures.joinToString(";")
+            val state = if (failures.isEmpty() && decision.proven) "proven" else "failed"
+            log(decision, state, reason, emptyList())
+            IosV3HideOutcome(hidden, failures, reason)
+        }
+    }
+
+    /**
+     * R30 fix 2: hold the battery at 0x0. The view stays VISIBLE so its controllers keep updating; one
+     * `post` proves the measured size became zero. No GONE and no polling.
+     */
+    private fun hideBattery(decision: IosV3HideDecision): IosV3HideOutcome {
+        val view = decision.nodes.firstOrNull()
+        if (view == null) {
+            val failure = "${decision.piece}:no_visible_node"
+            return IosV3HideOutcome(emptyList(), listOf(failure), failure)
+        }
+        if (IosV3HideRouter.isAirplaneNode(view)) {
+            val failure = "${decision.piece}:airplane_refused"
+            log(decision, "failed", "airplane_refused", emptyList())
+            return IosV3HideOutcome(emptyList(), listOf(failure), failure)
+        }
+        if (view.layoutParams == null) {
+            val failure = "${decision.piece}:hold_no_params"
+            log(decision, "failed", "hold_no_params", emptyList())
+            return IosV3HideOutcome(emptyList(), listOf(failure), failure)
+        }
+        val widthBefore = view.width
+        val heightBefore = view.height
+        val container = IosV3NodeNames.typeName(view)
+        batteryHold.hold(view)
+        view.post {
+            val zero = view.width == 0 && view.height == 0
+            val state = if (zero) "proven" else "failed"
+            val reason = if (zero) "0x0" else "not_zero"
+            logOnce.once("hold-post|${decision.surface}|${decision.piece}|$state|$reason") {
+                L.i(
+                    "v3 hide: surface=${decision.surface.name.lowercase()} piece=${decision.piece} " +
+                        "route=hold state=$state reason=$reason widthBefore=$widthBefore " +
+                        "heightBefore=$heightBefore container=$container"
+                )
+            }
+            if (!zero) runCatching { onProofFailure("${decision.piece}:not_zero") }
+        }
+        return IosV3HideOutcome(
+            hidden = listOf(view),
+            failures = emptyList(),
+            reason = decision.reason,
+            container = null,
+            slots = emptyList(),
+            widthBefore = widthBefore,
+            widthAfter = view.width,
+            heightBefore = heightBefore
+        )
+    }
+
+    /**
+     * R30 fix 1: add the slot to the container's own ignore list, keep the leaves GONE as the immediate
+     * safety net, then prove after exactly one layout pass that the container shrank or the slot is in
+     * the ignore list / `visibleState=2`. If the list cannot be used, fail over to the view hide and
+     * record `ignored_slots_unavailable`.
+     */
+    private fun hideByIgnoredSlots(decision: IosV3HideDecision): IosV3HideOutcome {
+        val container = decision.container
+        val slots = decision.slots
+        if (container == null || slots.isEmpty()) {
+            val (hidden, failures) = hideLeaves(decision)
+            val all = failures + "${decision.piece}:ignored_slots_unavailable"
+            log(decision, "failed", "ignored_slots_unavailable", emptyList())
+            return IosV3HideOutcome(hidden, all, all.joinToString(";"), container, slots)
+        }
+        val widthBefore = container.width
+        val result = runCatching { ignoredSlots.apply(container, slots) }.getOrElse {
+            IosV3IgnoredSlots.Result(false, emptyList(), "apply_threw", "view")
+        }
+        // Immediate safety: the leaves are GONE even before the container's next measure pass.
+        val (hidden, leafFailures) = hideLeaves(decision)
+        val failures = leafFailures.toMutableList()
+        if (!result.applied) {
+            failures += "${decision.piece}:ignored_slots_unavailable"
+            log(
+                decision,
+                "failed",
+                "ignored_slots_unavailable",
+                slotFacts(container, slots, widthBefore, container.width)
+            )
+            return IosV3HideOutcome(
+                hidden,
+                failures,
+                failures.joinToString(";"),
+                container,
+                slots,
+                widthBefore,
+                container.width
             )
         }
-        return IosV3HideOutcome(hidden, failures, reason)
+        val containerLabel = containerLabel(container)
+        container.post {
+            val widthAfter = container.width
+            val childrenHidden = decision.nodes.all { ignoredChildHidden(container, it) }
+            val shrunk = widthAfter < widthBefore
+            val state = if (childrenHidden || shrunk) "proven" else "failed"
+            val reason = if (state == "proven") "ignored_slots" else "width_unchanged"
+            logOnce.once("ignored-post|${decision.surface}|${decision.piece}|$state|$reason") {
+                L.i(
+                    "v3 hide: surface=${decision.surface.name.lowercase()} piece=${decision.piece} " +
+                        "route=ignored_slots state=$state reason=$reason slots=${slots.joinToString(",")} " +
+                        "widthBefore=$widthBefore widthAfter=$widthAfter container=$containerLabel"
+                )
+            }
+            if (state == "failed") runCatching { onProofFailure("${decision.piece}:width_unchanged") }
+        }
+        return IosV3HideOutcome(
+            hidden,
+            failures,
+            failures.joinToString(";").ifEmpty { decision.reason },
+            container,
+            slots,
+            widthBefore,
+            container.width
+        )
+    }
+
+    /** Applies `View.GONE` to every valid leaf, tracking the original visibility exactly. */
+    private fun hideLeaves(decision: IosV3HideDecision): Pair<List<View>, List<String>> {
+        val hidden = ArrayList<View>()
+        val failures = ArrayList<String>()
+        for (node in decision.nodes) {
+            val refusal = refusal(node)
+            if (refusal != null) {
+                failures += "${decision.piece}:$refusal"
+                continue
+            }
+            val tracked = synchronized(originals) { originals.containsKey(node) }
+            // The vendor already hid this node (not us): it is already hidden, so there is
+            // nothing to do and nothing to fail. Only a node we hid is re-asserted here.
+            if (!tracked && node.visibility != View.VISIBLE) continue
+            synchronized(originals) {
+                if (!originals.containsKey(node)) originals[node] = node.visibility
+            }
+            node.visibility = View.GONE
+            hidden += node
+        }
+        return hidden to failures
     }
 
     /** Re-hides only nodes we already hid that the vendor re-showed; returns how many. */
@@ -393,18 +591,90 @@ internal class IosV3ViewHider {
         return pending.size
     }
 
-    /** Restores each node's original visibility exactly; the reassert counter stays cumulative. */
+    /**
+     * Restores each node's original visibility exactly, releases every ignored slot this hider added
+     * and every held battery. The reassert counter stays cumulative.
+     */
     fun restoreAll() {
         val snapshot = synchronized(originals) {
             originals.entries.map { it.key to it.value }
         }
         for ((view, visibility) in snapshot) view.visibility = visibility
         synchronized(originals) { originals.clear() }
+        runCatching { ignoredSlots.releaseAll() }
+        runCatching { batteryHold.releaseAll() }
     }
 
     fun hiddenCount(): Int = synchronized(originals) { originals.size }
 
     fun reasserts(): Int = reassertCount
+
+    private fun log(
+        decision: IosV3HideDecision,
+        state: String,
+        reason: String,
+        extra: List<String>
+    ) {
+        val suffix = if (extra.isEmpty()) "" else " " + extra.joinToString(" ")
+        val key = "surface=${decision.surface.name}|piece=${decision.piece}|route=${decision.kind}|" +
+            "state=$state|reason=$reason$suffix"
+        logOnce.once(key) {
+            L.i(
+                "v3 hide: surface=${decision.surface.name.lowercase()} piece=${decision.piece} " +
+                    "route=${decision.kind.name.lowercase()} state=$state reason=$reason$suffix"
+            )
+        }
+    }
+
+    private fun slotFacts(
+        container: View,
+        slots: List<String>,
+        widthBefore: Int,
+        widthAfter: Int
+    ): List<String> = listOf(
+        "slots=${slots.joinToString(",")}",
+        "widthBefore=$widthBefore",
+        "widthAfter=$widthAfter",
+        "container=${containerLabel(container)}"
+    )
+
+    private fun containerLabel(container: View): String =
+        "${IosV3NodeNames.typeName(container)}#${IosV3NodeNames.idName(container)}"
+
+    /**
+     * The child is effectively hidden when its slot is in the container's ignore list, or its
+     * `mVisibleState`/`visibleState` is 2. When neither field is readable the caller falls back to the
+     * width shrink.
+     */
+    private fun ignoredChildHidden(container: ViewGroup, node: View): Boolean {
+        val slot = IosV3IgnoredSlots.readSlot(node)
+        val ignored = IosV3IgnoredSlots.readIgnored(container)
+        if (slot != null && ignored != null) return slot in ignored
+        val state = intField(node, "mVisibleState") ?: intField(node, "visibleState")
+        if (state != null) return state == VISIBLE_STATE_ICON_HIDDEN
+        return false
+    }
+
+    private fun intField(view: View, name: String): Int? {
+        var current: Class<*>? = view.javaClass
+        while (current != null) {
+            val field = try {
+                current.getDeclaredField(name)
+            } catch (_: Throwable) {
+                null
+            }
+            if (field != null) {
+                return try {
+                    field.isAccessible = true
+                    field.getInt(view)
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            current = current.superclass
+        }
+        return null
+    }
 
     private fun refusal(node: View): String? {
         if (IosV3HideRouter.isAirplaneNode(node)) return "airplane_refused"
@@ -419,5 +689,10 @@ internal class IosV3ViewHider {
         if (node.visibility != View.VISIBLE) return null
         if (node.width <= 0 || node.height <= 0) return "zero_stub"
         return null
+    }
+
+    private companion object {
+        /** `StatusIconContainer.updateStates` L415-416 sets an ignored slot to `visibleState=2`. */
+        const val VISIBLE_STATE_ICON_HIDDEN = 2
     }
 }

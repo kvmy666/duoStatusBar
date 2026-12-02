@@ -11,6 +11,7 @@ import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,37 +80,44 @@ class IosV3HideRouteTest {
     ) = IosV3HideRouter.route(surface, root, piece, battery, blacklistProven)
 
     @Test
-    fun `classic battery leaf is hidden with GONE and restored`() {
-        // R28 Q6/attach-points §4: classic BatteryMeterView is the hide unit; u1202:120 measures it.
-        val battery = laid(BatteryMeterView(context))
+    fun `classic battery leaf is held at zero and restored`() {
+        // R30 fix 2: classic BatteryMeterView stays VISIBLE and measures 0x0; no GONE.
+        val battery = laid(BatteryMeterView(context)).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
         val decision = route(piece = "battery", battery = batteryNode(battery, IosV3BatteryKind.CLASSIC))
-        assertEquals(IosV3HideRouteKind.VIEW, decision.kind)
+        assertEquals(IosV3HideRouteKind.HOLD, decision.kind)
         assertTrue(decision.proven)
         assertEquals(listOf<View>(battery), decision.nodes)
 
         val hider = IosV3ViewHider()
         val outcome = hider.hide(decision)
-        assertEquals(View.GONE, battery.visibility)
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(0, battery.layoutParams.width)
+        assertEquals(0, battery.layoutParams.height)
         assertEquals(listOf<View>(battery), outcome.hidden)
         assertTrue(outcome.failures.isEmpty())
-        assertEquals(1, hider.hiddenCount())
 
         hider.restoreAll()
         assertEquals(View.VISIBLE, battery.visibility)
-        assertEquals(0, hider.hiddenCount())
+        assertEquals(64, battery.layoutParams.width)
+        assertEquals(53, battery.layoutParams.height)
     }
 
     @Test
-    fun `compose battery is hidden as one unit`() {
-        // R28 Q6/Q7: AOSP/Pixel/Samsung 9 anonymous Compose battery is one hide unit, never its children.
-        val battery = laid(ComposeView(context))
+    fun `compose battery is held as one unit`() {
+        // R28 Q6/Q7 + R30 fix 2: the Compose battery host is one unit and is held at 0x0.
+        val battery = laid(ComposeView(context)).apply {
+            layoutParams = LinearLayout.LayoutParams(80, 34)
+        }
         val decision = route(piece = "battery", battery = batteryNode(battery, IosV3BatteryKind.COMPOSE))
-        assertEquals(IosV3HideRouteKind.COMPOSE, decision.kind)
+        assertEquals(IosV3HideRouteKind.HOLD, decision.kind)
         assertEquals(listOf<View>(battery), decision.nodes)
 
         val hider = IosV3ViewHider()
         hider.hide(decision)
-        assertEquals(View.GONE, battery.visibility)
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(0, battery.layoutParams.width)
     }
 
     @Test
@@ -410,12 +418,14 @@ class IosV3HideRouteTest {
             piece = "battery",
             battery = batteryNode(battery, IosV3BatteryKind.CLASSIC, row)
         )
-        assertEquals(IosV3HideRouteKind.VIEW, decision.kind)
+        assertEquals(IosV3HideRouteKind.HOLD, decision.kind)
         assertEquals(listOf<View>(battery), decision.nodes)
 
+        battery.layoutParams = LinearLayout.LayoutParams(64, 53)
         val outcome = IosV3ViewHider().hide(decision)
-        assertEquals(View.GONE, battery.visibility)
-        assertTrue("the id-only battery must hide cleanly: ${outcome.failures}", outcome.failures.isEmpty())
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(0, battery.layoutParams.width)
+        assertTrue("the id-only battery must hold cleanly: ${outcome.failures}", outcome.failures.isEmpty())
     }
 
     @Test
@@ -445,7 +455,9 @@ class IosV3HideRouteTest {
         val row = LinearLayout(context)
         val icons = StatusIconContainer(context)
         val stub = BatteryMeterView(context).apply { visibility = View.GONE }
-        val trailing = View(context)
+        val trailing = View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
         row.addView(icons)
         row.addView(stub)
         row.addView(trailing)
@@ -457,10 +469,11 @@ class IosV3HideRouteTest {
             piece = "battery",
             battery = batteryNode(trailing, IosV3BatteryKind.STRUCTURAL, row)
         )
-        assertEquals(IosV3HideRouteKind.VIEW, decision.kind)
+        assertEquals(IosV3HideRouteKind.HOLD, decision.kind)
         assertEquals(listOf<View>(trailing), decision.nodes)
         IosV3ViewHider().hide(decision)
-        assertEquals(View.GONE, trailing.visibility)
+        assertEquals(View.VISIBLE, trailing.visibility)
+        assertEquals(0, trailing.layoutParams.width)
 
         // The same position held by a clock text has no battery evidence and is never hidden.
         val clockRow = LinearLayout(context)
@@ -477,5 +490,153 @@ class IosV3HideRouteTest {
         assertEquals(IosV3HideRouteKind.NONE, clockDecision.kind)
         assertEquals("no_visible_node", clockDecision.reason)
         assertEquals(View.VISIBLE, clock.visibility)
+    }
+
+    /** oos15/16-shaped icon container: field plus per-slot add/remove; the measured 190 -> 108 shrink. */
+    private class IgnoringStatusIconContainer(context: Context) : FrameLayout(context) {
+        @JvmField
+        val mIgnoredSlots: MutableList<String> = mutableListOf("alarm_clock")
+
+        fun addIgnoredSlot(slot: String) {
+            if (!mIgnoredSlots.contains(slot)) mIgnoredSlots.add(slot)
+            applyMeasuredWidth()
+        }
+
+        fun removeIgnoredSlot(slot: String) {
+            if (mIgnoredSlots.remove(slot)) applyMeasuredWidth()
+        }
+
+        private fun applyMeasuredWidth() {
+            val width = if (mIgnoredSlots.contains("wifi") && mIgnoredSlots.contains("mobile")) 108 else 190
+            layout(0, 0, width, 63)
+        }
+    }
+
+    /** AOSP17-shaped container: public `Set mIgnoredSlots`, no add method. */
+    private class FieldOnlyStatusIconContainer(context: Context) : FrameLayout(context) {
+        @JvmField
+        val mIgnoredSlots: MutableSet<String> = mutableSetOf("alarm_clock")
+    }
+
+    private class IgnoredSlotWifiView(context: Context) : FrameLayout(context) {
+        fun getSlot(): String = "wifi"
+    }
+
+    private class IgnoredSlotMobileView(context: Context) : FrameLayout(context) {
+        fun getSlot(): String = "mobile"
+    }
+
+    @Test
+    fun `ignore list hides wifi and mobile and shrinks 190 to 108`() {
+        // R30 fix 1: the router must use the nearest ancestor that owns `mIgnoredSlots`, add only
+        // wifi/mobile, keep a pre-existing slot, and restore exactly the slots it added.
+        val container = IgnoringStatusIconContainer(context)
+        val wifi = laid(IgnoredSlotWifiView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        val mobileOne = laid(IgnoredSlotMobileView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        val mobileTwo = laid(IgnoredSlotMobileView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        container.addView(wifi)
+        container.addView(mobileOne)
+        container.addView(mobileTwo)
+        val measureWidth = View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY)
+        val measureHeight = View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        container.measure(measureWidth, measureHeight)
+        container.layout(0, 0, 190, 63)
+        val root = root().apply { addView(container) }
+
+        val wifiDecision = route(root = root, piece = "wifi")
+        assertEquals(IosV3HideRouteKind.IGNORED_SLOTS, wifiDecision.kind)
+        assertSame(container, wifiDecision.container)
+        assertEquals(listOf("wifi"), wifiDecision.slots)
+        assertTrue(wifiDecision.proven)
+
+        val mobileDecision = route(root = root, piece = "mobile")
+        assertEquals(IosV3HideRouteKind.IGNORED_SLOTS, mobileDecision.kind)
+        assertSame(container, mobileDecision.container)
+        assertEquals(listOf("mobile"), mobileDecision.slots)
+
+        val hider = IosV3ViewHider()
+        hider.hide(wifiDecision)
+        hider.hide(mobileDecision)
+
+        assertTrue(container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
+        assertFalse("airplane is never added", container.mIgnoredSlots.contains("airplane"))
+        assertTrue("a pre-existing slot stays", container.mIgnoredSlots.contains("alarm_clock"))
+        assertEquals("the ignored slots shrink the container", 108, container.width)
+        // The leaves are also GONE as the immediate safety net and are restored on teardown.
+        assertEquals(View.GONE, wifi.visibility)
+        assertEquals(View.GONE, mobileOne.visibility)
+        assertEquals(View.GONE, mobileTwo.visibility)
+
+        hider.restoreAll()
+
+        assertEquals(listOf("alarm_clock"), container.mIgnoredSlots)
+        assertEquals("release restores the stock width", 190, container.width)
+        assertEquals(View.VISIBLE, wifi.visibility)
+        assertEquals(View.VISIBLE, mobileOne.visibility)
+        assertEquals(View.VISIBLE, mobileTwo.visibility)
+    }
+
+    @Test
+    fun `the AOSP17 field only container is routed through its Set`() {
+        val container = FieldOnlyStatusIconContainer(context)
+        val wifi = laid(IgnoredSlotWifiView(context)).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        container.addView(wifi)
+        val measureWidth = View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY)
+        val measureHeight = View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        container.measure(measureWidth, measureHeight)
+        container.layout(0, 0, 190, 63)
+        val root = root().apply { addView(container) }
+
+        val decision = route(root = root, piece = "wifi")
+
+        assertEquals(IosV3HideRouteKind.IGNORED_SLOTS, decision.kind)
+        assertSame(container, decision.container)
+        IosV3ViewHider().hide(decision)
+        assertTrue(container.mIgnoredSlots.contains("wifi"))
+        assertTrue(container.mIgnoredSlots.contains("alarm_clock"))
+    }
+
+    @Test
+    fun `a container without the ignore list keeps the view route`() {
+        // vivo BlockableLinearLayout / a plain LinearLayout: no mIgnoredSlots, so the view route and its
+        // GONE/restore behaviour stay exactly as before.
+        val container = LinearLayout(context)
+        val wifi = laid(ModernStatusBarWifiView(context))
+        container.addView(wifi)
+        val root = root().apply { addView(container) }
+
+        val decision = route(root = root, piece = "wifi")
+
+        assertEquals(IosV3HideRouteKind.VIEW, decision.kind)
+        assertEquals(listOf<View>(wifi), decision.nodes)
+        assertNull(decision.container)
+        val hider = IosV3ViewHider()
+        hider.hide(decision)
+        assertEquals(View.GONE, wifi.visibility)
+        hider.restoreAll()
+        assertEquals(View.VISIBLE, wifi.visibility)
+    }
+
+    @Test
+    fun `a node with no readable slot keeps the view route`() {
+        // The slot source is getSlot()/mSlot/slot, never a tag; without it the ignore list cannot be
+        // proven, so the router must stay on the safe view route.
+        val container = IgnoringStatusIconContainer(context)
+        val wifi = laid(ModernStatusBarWifiView(context))
+        container.addView(wifi)
+        val root = root().apply { addView(container) }
+
+        val decision = route(root = root, piece = "wifi")
+
+        assertEquals(IosV3HideRouteKind.VIEW, decision.kind)
+        assertNull(decision.container)
     }
 }

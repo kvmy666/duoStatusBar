@@ -914,7 +914,33 @@ internal class IosV3Engine(
             onProof = { }
         ).also { lifecycle = it }
 
-    private fun hider(): IosV3ViewHider = hider ?: IosV3ViewHider().also { hider = it }
+    private fun hider(): IosV3ViewHider = hider ?: IosV3ViewHider(
+        onProofFailure = ::onHiderProofFailure
+    ).also { hider = it }
+
+    /**
+     * R30: a post-layout ignored-slot / battery proof failure must reach the engine's failures and the
+     * next proof line, so a silent width non-shrink cannot stay `ok`. Runs on the UI thread.
+     */
+    @Synchronized
+    private fun onHiderProofFailure(failure: String) {
+        if (!active) return
+        addFailure(failure)
+        val base = lastProof ?: return
+        val node = attachedNode ?: return
+        val proof = runCatching {
+            buildProof(
+                base,
+                node,
+                hideRoutesSnapshot,
+                hideReasonsSnapshot,
+                hideFailuresSnapshot,
+                tintSourceSnapshot
+            )
+        }.getOrNull() ?: return
+        lastProof = proof
+        emitProof(proof)
+    }
 
     private fun newBlock(): IosBlockView {
         // A fresh block has no placement yet; never let the fast path skip applying it.
