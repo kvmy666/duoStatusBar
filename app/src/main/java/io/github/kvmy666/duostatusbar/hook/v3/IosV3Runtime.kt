@@ -7,6 +7,7 @@ import android.widget.TextView
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.hook.ActiveRegistry
 import io.github.kvmy666.duostatusbar.hook.BarTint
+import io.github.kvmy666.duostatusbar.hook.LogOnce
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import io.github.kvmy666.duostatusbar.hook.Mode
 import io.github.kvmy666.duostatusbar.hook.ModeRuntime
@@ -33,7 +34,9 @@ internal class IosV3Runtime(
     private val rootFor: (IosV3Surface) -> ViewGroup?,
     private val settings: () -> ModuleSettings?,
     private val beta: () -> Boolean,
-    private val clockId: Int
+    private val clockId: Int,
+    /** R31 fix 2: a cached root is reused while it is alive; tests can supply a fixture predicate. */
+    private val rootAlive: (View) -> Boolean = { it.isAttachedToWindow }
 ) : ModeRuntime {
 
     override val mode: Mode = Mode.IOS
@@ -44,6 +47,11 @@ internal class IosV3Runtime(
     private var engines: Map<IosV3Surface, IosV3Engine> = emptyMap()
     /** R30 fix 4.2: the battery node adopted per surface, re-used after our hide makes it 0x0/GONE. */
     private val anchors: MutableMap<IosV3Surface, View> = HashMap()
+    /** R31 fix 4: the first resolved root per surface, reused until it detaches (no rebuild per pull). */
+    private val cachedRoots: MutableMap<IosV3Surface, ViewGroup> = HashMap()
+    /** R31 fix 5: one measured stock-ink size shared by every surface (home always wins). */
+    private var sizeOwner: IosV3Size? = null
+    private var sharedLog: LogOnce = LogOnce()
     private var removal: (() -> Unit)? = null
     private var started: Boolean = false
 
@@ -82,23 +90,52 @@ internal class IosV3Runtime(
         publishSurfaces()
         engines = emptyMap()
         anchors.clear()
+        cachedRoots.clear()
+        sizeOwner = null
+        sharedLog = LogOnce()
         removal?.invoke()
         removal = null
         started = false
         IosV3Status.reset()
     }
 
-    /** Attaches one block per surface that has a root; a QS root under the shade is never duplicated. */
+    /**
+     * Attaches one block per row. R31 fix 2/3/4: each surface resolves its root once and reuses it while
+     * the root is alive; shade and QS that resolve to the same row attach the QS engine only, and any
+     * row already claimed by another surface is never given a second block.
+     */
     @Synchronized
     fun attachPass() {
         if (!started) return
         try {
-            // The SHADE engine is processed before QS below; its attached row is the only row a QS root
-            // may not duplicate. A QS root that merely sits under the shade still attaches its own row.
-            val shadeEngine = engines[IosV3Surface.SHADE]
+            val roots = HashMap<IosV3Surface, ViewGroup>(SURFACES.size)
+            for (surface in SURFACES) {
+                if (engines[surface] == null) continue
+                roots[surface] = resolveRoot(surface) ?: continue
+            }
+            val qsRoot = roots[IosV3Surface.QS]
+            val shadeRoot = roots[IosV3Surface.SHADE]
+            val keyguardRoot = roots[IosV3Surface.KEYGUARD]
+            // R31 fix 3: shade and QS are one header when their structural identity chain matches.
+            val sharedShadeQs = qsRoot != null && shadeRoot != null &&
+                IosV3QuickQsLocator.identity(qsRoot) == IosV3QuickQsLocator.identity(shadeRoot)
+            val shadeSharedWithKeyguard = shadeRoot != null && keyguardRoot != null &&
+                IosV3QuickQsLocator.identity(shadeRoot) ==
+                IosV3QuickQsLocator.identity(keyguardRoot)
+            IosV3Status.sharedShadeQs = sharedShadeQs
+            if (sharedShadeQs) {
+                sharedLog.once("shade+qs") {
+                    L.i(
+                        "v3 header: surface=shade shared=shade+qs " +
+                            "header=${IosV3QuickQsLocator.identity(qsRoot)} settings=qs"
+                    )
+                }
+            }
+            // R31 fix 2: one block per row identity, ever. HOME -> KEYGUARD -> SHADE -> QS order.
+            val claimed = HashMap<String, IosV3Surface>(SURFACES.size)
             for (surface in SURFACES) {
                 val engine = engines[surface] ?: continue
-                val root = runCatching { rootFor(surface) }.getOrNull()
+                val root = roots[surface]
                 if (root == null) {
                     when (surface) {
                         IosV3Surface.SHADE -> runCatching { engine.noteUnavailable("no_shade_battery") }
@@ -107,48 +144,65 @@ internal class IosV3Runtime(
                     }
                     continue
                 }
-                if (surface == IosV3Surface.QS) {
-                    val shadeRootView = runCatching { shadeEngine?.attachedRootView() }.getOrNull()
-                    if (shadeRootView != null && shadeRootView === root) {
-                        // R30 fix 4: only a genuinely identical root identity is one shared row; two
-                        // structurally distinct headers each keep their own block.
-                        L.i(
-                            "v3 shared_row_proven: surface=qs header=${IosV3Identity.of(root)} " +
-                                "root=${IosV3Identity.of(shadeRootView)}"
-                        )
-                        runCatching { engine.noteUnavailable("shared_row_proven") }
-                        continue
-                    }
+                if (surface == IosV3Surface.SHADE && sharedShadeQs) {
+                    // The QS engine owns the shared row with QS settings; the shade block is skipped.
+                    runCatching { engine.noteUnavailable("shared_with_qs") }
+                    continue
                 }
-                val placement = runCatching { current.iosV3Placement(surface) }
-                    .getOrDefault(IosV3Placement.NONE)
-                val config = runCatching { current.iosV3LayoutConfig(surface) }
-                    .getOrDefault(IosV3LayoutConfig())
-                val applied = runCatching { engine.applyLayout(root, placement, config) }
-                    .getOrDefault(false)
-                val attachedNow = if (!applied) {
-                    val anchor = anchors[surface]
-                    val result = runCatching {
-                        engine.attach(surface, root, anchor, placement, config)
-                    }.getOrNull()
-                    if (result == AttachResult.Attached) {
-                        runCatching { engine.attachedBatteryView() }.getOrNull()
-                            ?.let { anchors[surface] = it }
-                    }
-                    result == AttachResult.Attached
-                } else {
-                    // Late vendor icons (Wi-Fi/mobile) can appear after the one-shot attach pass.
-                    runCatching { engine.rehideLatePieces() }
-                    false
+                if (surface == IosV3Surface.SHADE && shadeSharedWithKeyguard) {
+                    runCatching { engine.noteUnavailable("shared_with_keyguard") }
+                    continue
                 }
-                // R29: seed the tint only on the pass that actually attached a block. An already
-                // attached pass is a no-op here; BarTint's settled listener is the tint update path.
-                if (attachedNow) seedTint(engine, root)
+                val identity = IosV3QuickQsLocator.identity(root)
+                val claimedBy = claimed[identity]
+                if (claimedBy != null && claimedBy != surface) {
+                    runCatching { engine.noteUnavailable("shared_with_${claimedBy.name.lowercase()}") }
+                    continue
+                }
+                claimed[identity] = surface
+                attachSurface(surface, engine, root)
             }
         } catch (_: Throwable) {
         } finally {
             publishSurfaces()
         }
+    }
+
+    /** One surface's attach/reapply pass; a cached root that is still alive is reused. */
+    private fun attachSurface(surface: IosV3Surface, engine: IosV3Engine, root: ViewGroup) {
+        val placement = runCatching { current.iosV3Placement(surface) }
+            .getOrDefault(IosV3Placement.NONE)
+        val config = runCatching { current.iosV3LayoutConfig(surface) }
+            .getOrDefault(IosV3LayoutConfig())
+        val applied = runCatching { engine.applyLayout(root, placement, config) }
+            .getOrDefault(false)
+        val attachedNow = if (!applied) {
+            val anchor = anchors[surface]
+            val result = runCatching {
+                engine.attach(surface, root, anchor, placement, config)
+            }.getOrNull()
+            if (result == AttachResult.Attached) {
+                runCatching { engine.attachedBatteryView() }.getOrNull()
+                    ?.let { anchors[surface] = it }
+            }
+            result == AttachResult.Attached
+        } else {
+            // Late vendor icons (Wi-Fi/mobile) can appear after the one-shot attach pass.
+            runCatching { engine.rehideLatePieces() }
+            false
+        }
+        // R29: seed the tint only on the pass that actually attached a block.
+        if (attachedNow) seedTint(engine, root)
+    }
+
+    /** R31 fix 4: reuse the first resolved root while it is alive; only a detached root re-resolves. */
+    private fun resolveRoot(surface: IosV3Surface): ViewGroup? {
+        val cached = cachedRoots[surface]
+        if (cached != null && runCatching { rootAlive(cached) }.getOrDefault(false)) return cached
+        cachedRoots.remove(surface)
+        val resolved = runCatching { rootFor(surface) }.getOrNull() ?: return null
+        cachedRoots[surface] = resolved
+        return resolved
     }
 
     /** R29 live settings: update the percent-inside choice and re-place every attached block. */
@@ -217,7 +271,17 @@ internal class IosV3Runtime(
         hideFactory = { _ -> NoOpHideController },
         familyProvider = family,
         capabilityGate = { familyToken -> IosV3Capabilities.enabled(familyToken, override = beta()) },
-        beta = beta
+        beta = beta,
+        // R31 fix 5: one measured owner size. Home always wins; other surfaces reuse it; a first
+        // measured surface seeds it until home arrives. Reset on stop.
+        sizeOwnerProvider = { sizeOwner },
+        sizeOwnerSink = { size, surface ->
+            if (size.source == IosV3SizeSource.STOCK_INK &&
+                (sizeOwner == null || surface == IosV3Surface.HOME)
+            ) {
+                sizeOwner = size
+            }
+        }
     )
 
     private fun seedTint(engine: IosV3Engine, root: View) {

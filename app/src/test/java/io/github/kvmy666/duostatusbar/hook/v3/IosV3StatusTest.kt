@@ -16,7 +16,17 @@ class IosV3StatusTest {
     fun tearDown() {
         IosV3Status.reset()
         IosV3Status.beta = false
+        IosV3Status.sharedShadeQs = false
         IosV3Status.publish(emptyMap())
+    }
+
+    @Test
+    fun `reset clears the shared shade qs flag`() {
+        IosV3Status.sharedShadeQs = true
+
+        IosV3Status.reset()
+
+        assertFalse(IosV3Status.sharedShadeQs)
     }
 
     @Test

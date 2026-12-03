@@ -113,6 +113,14 @@ internal class IosV3SurfaceLifecycle(
     @Synchronized
     fun verify(surface: IosV3Surface): IosV3Adoption {
         val entry = entries[surface] ?: return IosV3Adoption.None("not_adopted")
+        // R31 fix 7 / D1: an unchanged row (same block parent/index, measured, anchor still visible) is
+        // a cheap no-op. No find, no re-append, no relayout and no new proof; repeated pulls stay flat.
+        if (nothingChanged(entry, entry.node)) {
+            val proof = entry.proof
+                ?: buildProof(surface, entry, entry.node, IosV3AttachRoute.ROW, "same")
+            entry.proof = proof
+            return IosV3Adoption.Same(entry.block, proof)
+        }
         // R30 fix 4.2: while the row and root are still the live adopted ones, keep the stored node even
         // if it is now GONE/0x0 (our hide) and even if a new visible sibling appears. Only a detached or
         // hidden/replaced row rebind adopts a different node.
@@ -206,6 +214,19 @@ internal class IosV3SurfaceLifecycle(
         } else {
             IosV3Adoption.None(result.reason)
         }
+    }
+
+    /**
+     * R31 fix 7: the block is in its unchanged row position, measured, and the anchor is still visible,
+     * so a verify has nothing to do. Our own hidden anchor and a reordered block deliberately fail this
+     * check and take the normal path.
+     */
+    private fun nothingChanged(entry: Entry, node: IosV3BatteryNode): Boolean {
+        val block = entry.block
+        if (block.parent !== node.row) return false
+        if (node.row.indexOfChild(block) != node.row.indexOfChild(node.view) + 1) return false
+        if (block.width <= 0 || block.height <= 0) return false
+        return IosV3BatteryFinder.effectivelyVisible(node.view, entry.root)
     }
 
     private fun atBatteryPosition(entry: Entry, node: IosV3BatteryNode): Boolean {

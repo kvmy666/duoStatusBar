@@ -696,8 +696,10 @@ internal object IosDiagBlock {
         if (status.proof.startsWith("failed")) return "failed"
         if (status.attached) return "ok"
         return when (status.reason) {
-            "no_battery_row", "no_battery_node", "shared_with_shade" ->
+            "no_battery_row", "no_battery_node" ->
                 if (name == "qs") "na" else "unmeasured"
+            // R31 fix 3: one row shared by two surfaces is an expected refusal, never a failure.
+            "shared_with_shade", "shared_row_proven", "shared_with_qs", "shared_with_keyguard" -> "na"
             else -> "failed"
         }
     }
@@ -1104,6 +1106,11 @@ internal object IosDiagBlock {
             reason = "none",
             beta = try {
                 IosV3Status.beta
+            } catch (_: Throwable) {
+                false
+            },
+            sharedShadeQs = try {
+                IosV3Status.sharedShadeQs
             } catch (_: Throwable) {
                 false
             },

@@ -62,6 +62,13 @@ class IosV3RuntimeTest {
     /** A stock Wi-Fi ink source: R31 refuses to attach when no stock ink is measurable. */
     private class RuntimeWifiView(context: Context) : FrameLayout(context)
 
+    /**
+     * Distinct root shapes so the structural identity chain differs: two anonymous `FrameLayout`s with
+     * no parent/id would share the chain `FrameLayout#-`, which is not the production tree.
+     */
+    private class ShadeRoot(context: Context) : FrameLayout(context)
+    private class QsRoot(context: Context) : FrameLayout(context)
+
     private fun stockWifi(inkPx: Int = 38, boxPx: Int = 63): RuntimeWifiView {
         val image = ImageView(context).apply {
             setImageDrawable(
@@ -121,6 +128,19 @@ class IosV3RuntimeTest {
         )
         this.runtime = runtime
         return runtime
+    }
+
+    /** The engine's own `start()` requires Mode.IOS; direct-runtime tests must enter the key first. */
+    private fun enterIosKey() {
+        ModeKeyController.resetForTest()
+        ModeKeyController.register(Mode.IOS, ModeFactory {
+            object : io.github.kvmy666.duostatusbar.hook.ModeRuntime {
+                override val mode = Mode.IOS
+                override fun start() = Unit
+                override fun stop() = Unit
+            }
+        })
+        assertTrue(ModeKeyController.enter(Mode.IOS).built)
     }
 
     private fun enterIos(roots: Map<IosV3Surface, ViewGroup?>, beta: Boolean = true) {
@@ -209,10 +229,10 @@ class IosV3RuntimeTest {
 
     @Test
     fun `a separate qs root attaches even when the shade attached`() {
-        val shadeRoot = FrameLayout(context)
+        val shadeRoot = ShadeRoot(context)
         val shadeRow = row()
         shadeRoot.addView(shadeRow)
-        val qsRoot = FrameLayout(context)
+        val qsRoot = QsRoot(context)
         val qsRow = row()
         qsRoot.addView(qsRow)
 
@@ -237,44 +257,137 @@ class IosV3RuntimeTest {
         )
     }
 
+    // R31 fix 3: when the shade and QS resolve to the same header, the QS engine owns the one block
+    // (QS settings) and the shade engine is skipped, so the row is never doubled.
     @Test
-    fun `the same root identity refuses qs with shared_row_proven`() {
-        val shadeRoot = FrameLayout(context)
+    fun `the same root identity attaches qs and skips shade as shared`() {
+        val sharedRoot = FrameLayout(context)
         val shadeRow = row()
-        shadeRoot.addView(shadeRow)
+        sharedRoot.addView(shadeRow)
         L.clearRecentForTest()
 
         enterIos(
             mapOf(
                 IosV3Surface.HOME to null,
                 IosV3Surface.KEYGUARD to null,
-                IosV3Surface.SHADE to shadeRoot,
+                IosV3Surface.SHADE to sharedRoot,
                 // The QS root is the very tree that holds the shade row: the one row is shared.
-                IosV3Surface.QS to shadeRoot
+                IosV3Surface.QS to sharedRoot
             )
         )
 
         assertEquals("the shared row must not be doubled", 1, countBlocks(shadeRow))
-        val qs = runtime!!.engineForTest(IosV3Surface.QS)!!
-        assertEquals("shared_row_proven", qs.snapshot().reason)
+        val rt = runtime!!
+        val shade = rt.engineForTest(IosV3Surface.SHADE)!!
+        assertFalse("the shade engine must not own the shared block", shade.snapshot().attached)
+        assertEquals("shared_with_qs", shade.snapshot().reason)
+        val qs = rt.engineForTest(IosV3Surface.QS)!!
+        assertTrue("the QS engine drives the shared block", qs.snapshot().attached)
+        assertTrue(IosV3Status.sharedShadeQs)
         assertTrue(
             L.recentText(),
-            L.recentText().contains("v3 attach: none surface=qs reason=shared_row_proven")
+            L.recentText().contains("v3 header: surface=shade shared=shade+qs")
         )
-        assertTrue(
-            L.recentText(),
-            L.recentText().contains("shared_row_proven")
+        assertTrue(L.recentText(), L.recentText().contains("settings=qs"))
+    }
+
+    // R31 fix 7 / D1: an unchanged row must not rebuild or reassert on repeated pulls.
+    @Test
+    fun `twenty attach passes on an unchanged home root create once and never reassert`() {
+        val home = row()
+        L.clearRecentForTest()
+        enterIos(
+            mapOf(
+                IosV3Surface.HOME to home,
+                IosV3Surface.KEYGUARD to null,
+                IosV3Surface.SHADE to null,
+                IosV3Surface.QS to null
+            )
         )
+        val runtime = runtime!!
+        repeat(20) { runtime.attachPass() }
+
+        val engine = runtime.engineForTest(IosV3Surface.HOME)!!
+        assertEquals(1, engine.snapshot().creations)
+        assertEquals(1, countBlocks(home))
+        val log = L.recentText()
+        assertTrue("the attach proof must stay at zero reasserts: $log", log.contains("reasserts=0"))
+        assertFalse("no pull may add a reassert: $log", log.contains("reasserts=1"))
+    }
+
+    @Test
+    fun `a stable qs root provider keeps one creation across passes`() {
+        val qsRoot = QsRoot(context)
+        val qsRow = row()
+        qsRoot.addView(qsRow)
+        val runtime = IosV3Runtime(
+            context = context,
+            registry = ActiveRegistry(),
+            classLoader = context.classLoader,
+            systemUiPackage = "com.android.systemui",
+            family = { "oxygenos" },
+            rootFor = { surface -> if (surface == IosV3Surface.QS) qsRoot else null },
+            settings = { settings() },
+            beta = { true },
+            clockId = 0
+        )
+        this.runtime = runtime
+        enterIosKey()
+        runtime.start()
+
+        repeat(5) { runtime.attachPass() }
+
+        assertEquals(1, runtime.engineForTest(IosV3Surface.QS)!!.snapshot().creations)
+        assertEquals(1, countBlocks(qsRow))
+    }
+
+    // Only a detached cached root may create a new block; the cached root is reused while alive.
+    @Test
+    fun `only a detached cached root allows a second creation`() {
+        val parent = FrameLayout(context)
+        val rootA = QsRoot(context)
+        val rootB = QsRoot(context)
+        val rowA = row()
+        val rowB = row()
+        rootA.addView(rowA)
+        rootB.addView(rowB)
+        parent.addView(rootA)
+        var currentRoot: ViewGroup? = rootA
+        val runtime = IosV3Runtime(
+            context = context,
+            registry = ActiveRegistry(),
+            classLoader = context.classLoader,
+            systemUiPackage = "com.android.systemui",
+            family = { "oxygenos" },
+            rootFor = { surface -> if (surface == IosV3Surface.QS) currentRoot else null },
+            settings = { settings() },
+            beta = { true },
+            clockId = 0,
+            rootAlive = { it.parent != null }
+        )
+        this.runtime = runtime
+        enterIosKey()
+        runtime.start()
+        repeat(5) { runtime.attachPass() }
+        assertEquals(1, runtime.engineForTest(IosV3Surface.QS)!!.snapshot().creations)
+
+        parent.removeView(rootA)
+        parent.addView(rootB)
+        currentRoot = rootB
+        runtime.attachPass()
+
+        assertEquals(2, runtime.engineForTest(IosV3Surface.QS)!!.snapshot().creations)
+        assertEquals(1, countBlocks(rowB))
     }
 
     // Fix 4: two structurally distinct headers (a shade header FrameLayout and a QS root) each attach
     // their own block with their own per-surface X.
     @Test
     fun `two distinct headers each use their own placement`() {
-        val shadeRoot = FrameLayout(context)
+        val shadeRoot = ShadeRoot(context)
         val shadeRow = row()
         shadeRoot.addView(shadeRow)
-        val qsRoot = FrameLayout(context)
+        val qsRoot = QsRoot(context)
         val qsRow = row()
         qsRoot.addView(qsRow)
         L.clearRecentForTest()

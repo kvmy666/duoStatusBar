@@ -359,30 +359,36 @@ class IosDiagFormatTest {
     fun `verdict line v2`() {
         val result = IosVerdict.evaluate(v2Facts())
         val expected =
-            "ios verdict: family=samsung route=v2 beta=off device=works surfaces=home:na,keyguard:na,shade:na," +
+            "ios verdict: family=samsung route=v2 beta=off v3SharedShadeQs=false device=works " +
+                "surfaces=home:na,keyguard:na,shade:na," +
                 "qs:na hide=proven pieces=wifi:ok,cell:ok,label:ok,battery:ok doubled=none blanks=none " +
                 "readers=wifi:ok,cell:ok,battery:ok,label:ok tint=na reason=none"
         assertEquals(expected, result.line)
-        assertWellFormed(result.line, 320)
+        assertWellFormed(result.line, 360)
     }
 
     @Test
     fun `verdict line v3`() {
         val result = IosVerdict.evaluate(v3Facts())
         val expected =
-            "ios verdict: family=samsung route=v3 beta=off device=works surfaces=home:ok,keyguard:ok,shade:ok," +
+            "ios verdict: family=samsung route=v3 beta=off v3SharedShadeQs=false device=works " +
+                "surfaces=home:ok,keyguard:ok,shade:ok," +
                 "qs:na hide=proven pieces=wifi:ok,cell:ok,label:ok,battery:ok doubled=none blanks=none " +
                 "readers=wifi:ok,cell:ok,battery:ok,label:ok tint=ok reason=none"
         assertEquals(expected, result.line)
-        assertWellFormed(result.line, 320)
+        assertWellFormed(result.line, 360)
     }
 
     @Test
-    fun `verdict line names the beta flag`() {
+    fun `verdict line names the beta flag and the shared shade qs flag`() {
         val off = IosVerdict.evaluate(v2Facts())
-        assertTrue("beta off: ${off.line}", off.line.contains("route=v2 beta=off device="))
+        assertTrue("beta off: ${off.line}", off.line.contains("route=v2 beta=off v3SharedShadeQs=false device="))
         val on = IosVerdict.evaluate(v3Facts().copy(beta = true))
-        assertTrue("beta on: ${on.line}", on.line.contains("route=v3 beta=on device="))
+        assertTrue("beta on: ${on.line}", on.line.contains("route=v3 beta=on v3SharedShadeQs=false device="))
+        val shared = IosVerdict.evaluate(v3Facts().copy(beta = true, sharedShadeQs = true))
+        assertTrue("shared: ${shared.line}", shared.line.contains("v3SharedShadeQs=true"))
+        assertTrue("the field sits before device: ${shared.line}",
+            shared.line.contains("v3SharedShadeQs=true device="))
     }
 
     @Test
@@ -396,7 +402,7 @@ class IosDiagFormatTest {
     fun `a Duo mode report renders n a instead of a failed hide`() {
         val result = IosVerdict.evaluate(v2Facts().copy(iosRequested = false))
         val expected =
-            "ios verdict: family=samsung route=n/a beta=off device=n/a " +
+            "ios verdict: family=samsung route=n/a beta=off v3SharedShadeQs=false device=n/a " +
                 "surfaces=home:na,keyguard:na,shade:na,qs:na hide=n/a pieces=n/a doubled=none blanks=none " +
                 "readers=wifi:ok,cell:ok,battery:ok,label:ok tint=n/a reason=not_observed"
         assertEquals(expected, result.line)
@@ -408,8 +414,8 @@ class IosDiagFormatTest {
         val install = "12345678-1234-1234-1234-123456789abc"
         val result = IosVerdict.evaluate(v2Facts().copy(install = install))
         assertTrue("install must be appended: ${result.line}", result.line.endsWith(" install=$install"))
-        assertTrue("verdict must stay <= 360: ${result.line.length}", result.line.length <= 360)
-        assertWellFormed(result.line, 360)
+        assertTrue("verdict must stay <= 400: ${result.line.length}", result.line.length <= 400)
+        assertWellFormed(result.line, 400)
     }
 
     @Test

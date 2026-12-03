@@ -23,6 +23,14 @@ import kotlin.math.abs
 /** The OOS16 `OplusQSRootView` shape: a battery inside must never be taken as the shade battery. */
 internal class OplusQSRootView(context: Context) : FrameLayout(context)
 
+/** A fixture node that reports itself attached so the header/QS locators see a live window node. */
+internal class AttachedFrameLayout(context: Context) : FrameLayout(context) {
+    override fun isAttachedToWindow(): Boolean = true
+}
+
+private const val QUICK_QS_FIXTURE_ID = 0x7f0a0b64
+private const val KEYGUARD_HEADER_FIXTURE_ID = 0x7f0a06d1
+
 /**
  * A row whose `onLayout` ignores child margins, like the vendor `EndSideContentLayout` that only lays
  * out its own children. X cannot move the block through a margin here, so the placement must fall back
@@ -209,6 +217,56 @@ class IosV3HeaderPlacementTest {
         val found = IosV3HeaderLocator.shadeRoot(window, window)
 
         assertSame(shadeHeader, found)
+    }
+
+    // R31 fix 2: the stored keyguard strip (system_icons) is not the row; the row is the highest
+    // ancestor below the window that does not contain a QS container — keyguard_header on the phone.
+    @Test
+    fun `keyguard header is the keyguard row above the strip`() {
+        val window = FrameLayout(context)
+        val keyguard = AttachedFrameLayout(context).apply { id = KEYGUARD_HEADER_FIXTURE_ID }
+        val content = FrameLayout(context)
+        val iconArea = LinearLayout(context)
+        val container = FrameLayout(context)
+        val icons = LinearLayout(context)
+        val battery = BatteryMeterView(context)
+        icons.addView(battery)
+        container.addView(icons)
+        iconArea.addView(container)
+        content.addView(iconArea)
+        keyguard.addView(content)
+        window.addView(keyguard)
+
+        val found = IosV3HeaderLocator.keyguardHeader(icons, window)
+
+        assertSame(keyguard, found)
+    }
+
+    // R31 fix 2/3: the captured shade header that is really the keyguard row is excluded; with no
+    // distinct shade battery the real QS cluster is returned (shared shade=QS).
+    @Test
+    fun `shade skips the keyguard row and falls back to the qs cluster`() {
+        val window = FrameLayout(context)
+        val keyguard = AttachedFrameLayout(context).apply { id = KEYGUARD_HEADER_FIXTURE_ID }
+        val keyguardIcons = LinearLayout(context)
+        keyguardIcons.addView(BatteryMeterView(context))
+        keyguard.addView(keyguardIcons)
+        window.addView(keyguard)
+        val qsRoot = OplusQSRootView(context)
+        val quick = AttachedFrameLayout(context).apply { id = QUICK_QS_FIXTURE_ID }
+        quick.addView(BatteryMeterView(context))
+        qsRoot.addView(quick)
+        window.addView(qsRoot)
+        layout(quick, 95, 56)
+
+        val found = IosV3HeaderLocator.shadeRoot(
+            preferred = keyguard,
+            window = window,
+            excludeKeyguard = keyguard,
+            quickQsId = QUICK_QS_FIXTURE_ID
+        )
+
+        assertSame("the keyguard row is never the shade row", quick, found)
     }
 
     // Fix 4.2: an attached but GONE/0x0 anchor still describes the node we adopted.

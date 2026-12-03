@@ -38,6 +38,7 @@ import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Capabilities
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3HeaderLocator
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3QuickQsLocator
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
@@ -1025,15 +1026,37 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      * on failure; the engine then refuses that surface and keeps the stock bar.
      */
     private fun v3Root(surface: IosV3Surface): ViewGroup? = try {
+        // R31 fix 2: the keyguard row is the header above the stored strip; Duo V2 keeps its own root.
+        // Only the surfaces that need the row identity pay for the walk; the runtime caches the result.
+        val keyguardHeader = if (surface == IosV3Surface.KEYGUARD ||
+            surface == IosV3Surface.SHADE
+        ) {
+            val strip = keyguardRoot ?: shadeRoot?.let { resolveKeyguardRoot(it) }
+            strip?.let { IosV3HeaderLocator.keyguardHeader(it, shadeRoot) } ?: strip
+        } else {
+            null
+        }
+        // R31 fix 2: the real QS cluster id is measured by the ROM adapter, never guessed.
+        val quickQsId = if (surface == IosV3Surface.SHADE || surface == IosV3Surface.QS) {
+            app?.let { ctx -> RomResources.id(ctx, rom, "quick_qs_status_icons") } ?: 0
+        } else {
+            0
+        }
         val view = when (surface) {
             IosV3Surface.HOME -> liveStatusBarRoot() ?: statusBarRoot
-            IosV3Surface.KEYGUARD -> keyguardRoot ?: shadeRoot?.let { resolveKeyguardRoot(it) }
+            IosV3Surface.KEYGUARD -> keyguardHeader
             // R30 fix 4: the shade root is the real shade header (captured, or found structurally around
-            // a battery outside the QS containers), never the whole shade window. OOS16 has
-            // OplusQSSimpleHeader/batteryRemainingIcon (sysui-dump.txt:28633/28747); AOSP17 has
-            // split_shade_status_bar/shade_header_system_icons (last_dump.txt:142-148,211-263,272-330).
-            IosV3Surface.SHADE -> IosV3HeaderLocator.shadeRoot(shadeHeader, shadeRoot)
-            IosV3Surface.QS -> app?.let { ctx ->
+            // a battery outside the QS containers), never the whole shade window. R31 fix 2/3 excludes the
+            // keyguard row and falls back to the real QS cluster when shade and QS are one header.
+            IosV3Surface.SHADE -> IosV3HeaderLocator.shadeRoot(
+                shadeHeader,
+                shadeRoot,
+                excludeKeyguard = keyguardHeader,
+                quickQsId = quickQsId
+            )
+            IosV3Surface.QS -> shadeRoot?.let {
+                IosV3QuickQsLocator.find(it, quickQsId)
+            } ?: app?.let { ctx ->
                 shadeRoot?.let { ContainerFinder(ctx, rom, LogOnce()).findVisibleQuickQsCluster(it) }
             }
         }
@@ -2319,6 +2342,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             val expanded = param.args.getOrNull(1) as? Boolean ?: return
                             val type = param.args.getOrNull(4)?.toString().orEmpty()
+                            // TODO(merge): lane B calls PullTrace.frame(surface, fraction, ...) here when enabled.
                             onMain {
                                 val panelOwner = ShadeExpansionClassifier.ownerOf(type)
                                 val wasPanelExpanded = when (panelOwner) {

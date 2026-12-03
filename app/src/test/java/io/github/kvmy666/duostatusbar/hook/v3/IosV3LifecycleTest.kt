@@ -79,6 +79,22 @@ class IosV3LifecycleTest {
         assertEquals(1, lifecycle.createdCountForTest(IosV3Surface.HOME))
     }
 
+    // R31 fix 7 / D1: an unchanged row is a cheap no-op; repeated verify must not re-append or reassert.
+    @Test
+    fun `repeated verify on an unchanged row creates once and never reasserts`() {
+        val (row, battery) = rowWithBattery()
+        val lifecycle = lifecycle()
+        lifecycle.adopt(IosV3Surface.HOME, row)
+        val block = lifecycle.blockForTest(IosV3Surface.HOME)!!
+        laidOut(block, 75, 85)
+
+        repeat(20) { lifecycle.verify(IosV3Surface.HOME) }
+
+        assertEquals(1, lifecycle.createdCountForTest(IosV3Surface.HOME))
+        assertEquals(0, lifecycle.reassertCountForTest(IosV3Surface.HOME))
+        assertEquals(row.indexOfChild(battery) + 1, row.indexOfChild(block))
+    }
+
     // attach-points §2 "Re-append (not recreate)": a reordered block is moved back, never rebuilt.
     @Test
     fun `reordered block is reappended and counted`() {

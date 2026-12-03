@@ -93,6 +93,7 @@ class IosDiagBlockTest {
         IosV3Status.reset()
         // reset() keeps the persisted beta; the fixture must still start beta-off with no surfaces.
         IosV3Status.beta = false
+        IosV3Status.sharedShadeQs = false
         IosV3Status.publish(emptyMap())
         IosResourceEngine.resetEvidenceForTest()
         IosResourceEngine.deactivate()
@@ -108,6 +109,7 @@ class IosDiagBlockTest {
         BarTint.reset()
         IosV3Status.reset()
         IosV3Status.beta = false
+        IosV3Status.sharedShadeQs = false
         IosV3Status.publish(emptyMap())
         IosBatteryV2.setOwnerHooksForTest(oplusHooked = false, aospHooked = false, oplusBinderHooked = false)
         Settings.Secure.putString(context.contentResolver, "icon_blacklist", "")
@@ -249,6 +251,55 @@ class IosDiagBlockTest {
         )
     }
 
+    @Test
+    fun `a shared shade qs runtime reports v3SharedShadeQs true in the verdict`() {
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        IosV3Status.sharedShadeQs = true
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("aosp"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertTrue("verdict: $verdict", verdict!!.contains("v3SharedShadeQs=true"))
+    }
+
+    @Test
+    fun `distinct shade and qs report v3SharedShadeQs false`() {
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        IosV3Status.sharedShadeQs = false
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("aosp"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertTrue("verdict: $verdict", verdict!!.contains("v3SharedShadeQs=false"))
+    }
+
+    @Test
+    fun `shared row refusals map to na instead of a failure`() {
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        IosV3Status.publish(
+            mapOf(
+                "home" to IosV3SurfaceStatus(attached = true, reason = "attached", creations = 1),
+                "keyguard" to IosV3SurfaceStatus(attached = true, reason = "attached", creations = 1),
+                "shade" to IosV3SurfaceStatus(false, "shared_with_qs", 0),
+                "qs" to IosV3SurfaceStatus(false, "shared_row_proven", 0)
+            )
+        )
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("aosp"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertTrue(
+            "both shared-row refusals are expected: $verdict",
+            verdict!!.contains("surfaces=home:ok,keyguard:ok,shade:na,qs:na")
+        )
+    }
+
     /** The final AOSP emulator's v3 surface facts: three attached surfaces and a QS refusal. */
     private fun publishEmulatorV3(
         proof: String = "ok",
@@ -297,7 +348,7 @@ class IosDiagBlockTest {
         assertNotNull("a verdict line must be emitted: $module", verdict)
         assertTrue(
             "the v3 proof must drive the verdict: $verdict",
-            verdict!!.contains("route=v3 beta=on device=works")
+            verdict!!.contains("route=v3 beta=on v3SharedShadeQs=false device=works")
         )
         assertTrue(
             "surfaces: $verdict",

@@ -11,7 +11,7 @@ package io.github.kvmy666.duostatusbar.hook.diag
 internal object IosDiagFormat {
 
     private const val MAX_LINE = 240
-    private const val MAX_VERDICT = 360
+    private const val MAX_VERDICT = 400
 
     private val SLOT_ROLES = setOf("wifi", "mobile", "data", "battery", "airplane", "other")
     private val SLOT_SOURCES = setOf("field", "getSlot", "tag", "id", "class", "none")
@@ -313,6 +313,7 @@ internal object IosDiagFormat {
         val tint = if (na) "n/a" else tintValue(facts)
         val line = "ios verdict: family=${token(facts.family)} route=$route " +
             "beta=${if (facts.beta) "on" else "off"} " +
+            "v3SharedShadeQs=${if (facts.sharedShadeQs) "true" else "false"} " +
             "device=${pick(result.device, DEVICES, "no_evidence")} surfaces=$surfaces " +
             "hide=$hide pieces=$pieces " +
             "doubled=${listField(facts.doubled)} blanks=${listField(facts.blanks)} " +

@@ -128,6 +128,8 @@ internal data class IosVerdictFacts(
     val reason: String,
     /** R29: the persisted v3 beta opt-in, so the line says which engine path was requested. */
     val beta: Boolean = false,
+    /** R31 fix 3: shade and QS share one header, so the one block is driven by QS settings. */
+    val sharedShadeQs: Boolean = false,
     /** The opaque install id (random UUID) carried on the gated verdict line; blank omits the field. */
     val install: String = ""
 )

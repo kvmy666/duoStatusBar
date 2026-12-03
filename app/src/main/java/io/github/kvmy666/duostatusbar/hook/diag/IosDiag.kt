@@ -17,7 +17,7 @@ internal object IosDiag {
 
     const val MAX_LINE = 240
     /** The verdict line has its own documented bound ([IosDiagFormat] keeps it ≤ 360). */
-    const val MAX_VERDICT = 360
+    const val MAX_VERDICT = 400
     const val MAX_SLOTS_PER_SURFACE = 16
     const val MAX_TOTAL_SLOTS = 40
     const val MAX_SURFACES = 5

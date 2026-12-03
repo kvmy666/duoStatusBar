@@ -35,6 +35,13 @@ internal object IosV3Status {
     @Volatile
     var surfaces: Map<String, IosV3SurfaceStatus> = emptyMap()
 
+    /**
+     * R31 fix 3: true while the live shade header and QS header are the same row, so the one block is
+     * driven by QS settings. The diagnostics verdict carries it on the `ios verdict:` line.
+     */
+    @Volatile
+    var sharedShadeQs: Boolean = false
+
     /** Replaces the published surface map; the runtime calls this after start, every attach and stop. */
     fun publish(surfaces: Map<String, IosV3SurfaceStatus>) {
         this.surfaces = surfaces
@@ -42,5 +49,6 @@ internal object IosV3Status {
 
     fun reset() {
         active = false
+        sharedShadeQs = false
     }
 }

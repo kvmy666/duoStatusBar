@@ -347,26 +347,65 @@ internal object IosV3HeaderLocator {
     private val QS_IDS = setOf("quick_qs_status_icons", "quick_settings_container")
     private val QS_CLASSES = listOf("OplusQSRootView")
 
-    fun shadeRoot(preferred: View?, window: View?): ViewGroup? {
+    /**
+     * R31 fix 2: the row decides (brainstorm Q13). The keyguard strip the hook stored is
+     * `system_icons`; walk up to the highest ancestor below [window] that does not contain a QS
+     * container (and stop at the keyguard row shape). On the owner phone that is
+     * `KeyguardStatusBarView#keyguard_header` (`sysui-dump.txt:22175`), never the strip itself
+     * (`m.txt:10673`). The stored `keyguardRoot` used by Duo V2 is deliberately not changed.
+     */
+    fun keyguardHeader(strip: View, window: View?): ViewGroup? {
+        if (window == null) return strip as? ViewGroup
+        if (strip === window) return null
+        var candidate: View = strip
+        var parent = strip.parent as? ViewGroup
+        while (parent != null && parent !== window) {
+            if (containsQuickQs(parent)) break
+            candidate = parent
+            if (isKeyguardHeader(parent)) break
+            parent = parent.parent as? ViewGroup
+        }
+        return candidate as? ViewGroup
+    }
+
+    /**
+     * R31 fix 2/3: the shade row. [preferred] (the captured shade header) is used only when it holds
+     * a battery outside QS and is not the keyguard row; otherwise the window is searched for a distinct
+     * shade battery. When there is no distinct shade battery, shade and QS are one header and the real
+     * QS cluster is returned so the runtime can share it (brainstorm Q3).
+     */
+    fun shadeRoot(
+        preferred: View?,
+        window: View?,
+        excludeKeyguard: View? = null,
+        quickQsId: Int = 0
+    ): ViewGroup? {
         val preferredGroup = preferred as? ViewGroup
         if (preferredGroup != null && preferredGroup !== window &&
-            containsBatteryOutsideQs(preferredGroup)
+            !sameOrInside(preferredGroup, excludeKeyguard) &&
+            containsBatteryOutsideQs(preferredGroup, excludeKeyguard)
         ) {
             return preferredGroup
         }
         val root = window ?: preferred ?: return null
-        val battery = findBatteryOutsideQs(root) ?: return null
-        // A captured "header" that is really the whole window must not be returned as-is; climb to the
-        // highest ancestor below the window that does not also contain a QS container.
-        return headerFor(battery, root)
+        val battery = findBatteryOutsideQs(root, excludeKeyguard)
+        if (battery != null) {
+            // A captured "header" that is really the whole window must not be returned as-is; climb to
+            // the highest ancestor below the window that does not also contain a QS container.
+            val header = headerFor(battery, root, excludeKeyguard)
+            if (header != null) return header
+        }
+        // No distinct shade battery: the shade header is the QS header (OOS16/ColorOS).
+        return IosV3QuickQsLocator.find(root, quickQsId, excludeKeyguard)
     }
 
     fun hasBatteryShape(root: View): Boolean = findBattery(root) != null
 
-    private fun containsBatteryOutsideQs(root: View): Boolean =
-        findBatteryOutsideQs(root) != null
+    private fun containsBatteryOutsideQs(root: View, exclude: View?): Boolean =
+        findBatteryOutsideQs(root, exclude) != null
 
-    private fun findBatteryOutsideQs(root: View): View? {
+    private fun findBatteryOutsideQs(root: View, exclude: View?): View? {
+        if (exclude != null && sameOrInside(root, exclude)) return null
         if (isQuickQsContainer(root)) return null
         val row = root.parent as? ViewGroup
         if (row != null && IosV3BatteryFinder.isBatteryShape(root, row)) return root
@@ -374,7 +413,8 @@ internal object IosV3HeaderLocator {
             for (i in 0 until root.childCount) {
                 val child = root.getChildAt(i) ?: continue
                 if (isQuickQsContainer(child)) continue
-                findBatteryOutsideQs(child)?.let { return it }
+                if (exclude != null && sameOrInside(child, exclude)) continue
+                findBatteryOutsideQs(child, exclude)?.let { return it }
             }
         }
         return null
@@ -391,11 +431,13 @@ internal object IosV3HeaderLocator {
         return null
     }
 
-    private fun headerFor(battery: View, window: View): ViewGroup? {
+    private fun headerFor(battery: View, window: View, exclude: View?): ViewGroup? {
         var candidate: View = battery
         var parent = battery.parent as? ViewGroup
         while (parent != null && parent !== window) {
-            if (containsQuickQs(parent)) break
+            if (parent === exclude || containsQuickQs(parent)) break
+            // Never climb above the keyguard row into a shared container that also holds the shade.
+            if (isKeyguardHeader(parent)) break
             candidate = parent
             parent = parent.parent as? ViewGroup
         }
@@ -417,6 +459,122 @@ internal object IosV3HeaderLocator {
         if (id in QS_IDS) return true
         val name = IosV3NodeNames.typeName(v)
         return QS_CLASSES.any { name.contains(it) }
+    }
+
+    private fun isKeyguardHeader(v: View): Boolean {
+        val name = IosV3NodeNames.typeName(v)
+        if (name.contains("KeyguardStatusBarView")) return true
+        return IosV3NodeNames.idName(v).contains("keyguard_header")
+    }
+
+    /** [view] is [ancestor] itself or a descendant of it. */
+    private fun sameOrInside(view: View?, ancestor: View?): Boolean {
+        if (view == null || ancestor == null) return false
+        var node: View? = view
+        while (node != null) {
+            if (node === ancestor) return true
+            node = node.parent as? View
+        }
+        return false
+    }
+}
+
+/**
+ * R31 fix 2: locate the real QS cluster by structural evidence, never by brand. An OOS16 tree holds
+ * several `quick_qs_status_icons` instances (`sysui-dump.txt:22316` in the real header, `:13935` in
+ * the simple copy, `:14067` in the split shade). The real one is inside `OplusQuickStatusBarHeader`
+ * under `qs_status_bar_container_layout`/`qs_container_area_layout` (`:22310-22316`); the copies are
+ * inside `OplusQSSimpleHeader#simple_qs_footer` (`:13923`) or GONE in `split_shade_status_bar`
+ * (`:14065`). Scores are shape evidence, and area is only the tie-break.
+ */
+internal object IosV3QuickQsLocator {
+
+    fun find(root: View, quickQsId: Int, exclude: View? = null): ViewGroup? {
+        val candidates = ArrayList<ViewGroup>(4)
+        collect(root, quickQsId, exclude, candidates)
+        if (candidates.isEmpty()) return null
+        return candidates.maxWithOrNull(compareBy<ViewGroup>({ score(it) }, { area(it) }))
+    }
+
+    /** A bounded `Class#id>Class#id…` chain to the root, for dedupe and the header log line. */
+    fun identity(view: View?): String {
+        if (view == null) return "-"
+        val parts = ArrayList<String>(12)
+        var node: View? = view
+        var depth = 0
+        while (node != null && depth < 12) {
+            parts += IosV3NodeNames.typeName(node) + "#" + IosV3NodeNames.idName(node)
+            node = node.parent as? View
+            depth++
+        }
+        return parts.joinToString(">").take(180)
+    }
+
+    private fun collect(
+        view: View,
+        quickQsId: Int,
+        exclude: View?,
+        out: MutableList<ViewGroup>
+    ) {
+        if (exclude != null && view === exclude) return
+        if (isQuickQs(view, quickQsId) && isLive(view) && view is ViewGroup) out += view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                collect(view.getChildAt(i), quickQsId, exclude, out)
+            }
+        }
+    }
+
+    private fun isQuickQs(view: View, quickQsId: Int): Boolean =
+        if (quickQsId != 0) {
+            view.id == quickQsId
+        } else {
+            IosV3NodeNames.idName(view) == "quick_qs_status_icons"
+        }
+
+    /** Attached and laid out; alpha 0 is allowed so the block is created at the header's birth. */
+    private fun isLive(view: View): Boolean {
+        if (view.width <= 0 && view.height <= 0) return false
+        var node: View? = view
+        while (node != null) {
+            if (node.isAttachedToWindow) return true
+            node = node.parent as? View
+        }
+        return false
+    }
+
+    private fun area(view: View): Int = view.width * view.height
+
+    private fun score(view: ViewGroup): Int {
+        var hasQsHeader = false
+        var hasQsArea = false
+        var hasHeaderContainer = false
+        var hasSimple = false
+        var hasFake = false
+        var node: View? = view.parent as? View
+        while (node != null) {
+            val name = IosV3NodeNames.typeName(node)
+            val id = IosV3NodeNames.idName(node)
+            if (name.contains("QuickStatusBarHeader")) hasQsHeader = true
+            if (id == "qs_container_area_layout" || id == "qs_status_bar_container_layout") {
+                hasQsArea = true
+            }
+            if (id == "header_container") hasHeaderContainer = true
+            if (id.startsWith("simple_qs") || name.contains("OplusQSSimpleHeader") ||
+                id == "split_shade_status_bar"
+            ) {
+                hasSimple = true
+            }
+            if (name.contains("Fake")) hasFake = true
+            node = node.parent as? View
+        }
+        var score = 0
+        if (hasQsHeader) score += 8
+        if (hasQsArea) score += 4
+        if (hasHeaderContainer) score += 2
+        if (hasSimple) score -= 8
+        if (hasFake) score -= 4
+        return score
     }
 }
 
