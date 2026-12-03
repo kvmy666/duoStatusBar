@@ -1186,6 +1186,8 @@ internal fun AboutSection(
     onToggleUpdates: (Boolean) -> Unit,
     autoReport: Boolean,
     onToggleAutoReport: (Boolean) -> Unit,
+    settings: DuoSettings,
+    onUpdate: (DuoSettings) -> Unit,
     checkingUpdate: Boolean,
     onCheckNow: () -> Unit,
     updateMessage: String,
@@ -1246,6 +1248,7 @@ internal fun AboutSection(
                 autoReport = autoReport,
                 onToggleAutoReport = onToggleAutoReport
             )
+            PullTraceSetting(settings = settings, onUpdate = onUpdate)
             OutlinedButton(
                 onClick = onCheckNow,
                 enabled = !checkingUpdate,

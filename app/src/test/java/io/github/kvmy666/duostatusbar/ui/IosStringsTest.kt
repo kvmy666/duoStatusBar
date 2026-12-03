@@ -78,7 +78,10 @@ class IosStringsTest {
         R.string.ios_v3_background_placeholder,
         R.string.ios_v3_background_placeholder_detail,
         R.string.ios_v3_drag_hint,
-        R.string.ios_v3_drag_block
+        R.string.ios_v3_drag_block,
+        R.string.ios_v3_shade_locked,
+        R.string.settings_v3_pull_trace,
+        R.string.settings_v3_pull_trace_detail
     )
 
     @Test

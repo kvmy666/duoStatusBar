@@ -1,0 +1,126 @@
+# source: .pm/evidence/u1202b/motorola/view-tree-status-bar-window
+# source-id: bpou4b2piy
+# tree: 0
+# section: view tree (status bar window):
+# root: StatusBarWindowView
+# window: 0,0-720,1604
+# pruned: row-subtrees
+# surface: home
+# row_id: status_bar
+# row_class: PhoneStatusBarView
+# row_instances: 1
+# row_bounds: 0,0-720,70
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: BatteryMeterView
+# battery_id: battery
+# battery_bounds: 669,24-682,46
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 1
+# max_visible_descendants: 1
+# candidates: 1
+# reason: battery=battery; hold=nonzero
+0|StatusBarWindowView|-|0,0-720,70|0|1
+1|FrameLayout|status_bar_container|0,0-720,70|0|1
+2|PhoneStatusBarView|status_bar|0,0-720,70|0|1
+3|ImageView|notification_lights_out|0,0-0,0|8|1
+3|LinearLayout|status_bar_contents|24,0-696,70|0|1
+4|FrameLayout|status_bar_start_side_container|31,0-330,70|0|1
+5|FrameLayout|status_bar_start_side_content|31,0-187,70|0|1
+6|HeadsUpStatusBarView|heads_up_status_bar_view|31,0-187,70|4|1
+7|Space|icon_placeholder|31,16-69,54|4|1
+7|TextView|text|69,20-187,49|0|1
+6|LinearLayout|status_bar_start_side_except_heads_up|31,0-187,70|0|1
+7|AlphaOptimizedFrameLayout|operator_name_frame|31,0-31,0|8|1
+8|OperatorNameView|operator_name|31,0-31,0|0|1
+7|bi2|-|31,18-65,52|0|1
+7|Clock|clock|68,20-149,49|0|1
+7|FrameLayout|ongoing_activity_chip_primary|31,0-31,0|8|1
+8|ChipBackgroundContainer|ongoing_activity_chip_background|31,0-31,0|0|1
+9|ImageView|ongoing_activity_chip_icon|31,0-31,0|0|1
+9|ChipChronometer|ongoing_activity_chip_time|31,0-31,0|0|1
+9|ChipTextView|ongoing_activity_chip_text|31,0-31,0|8|1
+9|ChipDateTimeView|ongoing_activity_chip_short_time_delta|31,0-31,0|8|1
+7|SecondaryOngoingActivityChip|ongoing_activity_chip_secondary|31,0-31,0|8|1
+8|ChipBackgroundContainer|ongoing_activity_chip_background|31,0-31,0|0|1
+9|ImageView|ongoing_activity_chip_icon|31,0-31,0|0|1
+9|ChipChronometer|ongoing_activity_chip_time|31,0-31,0|0|1
+9|ChipTextView|ongoing_activity_chip_text|31,0-31,0|8|1
+9|ChipDateTimeView|ongoing_activity_chip_short_time_delta|31,0-31,0|8|1
+7|m43|-|31,0-31,0|8|1
+8|ImageView|-|31,0-31,0|0|1
+8|ProgressBar|-|31,0-31,0|0|1
+7|AlphaOptimizedFrameLayout|notification_icon_area|149,0-187,70|0|1
+8|NotificationIconContainer|notificationIcons|149,0-187,70|0|1
+9|StatusBarIconView|-|149,0-187,70|0|1
+9|StatusBarIconView|-|160,0-198,70|0|1
+9|StatusBarIconView|-|160,0-198,70|0|1
+9|StatusBarIconView|-|160,0-198,70|0|1
+9|StatusBarIconView|-|160,0-198,70|0|1
+9|StatusBarIconView|-|160,0-198,70|0|1
+4|Space|cutout_space_view|330,0-390,70|0|1
+4|FrameLayout|status_bar_end_side_container|390,0-689,70|0|1
+5|AlphaOptimizedLinearLayout|status_bar_end_side_content|552,0-689,70|0|1
+6|StatusBarUserSwitcherContainer|user_switcher_container|552,0-552,0|8|1
+7|ImageView|current_user_avatar|552,0-552,0|0|1
+7|TextView|current_user_name|552,0-552,0|0|1
+6|LinearLayout|system_icons|552,16-689,54|0|1
+7|StatusIconContainer|statusIcons|557,16-669,54|0|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|SingleBindableStatusBarIconView|-|557,35-557,35|0|1
+9|ImageView|icon_view|557,35-557,35|4|1
+9|StatusBarIconView|status_bar_dot|557,35-557,35|4|1
+8|StatusBarIconView|-|557,16-598,54|0|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+8|ModernStatusBarWifiView|wifi_combo|598,16-628,54|0|1
+9|AlphaOptimizedLinearLayout|wifi_group|602,16-628,54|0|1
+10|FrameLayout|inout_container|602,20-613,49|8|1
+11|ImageView|wifi_in|602,20-613,46|0|1
+11|ImageView|wifi_out|602,20-613,46|0|1
+10|FrameLayout|wifi_combo|602,22-628,48|0|1
+11|AlphaOptimizedImageView|wifi_signal|602,22-628,48|0|1
+11|ImageView|wifi_epdg|602,22-602,22|8|1
+11|ImageView|wifi_inout|602,48-628,48|8|1
+10|View|wifi_signal_spacer|602,16-602,16|8|1
+10|ViewStub|connected_device_signals_stub|602,16-602,16|8|1
+10|View|wifi_airplane_spacer|602,16-602,16|8|1
+9|StatusBarIconView|status_bar_dot|598,16-636,54|8|1
+8|ModernStatusBarMobileView|mobile_combo|628,16-659,54|0|1
+9|AlphaOptimizedLinearLayout|mobile_group|628,16-659,54|0|1
+10|FrameLayout|retail_rat|628,35-631,35|0|1
+11|ImageView|mobile_type|628,35-628,35|8|1
+11|AnimatedImageView|mobile_inout|631,35-631,61|8|1
+10|FrameLayout|att_rat|628,16-628,16|8|1
+11|ImageView|mobile_type_att|628,16-628,16|8|1
+11|AnimatedImageView|mobile_inout_att|628,16-628,16|8|1
+10|ImageView|error_sim_vzw|628,16-628,16|8|1
+10|FrameLayout|-|633,22-659,48|0|1
+11|AnimatedImageView|mobile_signal|633,22-659,48|0|1
+11|AnimatedImageView|mobile_roaming|633,22-633,22|8|1
+10|FrameLayout|vzw_rat|636,35-636,35|8|1
+11|ImageView|mobile_type_vzw|636,35-636,35|8|1
+11|AnimatedImageView|mobile_inout_vzw|636,35-636,35|8|1
+9|StatusBarIconView|status_bar_dot|628,16-644,54|8|1
+8|StatusBarIconView|-|557,35-557,35|8|1
+7|BatteryMeterView|battery|669,24-682,46|0|1
+8|ImageView|-|669,24-682,46|0|1
+7|LinearLayout|-|552,16-552,16|8|1
+8|ImageView|-|552,16-552,16|0|1
+8|TextView|-|552,16-552,16|0|1
+8|ImageView|-|552,16-552,16|0|1
+6|ci2|-|552,0-552,0|8|1

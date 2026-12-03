@@ -1,5 +1,6 @@
 package io.github.kvmy666.duostatusbar.diagnostics
 
+import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import io.github.kvmy666.duostatusbar.settings.ModuleHealth
 import io.github.kvmy666.duostatusbar.settings.ModuleMode
@@ -65,7 +66,8 @@ class ReportFactsTest {
         captureText: String = this.captureText,
         captureFailure: String? = null,
         appVersion: String = "2.1.2",
-        dumpAt: Long = 0L
+        dumpAt: Long = 0L,
+        appCode: Int = BuildConfig.VERSION_CODE
     ) = ReportFacts.perPieceStatus(
         status = status,
         dump = dump,
@@ -77,7 +79,8 @@ class ReportFactsTest {
         captureFailure = captureFailure,
         formatTimestamp = { "2026-01-01 00:00:00" },
         appVersion = appVersion,
-        dumpAt = dumpAt
+        dumpAt = dumpAt,
+        appCode = appCode
     )
 
     // R16-B: with an update pending the report prints one clear state and no per-piece "missing:".
@@ -106,16 +109,98 @@ class ReportFactsTest {
         )
 
         val lines = out.trim().lines()
-        assertEquals(3, lines.size)
+        assertEquals(4, lines.size)
         assertEquals("=== per-piece status ===", lines[0])
+        assertEquals(
+            "versions: app=${BuildConfig.VERSION_CODE} hook=111 match=no",
+            lines[1]
+        )
         assertEquals(
             "update pending: System UI still runs 2.1.1; app is 2.1.2; " +
                 "restart System UI or reboot to load 2.1.2",
-            lines[1]
+            lines[2]
         )
-        assertEquals("mode: NEEDS_RESTART (iOS active)", lines[2])
+        assertEquals("mode: NEEDS_RESTART (iOS active)", lines[3])
         assertFalse(out.contains("missing:"))
         assertFalse(out.contains("attached="))
+    }
+
+    // Report-only version identity: app build vs the running module's own build code.
+    @Test
+    fun `the report states matching app and hook versions`() {
+        val code = BuildConfig.VERSION_CODE
+        val out = facts(status = status + " · hookCode=$code", dump = "")
+
+        val lines = out.trim().lines()
+        assertEquals("=== per-piece status ===", lines[0])
+        assertEquals("versions: app=$code hook=$code match=yes", lines[1])
+    }
+
+    @Test
+    fun `a hook code that differs from the app says no match`() {
+        val out = facts(status = status + " · hookCode=999", dump = "")
+        assertTrue(
+            "a mismatched hook code must print match=no:\n$out",
+            out.contains("versions: app=${BuildConfig.VERSION_CODE} hook=999 match=no")
+        )
+    }
+
+    @Test
+    fun `the dump version code is the fallback when the status has none and the dump is current`() {
+        val dump = "Duo Status Bar diagnostic dump\n" +
+            "version: 2.2.0 (code 121, debug=false)\n" +
+            "module:\n  stage=2\n"
+        val out = facts(dump = dump, appVersion = "2.2.0")
+        assertTrue(
+            "the current dump's code must be used when the status has no hookCode:\n$out",
+            out.lineSequence().any {
+                it.startsWith("versions: app=${BuildConfig.VERSION_CODE} hook=121 ")
+            }
+        )
+    }
+
+    @Test
+    fun `a stale dump code is not trusted as the current hook`() {
+        val staleDump = "Duo Status Bar diagnostic dump\n" +
+            "version: 2.2.0 (code 121, debug=false)\n" +
+            "module:\n  stage=2\n"
+        val out = facts(status = status, dump = staleDump, appVersion = "2.1.2")
+        assertTrue(
+            "a dump from another build must not claim a hook match:\n$out",
+            out.contains("versions: app=${BuildConfig.VERSION_CODE} hook=unknown match=no")
+        )
+    }
+
+    @Test
+    fun `needs restart trusts the running dump code`() {
+        val dump = "Duo Status Bar diagnostic dump\n" +
+            "version: 2.1.1 (code 111, debug=false)\n" +
+            "module:\n  stage=0\n"
+        val out = facts(
+            status = "process=com.android.systemui pid=1 · owner=ios · stage=0",
+            dump = dump,
+            health = ModuleHealth(
+                ModuleState.NEEDS_RESTART,
+                100L,
+                200L,
+                ModuleMode.IOS,
+                runningVersion = "2.1.1"
+            ),
+            appVersion = "2.1.2"
+        )
+        assertTrue(
+            "NEEDS_RESTART must trust the dump of the still-running build:\n$out",
+            out.contains("versions: app=${BuildConfig.VERSION_CODE} hook=111 match=no")
+        )
+    }
+
+    @Test
+    fun `an unknown hook code prints unknown and no match`() {
+        val out = facts(status = "process=com.android.systemui pid=1", dump = "")
+        assertTrue(
+            "no status code and no dump code must be unknown:\n$out",
+            out.contains("versions: app=${BuildConfig.VERSION_CODE} hook=unknown match=no")
+        )
     }
 
     // R16-A2: the owner case. The running module is the app build, but the stored dump is the previous

@@ -83,6 +83,15 @@ internal fun dumpVersion(dump: String): String? = dump.lineSequence()
     .firstOrNull()
 
 /**
+ * The build code from the leading `version:` line of a diagnostic dump
+ * (`version: 2.1.1 (code 111, debug=false)`), or null when the line is absent or malformed. It pairs
+ * with [dumpVersion] for the report's app/hook identity line, so a report can say whether the app text
+ * and the running module were built from the same code.
+ */
+internal fun dumpVersionCode(dump: String): Int? =
+    VERSION_CODE_LINE.find(dump)?.groupValues?.get(1)?.toIntOrNull()
+
+/**
  * When the module wrote [dump], as the last leading 13-digit epoch in its embedded module-log section.
  * The app cannot read the module's ring buffer or a file mtime from System UI, so the log lines' own
  * timestamps are the best available proof. A dump with no such section has no readable time (null);
@@ -101,6 +110,9 @@ internal fun dumpWrittenAt(dump: String): Long? {
 
 /** The first token after a leading `version:` line of a diagnostic dump. */
 private val VERSION_LINE = Regex("""^\s*version:\s*(\S+)""")
+
+/** The build code inside the `version:` line's parentheses, when it has the documented shape. */
+private val VERSION_CODE_LINE = Regex("""^\s*version:.*\(code (\d+)""", RegexOption.MULTILINE)
 
 /** A module-log line starts with its wall-clock epoch in milliseconds; 13 digits until the year 2286. */
 private val EPOCH_LINE = Regex("""^(\d{13})(?:\s|$)""")

@@ -126,7 +126,7 @@ class DuoSettingsProvider : ContentProvider() {
          *
          * [landscape] defaults to [settings] so a caller that only has one copy still publishes a full row.
          * [wireSchema] and [installId] are the wire metadata appended after the landscape tail, in
-         * [DuoPrefs.COLUMNS] order (R26 review R10/A5). Provider metadata stays last (153/154); the module
+         * [DuoPrefs.COLUMNS] order (R26 review R10/A5). Provider metadata stays last (155/156); the module
          * reads the provider by column name, so an extra appended column never shifts an existing one.
          * The positional bridge is the separate [DuoPrefs.BRIDGE_COLUMNS] order.
          *
@@ -259,8 +259,10 @@ class DuoSettingsProvider : ContentProvider() {
             settings.iosV3BatteryX.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
             settings.iosV3BatteryY.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
             settings.iosV3BatteryScale.coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
-            // The iOS v3 beta opt-in, appended last in [DuoPrefs.PORTRAIT_COLUMNS] order.
-            if (settings.iosV3Beta) 1 else 0
+            // The iOS v3 beta opt-in, appended in [DuoPrefs.PORTRAIT_COLUMNS] order.
+            if (settings.iosV3Beta) 1 else 0,
+            // Debug-only v3 pull trace, appended last in [DuoPrefs.PORTRAIT_COLUMNS] order.
+            if (settings.v3PullTrace) 1 else 0
         )
     }
 }

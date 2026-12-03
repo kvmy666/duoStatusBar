@@ -1,0 +1,99 @@
+# source: .pm/evidence/u1202b/aosp/view-tree-status-bar-window
+# source-id: pppaxikizz
+# tree: 0
+# section: view tree (status bar window):
+# root: StatusBarWindowView
+# window: 0,0-720,1520
+# pruned: row-subtrees
+# surface: home
+# row_id: status_bar
+# row_class: PhoneStatusBarView
+# row_instances: 1
+# row_bounds: 0,0-720,56
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: BatteryMeterView
+# battery_id: battery
+# battery_bounds: 584,0-664,56
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 2
+# max_visible_descendants: 2
+# candidates: 5
+# reason: battery=battery; hold=nonzero
+0|StatusBarWindowView|-|0,0-720,56|0|1
+1|FrameLayout|status_bar_container|0,0-720,56|0|1
+2|PhoneStatusBarView|status_bar|0,0-720,56|0|1
+3|ImageView|notification_lights_out|0,0-0,0|8|1
+3|LinearLayout|status_bar_contents|20,0-680,56|0|1
+4|FrameLayout|status_bar_start_side_container|36,0-291,56|0|1
+5|FrameLayout|status_bar_start_side_content|36,0-124,56|0|1
+6|HeadsUpStatusBarView|heads_up_status_bar_view|36,0-124,56|4|1
+7|Space|icon_placeholder|36,13-66,43|4|1
+7|TextView|text|66,11-124,44|0|1
+6|LinearLayout|status_bar_start_side_except_heads_up|36,0-124,56|0|1
+7|ViewStub|operator_name|36,0-36,0|8|1
+7|LogoImageView|-|36,0-36,0|8|1
+7|AlphaOptimizedLinearLayout|left_icon_area|36,0-124,56|0|1
+8|LogoImageView|statusbar_logo|36,0-44,56|0|1
+8|Clock|clock|44,0-124,56|0|1
+7|FrameLayout|ongoing_call_chip|36,0-36,0|8|1
+8|LinearLayout|ongoing_call_chip_background|36,0-36,0|0|1
+9|ImageView|-|36,0-36,0|0|1
+9|OngoingCallChronometer|ongoing_call_chip_time|36,0-36,0|0|1
+7|OnGoingActionChipView|-|36,0-36,0|8|1
+8|ImageView|-|36,0-36,0|0|1
+8|ProgressBar|-|36,0-36,0|0|1
+7|AlphaOptimizedFrameLayout|notification_icon_area|124,0-124,56|0|1
+8|NotificationIconContainer|notificationIcons|124,0-124,56|0|1
+4|Space|cutout_space_view|291,0-409,55|0|1
+4|FrameLayout|status_bar_end_side_container|409,0-664,56|0|1
+5|AlphaOptimizedLinearLayout|status_bar_end_side_content|503,0-664,56|0|1
+6|StatusBarUserSwitcherContainer|user_switcher_container|503,4-567,52|8|1
+7|ImageView|current_user_avatar|511,12-543,44|0|1
+7|TextView|current_user_name|551,11-567,45|0|1
+6|TextView|current_user_name|503,8-503,48|0|1
+6|LinearLayout|system_icons|503,0-664,56|0|1
+7|StatusIconContainer|statusIcons|503,0-584,56|0|1
+8|StatusBarIconView|-|503,28-503,28|8|1
+8|StatusBarNetworkTraffic|-|503,28-503,28|8|1
+8|StatusBarIconView|-|503,28-503,28|8|1
+8|StatusBarIconView|-|503,28-503,28|8|1
+8|StatusBarIconView|-|503,28-503,28|8|1
+8|StatusBarIconView|-|503,28-503,28|8|1
+8|StatusBarIconView|-|503,28-503,28|8|1
+8|StatusBarIconView|-|503,28-503,28|8|1
+8|StatusBarIconView|-|503,28-503,28|8|1
+8|StatusBarIconView|-|503,6-537,50|0|1
+8|StatusBarIconView|-|503,28-503,28|8|1
+8|StatusBarIconView|-|503,28-503,28|8|1
+8|StatusBarBluetoothView|bluetooth_combo|503,28-503,28|8|1
+9|AlphaOptimizedLinearLayout|bluetooth_group|503,28-503,28|8|1
+10|ImageView|bluetooth_icon|503,28-503,28|0|1
+10|ImageView|bluetooth_battery|503,28-503,28|8|1
+9|StatusBarIconView|-|503,28-503,28|8|1
+8|StatusBarWifiView|wifi_combo|537,6-572,50|0|1
+9|AlphaOptimizedLinearLayout|wifi_group|542,6-572,50|0|1
+10|FrameLayout|inout_container|542,6-542,6|8|1
+11|ImageView|wifi_in|542,6-542,6|8|1
+11|ImageView|wifi_out|542,6-542,6|8|1
+10|FrameLayout|wifi_combo|542,13-572,43|0|1
+11|AlphaOptimizedImageView|wifi_signal|542,13-572,43|0|1
+11|AlphaOptimizedImageView|wifi_standard|542,13-542,13|8|1
+10|View|wifi_signal_spacer|542,6-542,6|8|1
+10|ViewStub|connected_device_signals_stub|542,6-542,6|8|1
+10|View|wifi_airplane_spacer|542,6-542,6|8|1
+9|StatusBarIconView|-|537,6-537,6|8|1
+8|StatusBarIconView|-|503,28-503,28|8|1
+8|StatusBarIconView|-|503,28-503,28|8|1
+7|BatteryMeterView|battery|584,0-664,56|0|1
+8|ImageView|-|584,15-600,41|0|1
+8|TextView|battery_percentage_view|600,0-664,56|0|1
+7|AlphaOptimizedLinearLayout|right_clock_layout|664,0-664,56|0|1
+8|Clock|clock_right|664,0-664,0|8|1
+8|LogoImageViewRight|statusbar_logo_right|664,0-664,0|8|1
+7|LogoImageViewRight|-|503,0-503,0|8|1
+3|AlphaOptimizedLinearLayout|centered_area|0,0-720,56|0|1
+4|Clock|clock_center|0,0-0,0|8|1
+3|BatteryBarController|battery_bar|20,0-680,2|0|1
+3|BatteryBarController|battery_bar_1|20,54-680,56|0|1

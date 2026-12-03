@@ -298,6 +298,7 @@ internal fun IosV3LivePreviewScreen(
     onUpdate: (DuoSettings) -> Unit,
     onBack: () -> Unit,
     moduleDump: String = "",
+    sharedShadeQs: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -307,6 +308,13 @@ internal fun IosV3LivePreviewScreen(
     var surfaceKey by rememberSaveable { mutableStateOf(IosV3PreviewSurface.HOME.key) }
     var pieceKey by rememberSaveable { mutableStateOf(IosV3PreviewPiece.CELL.name) }
     val surface = IosV3PreviewSurface.fromKey(surfaceKey)
+    // On a ROM that merges the shade and Quick Settings headers there is no separate Shade surface to
+    // position; turn a selected Shade into Quick Settings instead of leaving it on a disabled tab.
+    LaunchedEffect(sharedShadeQs, surface) {
+        if (sharedShadeQs && surface == IosV3PreviewSurface.SHADE) {
+            surfaceKey = IosV3PreviewSurface.QS.key
+        }
+    }
     val selectedPiece = IosV3PreviewPiece.entries.firstOrNull { it.name == pieceKey }
         ?: IosV3PreviewPiece.CELL
     // R30 fix 4: the composition's `settings` parameter can be a frame behind when two edits land
@@ -368,7 +376,18 @@ internal fun IosV3LivePreviewScreen(
             color = DuoColors.TextSecondary
         )
 
-        SurfaceTabs(selected = surface, onSelect = { surfaceKey = it.key })
+        SurfaceTabs(
+            selected = surface,
+            shadeEnabled = !sharedShadeQs,
+            onSelect = { surfaceKey = it.key }
+        )
+        if (sharedShadeQs) {
+            Text(
+                text = stringResource(R.string.ios_v3_shade_locked),
+                style = MaterialTheme.typography.bodySmall,
+                color = DuoColors.TextSecondary
+            )
+        }
         OptionPicker(
             label = stringResource(R.string.settings_ios_v3_mode),
             options = listOf(
@@ -443,7 +462,11 @@ internal fun IosV3LivePreviewScreen(
 }
 
 @Composable
-private fun SurfaceTabs(selected: IosV3PreviewSurface, onSelect: (IosV3PreviewSurface) -> Unit) {
+private fun SurfaceTabs(
+    selected: IosV3PreviewSurface,
+    shadeEnabled: Boolean,
+    onSelect: (IosV3PreviewSurface) -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -451,6 +474,7 @@ private fun SurfaceTabs(selected: IosV3PreviewSurface, onSelect: (IosV3PreviewSu
         for (surface in IosV3PreviewSurface.entries) {
             OutlinedButton(
                 onClick = { onSelect(surface) },
+                enabled = surface != IosV3PreviewSurface.SHADE || shadeEnabled,
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                 colors = ButtonDefaults.outlinedButtonColors(

@@ -1,0 +1,119 @@
+# source: .pm/evidence/u1202b/vivo/view-tree-status-bar-window
+# source-id: xmnji7a6cs
+# tree: 0
+# section: view tree (status bar window):
+# root: StatusBarWindowView
+# window: 0,0-1080,2376
+# pruned: row-subtrees
+# surface: home
+# row_id: status_bar
+# row_class: PhoneStatusBarView
+# row_instances: 1
+# row_bounds: 0,0-1080,114
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: VivoBatteryMeterView
+# battery_id: battery
+# battery_bounds: 872,6-1020,114
+# battery_vis: 4
+# battery_alpha: 1
+# visible_descendants: 2
+# max_visible_descendants: 2
+# candidates: 3
+# reason: battery=battery; hold=nonzero
+0|StatusBarWindowView|-|0,0-1080,114|0|1
+1|FrameLayout|status_bar_container|0,0-1080,114|0|1
+2|PhoneStatusBarView|status_bar|0,0-1080,114|0|1
+3|ImageView|notification_lights_out|0,0-0,0|8|1
+3|LinearLayout|status_bar_contents|60,0-1020,114|0|1
+4|FrameLayout|status_bar_start_side_container|60,6-501,114|0|1
+5|FrameLayout|status_bar_start_side_content|60,6-501,114|0|1
+6|HeadsUpStatusBarView|heads_up_status_bar_view|60,6-501,114|4|1
+7|Space|icon_placeholder|60,27-126,93|4|1
+7|TextView|text|126,36-501,84|0|1
+6|LinearLayout|status_bar_start_side_except_heads_up|60,6-501,114|0|1
+7|LinearLayout|status_bar_start_side_except_capsule|60,6-501,114|0|1
+8|LinearLayout|-|60,6-327,114|8|1
+9|ImageView|-|60,6-60,6|8|1
+9|〇oo0Oo|-|60,33-327,86|0|1
+10|o008|-|60,33-460,86|8|1
+10|o008|-|60,33-320,86|0|1
+8|ViewStub|operator_name|60,6-60,6|8|1
+8|Clock|clock|74,36-253,83|0|1
+8|FrameLayout|ongoing_activity_chip_primary|60,6-60,6|8|1
+9|ChipBackgroundContainer|ongoing_activity_chip_background|60,6-60,6|0|1
+10|ImageView|ongoing_activity_chip_icon|60,6-60,6|0|1
+10|ChipChronometer|ongoing_activity_chip_time|60,6-60,6|0|1
+10|ChipTextView|ongoing_activity_chip_text|60,6-60,6|8|1
+10|ChipDateTimeView|ongoing_activity_chip_short_time_delta|60,6-60,6|8|1
+8|SecondaryOngoingActivityChip|ongoing_activity_chip_secondary|60,6-60,6|8|1
+9|ChipBackgroundContainer|ongoing_activity_chip_background|60,6-60,6|0|1
+10|ImageView|ongoing_activity_chip_icon|60,6-60,6|0|1
+10|ChipChronometer|ongoing_activity_chip_time|60,6-60,6|0|1
+10|ChipTextView|ongoing_activity_chip_text|60,6-60,6|8|1
+10|ChipDateTimeView|ongoing_activity_chip_short_time_delta|60,6-60,6|8|1
+8|AlphaOptimizedFrameLayout|notification_icon_area|253,6-487,114|0|1
+9|VivoIconMerger|notificationIcons|253,6-487,114|0|1
+10|StatusBarIconView|-|253,34-288,85|0|1
+10|StatusBarIconView|-|300,34-335,85|0|1
+10|StatusBarIconView|-|346,34-381,85|0|1
+4|Space|cutout_space_view|501,6-579,96|0|1
+4|FrameLayout|status_bar_end_side_container|579,6-1020,114|0|1
+5|AlphaOptimizedLinearLayout|status_bar_end_side_content|579,6-1020,114|0|1
+6|StatusBarUserSwitcherContainer|user_switcher_container|579,6-579,6|8|1
+7|ImageView|current_user_avatar|579,6-579,6|0|1
+7|TextView|current_user_name|579,6-579,6|0|1
+6|RelativeLayout|-|579,6-1020,114|0|1
+7|LinearLayout|system_icons|579,6-1020,114|0|1
+8|StatusIconContainer|statusIcons|579,6-872,114|0|1
+9|SingleBindableStatusBarIconView|-|579,60-579,60|4|1
+10|ImageView|icon_view|579,60-579,60|0|1
+10|StatusBarIconView|status_bar_dot|579,60-579,60|8|1
+9|StatusBarIconView|-|579,60-579,60|4|1
+9|StatusBarIconView|-|579,60-579,60|4|1
+9|StatusBarIconView|-|613,21-650,99|0|1
+9|StatusBarIconView|-|681,41-711,119|8|1
+9|StatusBarIconView|-|626,41-656,119|8|1
+9|StatusBarIconView|-|659,21-692,99|0|1
+9|StatusBarIconView|-|673,60-709,138|4|1
+9|ColoredStatusBarIconView|-|701,42-734,78|0|1
+9|StatusBarIconView|-|579,60-579,60|4|1
+9|VivoNetworkSpeedView|-|743,40-800,79|0|1
+10|FrameLayout|speed_container|743,40-800,79|0|1
+11|LinearLayout|networkspeed_vertical|743,40-800,79|0|1
+12|NoPaddingTextView|networkspeed_num|743,40-800,59|0|1
+12|NoPaddingTextView|networkspeed_unit|743,60-800,79|0|1
+11|TextView|networkspeed|743,40-743,40|8|1
+9|StatusBarIconView|-|579,60-579,60|4|1
+9|ModernStatusBarMobileView|mobile_combo|808,60-808,60|8|1
+10|AlphaOptimizedLinearLayout|mobile_group|808,81-852,117|8|1
+11|FrameLayout|-|808,81-808,117|8|1
+12|ImageView|mobile_roaming|808,81-808,81|8|1
+12|Space|mobile_roaming_space|808,81-808,81|8|1
+11|FrameLayout|-|808,81-852,117|8|1
+12|ImageView|mobile_type|808,81-832,95|8|1
+12|LinearLayout|-|808,81-852,117|8|1
+13|FrameLayout|inout_container|808,81-820,117|8|1
+14|ImageView|mobile_in|808,81-820,117|8|1
+14|ImageView|mobile_out|808,81-820,117|8|1
+13|VivoMobileSignal|mobile_signal|808,81-852,117|8|1
+12|ImageView|vivo_mobile_hd|808,81-808,81|8|1
+9|StatusBarIconView|-|579,60-579,60|4|1
+9|ModernStatusBarWifiView|wifi_combo|817,60-817,60|8|1
+10|AlphaOptimizedLinearLayout|wifi_group|817,60-862,138|8|1
+11|FrameLayout|wifi_combo|817,81-862,117|8|1
+12|FrameLayout|inout_container|817,81-817,81|8|1
+13|ImageView|wifi_in|817,81-817,81|8|1
+13|ImageView|wifi_out|817,81-817,81|8|1
+12|ImageView|wifi_subscript|817,81-817,81|8|1
+12|ImageView|wifi_unavailable|817,81-817,81|8|1
+12|AlphaOptimizedImageView|wifi_signal|817,81-862,117|8|1
+10|StatusBarIconView|status_bar_dot|817,60-817,60|8|1
+9|VivoDemoModeView|-|579,60-579,60|4|1
+10|TextView|vivo_demo_mode|579,60-579,60|8|1
+8|VivoBatteryMeterView|battery|872,6-1020,114|4|1
+9|TextView|battery_percentage_view|872,6-957,114|0|1
+9|VivoHorBatteryIconView|-|957,42-1020,78|0|1
+8|DuoRiveView|0x83|906,-15-1020,114|0|1
+9|GuardedRiveView|0x82|906,-15-1020,114|0|1
+7|ImageView|vivo_superX_system_icon_image|966,33-1020,87|0|1

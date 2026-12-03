@@ -1,0 +1,116 @@
+# source: .pm/evidence/u1202b/coloros/view-tree-status-bar-window
+# source-id: bd6hesm2hw
+# tree: 0
+# section: view tree (status bar window):
+# root: StatusBarWindowView
+# window: 0,0-720,1604
+# pruned: row-subtrees
+# surface: home
+# row_id: status_bar
+# row_class: PhoneStatusBarView
+# row_instances: 1
+# row_bounds: 0,0-720,65
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: StatBatteryMeterView
+# battery_id: battery
+# battery_bounds: 621,18-672,65
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 4
+# max_visible_descendants: 4
+# candidates: 9
+# reason: battery=battery; hold=nonzero
+0|StatusBarWindowView|-|0,0-720,65|0|1
+1|FrameLayout|status_bar_container|0,0-720,65|0|1
+2|PhoneStatusBarView|status_bar|0,0-720,65|0|1
+3|ImageView|notification_lights_out|0,0-0,0|8|1
+3|LinearLayout|status_bar_contents|0,0-720,65|0|1
+4|FrameLayout|status_bar_start_side_container|46,18-321,65|0|1
+5|FrameLayout|status_bar_start_side_content|46,18-128,65|0|1
+6|HeadsUpStatusBarView|heads_up_status_bar_view|46,18-46,18|8|1
+7|Space|icon_placeholder|46,18-46,18|4|1
+7|TextView|text|46,18-46,18|0|1
+6|LinearLayout|status_bar_start_side_except_heads_up|46,18-128,65|0|1
+7|ViewStub|operator_name|46,18-46,18|8|1
+7|StatClock|clock|46,18-128,65|0|1
+7|FrameLayout|prompt_view_group|46,18-46,18|8|1
+8|SystemPromptView|system_prompt_view|46,18-46,18|8|1
+7|FrameLayout|ongoing_call_chip|46,18-46,18|8|1
+8|OngoingCallBackgroundContainer|ongoing_call_chip_background|46,18-46,18|0|1
+9|ImageView|-|46,18-46,18|0|1
+9|OngoingCallChronometer|ongoing_call_chip_time|46,18-46,18|0|1
+7|FrameLayout|seedling_and_notification_container|128,18-128,65|0|1
+8|StatusBarCapsuleContainer|seeding_card_container|128,18-128,65|0|1
+8|AlphaOptimizedFrameLayout|notification_icon_area|128,18-128,65|0|1
+9|AlphaOptimizedLinearLayout|-|128,18-128,65|0|1
+10|NotificationBadgeView|notification_num_view|128,18-128,18|8|1
+10|NotificationIconContainer|notificationIcons|128,18-128,65|0|1
+4|Space|cutout_space_view|321,18-397,83|0|1
+4|FrameLayout|status_bar_end_side_container|397,18-672,65|0|1
+5|AlphaOptimizedLinearLayout|status_bar_end_side_content|503,18-672,65|0|1
+6|LinearLayout|system_icons|503,18-672,65|0|1
+7|StatusIconContainer|statusIcons|503,18-621,65|0|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,19-535,63|0|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatIconView|-|503,41-503,41|8|1
+8|StatusBarMobileView|mobile_combo|535,19-583,63|0|1
+9|AlphaOptimizedLinearLayout|mobile_group|535,19-535,63|0|1
+10|ImageView|mobile_volte|535,19-535,19|8|1
+10|FrameLayout|inout_container|535,24-535,58|0|1
+11|ImageView|mobile_in|535,24-535,24|8|1
+11|ImageView|mobile_out|535,24-535,24|8|1
+10|Space|mobile_roaming_space|535,19-535,19|8|1
+10|ImageView|mobile_roaming_large|535,19-535,19|8|1
+9|FrameLayout|mobile_combo_real|535,19-583,63|0|1
+10|AnimatedImageView|mobile_signal|545,29-583,53|0|1
+10|ImageView|mobile_type|541,29-583,53|0|1
+10|ImageView|mobile_roaming|535,19-535,19|8|1
+10|ImageView|data_inout|535,29-583,53|0|1
+9|StatusBarIconView|-|535,19-535,19|8|1
+8|StatusBarMobileView|mobile_combo|583,19-621,63|0|1
+9|AlphaOptimizedLinearLayout|mobile_group|583,19-583,63|0|1
+10|ImageView|mobile_volte|583,19-583,19|8|1
+10|FrameLayout|inout_container|583,19-583,19|8|1
+11|ImageView|mobile_in|583,19-583,19|8|1
+11|ImageView|mobile_out|583,19-583,19|8|1
+10|Space|mobile_roaming_space|583,19-583,19|8|1
+10|ImageView|mobile_roaming_large|583,19-583,19|8|1
+9|FrameLayout|mobile_combo_real|583,19-621,63|0|1
+10|AnimatedImageView|mobile_signal|583,29-621,53|0|1
+10|ImageView|mobile_type|583,19-583,19|8|1
+10|ImageView|mobile_roaming|583,19-583,19|8|1
+10|ImageView|data_inout|583,19-583,19|8|1
+9|StatusBarIconView|-|583,19-583,19|8|1
+7|AirplaneImageView|airplane|503,18-503,18|8|1
+7|ViewStub|stealth_mode_group|503,18-503,18|8|1
+7|StatBatteryMeterView|battery|621,18-672,65|0|1
+8|ImageView|battery_charge_reverse|621,18-621,65|0|1
+8|FrameLayout|battery_content|624,29-672,53|0|1
+9|LinearLayout|-|624,29-672,53|0|1
+10|ProgressBar|stat_battery_view|624,29-672,53|0|1
+9|TextView|battery_text|624,29-670,53|0|1
+8|ImageView|battery_charge_icon|621,18-621,18|8|1
+8|ImageView|battery_icon_view|621,18-621,18|8|1
+8|TwoBatteryDashChargeView|battery_dash_charge_view|621,18-621,18|8|1
+8|TextView|battery_percentage_view|621,18-621,18|8|1
+3|LinearLayout|dynamic_icon_group|680,0-688,65|0|1
+4|DynamicContentLayout|dynamic_icon_content|680,18-680,65|4|1
+5|AutoMarqueeTextView|dynamic_icon_text|680,18-680,18|8|1
+4|LinearLayout|privacy_chip_window|688,18-688,65|0|1
+5|LinearLayout|privacy_chip_container|688,18-688,65|0|1
+6|OplusOngoingPrivacyChip|privacy_chip|688,18-688,18|8|1
+7|FrameLayout|privacy_icons|688,18-688,18|0|1
+8|OplusPrivacyIconContainer|icons_container|688,18-688,18|0|1

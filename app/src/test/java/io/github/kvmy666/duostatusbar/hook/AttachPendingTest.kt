@@ -1,5 +1,6 @@
 package io.github.kvmy666.duostatusbar.hook
 
+import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.ProcessIdentity
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -64,7 +65,7 @@ class AttachPendingTest {
             attachPending = false
         )
         assertEquals(
-            "stage=2 · renderer=none · attached=false · riveAttempts=0",
+            "stage=2 · renderer=none · attached=false · riveAttempts=0 · hookCode=${BuildConfig.VERSION_CODE}",
             line.removePrefix(hookStatusPrefix(BarOwner.DUO.tag))
         )
     }

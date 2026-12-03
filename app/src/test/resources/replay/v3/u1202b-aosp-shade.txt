@@ -1,0 +1,181 @@
+# source: .pm/evidence/u1202b/aosp/view-tree-shade-window
+# source-id: km3cgkyodf
+# tree: 1
+# section: view tree (shade window):
+# root: NotificationShadeWindowView
+# window: 0,0-720,1520
+# pruned: row-subtrees
+# surface: keyguard
+# row_id: keyguard_header
+# row_class: KeyguardStatusBarView
+# row_instances: 1
+# row_bounds: 0,0-720,80
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: BatteryMeterView
+# battery_id: battery
+# battery_bounds: 584,0-664,80
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 2
+# max_visible_descendants: 2
+# candidates: 3
+# reason: battery=battery; hold=nonzero
+# surface: shade+qs
+# row_id: quick_qs_status_icons
+# row_class: LinearLayout
+# row_instances: 1
+# row_bounds: 32,-59-32,-59
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: BatteryMeterView
+# battery_id: batteryRemainingIcon
+# battery_bounds: 32,-59-32,-59
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 0
+# max_visible_descendants: 0
+# candidates: 3
+# reason: battery=batteryRemainingIcon; hold=proven
+0|NotificationShadeWindowView|-|0,0-720,1520|4|1
+1|NotificationPanelView|notification_panel|0,0-720,1520|4|1
+2|NotificationsQuickSettingsContainer|notification_container_parent|0,0-720,1520|0|1
+3|FrameLayout|qs_frame|0,0-720,1520|0|1
+4|QSContainerImpl|quick_settings_container|0,-59-720,205|0|1
+5|QuickStatusBarHeader|header|32,-59-688,205|0|1
+6|RelativeLayout|qs_container|32,-59-688,205|0|1
+7|LinearLayout|quick_qs_status_icons|32,-59-32,-59|8|1
+8|LogoImageViewQuick|statusbar_logo|32,-59-32,-59|8|1
+8|LinearLayout|clock_container|32,-59-32,-59|0|1
+9|Clock|clock|32,-59-32,-59|0|1
+9|VariableDateView|date_clock|32,-59-32,-59|0|1
+8|QSCarrierGroup|carrier_group|32,-59-32,-59|8|1
+9|TextView|no_carrier_text|32,-59-32,-59|8|1
+9|QSCarrier|carrier1|32,-59-32,-59|0|1
+10|TextView|qs_carrier_text|32,-59-32,-59|0|1
+10|View|spacer|32,-59-32,-59|8|1
+10|AlphaOptimizedLinearLayout|mobile_combo|32,-59-32,-59|8|1
+11|FrameLayout|-|32,-59-32,-59|0|1
+12|ImageView|mobile_in|32,-59-32,-59|8|1
+12|ImageView|mobile_out|32,-59-32,-59|8|1
+11|ImageView|mobile_type|32,-59-32,-59|8|1
+11|Space|mobile_roaming_space|32,-59-32,-59|8|1
+11|FrameLayout|-|32,-59-32,-59|0|1
+12|AnimatedImageView|mobile_signal|32,-59-32,-59|0|1
+12|ImageView|mobile_roaming|32,-59-32,-59|8|1
+11|ImageView|mobile_roaming_large|32,-59-32,-59|8|1
+9|View|qs_carrier_divider1|32,-59-32,-59|8|1
+9|QSCarrier|carrier2|32,-59-32,-59|8|1
+10|TextView|qs_carrier_text|32,-59-32,-59|0|1
+10|View|spacer|32,-59-32,-59|8|1
+10|AlphaOptimizedLinearLayout|mobile_combo|32,-59-32,-59|8|1
+11|FrameLayout|-|32,-59-32,-59|0|1
+12|ImageView|mobile_in|32,-59-32,-59|8|1
+12|ImageView|mobile_out|32,-59-32,-59|8|1
+11|ImageView|mobile_type|32,-59-32,-59|8|1
+11|Space|mobile_roaming_space|32,-59-32,-59|8|1
+11|FrameLayout|-|32,-59-32,-59|0|1
+12|AnimatedImageView|mobile_signal|32,-59-32,-59|0|1
+12|ImageView|mobile_roaming|32,-59-32,-59|8|1
+11|ImageView|mobile_roaming_large|32,-59-32,-59|8|1
+9|View|qs_carrier_divider2|32,-59-32,-59|8|1
+9|QSCarrier|carrier3|32,-59-32,-59|8|1
+10|TextView|qs_carrier_text|32,-59-32,-59|0|1
+10|View|spacer|32,-59-32,-59|8|1
+10|AlphaOptimizedLinearLayout|mobile_combo|32,-59-32,-59|8|1
+11|FrameLayout|-|32,-59-32,-59|0|1
+12|ImageView|mobile_in|32,-59-32,-59|8|1
+12|ImageView|mobile_out|32,-59-32,-59|8|1
+11|ImageView|mobile_type|32,-59-32,-59|8|1
+11|Space|mobile_roaming_space|32,-59-32,-59|8|1
+11|FrameLayout|-|32,-59-32,-59|0|1
+12|AnimatedImageView|mobile_signal|32,-59-32,-59|0|1
+12|ImageView|mobile_roaming|32,-59-32,-59|8|1
+11|ImageView|mobile_roaming_large|32,-59-32,-59|8|1
+8|View|separator|32,-59-32,-59|0|1
+8|FrameLayout|rightLayout|32,-59-32,-59|0|1
+9|LinearLayout|-|32,-59-32,-59|0|1
+10|StatusIconContainer|statusIcons|32,-59-32,-59|0|1
+11|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarNetworkTraffic|-|32,-59-32,-59|8|1
+11|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarIconView|-|32,-59-32,-59|0|1
+11|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarBluetoothView|bluetooth_combo|32,-59-32,-59|8|1
+12|AlphaOptimizedLinearLayout|bluetooth_group|32,-59-32,-59|0|1
+13|ImageView|bluetooth_icon|32,-59-32,-59|0|1
+13|ImageView|bluetooth_battery|32,-59-32,-59|8|1
+12|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarWifiView|wifi_combo|32,-59-32,-59|0|1
+12|AlphaOptimizedLinearLayout|wifi_group|32,-59-32,-59|0|1
+13|FrameLayout|inout_container|32,-59-32,-59|8|1
+14|ImageView|wifi_in|32,-59-32,-59|8|1
+14|ImageView|wifi_out|32,-59-32,-59|8|1
+13|FrameLayout|wifi_combo|32,-59-32,-59|0|1
+14|AlphaOptimizedImageView|wifi_signal|32,-59-32,-59|0|1
+14|AlphaOptimizedImageView|wifi_standard|32,-59-32,-59|8|1
+13|View|wifi_signal_spacer|32,-59-32,-59|8|1
+13|ViewStub|connected_device_signals_stub|32,-59-32,-59|8|1
+13|View|wifi_airplane_spacer|32,-59-32,-59|8|1
+12|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarIconView|-|32,-59-32,-59|8|1
+11|StatusBarIconView|-|32,-59-32,-59|8|1
+10|BatteryMeterView|batteryRemainingIcon|32,-59-32,-59|0|1
+11|ImageView|-|32,-59-32,-59|0|1
+11|TextView|battery_percentage_view|32,-59-32,-59|0|1
+8|LogoImageViewQuickRight|statusbar_logo_right|32,-59-32,-59|8|1
+3|KeyguardStatusBarView|keyguard_header|0,0-720,80|4|1
+4|LinearLayout|status_icon_area|419,0-680,80|0|1
+5|StatusBarUserSwitcherContainer|user_switcher_container|419,16-483,64|8|1
+6|ImageView|current_user_avatar|427,24-459,56|0|1
+6|TextView|current_user_name|467,21-483,59|0|1
+5|FrameLayout|system_icons_container|503,0-664,80|0|1
+6|LinearLayout|system_icons|503,0-664,80|0|1
+7|StatusIconContainer|statusIcons|503,0-584,80|0|1
+8|StatusBarIconView|-|503,40-503,40|8|1
+8|StatusBarNetworkTraffic|-|503,40-503,40|8|1
+8|StatusBarIconView|-|503,40-503,40|8|1
+8|StatusBarIconView|-|503,40-503,40|8|1
+8|StatusBarIconView|-|503,40-503,40|8|1
+8|StatusBarIconView|-|503,40-503,40|8|1
+8|StatusBarIconView|-|503,40-503,40|8|1
+8|StatusBarIconView|-|503,40-503,40|8|1
+8|StatusBarIconView|-|503,40-503,40|8|1
+8|StatusBarIconView|-|503,18-537,62|0|1
+8|StatusBarIconView|-|503,40-503,40|8|1
+8|StatusBarIconView|-|503,40-503,40|8|1
+8|StatusBarBluetoothView|bluetooth_combo|503,40-503,40|8|1
+9|AlphaOptimizedLinearLayout|bluetooth_group|503,40-503,40|8|1
+10|ImageView|bluetooth_icon|503,40-503,40|0|1
+10|ImageView|bluetooth_battery|503,40-503,40|8|1
+9|StatusBarIconView|-|503,40-503,40|8|1
+8|StatusBarWifiView|wifi_combo|537,18-572,62|0|1
+9|AlphaOptimizedLinearLayout|wifi_group|542,18-572,62|0|1
+10|FrameLayout|inout_container|542,18-542,18|8|1
+11|ImageView|wifi_in|542,18-542,18|8|1
+11|ImageView|wifi_out|542,18-542,18|8|1
+10|FrameLayout|wifi_combo|542,25-572,55|0|1
+11|AlphaOptimizedImageView|wifi_signal|542,25-572,55|0|1
+11|AlphaOptimizedImageView|wifi_standard|542,25-542,25|8|1
+10|View|wifi_signal_spacer|542,18-542,18|8|1
+10|ViewStub|connected_device_signals_stub|542,18-542,18|8|1
+10|View|wifi_airplane_spacer|542,18-542,18|8|1
+9|StatusBarIconView|-|537,18-581,62|8|1
+8|StatusBarIconView|-|503,40-503,40|8|1
+8|StatusBarIconView|-|503,40-503,40|8|1
+7|BatteryMeterView|battery|584,0-664,80|0|1
+8|ImageView|-|584,27-600,53|0|1
+8|TextView|battery_percentage_view|600,0-664,80|0|1
+7|AlphaOptimizedLinearLayout|right_clock_layout|664,0-664,80|0|1
+8|Clock|clock_right|664,0-664,0|8|1
+8|LogoImageViewRight|statusbar_logo_right|664,0-664,0|8|1
+5|ImageView|multi_user_avatar|419,0-419,0|8|1
+4|Space|cutout_space_view|301,12-419,67|0|1
+4|CarrierText|keyguard_carrier_text|20,0-301,80|0|1

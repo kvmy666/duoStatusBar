@@ -117,7 +117,10 @@ object BackupCodec {
             setOf("hide_stock_icons", "check_updates", "landscape_set")
         val excluded = setOf(
             "revision", "last_dump", "last_status", "status_history", "last_fallback",
-            "root_allowed", "log_sent_at", "update_notified", "update_check_at"
+            "root_allowed", "log_sent_at", "update_notified", "update_check_at",
+            // Debug-only tracing must never be turned on by a restore, in either orientation.
+            DuoPrefs.COL_V3_PULL_TRACE,
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_V3_PULL_TRACE
         )
         val out = LinkedHashMap<String, Any?>()
         for ((key, value) in values) {

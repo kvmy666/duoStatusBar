@@ -9,6 +9,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -131,6 +133,47 @@ class IosV3LivePreviewUiTest {
         for (piece in IosV3PreviewPiece.entries) {
             assertEquals(IosV3PiecePlacement(piece), piecePlacement(latest, piece))
         }
+    }
+
+    @Test
+    fun `a shared shade header disables only shade and explains why`() {
+        compose.setContent {
+            IosV3LivePreviewScreen(
+                settings = DuoSettings(),
+                onUpdate = {},
+                onBack = {},
+                moduleDump = "",
+                sharedShadeQs = true
+            )
+        }
+
+        compose.onNodeWithText("Shade").assertExists().assertIsNotEnabled()
+        compose.onNodeWithText("Quick Settings").assertIsEnabled()
+        compose.onNodeWithText(
+            "On this phone the shade and Quick Settings share one header - use the Quick Settings controls"
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun `shade stays enabled when the header is not shared`() {
+        compose.setContent {
+            IosV3LivePreviewScreen(
+                settings = DuoSettings(),
+                onUpdate = {},
+                onBack = {},
+                moduleDump = "",
+                sharedShadeQs = false
+            )
+        }
+
+        compose.onNodeWithText("Shade").assertIsEnabled()
+        compose.onNodeWithText("Quick Settings").assertIsEnabled()
+        assertTrue(
+            "the shared-header explanation must only appear when the header is shared",
+            compose.onAllNodesWithText("share one header", substring = true)
+                .fetchSemanticsNodes()
+                .isEmpty()
+        )
     }
 
     @Test

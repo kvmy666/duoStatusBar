@@ -85,9 +85,9 @@ class IosColumnSkewTest {
     fun `the row has the declared columns with the v3 block appended after the iOS block`() {
         val row = DuoSettingsProvider.rowFor(DuoSettings(), 1L)
         assertEquals(DuoPrefs.COLUMNS.size, row.size)
-        assertEquals(155, DuoPrefs.COLUMNS.size)
-        assertEquals(77, DuoPrefs.PORTRAIT_COLUMNS.size)
-        assertEquals(76, DuoPrefs.LANDSCAPE_COLUMNS.size)
+        assertEquals(157, DuoPrefs.COLUMNS.size)
+        assertEquals(78, DuoPrefs.PORTRAIT_COLUMNS.size)
+        assertEquals(77, DuoPrefs.LANDSCAPE_COLUMNS.size)
         // The pre-v3 portrait block ends with the R8 append at 53; the v3 block starts at 54.
         assertEquals(
             DuoPrefs.COL_HIDE_EXTRAS,
@@ -112,9 +112,13 @@ class IosColumnSkewTest {
         assertEquals(DuoPrefs.COL_IOS_V3_MODE, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START])
         assertEquals(
             DuoPrefs.COL_IOS_V3_BATTERY_SCALE,
+            DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 2]
+        )
+        assertEquals(
+            DuoPrefs.COL_IOS_V3_BETA,
             DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.PORTRAIT_COLUMNS.lastIndex - 1]
         )
-        assertEquals(DuoPrefs.COL_IOS_V3_BETA, DuoPrefs.PORTRAIT_COLUMNS.last())
+        assertEquals(DuoPrefs.COL_V3_PULL_TRACE, DuoPrefs.PORTRAIT_COLUMNS.last())
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDE_EXTRAS,
             DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 2]
@@ -129,10 +133,14 @@ class IosColumnSkewTest {
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_BATTERY_SCALE,
-            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 1]
+            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 2]
         )
         assertEquals(
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_V3_BETA,
+            DuoPrefs.LANDSCAPE_COLUMNS[DuoPrefs.LANDSCAPE_COLUMNS.lastIndex - 1]
+        )
+        assertEquals(
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_V3_PULL_TRACE,
             DuoPrefs.LANDSCAPE_COLUMNS.last()
         )
         // The two provider metadata columns stay last, schema then install id.

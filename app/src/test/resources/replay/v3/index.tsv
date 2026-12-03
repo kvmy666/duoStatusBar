@@ -1,0 +1,26 @@
+# columns: fixture	source	source_id	tree	surface	expected_blocks	present_blocks	visible_descendants	battery_id
+v3c-shade.txt	.pm/evidence/phone-v3c/sysui-dump.txt	o4rnva6p2l	0	keyguard	1	2	1	battery
+v3c-shade.txt	.pm/evidence/phone-v3c/sysui-dump.txt	o4rnva6p2l	0	shade+qs	1	1	1	batteryRemainingIcon
+v3c-home.txt	.pm/evidence/phone-v3c/sysui-dump.txt	sowcpuky7k	1	home	1	1	1	battery
+v3b-shade.txt	.pm/evidence/phone-v3b/sysui-dump.txt	i7wd4xgj5z	0	keyguard	1	1	1	battery
+v3b-shade.txt	.pm/evidence/phone-v3b/sysui-dump.txt	i7wd4xgj5z	0	shade+qs	1	1	1	batteryRemainingIcon
+v3b-home.txt	.pm/evidence/phone-v3b/sysui-dump.txt	d6b4vq5wgw	1	home	1	1	1	battery
+u1202b-motorola.txt	.pm/evidence/u1202b/motorola/view-tree-status-bar-window	bpou4b2piy	0	home	1	0	1	battery
+u1202b-hyperos.txt	.pm/evidence/u1202b/hyperos/view-tree-status-bar-window	zn6lgab7vv	0	home	1	0	2	battery
+u1202b-hyperos-shade.txt	.pm/evidence/u1202b/hyperos/view-tree-shade-window	o46cxxpx3i	1	keyguard	1	0	0	battery
+u1202b-hyperos-shade.txt	.pm/evidence/u1202b/hyperos/view-tree-shade-window	o46cxxpx3i	1	shade+qs	0	0	0	-
+u1202b-aosp.txt	.pm/evidence/u1202b/aosp/view-tree-status-bar-window	pppaxikizz	0	home	1	0	2	battery
+u1202b-aosp-shade.txt	.pm/evidence/u1202b/aosp/view-tree-shade-window	km3cgkyodf	1	keyguard	1	0	2	battery
+u1202b-aosp-shade.txt	.pm/evidence/u1202b/aosp/view-tree-shade-window	km3cgkyodf	1	shade+qs	1	0	0	batteryRemainingIcon
+u1202b-coloros.txt	.pm/evidence/u1202b/coloros/view-tree-status-bar-window	bd6hesm2hw	0	home	1	0	4	battery
+u1202b-coloros-shade.txt	.pm/evidence/u1202b/coloros/view-tree-shade-window	362xlo73y5	1	keyguard	1	0	4	battery
+u1202b-coloros-shade.txt	.pm/evidence/u1202b/coloros/view-tree-shade-window	362xlo73y5	1	shade+qs	1	0	4	batteryRemainingIcon
+u1202b-nothing.txt	.pm/evidence/u1202b/nothing/view-tree-status-bar-window	vr5q2y2r4s	0	home	1	0	3	battery
+u1202b-vivo.txt	.pm/evidence/u1202b/vivo/view-tree-status-bar-window	xmnji7a6cs	0	home	1	0	2	battery
+u1202b-vivo-shade.txt	.pm/evidence/u1202b/vivo/view-tree-shade-window	yogcceiwd7	1	keyguard	1	0	2	battery
+u1202b-vivo-shade.txt	.pm/evidence/u1202b/vivo/view-tree-shade-window	yogcceiwd7	1	shade+qs	1	0	0	batteryRemainingIcon
+u1202b-aosp-nobattery.txt	.pm/evidence/u1202b/aosp/view-tree-status-bar-window	y65buuv3gx	0	home	0	0	0	-
+u1202b-oxygenos.txt	.pm/evidence/u1202b/oxygenos/view-tree-status-bar-window	45unfued4o	0	home	1	0	1	battery
+u1202b-samsung.txt	.pm/evidence/u1202b/samsung/view-tree-status-bar-window	ta32yy74ol	0	home	1	0	0	battery
+u1202b-samsung-shade.txt	.pm/evidence/u1202b/samsung/view-tree-shade-window	k2uat4nxed	1	keyguard	1	0	0	battery
+u1202b-samsung-shade.txt	.pm/evidence/u1202b/samsung/view-tree-shade-window	k2uat4nxed	1	shade+qs	1	0	0	batteryRemainingIcon

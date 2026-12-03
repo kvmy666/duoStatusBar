@@ -149,7 +149,9 @@ internal data class ModuleSettings(
     val iosV3BatteryY: Int = 0,
     val iosV3BatteryScale: Int = DuoPrefs.DEFAULT_IOS_V3_SCALE,
     /** R29: the opt-in that makes iOS mode use the v3 engine on a known family. Off keeps v2. */
-    val iosV3Beta: Boolean = false
+    val iosV3Beta: Boolean = false,
+    /** Debug-only: collect the v3 pull trace. Missing (an older app) keeps it off. */
+    val v3PullTrace: Boolean = false
 ) {
     /** Whether Do Not Disturb may take the middle of the ring. */
     val showDnd: Boolean get() = DuoPrefs.dndInMiddle(dndMode)
@@ -240,7 +242,8 @@ internal data class ModuleSettings(
             iosV3BatteryX = 0,
             iosV3BatteryY = 0,
             iosV3BatteryScale = DuoPrefs.DEFAULT_IOS_V3_SCALE,
-            iosV3Beta = false
+            iosV3Beta = false,
+            v3PullTrace = false
         )
     }
 }
@@ -817,7 +820,9 @@ internal object DuoSettingsClient {
             DuoPrefs.DEFAULT_IOS_V3_SCALE
         ).coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
         // R29: optional, so an app that predates the beta opt-in keeps v2 (off).
-        iosV3Beta = cursor.optionalBool(DuoPrefs.COL_IOS_V3_BETA, false)
+        iosV3Beta = cursor.optionalBool(DuoPrefs.COL_IOS_V3_BETA, false),
+        // R31: optional, so an app that predates the pull trace keeps it off.
+        v3PullTrace = cursor.optionalBool(DuoPrefs.COL_V3_PULL_TRACE, false)
         )
     }
 
@@ -970,7 +975,8 @@ internal object DuoSettingsClient {
                 .coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
             iosV3BatteryScale = int(DuoPrefs.COL_IOS_V3_BATTERY_SCALE, portrait.iosV3BatteryScale)
                 .coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
-            iosV3Beta = bool(DuoPrefs.COL_IOS_V3_BETA, portrait.iosV3Beta)
+            iosV3Beta = bool(DuoPrefs.COL_IOS_V3_BETA, portrait.iosV3Beta),
+            v3PullTrace = bool(DuoPrefs.COL_V3_PULL_TRACE, portrait.v3PullTrace)
         )
     }
 
