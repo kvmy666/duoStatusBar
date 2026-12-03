@@ -837,6 +837,13 @@ internal class IosV3ViewHider(
 
     fun hiddenCount(): Int = synchronized(originals) { originals.size }
 
+    /**
+     * The battery-hold visible-descendant count for [node], or 0 when it is not held. This is the
+     * trace path: it reads the hold without refreshing it (see [IosV3BatteryHold.visibleDescendantsForTrace]).
+     */
+    fun heldVisibleDescendants(node: View): Int =
+        runCatching { batteryHold.visibleDescendantsForTrace(node) }.getOrDefault(0)
+
     fun reasserts(): Int = reassertCount
 
     private fun log(

@@ -176,7 +176,11 @@ internal class IosV3SurfaceLifecycle(
 
     fun createdCountForTest(surface: IosV3Surface): Int = created[surface] ?: 0
 
-    fun reassertCountForTest(surface: IosV3Surface): Int = reasserts[surface] ?: 0
+    /** Production read of this surface's cumulative reasserts; the *ForTest name delegates here. */
+    @Synchronized
+    fun reassertCount(surface: IosV3Surface): Int = reasserts[surface] ?: 0
+
+    fun reassertCountForTest(surface: IosV3Surface): Int = reassertCount(surface)
 
     private fun reappend(
         surface: IosV3Surface,

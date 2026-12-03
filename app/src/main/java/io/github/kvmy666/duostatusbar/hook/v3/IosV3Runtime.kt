@@ -11,6 +11,7 @@ import io.github.kvmy666.duostatusbar.hook.LogOnce
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import io.github.kvmy666.duostatusbar.hook.Mode
 import io.github.kvmy666.duostatusbar.hook.ModeRuntime
+import io.github.kvmy666.duostatusbar.hook.v3.trace.PullTrace
 
 /**
  * R29 production runtime for the iOS v3 engine.
@@ -268,6 +269,45 @@ internal class IosV3Runtime(
         if (runCatching { engine.snapshot().attached }.getOrDefault(false)) {
             runCatching { engine.releaseAttachment(reason) }
         }
+    }
+
+    /**
+     * Records one pull-trace frame from the real v3 engine state for [surfaceName] (`shade`/`qs`).
+     *
+     * Off is the common case and costs exactly one volatile read: [PullTrace.enabled] is checked before
+     * any map lookup, lock or formatting. No frame is logged and no view/engine is created here.
+     */
+    fun tracePull(surfaceName: String, fraction: Float) {
+        if (!PullTrace.enabled) return
+        val surface = when (surfaceName) {
+            "shade" -> IosV3Surface.SHADE
+            "qs" -> IosV3Surface.QS
+            else -> return
+        }
+        // Only the on path takes the runtime lock, so the off path stays a single volatile read.
+        val snapshot = synchronized(this) {
+            // Shared header: the QS engine owns the one block, so the "shade" trace reads QS while the
+            // emitted label stays "shade".
+            val engineSurface =
+                if (surface == IosV3Surface.SHADE && IosV3Status.sharedShadeQs) {
+                    IosV3Surface.QS
+                } else {
+                    surface
+                }
+            val engine = engines[engineSurface] ?: return
+            runCatching { engine.traceSnapshot() }.getOrNull()
+        } ?: return
+        PullTrace.frame(
+            surface = surfaceName,
+            fraction = fraction,
+            blockVisible = snapshot.blockVisible,
+            blockAlpha = snapshot.blockAlpha,
+            blockBounds = snapshot.blockBounds,
+            heldVisibleDescendants = snapshot.heldVisibleDescendants,
+            ignoredSlots = snapshot.ignoredSlots,
+            creations = snapshot.creations,
+            reasserts = snapshot.reasserts
+        )
     }
 
     /** Test seam: the engine that owns [surface] while the runtime is started. */

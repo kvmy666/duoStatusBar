@@ -65,6 +65,21 @@ internal data class IosV3EngineSnapshot(
     val proof: String = "unavailable"
 )
 
+/**
+ * One immutable trace read of the live engine state, taken under the engine lock exactly once.
+ * The runtime maps this to [io.github.kvmy666.duostatusbar.hook.v3.trace.PullTrace.frame] while the
+ * developer pull-trace switch is on, so the trace never touches the engine fields directly.
+ */
+internal data class IosV3TraceSnapshot(
+    val blockVisible: Boolean,
+    val blockAlpha: Float,
+    val blockBounds: String,
+    val heldVisibleDescendants: Int,
+    val ignoredSlots: String,
+    val creations: Int,
+    val reasserts: Int
+)
+
 /** Closed outcome of an [IosV3Engine.attach] call. */
 internal sealed class AttachResult {
     data object Attached : AttachResult()
@@ -435,6 +450,38 @@ internal class IosV3Engine(
         tintSource = tintSourceSnapshot,
         proof = lastProof?.verdict ?: "unavailable"
     )
+
+    /**
+     * One immutable pull-trace read. The engine lock is taken once for the whole snapshot; the hider's
+     * own lock is the only nested one (the battery-hold count). It reads only: it formats strings but
+     * must not create, refresh or hide any view.
+     */
+    @Synchronized
+    internal fun traceSnapshot(): IosV3TraceSnapshot {
+        val block = view
+        val node = attachedNode?.view
+        val ignoredSlots = hideRoutesSnapshot
+            .filterValues { it == "ignored_slots" }
+            .keys
+            .joinToString(",")
+            .ifBlank { "-" }
+        return IosV3TraceSnapshot(
+            blockVisible = block != null && block.parent != null &&
+                block.visibility == View.VISIBLE && block.alpha > 0f,
+            blockAlpha = block?.alpha ?: 0f,
+            blockBounds = if (block == null) {
+                "-"
+            } else {
+                "${block.left},${block.top}-${block.right},${block.bottom}"
+            },
+            heldVisibleDescendants = if (node == null) 0 else {
+                hider?.heldVisibleDescendants(node) ?: 0
+            },
+            ignoredSlots = ignoredSlots,
+            creations = creations,
+            reasserts = (lifecycle?.reassertCount(surface) ?: 0) + (hider?.reasserts() ?: 0)
+        )
+    }
 
     /**
      * R29: the node row this engine's block lives in while it is attached, or null. The runtime uses it

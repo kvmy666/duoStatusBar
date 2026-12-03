@@ -2353,9 +2353,17 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             val expanded = param.args.getOrNull(1) as? Boolean ?: return
                             val type = param.args.getOrNull(4)?.toString().orEmpty()
-                            // TODO(merge): lane B calls PullTrace.frame(surface, fraction, ...) here when enabled.
+                            val fraction = param.args.getOrNull(0) as? Float ?: 0f
                             onMain {
                                 val panelOwner = ShadeExpansionClassifier.ownerOf(type)
+                                // Developer pull trace: record one line per callback from the real v3
+                                // engine state. NONE has no surface, and the runtime checks the switch
+                                // before any work, so this stays a volatile read when the trace is off.
+                                when (panelOwner) {
+                                    ShadeOwner.QS -> v3?.tracePull("qs", fraction)
+                                    ShadeOwner.NOTIFICATION -> v3?.tracePull("shade", fraction)
+                                    ShadeOwner.NONE -> { }
+                                }
                                 val wasPanelExpanded = when (panelOwner) {
                                     ShadeOwner.QS -> qsExpanded
                                     ShadeOwner.NOTIFICATION -> notificationExpanded

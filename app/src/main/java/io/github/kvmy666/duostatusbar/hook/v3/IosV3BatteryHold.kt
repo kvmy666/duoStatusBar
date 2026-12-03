@@ -93,11 +93,21 @@ internal class IosV3BatteryHold {
      * intermediate ancestors below [view] are VISIBLE. The node's own visibility is not consulted:
      * the hold makes the node INVISIBLE, yet a vendor restoring a child must still be detected.
      */
-    fun visibleDescendants(view: View): Int = synchronized(held) {
+    fun visibleDescendants(view: View): Int = visibleDescendants(view, refresh = true)
+
+    /**
+     * Pure trace read: counts the same visible descendants without adopting, hiding or otherwise
+     * mutating the hold. Used by the pull trace, which must not change the state it reports.
+     */
+    fun visibleDescendantsForTrace(view: View): Int = visibleDescendants(view, refresh = false)
+
+    private fun visibleDescendants(view: View, refresh: Boolean): Int = synchronized(held) {
         val entry = held[view] ?: return 0
-        // R31 review fix 2: the subtree is live. A vendor battery that adds a child after the hold
-        // must be adopted (saved, made INVISIBLE, draw-gated, listener attached) before the count.
-        refresh(entry)
+        if (refresh) {
+            // R31 review fix 2: the subtree is live. A vendor battery that adds a child after the hold
+            // must be adopted (saved, made INVISIBLE, draw-gated, listener attached) before the count.
+            this.refresh(entry)
+        }
         var count = 0
         walkLive(view) { descendant ->
             if (descendant !== view &&
