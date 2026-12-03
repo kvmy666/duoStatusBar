@@ -35,17 +35,11 @@ class IosV3BatteryHoldTest {
     private class BatterySpy(context: Context) : View(context) {
         var visibilityWrites: Int = 0
         var goneWrites: Int = 0
-        var layoutRequests: Int = 0
 
         override fun setVisibility(visibility: Int) {
             visibilityWrites++
             if (visibility == View.GONE) goneWrites++
             super.setVisibility(visibility)
-        }
-
-        override fun requestLayout() {
-            layoutRequests++
-            super.requestLayout()
         }
     }
 
@@ -132,37 +126,36 @@ class IosV3BatteryHoldTest {
     }
 
     @Test
-    fun `hold zeroes the node makes the subtree invisible and restores exactly`() {
+    fun `hold never rewrites layout params and restores visibility exactly`() {
         val view = battery()
         val hold = IosV3BatteryHold()
         IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
 
         hold.hold(view)
 
-        assertEquals("the hold sets width to zero", 0, view.layoutParams.width)
-        assertEquals("the hold sets height to zero", 0, view.layoutParams.height)
+        // R31b: 0 in a ConstraintLayout is MATCH_CONSTRAINT, so a params write could never be 0x0
+        // (the failed QS hold logged widthBefore=86 heightBefore=56, phone-r31/m.txt:8175). The hold
+        // must leave the original params untouched.
+        assertEquals("the hold must not rewrite width", 86, view.layoutParams.width)
+        assertEquals("the hold must not rewrite height", 63, view.layoutParams.height)
         assertEquals("the held node is INVISIBLE, never GONE", View.INVISIBLE, view.visibility)
         assertEquals("the hold must never write GONE", 0, view.goneWrites)
+        assertTrue("the node is measure-gated", IosV3MeasureGate.shouldZero(view))
 
-        // Simulate the real one-layout-pass proof.
+        // The Xposed measure gate pins the next measurement to 0x0; Robolectric has no hook, so the
+        // test simulates the one measured pass the gate would produce.
         measureAndLayout(view, 0, 0)
         assertEquals(0, view.width)
         assertEquals(0, view.height)
         assertTrue(hold.proven(view))
 
-        // A vendor restore (size + visibility) is re-zeroed once by the listener.
-        view.layoutParams = ViewGroup.LayoutParams(86, 63)
-        view.visibility = View.VISIBLE
-        measureAndLayout(view, 86, 63)
-        assertEquals("the listener re-zeroes a vendor restore", 0, view.layoutParams.width)
-        assertEquals(0, view.layoutParams.height)
-        assertEquals("the listener never writes GONE", 0, view.goneWrites)
-
         hold.release(view)
 
-        assertEquals("release restores the original width", 86, view.layoutParams.width)
-        assertEquals("release restores the original height", 63, view.layoutParams.height)
+        assertEquals("release keeps the untouched width", 86, view.layoutParams.width)
+        assertEquals("release keeps the untouched height", 63, view.layoutParams.height)
         assertEquals(View.VISIBLE, view.visibility)
+        assertFalse(IosV3MeasureGate.shouldZero(view))
         assertEquals(0, hold.heldCount())
     }
 
@@ -172,14 +165,17 @@ class IosV3BatteryHoldTest {
         val second = battery(64, 53)
         val hold = IosV3BatteryHold()
         IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
 
         hold.hold(first)
         hold.hold(second)
         assertEquals(2, hold.heldCount())
-        assertEquals(0, first.layoutParams.width)
-        assertEquals(0, second.layoutParams.width)
+        assertEquals("the first battery keeps its width", 86, first.layoutParams.width)
+        assertEquals("the second battery keeps its width", 64, second.layoutParams.width)
         assertEquals(View.INVISIBLE, first.visibility)
         assertEquals(View.INVISIBLE, second.visibility)
+        assertTrue(IosV3MeasureGate.shouldZero(first))
+        assertTrue(IosV3MeasureGate.shouldZero(second))
 
         hold.releaseAll()
         assertEquals(86, first.layoutParams.width)
@@ -188,9 +184,11 @@ class IosV3BatteryHoldTest {
         assertEquals(53, second.layoutParams.height)
         assertEquals(View.VISIBLE, first.visibility)
         assertEquals(View.VISIBLE, second.visibility)
+        assertFalse(IosV3MeasureGate.shouldZero(first))
+        assertFalse(IosV3MeasureGate.shouldZero(second))
         assertEquals(0, hold.heldCount())
 
-        // Idempotent: a second release neither throws nor changes the restored size.
+        // Idempotent: a second release neither throws nor changes the untouched size.
         hold.releaseAll()
         hold.release(first)
         assertEquals(86, first.layoutParams.width)
@@ -199,37 +197,48 @@ class IosV3BatteryHoldTest {
     }
 
     @Test
-    fun `a view without layout params is left alone`() {
+    fun `a view without layout params is still held`() {
         val view = View(context)
         val hold = IosV3BatteryHold()
-
-        hold.hold(view)
-
-        assertEquals(0, hold.heldCount())
-        assertEquals(View.VISIBLE, view.visibility)
-    }
-
-    // A battery whose layout params are already 0x0 needs no reassignment and no layout request; the
-    // hold still records it, hides the subtree and attaches the re-apply listener.
-    @Test
-    fun `holding an already zero sized battery does not request a layout`() {
-        val view = battery()
-        view.layoutParams = ViewGroup.LayoutParams(0, 0)
-        val before = view.layoutRequests
-        val hold = IosV3BatteryHold()
         IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
 
         hold.hold(view)
-        assertEquals("an already 0x0 view must not request a layout", before, view.layoutRequests)
+
+        // R31b: the hold no longer needs layout params; the measure gate is the size owner.
         assertEquals(1, hold.heldCount())
         assertEquals(View.INVISIBLE, view.visibility)
+        assertTrue(IosV3MeasureGate.shouldZero(view))
+
+        hold.release(view)
+        assertEquals(0, hold.heldCount())
+        assertEquals(View.VISIBLE, view.visibility)
+        assertFalse(IosV3MeasureGate.shouldZero(view))
+    }
+
+    // A battery whose layout params are already 0x0 keeps them; the hold still records it, hides the
+    // subtree, gates it and attaches the re-apply listener.
+    @Test
+    fun `holding an already zero sized battery preserves its params`() {
+        val view = battery()
+        view.layoutParams = ViewGroup.LayoutParams(0, 0)
+        val hold = IosV3BatteryHold()
+        IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
 
         hold.hold(view)
-        assertEquals("a second hold is a recorded no-op", before, view.layoutRequests)
+        assertEquals(0, view.layoutParams.width)
+        assertEquals(0, view.layoutParams.height)
         assertEquals(1, hold.heldCount())
+        assertEquals(View.INVISIBLE, view.visibility)
+        assertTrue(IosV3MeasureGate.shouldZero(view))
 
-        measureAndLayout(view, 0, 0)
-        assertEquals("a zero layout must not request another one", before, view.layoutRequests)
+        hold.hold(view)
+        assertEquals("a second hold is a recorded no-op", 1, hold.heldCount())
+
+        hold.release(view)
+        assertEquals(View.VISIBLE, view.visibility)
+        assertEquals(0, hold.heldCount())
     }
 
     @Test
@@ -237,17 +246,21 @@ class IosV3BatteryHoldTest {
         val (node, child) = keyguardBatteryWithOutsideChild()
         val hold = IosV3BatteryHold()
         IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
 
         hold.hold(node)
 
-        assertEquals("the node stays alive at 0x0", 0, node.layoutParams.width)
-        assertEquals(0, node.layoutParams.height)
+        // R31b: the node was laid out 0x0 already, so the hold must leave its params alone.
+        assertEquals("the hold must not rewrite the node width", 86, node.layoutParams.width)
+        assertEquals(63, node.layoutParams.height)
         assertEquals(View.INVISIBLE, node.visibility)
         assertEquals(
             "the child that drew at 3,-25-85,26 is INVISIBLE",
             View.INVISIBLE,
             child.visibility
         )
+        assertTrue("the node identity is measure-gated", IosV3MeasureGate.shouldZero(node))
+        assertTrue("the outside child identity is measure-gated", IosV3MeasureGate.shouldZero(child))
         assertEquals(0, hold.visibleDescendants(node))
         assertTrue(hold.proven(node))
 
@@ -261,6 +274,8 @@ class IosV3BatteryHoldTest {
         assertEquals(85, child.right)
         assertEquals(26, child.bottom)
         assertFalse(IosV3DrawGate.shouldSkip(child))
+        assertFalse(IosV3MeasureGate.shouldZero(node))
+        assertFalse(IosV3MeasureGate.shouldZero(child))
     }
 
     /**
@@ -280,9 +295,11 @@ class IosV3BatteryHoldTest {
         first.layout(0, 0, 10, 10)
         val hold = IosV3BatteryHold()
         IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
 
         hold.hold(node)
         node.layout(0, 0, 0, 0)
+        assertTrue("the node is measure-gated from the hold", IosV3MeasureGate.shouldZero(node))
 
         val late = ImageView(context).apply {
             layoutParams = ViewGroup.LayoutParams(82, 51)
@@ -291,10 +308,12 @@ class IosV3BatteryHoldTest {
         late.layout(3, -25, 85, 26)
         assertEquals("the late child starts visible", View.VISIBLE, late.visibility)
         assertFalse("the late child is not gated before the proof", IosV3DrawGate.shouldSkip(late))
+        assertFalse("the late child is not measure-gated before the proof", IosV3MeasureGate.shouldZero(late))
 
         assertTrue("the proof path adopts the live child", hold.proven(node))
         assertEquals("the late child is hidden by the proof", View.INVISIBLE, late.visibility)
         assertTrue("the late child is draw-gated", IosV3DrawGate.shouldSkip(late))
+        assertTrue("the late child is measure-gated", IosV3MeasureGate.shouldZero(late))
         assertEquals(0, hold.visibleDescendants(node))
 
         hold.release(node)
@@ -302,6 +321,7 @@ class IosV3BatteryHoldTest {
         assertEquals(82, late.layoutParams.width)
         assertEquals(51, late.layoutParams.height)
         assertFalse(IosV3DrawGate.shouldSkip(late))
+        assertFalse(IosV3MeasureGate.shouldZero(late))
     }
 
     @Test
@@ -309,6 +329,7 @@ class IosV3BatteryHoldTest {
         val (node, child) = keyguardBatteryWithOutsideChild()
         val hold = IosV3BatteryHold()
         IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
 
         hold.hold(node)
         child.visibility = View.VISIBLE
@@ -423,17 +444,81 @@ class IosV3BatteryHoldTest {
         grandChild.layout(0, 0, 10, 10)
         val hold = IosV3BatteryHold()
         IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
 
         hold.hold(node)
         assertTrue("the node identity is gated", IosV3DrawGate.shouldSkip(node))
         assertTrue("the outside child identity is gated", IosV3DrawGate.shouldSkip(child))
         assertTrue("the grandchild identity is gated", IosV3DrawGate.shouldSkip(grandChild))
+        assertTrue("the node identity is measure-gated", IosV3MeasureGate.shouldZero(node))
+        assertTrue("the outside child identity is measure-gated", IosV3MeasureGate.shouldZero(child))
+        assertTrue("the grandchild identity is measure-gated", IosV3MeasureGate.shouldZero(grandChild))
 
         hold.release(node)
         assertFalse(IosV3DrawGate.shouldSkip(node))
         assertFalse(IosV3DrawGate.shouldSkip(child))
         assertFalse(IosV3DrawGate.shouldSkip(grandChild))
+        assertFalse(IosV3MeasureGate.shouldZero(node))
+        assertFalse(IosV3MeasureGate.shouldZero(child))
+        assertFalse(IosV3MeasureGate.shouldZero(grandChild))
         hold.releaseAll()
         IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
+    }
+
+    // R31b: the measure gate uses the same identity-only snapshot policy as the draw gate. The Xposed
+    // hook cannot run under Robolectric, so the policy and the install flag are what is asserted here.
+    @Test
+    fun `the measure gate zeroes exactly the held identities and release unregisters them`() {
+        val (node, child) = keyguardBatteryWithOutsideChild()
+        val other = View(context)
+        val hold = IosV3BatteryHold()
+        IosV3MeasureGate.clear()
+
+        assertFalse(IosV3MeasureGate.shouldZero(node))
+        hold.hold(node)
+        assertTrue("the held node is zeroed by the measure gate", IosV3MeasureGate.shouldZero(node))
+        assertTrue("the held child is zeroed by the measure gate", IosV3MeasureGate.shouldZero(child))
+        assertFalse("an unheld identity is not zeroed", IosV3MeasureGate.shouldZero(other))
+
+        hold.release(node)
+        assertFalse(IosV3MeasureGate.shouldZero(node))
+        assertFalse(IosV3MeasureGate.shouldZero(child))
+        // The snapshot survives an unregister of another identity.
+        IosV3MeasureGate.register(listOf(other))
+        assertTrue(IosV3MeasureGate.shouldZero(other))
+        IosV3MeasureGate.clear()
+        assertFalse(IosV3MeasureGate.shouldZero(other))
+    }
+
+    @Test
+    fun `markInstalledForTest reports the policy and clear resets it`() {
+        IosV3MeasureGate.clear()
+        assertFalse(IosV3MeasureGate.installedForTest())
+
+        IosV3MeasureGate.markInstalledForTest()
+        assertTrue(IosV3MeasureGate.installedForTest())
+
+        IosV3MeasureGate.clear()
+        assertFalse(IosV3MeasureGate.installedForTest())
+    }
+
+    // A fake-held view exercises the policy without Xposed: it is zeroed by identity only while the
+    // hold owns it, and the release unregisters it exactly.
+    @Test
+    fun `a fake held view is measure-gated only while held`() {
+        val fake = View(context)
+        IosV3MeasureGate.clear()
+        IosV3MeasureGate.markInstalledForTest()
+
+        IosV3MeasureGate.register(listOf(fake))
+        assertTrue(IosV3MeasureGate.shouldZero(fake))
+        assertTrue(IosV3MeasureGate.installedForTest())
+
+        IosV3MeasureGate.unregister(listOf(fake))
+        assertFalse(IosV3MeasureGate.shouldZero(fake))
+
+        IosV3MeasureGate.clear()
+        assertFalse(IosV3MeasureGate.installedForTest())
     }
 }

@@ -17,8 +17,10 @@ import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import io.github.kvmy666.duostatusbar.hook.compactSharedShadeFlag
 import io.github.kvmy666.duostatusbar.hook.hookStatusText
 import io.github.kvmy666.duostatusbar.hook.v3.FixedResourcesContext
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3DrawGate
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Engine
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3HeaderLocator
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3MeasureGate
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3QuickQsLocator
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
@@ -68,6 +70,10 @@ class V3PostFixReplayTest {
         IosV3Status.publish(emptyMap())
         ModeKeyController.resetForTest()
         ProcessIdentity.resetForTest()
+        // R31b fix 2: the hold now registers identities with the measure gate as well as the draw
+        // gate. Clear both between fixtures/tests so no captured view can stay gated.
+        IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
     }
 
     // ---------------------------------------------------------------------------------------------

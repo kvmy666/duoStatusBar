@@ -36,8 +36,11 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomResources
 import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
+import io.github.kvmy666.duostatusbar.hook.v3.Decision
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Capabilities
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3CrashGuard
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3HeaderLocator
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3LayoutPass
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3QuickQsLocator
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
@@ -246,6 +249,16 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     /** Re-entrancy guard for the v3 attach pass (the HOME root read adopts the bar and re-enters). */
     @Volatile private var v3AttachRunning = false
 
+    /**
+     * R31b fix 4: the one crash guard for this SystemUI process. Created lazily on the first settings
+     * decision; [IosV3CrashGuard.begin] is idempotent per process for a beta value and re-evaluates
+     * when the beta flips (never on an unrelated settings revision).
+     */
+    @Volatile private var v3CrashGuardInstance: IosV3CrashGuard? = null
+
+    /** One health note post per process, so repeated settings applies cannot stack timers. */
+    private val v3HealthyScheduled = AtomicBoolean(false)
+
     /** The one queued slow re-read while the boot gate waits for an unreachable provider. */
     private var gateRetry: Runnable? = null
 
@@ -365,13 +378,23 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // the key or the engines. With the beta off this block is skipped and the V2 path below is
             // byte-identical.
             val iosSettings = snapshot ?: ModuleSettings.DEFAULT
-            // R31: the pull trace is only meaningful with the v3 beta; keep it out of the lane-A
-            // runtime branch below so a beta-off apply always turns it off.
-            PullTrace.enabled = iosSettings.iosV3Beta && iosSettings.v3PullTrace
-            v3Settings = iosSettings
-            IosV3Status.beta = iosSettings.iosV3Beta
             val next = featureSetFor(snapshot, override, iosReady(iosSettings), false)
-            if (next.iosRuntime && iosSettings.iosV3Beta) {
+            // R31b fix 4: decide once per process (and re-decide only when the beta flips).
+            // A tripped guard keeps the persisted beta setting but routes this process to the V2 path
+            // below, so the owner still sees a working iOS V2 bar instead of a blank one.
+            val wantsV3 = next.iosRuntime && iosSettings.iosV3Beta
+            // R31b correction: track the beta flag, never the settings revision (DuoPrefs bumps the
+            // revision on every save, so an unrelated change could clear a trip). The guard is called
+            // even when beta is off so an off->on toggle is observable and clears the guard.
+            val guardDecision = beginV3Guard(ctx, iosSettings.iosV3Beta)
+            val v3Allowed = !wantsV3 || guardDecision == Decision.Enabled
+            // R31: the pull trace is only meaningful with the v3 beta; keep it out of the lane-A
+            // runtime branch below so a beta-off apply always turns it off. A tripped guard also turns
+            // it off, because this process is not running v3.
+            PullTrace.enabled = iosSettings.iosV3Beta && iosSettings.v3PullTrace && v3Allowed
+            v3Settings = iosSettings
+            IosV3Status.beta = iosSettings.iosV3Beta && v3Allowed
+            if (wantsV3 && v3Allowed) {
                 // R29: a stale structural hide from an earlier V2/partial state must not block the v3
                 // visible-only finder before the runtime's first attach pass (the runtime starts inside
                 // the key enter below, and that start already attaches).
@@ -414,7 +437,19 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 settingsRereadAttempt = 0
                 reportIosCapability(ctx, iosSettings.revision)
                 reporter.report(ctx, stage, iosSettings, features.owner)
+                if (v3 != null) scheduleV3Healthy(ctx)
                 return@guard
+            }
+
+            // R31b fix 4: the guard refused this process. The guard's `begin` already logged the trip;
+            // this is the one settings-apply line that names the fallback, and it is skipped entirely
+            // for a beta-off apply (wantsV3 is false) so the frozen dump is unchanged.
+            if (wantsV3 && !v3Allowed) {
+                logOnce.once("settings-ios-v3-guard") {
+                    val line = runCatching { v3CrashGuard(ctx).statusLine() }.getOrNull()
+                        ?: "v3 guard: tripped reason=unknown"
+                    L.w("settings apply: iOS v3 disabled by guard - using V2 ($line)")
+                }
             }
 
             // Leaving the beta (or iOS mode itself) while the key still reports IOS stops the v3 runtime
@@ -764,7 +799,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     beta = { v3Settings?.iosV3Beta == true },
                     clockId = runCatching {
                         RomResources.id(ctx, rom, rom.clockId)
-                    }.getOrDefault(0)
+                    }.getOrDefault(0),
+                    // R31b fix 4: a caught attach-pass throw is counted by the same process guard.
+                    onPathFailure = { reason -> v3CrashGuard(ctx).notePathFailure(reason) }
                 )
                 v3 = runtime
                 runtime
@@ -1077,6 +1114,34 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     }
 
     /**
+     * R31b fix 4: the one crash guard for this process. A settings tick that reaches the v3 branch
+     * calls this many times, but [IosV3CrashGuard.begin]'s started latch makes the decision once for a
+     * beta value (and re-evaluates only when the beta flips), so the process cannot be counted twice.
+     */
+    private fun v3CrashGuard(context: Context): IosV3CrashGuard =
+        v3CrashGuardInstance ?: synchronized(this) {
+            v3CrashGuardInstance
+                ?: IosV3CrashGuard(context).also { v3CrashGuardInstance = it }
+        }
+
+    /** The guard decision, fail-open if the guard itself ever throws (it is built not to). */
+    private fun beginV3Guard(ctx: Context, beta: Boolean): Decision = runCatching {
+        v3CrashGuard(ctx).begin(BuildConfig.VERSION_CODE, beta)
+    }.getOrDefault(Decision.Enabled)
+
+    /**
+     * R31b fix 4: one health note per process, posted after the v3 runtime has actually started and
+     * attached. Surviving [IosV3CrashGuard.HEALTHY_MS] clears the attempt counter; the guard never
+     * clears a tripped guard here.
+     */
+    private fun scheduleV3Healthy(ctx: Context) {
+        if (!v3HealthyScheduled.compareAndSet(false, true)) return
+        handler.postDelayed({
+            L.guard("v3 guard healthy") { v3CrashGuard(ctx).noteHealthy() }
+        }, IosV3CrashGuard.HEALTHY_MS)
+    }
+
+    /**
      * R29: one v3 re-attach/refresh after an existing root callback. Gated on [IosV3Status.active] and
      * guarded against re-entry: reading the HOME root can adopt the bar, whose callback calls this again.
      * No polling and no new timer.
@@ -1087,6 +1152,23 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         try {
             v3?.attachPass()
         } catch (_: Throwable) {
+            // R31b fix 4: a caught throw in the v3 attach path is counted by the crash guard. A
+            // single failure is tolerated; once the guard says stop, drop the runtime so the next
+            // settings apply takes the V2 path instead of repeating the crash.
+            val ctx = app
+            if (ctx != null) {
+                val stillAllowed = runCatching {
+                    v3CrashGuard(ctx).notePathFailure("attach_throw")
+                }.getOrDefault(true)
+                if (!stillAllowed) {
+                    runCatching { v3?.stop() }
+                    v3 = null
+                    IosV3Status.active = false
+                    logOnce.once("v3-guard-attach-stop") {
+                        L.w("v3 guard: attach failure stopped the v3 runtime - V2 takes over next apply")
+                    }
+                }
+            }
         } finally {
             v3AttachRunning = false
         }
@@ -1741,8 +1823,20 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 // off nothing below changes and V2 stays byte-identical.
                 val iosSettings = settings ?: ModuleSettings.DEFAULT
                 v3Settings = iosSettings
-                IosV3Status.beta = iosSettings.iosV3Beta
-                if (iosSettings.iosV3Beta) {
+                // R31b fix 4: the same process-wide guard decision as the live apply. A tripped guard
+                // keeps the saved beta but routes this boot to the V2 path below. Called even when the
+                // beta is off so the guard observes the off state and a later on toggle clears a trip.
+                val guardDecision = beginV3Guard(ctx, iosSettings.iosV3Beta)
+                val v3Allowed = !iosSettings.iosV3Beta || guardDecision == Decision.Enabled
+                IosV3Status.beta = iosSettings.iosV3Beta && v3Allowed
+                if (iosSettings.iosV3Beta && !v3Allowed) {
+                    logOnce.once("boot-ios-v3-guard") {
+                        val line = runCatching { v3CrashGuard(ctx).statusLine() }.getOrNull()
+                            ?: "v3 guard: tripped reason=unknown"
+                        L.w("boot: iOS v3 disabled by guard - using V2 ($line)")
+                    }
+                }
+                if (iosSettings.iosV3Beta && v3Allowed) {
                     // R29: drop any stale structural hide before the runtime starts and attaches.
                     runCatching { IosStructuralBattery.restore() }
                     installHooksOnce()
@@ -1773,6 +1867,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     v3?.refreshTints()
                     applyDuoRegistrations()
                     reportIosCapability(ctx, iosSettings.revision)
+                    if (v3 != null) scheduleV3Healthy(ctx)
                     return@guard
                 }
                 // R7 P4: the native route is activated synchronously on the boot path so the very
@@ -2561,7 +2656,13 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     } else {
                         // R29: v3 owns the structural hide. Undo any stale V2 INVISIBLE so the
                         // visible-only finder can reach the Compose battery host. Idempotent.
-                        runCatching { IosStructuralBattery.restore() }
+                        // R31 fix 1: the restore mutates visibility/LayoutParams; this listener runs
+                        // inside View.layout, so it must not run there.
+                        runCatching {
+                            IosV3LayoutPass.run("structural_restore", "structural_restore") {
+                                IosStructuralBattery.restore()
+                            }
+                        }
                     }
                     // R29: no v3 attach here. This listener fires per shade layout frame, and the
                     // block is an in-row child that tracks the header during the pull; attach only

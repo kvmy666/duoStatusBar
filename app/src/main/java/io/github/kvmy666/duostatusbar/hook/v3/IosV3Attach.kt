@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.RelativeLayout
 import android.widget.TextView
 import io.github.kvmy666.duostatusbar.L
+import java.lang.ref.WeakReference
 import java.util.Locale
 
 /**
@@ -713,6 +714,32 @@ internal object IosV3Inserter {
             )
         }
         val index = row.indexOfChild(block)
+        // R31 fix 1: the foreign-row fallback removes and re-adds the block. Called from a layout
+        // callback that mutation is unsafe, so run the same check one main-loop turn later and only
+        // while the block still belongs to the same row (a replaced/moved block is never touched).
+        if (IosV3LayoutPass.inPass()) {
+            val blockRef = WeakReference(block)
+            val rowRef = WeakReference(row)
+            val batteryRef = WeakReference(battery)
+            IosV3LayoutPass.run(
+                "verify_after_layout",
+                "verify_layout:${System.identityHashCode(block)}"
+            ) {
+                val target = blockRef.get() ?: return@run
+                val parent = rowRef.get() ?: return@run
+                val anchor = batteryRef.get() ?: return@run
+                if (target.parent !== parent || anchor.parent !== parent) return@run
+                verifyAfterLayout(target, parent, anchor)
+            }
+            return IosV3InsertResult(
+                false,
+                IosV3AttachRoute.ROW,
+                "deferred_in_layout",
+                index,
+                false,
+                row
+            )
+        }
         if (block.width > 0 && block.height > 0) {
             return IosV3InsertResult(true, IosV3AttachRoute.ROW, "measured", index, false, row)
         }

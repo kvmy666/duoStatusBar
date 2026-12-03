@@ -437,6 +437,9 @@ internal class IosV3ViewHider(
         Collections.synchronizedMap(WeakHashMap<View, Int>())
     private val logOnce = LogOnce()
 
+    /** R31 fix 1: one deferred reassert key per hider (never shared across surfaces). */
+    private val reassertKey: String = "hide_reassert:${System.identityHashCode(this)}"
+
     /**
      * R30 perf addendum 2: slots previously proven by a measured shrink, per container. A settle that
      * asks for an already-proven slot can skip the reflection apply and the post-proof entirely; a slot
@@ -488,11 +491,10 @@ internal class IosV3ViewHider(
             log(decision, "failed", "airplane_refused", emptyList())
             return IosV3HideOutcome(emptyList(), listOf(failure), failure)
         }
-        if (view.layoutParams == null) {
-            val failure = "${decision.piece}:hold_no_params"
-            log(decision, "failed", "hold_no_params", emptyList())
-            return IosV3HideOutcome(emptyList(), listOf(failure), failure)
-        }
+        // R31b fix 2: the hold never reads or writes the parent's LayoutParams. Writing 0 is
+        // MATCH_CONSTRAINT in a ConstraintLayout, and the 0x0 size is owned by the generic measure
+        // hook ([IosV3MeasureGate]). A view without params is still held by identity; a node that is
+        // not attached simply never proves and stays fail-silent (no throw, stock bar untouched).
         val widthBefore = view.width
         val heightBefore = view.height
         val container = IosV3NodeNames.typeName(view)
@@ -810,6 +812,16 @@ internal class IosV3ViewHider(
 
     /** Re-hides only nodes we already hid that the vendor re-showed; returns how many. */
     fun reassertIfNeeded(): Int {
+        // R31 fix 1: this normally runs from the posted state queue, but guard the visibility mutation
+        // anyway: if a caller reaches it inside a traversal, it runs on the next main-loop turn.
+        var count = 0
+        IosV3LayoutPass.run("hide_reassert", reassertKey) {
+            count = reassertNow()
+        }
+        return count
+    }
+
+    private fun reassertNow(): Int {
         val pending = synchronized(originals) {
             originals.keys.filter { it.visibility != View.GONE }
         }

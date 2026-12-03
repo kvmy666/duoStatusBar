@@ -42,7 +42,13 @@ internal class IosV3Runtime(
      * R31 merge gate 1: test seam for the stock-ink pixel height a view dump cannot carry. Production
      * callers pass nothing, so the resolver still measures the live stock icons.
      */
-    private val stockHeightProvider: () -> Int? = { null }
+    private val stockHeightProvider: () -> Int? = { null },
+    /**
+     * R31b fix 4: called with a stable reason when an attach pass throws. Inert by default so every
+     * existing caller/test keeps its behaviour; DuoHook wires it to the cross-process crash guard.
+     * The callback is invoked defensively, so a throwing consumer cannot take the runtime down.
+     */
+    private val onPathFailure: (String) -> Unit = {}
 ) : ModeRuntime {
 
     override val mode: Mode = Mode.IOS
@@ -60,6 +66,14 @@ internal class IosV3Runtime(
     private var sharedLog: LogOnce = LogOnce()
     private var removal: (() -> Unit)? = null
     private var started: Boolean = false
+
+    /**
+     * R31 fix 1: a pass requested from a layout callback is coalesced into one queued attach pass.
+     * The queued action re-reads [started], so a stop between the request and the main-loop turn
+     * invalidates it.
+     */
+    @Volatile
+    private var attachQueued: Boolean = false
 
     @Synchronized
     override fun start() {
@@ -102,6 +116,9 @@ internal class IosV3Runtime(
         removal?.invoke()
         removal = null
         started = false
+        // R31 fix 1: never let a pass queued from a layout callback run on a stopped runtime.
+        runCatching { IosV3LayoutPass.cancel("runtime_attach") }
+        attachQueued = false
         IosV3Status.reset()
     }
 
@@ -113,6 +130,19 @@ internal class IosV3Runtime(
     @Synchronized
     fun attachPass() {
         if (!started) return
+        // R31 fix 1: DuoHook.addShadeLayoutListener -> refreshKeyguardRoot -> v3Attach reaches this
+        // from inside View.layout. Touching roots there is what the crash dump shows; defer the whole
+        // pass one main-loop turn instead. The key coalesces a burst of layout callbacks into one pass.
+        if (IosV3LayoutPass.inPass()) {
+            attachQueued = true
+            IosV3LayoutPass.run("attach_pass", "runtime_attach") {
+                if (!attachQueued) return@run
+                attachQueued = false
+                if (started) attachPass()
+            }
+            return
+        }
+        attachQueued = false
         try {
             val roots = HashMap<IosV3Surface, ViewGroup>(SURFACES.size)
             for (surface in SURFACES) {
@@ -196,6 +226,7 @@ internal class IosV3Runtime(
                 }
             }
         } catch (_: Throwable) {
+            runCatching { onPathFailure("attach_pass_throw") }
         } finally {
             publishSurfaces()
         }

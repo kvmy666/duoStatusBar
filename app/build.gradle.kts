@@ -63,6 +63,7 @@ android {
         ndk {
             abiFilters += "arm64-v8a"
         }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -170,4 +171,18 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.compose.ui.test.junit4)
+
+    // R31b fix 3: the real-shape layout-pass harness runs the actual parent widgets under Robolectric.
+    // The cached version is used (2.0.1) so the harness does not need a new download.
+    testImplementation("androidx.constraintlayout:constraintlayout:2.0.1")
+
+    // The same harness on the emulator. Cached versions are used because the requested 1.6.2/1.2.1
+    // artifacts are not present in the local Gradle cache.
+    androidTestImplementation("androidx.constraintlayout:constraintlayout:2.0.1")
+    androidTestImplementation("androidx.test:runner:1.5.2")
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
+    // The harness loads the v3 gate/hold classes, whose method signatures reference the Xposed API even
+    // though this test never installs a hook. The app keeps it compile-only; the emulator test APK needs
+    // the stub types on the classpath.
+    androidTestImplementation(libs.xposed.api)
 }

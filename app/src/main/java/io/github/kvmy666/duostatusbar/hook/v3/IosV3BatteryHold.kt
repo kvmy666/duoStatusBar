@@ -7,17 +7,23 @@ import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * R31 fix 1: hold the adopted battery node **and its whole subtree** at 0x0 / INVISIBLE.
+ * R31 fix 1 / R31b fix 2: hold the adopted battery node **and its whole subtree** at 0x0 / INVISIBLE.
  *
  * The keyguard `StatBatteryMeterView#battery` box is 0x0 but its child `battery_icon_view` is VISIBLE
  * at `3,-25-85,26` and draws outside the parent (`.pm/evidence/phone-v3c/sysui-dump.txt:22246,:22252`),
- * so a parent-only hold is incomplete. Every held view therefore becomes `View.INVISIBLE` (never GONE)
- * and the node's layout params become 0x0. The views stay attached and alive so the vendor's battery
- * controllers keep updating them for tint/charging reads.
+ * so a parent-only hold is incomplete. Every held view therefore becomes `View.INVISIBLE` (never GONE).
+ * The views stay attached and alive so the vendor's battery controllers keep updating them for
+ * tint/charging reads.
  *
- * Only exact instances are held (identity set), never a class of views. The original layout params and
- * visibility are restored on release. A vendor layout/visibility restore is re-zeroed once by an
- * `OnLayoutChangeListener`; a guard prevents a re-entrant loop.
+ * R31b: this class never writes `LayoutParams` width/height. Writing `0` is not a 0x0 hold — in a
+ * `ConstraintLayout` it means `MATCH_CONSTRAINT`, so the QS battery measured 86x56 and the hold logged
+ * `reason=not_zero` (`phone-r31/m.txt:8175`). The node's measured size is pinned to 0x0 by
+ * [IosV3MeasureGate] (a generic `View.measure` hook), while the saved layout params stay untouched and
+ * are never structurally swapped back on release (`crash.txt:277-330`).
+ *
+ * Only exact instances are held (identity set), never a class of views. The original visibility is
+ * restored on release; the measure and draw gates are unregistered. A vendor visibility restore is
+ * re-hidden once by an `OnLayoutChangeListener`; a guard prevents a re-entrant loop.
  *
  * `visibleDescendants` counts the held descendants that are VISIBLE with a positive on-screen area and
  * whose ancestors *below* the node are visible. The node itself is deliberately excluded: the node is
@@ -25,36 +31,36 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal class IosV3BatteryHold {
 
-    private class Original(
-        val width: Int,
-        val height: Int,
-        val hasParams: Boolean,
-        val visibility: Int
-    )
+    private class Original(val visibility: Int)
 
     private class Entry(
         val node: View,
         val originals: MutableMap<View, Original>,
-        val listener: View.OnLayoutChangeListener,
+        val listener: View.OnLayoutChangeListener
+    ) {
+        @Volatile
         var reapplied: Boolean = false
-    )
+    }
 
     private val held: MutableMap<View, Entry> =
         Collections.synchronizedMap(WeakHashMap<View, Entry>())
 
     /**
-     * Records every view in [view]'s subtree, zeroes the node's layout params, makes the whole subtree
-     * INVISIBLE, registers it with the draw gate and re-applies once if the vendor restores it.
+     * Records every view in [view]'s subtree, makes the whole subtree INVISIBLE, registers it with the
+     * measure and draw gates and re-applies once if the vendor restores visibility. Layout params are
+     * never read for a size check and never written.
      */
     fun hold(view: View) {
         if (synchronized(held) { held.containsKey(view) }) return
-        if (view.layoutParams == null) return
         val entry = Entry(view, LinkedHashMap(), reapplyListener(view))
         synchronized(held) { held[view] = entry }
         applyHold(entry)
     }
 
-    /** Restores each view's exact original params/visibility; idempotent. */
+    /**
+     * Restores each view's exact original visibility and unregisters both gates; idempotent. The
+     * saved layout params are not rewritten: this class never changed them.
+     */
     fun release(view: View) {
         val entry = synchronized(held) { held.remove(view) } ?: return
         val views = entry.originals.keys.toList()
@@ -62,21 +68,12 @@ internal class IosV3BatteryHold {
             runCatching { heldView.removeOnLayoutChangeListener(entry.listener) }
         }
         for ((heldView, original) in entry.originals) {
-            if (original.hasParams) {
-                val params = heldView.layoutParams
-                if (params != null &&
-                    (params.width != original.width || params.height != original.height)
-                ) {
-                    params.width = original.width
-                    params.height = original.height
-                    runCatching { heldView.layoutParams = params }
-                }
-            }
             if (heldView.visibility != original.visibility) {
                 runCatching { heldView.visibility = original.visibility }
             }
         }
         IosV3DrawGate.unregister(views)
+        IosV3MeasureGate.unregister(views)
         runCatching { view.requestLayout() }
     }
 
@@ -105,7 +102,7 @@ internal class IosV3BatteryHold {
         val entry = held[view] ?: return 0
         if (refresh) {
             // R31 review fix 2: the subtree is live. A vendor battery that adds a child after the hold
-            // must be adopted (saved, made INVISIBLE, draw-gated, listener attached) before the count.
+            // must be adopted (saved, made INVISIBLE, gated, listener attached) before the count.
             this.refresh(entry)
         }
         var count = 0
@@ -180,7 +177,11 @@ internal class IosV3BatteryHold {
             if (!done.compareAndSet(false, true)) return
             runCatching { view.removeOnLayoutChangeListener(this) }
             val nodeZero = view.width == 0 && view.height == 0
-            val visible = runCatching { visibleDescendants(view) }.getOrDefault(0)
+            // R31b: `check` also runs from onLayoutChange, i.e. INSIDE the parent's layout pass.
+            // Adopting a live child there writes visibility/listeners/gates mid-layout and re-enters
+            // layout (the ConstraintLayout NPE). Read-only snapshot; adoption stays on the posted and
+            // public proof paths, which run outside layout.
+            val visible = runCatching { visibleDescendants(view, refresh = false) }.getOrDefault(0)
             runCatching { callback(nodeZero, visible) }
         }
     }
@@ -194,21 +195,15 @@ internal class IosV3BatteryHold {
 
     /**
      * R31 review fix 2: adopt every view currently in the subtree that the hold has not seen yet.
-     * The original params/visibility are saved, the view is made INVISIBLE, registered with the draw
-     * gate and given the re-apply listener. Called before every proof and on every apply, so a child a
-     * vendor adds after the hold is still counted, hidden and released exactly.
+     * The original visibility is saved, the view is made INVISIBLE, registered with the measure and
+     * draw gates and given the re-apply listener. Called before every proof and on every apply, so a
+     * child a vendor adds after the hold is still counted, hidden and released exactly.
      */
     private fun refresh(entry: Entry): List<View> = synchronized(held) {
         val added = ArrayList<View>(4)
         walkLive(entry.node) { view ->
             if (!entry.originals.containsKey(view)) {
-                val params = view.layoutParams
-                entry.originals[view] = Original(
-                    width = params?.width ?: 0,
-                    height = params?.height ?: 0,
-                    hasParams = params != null,
-                    visibility = view.visibility
-                )
+                entry.originals[view] = Original(visibility = view.visibility)
                 added += view
                 runCatching { view.addOnLayoutChangeListener(entry.listener) }
                 if (view.visibility != View.INVISIBLE) {
@@ -216,24 +211,24 @@ internal class IosV3BatteryHold {
                 }
             }
         }
-        if (added.isNotEmpty()) IosV3DrawGate.register(added)
+        if (added.isNotEmpty()) {
+            IosV3DrawGate.register(added)
+            IosV3MeasureGate.register(added)
+        }
         added
     }
 
     private fun applyHold(entry: Entry) {
         refresh(entry)
-        val params = entry.node.layoutParams
-        if (params != null && (params.width != 0 || params.height != 0)) {
-            params.width = 0
-            params.height = 0
-            runCatching { entry.node.layoutParams = params }
-            runCatching { entry.node.requestLayout() }
-        }
         for (heldView in entry.originals.keys) {
             if (heldView.visibility != View.INVISIBLE) {
                 runCatching { heldView.visibility = View.INVISIBLE }
             }
         }
+        // Trigger one measure so the gate can pin the node (and the adopted subtree) to 0x0. The
+        // visibility change usually requests this already; the explicit request covers a node that
+        // was already INVISIBLE when the hold started.
+        runCatching { entry.node.requestLayout() }
     }
 
     private fun visibleBetween(descendant: View, node: View): Boolean {
@@ -249,18 +244,25 @@ internal class IosV3BatteryHold {
     /**
      * "Once" re-apply: the vendor restoring the node size or any held view's visibility is answered
      * with one more zero/INVISIBLE pass, and the flag stops a loop if the vendor insists again.
+     *
+     * R31b: this callback fires INSIDE a parent layout pass. Writing layout params or starting fresh
+     * adoption here re-enters layout and crashed `ConstraintLayout` with a `View.getLayoutParams()`
+     * NPE (`crash.txt:277-330`). Mark the entry and defer the actual re-apply to the next frame; the
+     * queued action re-checks that the same entry is still held before touching anything.
      */
     private fun reapplyListener(node: View): View.OnLayoutChangeListener =
         View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             val entry = synchronized(held) { held[node] } ?: return@OnLayoutChangeListener
             if (entry.reapplied || !needsReapply(entry)) return@OnLayoutChangeListener
             entry.reapplied = true
-            applyHold(entry)
+            IosV3LayoutPass.run("battery_reapply", "battery_reapply:${System.identityHashCode(node)}") {
+                val current = synchronized(held) { held[node] }
+                if (current === entry) applyHold(current)
+            }
         }
 
     private fun needsReapply(entry: Entry): Boolean {
-        val params = entry.node.layoutParams
-        if (params != null && (params.width != 0 || params.height != 0)) return true
+        if (entry.node.width != 0 || entry.node.height != 0) return true
         return entry.originals.keys.any { it.visibility != View.INVISIBLE }
     }
 }

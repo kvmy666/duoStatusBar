@@ -3,6 +3,7 @@ package io.github.kvmy666.duostatusbar.hook.v3
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -25,6 +26,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -530,6 +532,8 @@ class IosV3RuntimeTest {
         runtime.start()
         layout(shadeRow)
         layout(qsRow)
+        // R31 fix 1 defers a placement mutation raised inside View.layout to the next main-loop turn.
+        shadowOf(Looper.getMainLooper()).idle()
 
         val density = context.resources.displayMetrics.density
         assertEquals(10f * density, shadeRow.translationX, 0.5f)

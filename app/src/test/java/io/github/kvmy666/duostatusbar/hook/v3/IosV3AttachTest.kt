@@ -23,7 +23,19 @@ import org.robolectric.annotation.Config
  * Local stand-ins with the exact System UI simple names the finder matches by shape. They only exist
  * in the test source set: production code never compiles against a vendor class.
  */
-internal class BatteryMeterView(context: Context) : View(context)
+internal class BatteryMeterView(context: Context) : View(context) {
+    /**
+     * R31b: the production hold pins size through the `View.measure` hook, which cannot install
+     * under Robolectric. Mirror the hook's identity rule so a held fake measures 0x0 like the device.
+     */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (IosV3MeasureGate.shouldZero(this)) {
+            setMeasuredDimension(0, 0)
+            return
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+}
 
 /** `.pm/out-r28/attach-points.md` §2/§12: this container lays out only its own children. */
 internal class MiuiStatusBatteryContainer(context: Context) : ViewGroup(context) {

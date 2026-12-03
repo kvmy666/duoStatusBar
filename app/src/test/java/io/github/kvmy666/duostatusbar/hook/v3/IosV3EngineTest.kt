@@ -155,6 +155,11 @@ class IosV3EngineTest {
         engine?.stop()
         engine = null
         ModeKeyController.resetForTest()
+        // R31b fix 2: the hold registers identities with the process-wide gates; clear both so a
+        // leftover identity can never leak into the next test.
+        IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
+        IosV3LayoutPass.resetForTest()
     }
 
     private fun raw(
@@ -439,10 +444,12 @@ class IosV3EngineTest {
         val index = row.indexOfChild(battery) + 1
         val block = row.getChildAt(index) as IosBlockView
         assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
-        // R31 fix 1: the battery subtree is held at 0x0 and INVISIBLE; wifi/data keep the view hide.
+        // R31 fix 1 / R31b fix 2: the battery subtree is held INVISIBLE; the measure gate owns the 0x0
+        // size, so the stock layout params are never rewritten. wifi/data keep the view hide.
         assertEquals(View.INVISIBLE, battery.visibility)
-        assertEquals(0, battery.layoutParams.width)
-        assertEquals(0, battery.layoutParams.height)
+        assertEquals("the hold keeps the stock width", 64, battery.layoutParams.width)
+        assertEquals("the hold keeps the stock height", 53, battery.layoutParams.height)
+        assertTrue("the held battery is measure-gated", IosV3MeasureGate.shouldZero(battery))
         assertEquals(View.GONE, wifi.visibility)
         assertEquals(View.GONE, data.visibility)
 
@@ -475,7 +482,8 @@ class IosV3EngineTest {
         engine.stop()
 
         assertEquals(View.VISIBLE, battery.visibility)
-        assertEquals("stop restores the stock battery width", 64, battery.layoutParams.width)
+        assertEquals("stop keeps the stock battery width", 64, battery.layoutParams.width)
+        assertFalse("stop releases the measure gate", IosV3MeasureGate.shouldZero(battery))
         assertEquals(View.VISIBLE, wifi.visibility)
         assertEquals(View.VISIBLE, data.visibility)
         assertNull(block.parent)
@@ -577,14 +585,17 @@ class IosV3EngineTest {
 
         val block = row.getChildAt(row.indexOfChild(compose) + 1)
         assertTrue(block is IosBlockView)
-        // R31 fix 1: the Compose battery subtree is held at 0x0 and INVISIBLE, never GONE.
+        // R31 fix 1 / R31b fix 2: the Compose battery host is held INVISIBLE; the measure gate owns
+        // the 0x0 size and the host's layout params stay untouched.
         assertEquals(View.INVISIBLE, compose.visibility)
-        assertEquals(0, compose.layoutParams.width)
-        assertEquals(0, compose.layoutParams.height)
+        assertEquals(80, compose.layoutParams.width)
+        assertEquals(34, compose.layoutParams.height)
+        assertTrue("the Compose host is measure-gated", IosV3MeasureGate.shouldZero(compose))
 
         engine.stop()
         assertEquals(View.VISIBLE, compose.visibility)
         assertEquals(80, compose.layoutParams.width)
+        assertFalse("stop releases the measure gate", IosV3MeasureGate.shouldZero(compose))
         assertEquals(2, row.childCount)
     }
 
@@ -622,9 +633,9 @@ class IosV3EngineTest {
     }
 
     // A state push must not write visibility on our held battery: the lifecycle keeps the stored node,
-    // the hold keeps it INVISIBLE at 0x0, and no visibility write happens.
+    // the hold keeps it INVISIBLE and measure-gated, and no visibility write happens.
     @Test
-    fun `a state push keeps our held battery at zero and writes no visibility`() {
+    fun `a state push keeps our held battery gated and writes no visibility`() {
         val gateway = FakeGateway(raw())
         val engine = build(gateway, prover = { true })
         enterIos()
@@ -639,6 +650,9 @@ class IosV3EngineTest {
         icons.layout(0, 0, 53, 53)
         battery.layout(0, 0, 64, 53)
         data.layout(0, 0, 8, 8)
+        // Default LinearLayout params: the hold must leave exactly this instance untouched.
+        val widthBefore = battery.layoutParams.width
+        val heightBefore = battery.layoutParams.height
 
         L.clearRecentForTest()
         assertTrue(engine.start())
@@ -646,7 +660,9 @@ class IosV3EngineTest {
         val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
         block.layout(0, 0, block.layoutParams.width, block.layoutParams.height)
         assertEquals(View.INVISIBLE, battery.visibility)
-        assertEquals(0, battery.layoutParams.width)
+        assertEquals("the hold keeps the stock width", widthBefore, battery.layoutParams.width)
+        assertEquals("the hold keeps the stock height", heightBefore, battery.layoutParams.height)
+        assertTrue("the held battery is measure-gated", IosV3MeasureGate.shouldZero(battery))
 
         battery.visibilityWrites = 0
         gateway.raw = raw(level = 79)
@@ -657,7 +673,8 @@ class IosV3EngineTest {
 
         assertEquals(0, battery.visibilityWrites)
         assertEquals(View.INVISIBLE, battery.visibility)
-        assertEquals(0, battery.layoutParams.width)
+        assertEquals(widthBefore, battery.layoutParams.width)
+        assertTrue("the push keeps the identity gate", IosV3MeasureGate.shouldZero(battery))
         assertEquals(row.indexOfChild(battery) + 1, row.indexOfChild(block))
         assertEquals(row, block.parent)
         val log = L.recentText()
@@ -667,6 +684,8 @@ class IosV3EngineTest {
         assertTrue(log, log.contains("reason=attached"))
         assertTrue(log, log.contains("verdict=ok"))
         assertFalse(log, log.contains("verify:"))
+        engine.stop()
+        assertFalse("stop releases the measure gate", IosV3MeasureGate.shouldZero(battery))
     }
 
     // A vendor row replacement: verify adopts row B, and the engine must rebind the node, watchers and
@@ -703,6 +722,8 @@ class IosV3EngineTest {
         rowB.layout(0, 0, 125, 53)
         batteryB.layout(0, 0, 64, 53)
         dataB.layout(0, 0, 8, 8)
+        val batteryBWidth = batteryB.layoutParams.width
+        val batteryBHeight = batteryB.layoutParams.height
 
         L.clearRecentForTest()
         gateway.raw = raw(level = 79)
@@ -724,7 +745,9 @@ class IosV3EngineTest {
         assertEquals(rowB.indexOfChild(batteryB) + 1, rowB.indexOfChild(newBlock))
         assertNull(oldBlock.parent)
         assertEquals(View.INVISIBLE, batteryB.visibility)
-        assertEquals("the new row's battery is held at zero", 0, batteryB.layoutParams.width)
+        assertEquals("the new row's battery keeps its width", batteryBWidth, batteryB.layoutParams.width)
+        assertEquals("the new row's battery keeps its height", batteryBHeight, batteryB.layoutParams.height)
+        assertTrue("the new row's battery is measure-gated", IosV3MeasureGate.shouldZero(batteryB))
 
         newBlock.layout(0, 0, newBlock.layoutParams.width, newBlock.layoutParams.height)
         gateway.raw = raw(level = 78)
@@ -734,10 +757,11 @@ class IosV3EngineTest {
         assertTrue(log, log.contains("battery=ReplacedBatteryMeterView"))
         assertTrue(log, log.contains("verdict=ok"))
         engine.stop()
+        assertFalse("stop releases the new row's gate", IosV3MeasureGate.shouldZero(batteryB))
     }
 
     // A row change where the old row survives (its ancestor hidden) must not restore the old stock
-    // battery: both batteries stay held at 0x0 and exactly one block remains (C9).
+    // battery: both batteries stay held, measure-gated and exactly one block remains (C9).
     @Test
     fun `a surviving old row does not restore its stock battery on a row change`() {
         val gateway = FakeGateway(raw())
@@ -751,11 +775,15 @@ class IosV3EngineTest {
         root.layout(0, 0, 300, 100)
         rowA.layout(0, 0, 125, 53)
         batteryA.layout(0, 0, 64, 53)
+        val batteryAWidth = batteryA.layoutParams.width
+        val batteryAHeight = batteryA.layoutParams.height
 
         assertTrue(engine.start())
         assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, root, batteryA))
         assertEquals(View.INVISIBLE, batteryA.visibility)
-        assertEquals(0, batteryA.layoutParams.width)
+        assertEquals("the hold keeps the old battery width", batteryAWidth, batteryA.layoutParams.width)
+        assertEquals("the hold keeps the old battery height", batteryAHeight, batteryA.layoutParams.height)
+        assertTrue(IosV3MeasureGate.shouldZero(batteryA))
 
         // Row A still exists but is hidden, so the visible finder picks row B.
         rowA.visibility = View.GONE
@@ -765,19 +793,26 @@ class IosV3EngineTest {
         root.addView(rowB)
         rowB.layout(0, 0, 125, 53)
         batteryB.layout(0, 0, 64, 53)
+        val batteryBWidth = batteryB.layoutParams.width
+        val batteryBHeight = batteryB.layoutParams.height
 
         gateway.raw = raw(level = 79)
         gateway.trigger()
 
         assertEquals(View.INVISIBLE, batteryA.visibility)
-        assertEquals(0, batteryA.layoutParams.width)
+        assertEquals(batteryAWidth, batteryA.layoutParams.width)
+        assertTrue("the old row's battery stays gated", IosV3MeasureGate.shouldZero(batteryA))
         assertEquals(View.INVISIBLE, batteryB.visibility)
-        assertEquals(0, batteryB.layoutParams.width)
+        assertEquals("the new row's battery keeps its width", batteryBWidth, batteryB.layoutParams.width)
+        assertEquals("the new row's battery keeps its height", batteryBHeight, batteryB.layoutParams.height)
+        assertTrue("the new row's battery is measure-gated", IosV3MeasureGate.shouldZero(batteryB))
         val blocks = mutableListOf<IosBlockView>()
         collectBlocks(root, blocks)
         assertEquals(1, blocks.size)
         assertEquals(rowB, blocks.single().parent)
         engine.stop()
+        assertFalse("stop releases the old row's gate", IosV3MeasureGate.shouldZero(batteryA))
+        assertFalse("stop releases the new row's gate", IosV3MeasureGate.shouldZero(batteryB))
     }
 
     // A detached block must not make attach report the idempotent Attached while the stock battery
@@ -791,6 +826,8 @@ class IosV3EngineTest {
         row.addView(battery)
         row.layout(0, 0, 64, 53)
         battery.layout(0, 0, 64, 53)
+        val widthBefore = battery.layoutParams.width
+        val heightBefore = battery.layoutParams.height
 
         assertTrue(engine.start())
         assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
@@ -806,9 +843,12 @@ class IosV3EngineTest {
         assertNotSame(first, blocks.single())
         assertSame(row, blocks.single().parent)
         assertEquals(View.INVISIBLE, battery.visibility)
-        assertEquals(0, battery.layoutParams.width)
+        assertEquals("the re-attach keeps the stock width", widthBefore, battery.layoutParams.width)
+        assertEquals("the re-attach keeps the stock height", heightBefore, battery.layoutParams.height)
+        assertTrue(IosV3MeasureGate.shouldZero(battery))
         assertTrue(engine.snapshot().attached)
         engine.stop()
+        assertFalse("stop releases the measure gate", IosV3MeasureGate.shouldZero(battery))
     }
 
     // data is the data-type leaf and is not an IOS_OWNED blacklist slot: a BLACKLIST complement for it
@@ -1347,7 +1387,7 @@ class IosV3EngineTest {
     @Test
     fun `attach proves ignored slots for wifi and mobile and holds the battery`() {
         // R30 fix 1+2: wifi/mobile route through the container's own mIgnoredSlots; the battery is held
-        // at 0x0 (VISIBLE, never GONE) so its controllers keep updating. Evidence: oos16
+        // INVISIBLE by the measure gate (never GONE) so its controllers keep updating. Evidence: oos16
         // StatusIconContainer.onMeasure L278 and updateStates L415-416, and the 190 vs 108 px dump.
         val engine = build(prover = { true })
         enterIos()
@@ -1385,8 +1425,9 @@ class IosV3EngineTest {
             log.contains("hide=battery:hold,wifi:ignored_slots,mobile:ignored_slots,data:view")
         )
         assertEquals(View.INVISIBLE, battery.visibility)
-        assertEquals("the battery is held at zero width", 0, battery.layoutParams.width)
-        assertEquals("the battery is held at zero height", 0, battery.layoutParams.height)
+        assertEquals("the hold keeps the stock width", 64, battery.layoutParams.width)
+        assertEquals("the hold keeps the stock height", 53, battery.layoutParams.height)
+        assertTrue("the held battery is measure-gated", IosV3MeasureGate.shouldZero(battery))
         assertTrue(container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
         assertTrue(container.mIgnoredSlots.contains("alarm_clock"))
         assertEquals("the ignored slots shrink the container", 108, container.width)
@@ -1396,8 +1437,9 @@ class IosV3EngineTest {
 
         engine.stop()
 
-        assertEquals("stop restores the stock battery width", 64, battery.layoutParams.width)
-        assertEquals("stop restores the stock battery height", 53, battery.layoutParams.height)
+        assertEquals("stop keeps the stock battery width", 64, battery.layoutParams.width)
+        assertEquals("stop keeps the stock battery height", 53, battery.layoutParams.height)
+        assertFalse("stop releases the measure gate", IosV3MeasureGate.shouldZero(battery))
         assertEquals(View.VISIBLE, battery.visibility)
         assertEquals(View.VISIBLE, wifi.visibility)
         assertEquals(View.VISIBLE, mobile.visibility)
@@ -1774,7 +1816,9 @@ class IosV3EngineTest {
         L.clearRecentForTest()
         assertTrue(engine.start())
         assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
-        // Apply the 0x0 hold and trigger a real layout-pass proof (unit-test views have no window).
+        assertTrue("the held battery is measure-gated", IosV3MeasureGate.shouldZero(battery))
+        // Apply the 0x0 measured size and trigger a real layout-pass proof (unit-test views have no
+        // window, so the production measure gate cannot run; this models its 0x0 measured pass).
         battery.layout(0, 0, 0, 0)
 
         val log = L.recentText()
@@ -1791,6 +1835,7 @@ class IosV3EngineTest {
         assertEquals(1, blocks.size)
         assertNotNull(blocks.single().parent)
         engine.stop()
+        assertFalse("stop releases the measure gate", IosV3MeasureGate.shouldZero(battery))
     }
 
     @Test
@@ -1811,7 +1856,7 @@ class IosV3EngineTest {
         L.clearRecentForTest()
         assertTrue(engine.start())
         assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
-        // The vendor keeps the stock box despite the 0x0 params: the proof must fail and roll back.
+        // The vendor keeps the stock box nonzero despite the hold: the proof must fail and roll back.
         battery.layout(0, 0, 86, 63)
 
         val blocks = mutableListOf<IosBlockView>()
@@ -1822,6 +1867,7 @@ class IosV3EngineTest {
         assertEquals("the stock battery is restored whole", View.VISIBLE, battery.visibility)
         assertEquals(64, battery.layoutParams.width)
         assertEquals(53, battery.layoutParams.height)
+        assertFalse("the rollback releases the measure gate", IosV3MeasureGate.shouldZero(battery))
         assertTrue(
             L.recentText(),
             L.recentText().contains(
@@ -1829,6 +1875,106 @@ class IosV3EngineTest {
                     "visibleDescendants=0"
             )
         )
+    }
+
+    // R31b review major: the exact crash path (`ProofWaiter` -> `onBatteryHoldFailed` ->
+    // `detachAttachment` inside `View.layout`). The ProofWaiter is one-shot and removes itself on the
+    // first layout callback, so this test deliberately keeps the attach-time waiter pending: proving a
+    // 0x0 layout first would consume it and leave no failure listener for the deferred path. The
+    // failure below is `nodeZero=false` with `visibleDescendants=0`, i.e. the node size, not a child.
+    @Test
+    fun `the hold-failure teardown is deferred while the parent is in layout`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val wifi = fakeWifi(inkPx = 38, boxPx = 63)
+        val battery = BatteryMeterView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
+        row.addView(wifi)
+        row.addView(battery)
+        row.layout(0, 0, 125, 53)
+        wifi.layout(0, 0, 20, 63)
+        battery.layout(0, 0, 64, 53)
+        val params = battery.layoutParams
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+        assertNotNull("the block is present after attach", block.parent)
+        assertTrue("the surface is attached while the hold proof is pending", engine.snapshot().attached)
+        assertTrue("the pending hold is measure-gated", IosV3MeasureGate.shouldZero(battery))
+
+        L.clearRecentForTest()
+        IosV3LayoutPass.forceInPassForTest(true)
+        try {
+            // The live ProofWaiter fires from this layout callback with the node still nonzero.
+            battery.layout(0, 0, 86, 63)
+
+            assertSame("the block must survive inside the layout pass", row, block.parent)
+            val during = engine.snapshot()
+            assertTrue("teardown is deferred until the pass ends", during.attached)
+            assertEquals("hold_unproven", during.reason)
+            assertTrue(
+                "the failed hold is recorded: ${during.hideFailures}",
+                during.hideFailures.contains("battery:hold_unproven")
+            )
+            assertTrue(
+                "the failure must be nodeZero=false, not a visible child: ${L.recentText()}",
+                L.recentText().contains(
+                    "v3 hide: surface=home piece=battery route=hold state=failed reason=not_zero " +
+                        "visibleDescendants=0"
+                )
+            )
+        } finally {
+            // Leave the traversal flag false before the queued teardown is allowed to run.
+            IosV3LayoutPass.forceInPassForTest(false)
+        }
+
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        assertNull("the queued teardown removes the block after the pass", block.parent)
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertSame("the teardown never replaces the stock params", params, battery.layoutParams)
+        assertEquals("the stock width is restored", 64, battery.layoutParams.width)
+        assertEquals("the stock height is restored", 53, battery.layoutParams.height)
+        assertFalse("the teardown releases the measure gate", IosV3MeasureGate.shouldZero(battery))
+        val after = engine.snapshot()
+        assertFalse("the surface rolls back after the deferred teardown", after.attached)
+        assertEquals("hold_unproven", after.reason)
+    }
+
+    // R31b fix 2 regression: the hold must not encode the 0x0 size in the parent's LayoutParams. On a
+    // plain LinearLayout the stock params instance stays the same and only the measure-gate identity
+    // owns the 0x0 measured size. (A real ConstraintLayout fixture is owned by the harness agent; this
+    // locks the generic LinearLayout contract.)
+    @Test
+    fun `a LinearLayout battery keeps its params instance and is only measure-gated`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val battery = BatteryMeterView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
+        row.addView(battery)
+        row.layout(0, 0, 125, 53)
+        battery.layout(0, 0, 64, 53)
+        val params = battery.layoutParams
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+
+        assertSame("the hold never re-creates the row params", params, battery.layoutParams)
+        assertEquals("the row params keep the stock width", 64, params.width)
+        assertEquals("the row params keep the stock height", 53, params.height)
+        assertEquals(View.INVISIBLE, battery.visibility)
+        assertTrue("the identity gate owns the 0x0 size", IosV3MeasureGate.shouldZero(battery))
+
+        engine.stop()
+        assertSame("stop keeps the same params instance", params, battery.layoutParams)
+        assertEquals(64, params.width)
+        assertEquals(53, params.height)
+        assertFalse("stop releases the measure gate", IosV3MeasureGate.shouldZero(battery))
     }
 
     private fun count(text: String, needle: String): Int {

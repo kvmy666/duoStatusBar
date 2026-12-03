@@ -235,6 +235,17 @@ internal class IosV3Engine(
     private var creations: Int = 0
 
     /**
+     * R31 fix 1: every attach invalidates a teardown queued by an older attach, so a deferred
+     * `detachAttachment` can never remove the block of a newer attach.
+     */
+    @Volatile
+    private var attachGeneration: Int = 0
+
+    /** The one queued teardown key for this engine surface (unique per live engine instance). */
+    private val detachKey: String =
+        "v3_detach:${surface.name}:${System.identityHashCode(this)}"
+
+    /**
      * Builds the runtime only in [Mode.IOS]. Returns false (with one refusal line) in every other mode;
      * it never throws into System UI. A second call while active is a no-op success.
      */
@@ -251,6 +262,10 @@ internal class IosV3Engine(
         // R31 fix 1: the draw gate is a process-wide, identity-only safety net for held subtrees. A
         // failed install is contained inside install() and the 0x0/INVISIBLE hold still applies.
         runCatching { IosV3DrawGate.install(systemUiClassLoader) }
+        // R31 fix 1: the measure gate and the layout-pass observer keep every tree mutation out of a
+        // traversal; a failed install is contained inside install() and the engine keeps running.
+        runCatching { IosV3MeasureGate.install(systemUiClassLoader) }
+        runCatching { IosV3LayoutPass.install(systemUiClassLoader) }
 
         val stateSource = source ?: IosV3StateSource(
             gatewayFactory(),
@@ -295,7 +310,12 @@ internal class IosV3Engine(
         val stateSource = source
         source = null
         runCatching { stateSource?.stop() }
-        runCatching { detachAttachment() }
+        // R31 fix 1: stop must leave nothing alive. Invalidate a teardown queued by a hold failure and
+        // tear down synchronously here instead of posting it (a stop may itself be reached from a
+        // callback). detachAttachmentNow is idempotent; the fields it clears are reset below too.
+        attachGeneration++
+        runCatching { IosV3LayoutPass.cancel(detachKey) }
+        runCatching { detachAttachmentNow() }
         val hideController = hide
         hide = null
         hideActive = false
@@ -635,6 +655,9 @@ internal class IosV3Engine(
         }
         val blockView = block as? IosBlockView
         blockView?.setBlock(state, metrics, lowThreshold, percentInside)
+        // R31 fix 1: this attach now owns the tree. A teardown queued by an older attach (a hold
+        // failure inside the previous layout pass) sees a stale generation and does not remove it.
+        attachGeneration++
         view = blockView
         attached = true
         attachedSurface = surface
@@ -984,10 +1007,26 @@ internal class IosV3Engine(
     }
 
     /**
+     * R31 fix 1: teardown reached from a layout callback (a failed battery hold) must not remove the
+     * block inside `View.layout`; that is the `ConstraintLayout.onLayout` NPE. Outside a traversal the
+     * action runs now, preserving the synchronous teardown; inside one it is queued once for the next
+     * main-loop turn. A teardown queued by an older attach is a no-op after a newer attach.
+     */
+    private fun detachAttachment() {
+        val generation = attachGeneration
+        IosV3LayoutPass.run("detach_attachment", detachKey) {
+            detachAttachmentNow(generation)
+        }
+    }
+
+    /**
      * Drops the attached block and every listener without touching the source or the hide controller.
      * Each step is isolated so one throwing field cannot block the rest of the teardown.
      */
-    private fun detachAttachment() {
+    @Synchronized
+    private fun detachAttachmentNow(expectedGeneration: Int = -1) {
+        // A queued teardown must never drop a block a newer attach installed.
+        if (expectedGeneration >= 0 && expectedGeneration != attachGeneration) return
         runCatching { rowWatcher?.detach() }
         rowWatcher = null
         runCatching { tintReceiver?.detach() }

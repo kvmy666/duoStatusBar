@@ -260,6 +260,8 @@ internal class IosV3PlacementApplier(
         val entries = stored.entries.map { it.key to it.value }
         stored.clear()
         for ((view, original) in entries) {
+            // R31 fix 1: restore cancels mutations a layout callback queued for the removed block.
+            IosV3LayoutPass.cancel(placementKey(original))
             clearListener(view, original)
             val lp = view.layoutParams as? ViewGroup.MarginLayoutParams ?: continue
             lp.marginStart = original.startMargin
@@ -292,24 +294,9 @@ internal class IosV3PlacementApplier(
                     finish(block, original, pending, Route.MARGIN, current - pending.baselineX)
                     return
                 }
-                val measured = current - pending.baselineX
-                logFailure(pending, measured, "failed", "margin_delta")
-                val lp = block.layoutParams as? ViewGroup.MarginLayoutParams
-                if (lp == null) {
-                    finish(block, original, pending, Route.FAILED, measured, "no_margin")
-                    return
-                }
-                // Undo the margin and move the whole row instead: the block and its linked siblings
-                // follow the same px, so their gaps are preserved.
-                restoreMargins(lp, original)
-                original.row.translationX = original.rowTranslationX + pending.targetPx
-                pending.phase = PHASE_FALLBACK
-                val after = block.onScreenX()
-                if (abs(after - pending.expectedAbsoluteX) <= 1) {
-                    finish(block, original, pending, Route.ROW_TRANSLATION, after - pending.baselineX)
-                } else {
-                    runCatching { original.row.requestLayout() }
-                }
+                // R31 fix 1: the margin/row-translation fallback mutates the tree. From an
+                // OnLayoutChangeListener that is inside View.layout, so it runs a frame later.
+                applyFallbackDeferred(block, original, pending)
             }
             PHASE_FALLBACK -> {
                 if (onExpected) {
@@ -331,6 +318,52 @@ internal class IosV3PlacementApplier(
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * R31 fix 1: queues the fallback mutation for the next main-loop turn when [verify] is reached
+     * from a layout pass. The key is idempotent per stored block; [clearListener]/[restore] cancel it,
+     * and the queued action re-checks that the request is still the live one.
+     */
+    private fun applyFallbackDeferred(block: View, original: Stored, pending: Pending) {
+        val blockRef = WeakReference(block)
+        val stateRef = WeakReference(original)
+        val pendingRef = WeakReference(pending)
+        IosV3LayoutPass.run("placement_fallback", placementKey(original)) {
+            val target = blockRef.get() ?: return@run
+            val state = stateRef.get() ?: return@run
+            val request = pendingRef.get() ?: return@run
+            if (stored[target] !== state || state.pending !== request) return@run
+            fallbackToRowTranslation(target, state, request)
+        }
+    }
+
+    /** Undo the ignored margin and move the whole row by the requested px (deferred safe point). */
+    private fun fallbackToRowTranslation(block: View, original: Stored, pending: Pending) {
+        val current = block.onScreenX()
+        // The margin may have settled onto the requested position between the two frames.
+        if (abs(current - pending.expectedAbsoluteX) <= 1) {
+            finish(block, original, pending, Route.MARGIN, current - pending.baselineX)
+            return
+        }
+        val measured = current - pending.baselineX
+        logFailure(pending, measured, "failed", "margin_delta")
+        val lp = block.layoutParams as? ViewGroup.MarginLayoutParams
+        if (lp == null) {
+            finish(block, original, pending, Route.FAILED, measured, "no_margin")
+            return
+        }
+        // Undo the margin and move the whole row instead: the block and its linked siblings
+        // follow the same px, so their gaps are preserved.
+        restoreMargins(lp, original)
+        original.row.translationX = original.rowTranslationX + pending.targetPx
+        pending.phase = PHASE_FALLBACK
+        val after = block.onScreenX()
+        if (abs(after - pending.expectedAbsoluteX) <= 1) {
+            finish(block, original, pending, Route.ROW_TRANSLATION, after - pending.baselineX)
+        } else {
+            runCatching { original.row.requestLayout() }
         }
     }
 
@@ -363,7 +396,18 @@ internal class IosV3PlacementApplier(
         if (failed) {
             // R30 review fix 4: a fallback that could not reach the target must not leave the row (and
             // its linked siblings) translated; restore the exact original before the failure is final.
-            runCatching { original.row.translationX = original.rowTranslationX }
+            // R31 fix 1: defer the restore when this finish came from a layout callback.
+            val blockRef = WeakReference(block)
+            val stateRef = WeakReference(original)
+            IosV3LayoutPass.run("placement_restore_translation", placementKey(original)) {
+                val target = blockRef.get() ?: return@run
+                val state = stateRef.get() ?: return@run
+                // A newer apply/request must own the row, not this finished one.
+                if (stored[target] !== state || state.pending != null || state.listener != null) {
+                    return@run
+                }
+                runCatching { state.row.translationX = state.rowTranslationX }
+            }
         }
         original.appliedTargetPx = if (failed) 0 else pending.targetPx
         original.appliedRoute = route
@@ -378,10 +422,16 @@ internal class IosV3PlacementApplier(
     }
 
     private fun clearListener(block: View, original: Stored) {
+        // R31 fix 1: a fallback queued by this listener must not run after it was cleared/replaced.
+        IosV3LayoutPass.cancel(placementKey(original))
         val listener = original.listener ?: return
         original.listener = null
         runCatching { original.row.removeOnLayoutChangeListener(listener) }
     }
+
+    /** Stable queue key for one stored block; cancelled by [clearListener]/[restore]. */
+    private fun placementKey(original: Stored): String =
+        "placement:${System.identityHashCode(original)}"
 
     private fun log(pending: Pending, measured: Int, route: String, reason: String) {
         L.i(

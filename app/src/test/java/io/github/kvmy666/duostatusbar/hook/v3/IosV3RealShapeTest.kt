@@ -258,13 +258,17 @@ class IosV3RealShapeTest {
             layout(3, -25, 85, 26)
         })
         val hold = IosV3BatteryHold()
+        IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
 
         hold.hold(battery)
         battery.layout(0, 0, 0, 0)
 
         assertEquals("the child at 3,-25-85,26 must be held invisible", 0, hold.visibleDescendants(battery))
         assertTrue(hold.proven(battery))
+        assertTrue("the keyguard battery is measure-gated", IosV3MeasureGate.shouldZero(battery))
         hold.releaseAll()
+        assertFalse(IosV3MeasureGate.shouldZero(battery))
     }
 
     // ---- real QS header (:22309-22435) with the simple/split copies -------------------------------
@@ -499,6 +503,8 @@ class IosV3RealShapeTest {
 
     @After
     fun tearDown() {
+        IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
         IosV3Status.reset()
         IosV3Status.beta = false
         IosV3Status.publish(emptyMap())
