@@ -152,6 +152,19 @@ class BackupCodecTest {
     }
 
     @Test
+    fun `sanitize never exports the debug pull trace in either orientation`() {
+        val input = mapOf<String, Any?>(
+            DuoPrefs.COL_V3_PULL_TRACE to true,
+            DuoPrefs.LAND_PREFIX + DuoPrefs.COL_V3_PULL_TRACE to true,
+            DuoPrefs.COL_ENABLED to true
+        )
+        val out = BackupCodec.sanitize(input)
+        assertFalse(out.containsKey(DuoPrefs.COL_V3_PULL_TRACE))
+        assertFalse(out.containsKey(DuoPrefs.LAND_PREFIX + DuoPrefs.COL_V3_PULL_TRACE))
+        assertTrue(out.containsKey(DuoPrefs.COL_ENABLED))
+    }
+
+    @Test
     fun `sanitize allows the hidden stock icon list in both orientations`() {
         val input = mapOf<String, Any?>(
             DuoPrefs.COL_HIDDEN_STOCK_ICONS to "alarm,battery",

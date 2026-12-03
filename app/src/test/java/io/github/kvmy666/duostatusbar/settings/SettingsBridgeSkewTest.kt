@@ -14,13 +14,13 @@ import org.robolectric.annotation.Config
 class SettingsBridgeSkewTest {
 
     @Test
-    fun `a newer 155-value push into an old 109-column module uses 109`() {
-        assertEquals(109, DuoSettingsClient.bridgeColumnCount(155, 109))
+    fun `a newer 157-value push into an old 109-column module uses 109`() {
+        assertEquals(109, DuoSettingsClient.bridgeColumnCount(157, 109))
     }
 
     @Test
-    fun `a 109-value push into a 155-column module uses 109 and defaults the v3 tail`() {
-        assertEquals(109, DuoSettingsClient.bridgeColumnCount(109, 155))
+    fun `a 109-value push into a 157-column module uses 109 and defaults the v3 tail`() {
+        assertEquals(109, DuoSettingsClient.bridgeColumnCount(109, 157))
         // A schema-1 module's bridge row: the pre-v3 anchors plus metadata at 107/108, no v3 pairs.
         val push = DuoSettingsProvider.bridgeRowFor(DuoSettings(), 1L).take(109)
         val row = DuoSettingsClient.bridgeValuesToRow(push)

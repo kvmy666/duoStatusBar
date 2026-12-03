@@ -261,7 +261,12 @@ data class DuoSettings(
      * Opt-in for the iOS v3 (beta) drawing on a family where iOS mode is not reported supported yet.
      * Appended after [iosV3BatteryScale]; an older install reads the off default and keeps today's bar.
      */
-    val iosV3Beta: Boolean = false
+    val iosV3Beta: Boolean = false,
+    /**
+     * Debug-only: make the v3 pull trace collect frames. Appended after [iosV3Beta]; an older install
+     * reads the off default, and a backup never restores it (see [BackupCodec]).
+     */
+    val v3PullTrace: Boolean = false
 ) {
     companion object {
         /** The classic ring drawing (`res/raw/duo_old.riv`), the pre-existing look. */
@@ -491,6 +496,8 @@ object DuoPrefs {
     const val COL_IOS_V3_BATTERY_SCALE = "ios_v3_battery_scale"
     /** The iOS v3 beta opt-in; appended after [COL_IOS_V3_BATTERY_SCALE] in R29, never reordered. */
     const val COL_IOS_V3_BETA = "ios_v3_beta"
+    /** Debug-only v3 pull-trace switch; appended after [COL_IOS_V3_BETA] in R31, never reordered. */
+    const val COL_V3_PULL_TRACE = "v3_pull_trace"
 
     /** Simple mode (the new default): one block; advanced mode positions each piece separately. */
     const val IOS_V3_SIMPLE = "simple"
@@ -517,7 +524,7 @@ object DuoPrefs {
      * This is the schema **of the wire**, not of the backup file ([BackupCodec]).
      *
      * Schema 2 keeps the old 0..108 anchors exactly where a schema-1 module reads them and appends the
-     * 23 v3 portrait+landscape pairs after the metadata (109..154). A schema-1 reader sees `2` at index
+     * 24 v3 portrait+landscape pairs after the metadata (109..156). A schema-1 reader sees `2` at index
      * 107 and must reject (keep its last good row) rather than misread a v3 value as a setting or the
      * install id. The new reader tolerates a schema-1 push because it maps by name and the missing tail
      * columns take their defaults. The app and module ship in one APK; an old module still running in
@@ -526,6 +533,11 @@ object DuoPrefs {
      * A consumer that sees `wire_schema > WIRE_SCHEMA` (a future build) should reject or handle it before
      * parsing by position. The consumer is [io.github.kvmy666.duostatusbar.hook.DuoSettingsClient]
      * (lane-1); this workstream only publishes the value.
+     *
+     * Later columns stay schema 2 when they are appended only at the tail (R31's
+     * [COL_V3_PULL_TRACE]): a provider reader maps by name, and the bridge reader truncates at its own
+     * column count, so an old build ignores the extra tail instead of misreading it. Only an insertion
+     * or reorder would need a bump.
      */
     const val WIRE_SCHEMA = 2
     const val COL_WIRE_SCHEMA = "wire_schema"
@@ -602,7 +614,8 @@ object DuoPrefs {
         COL_IOS_V3_CELL_X, COL_IOS_V3_CELL_Y, COL_IOS_V3_CELL_SCALE,
         COL_IOS_V3_WIFI_X, COL_IOS_V3_WIFI_Y, COL_IOS_V3_WIFI_SCALE,
         COL_IOS_V3_BATTERY_X, COL_IOS_V3_BATTERY_Y, COL_IOS_V3_BATTERY_SCALE,
-        COL_IOS_V3_BETA
+        COL_IOS_V3_BETA,
+        COL_V3_PULL_TRACE
     )
 
     /** Landscape columns appended after [PORTRAIT_COLUMNS]. An older module ignores names it does not know. */
@@ -615,8 +628,8 @@ object DuoPrefs {
      * The column set the module expects; kept in one place so both sides cannot drift.
      *
      * The two wire-metadata columns are appended after the landscape tail, in [COLUMNS] order. They are
-     * deliberately **not** part of [PORTRAIT_COLUMNS]/[LANDSCAPE_COLUMNS]: portrait is 77 and landscape
-     * 76, and the metadata stays last at [COLUMNS] 153/154, so the per-orientation read/fallback logic
+     * deliberately **not** part of [PORTRAIT_COLUMNS]/[LANDSCAPE_COLUMNS]: portrait is 78 and landscape
+     * 77, and the metadata stays last at [COLUMNS] 155/156, so the per-orientation read/fallback logic
      * and the backup export are unchanged.
      */
     val COLUMNS: Array<String> = PORTRAIT_COLUMNS + LANDSCAPE_COLUMNS +
@@ -658,7 +671,7 @@ object DuoPrefs {
      *
      * Only then are the v3 columns appended as portrait+landscape pairs starting at 109:
      * [PORTRAIT_COLUMNS].drop([V3_PORTRAIT_START]) zipped with the matching landscape slice. The result
-     * is 109 + 23*2 = 155 values.
+     * is 109 + 24*2 = 157 values.
      *
      * Any future setting must append a new portrait+landscape pair **after** this block; never insert
      * one, because every older module reads by position.
@@ -911,7 +924,8 @@ object DuoPrefs {
         iosV3BatteryX = v3Offset(p, key(COL_IOS_V3_BATTERY_X)),
         iosV3BatteryY = v3Offset(p, key(COL_IOS_V3_BATTERY_Y)),
         iosV3BatteryScale = v3Scale(p, key(COL_IOS_V3_BATTERY_SCALE)),
-        iosV3Beta = p.getBoolean(key(COL_IOS_V3_BETA), false)
+        iosV3Beta = p.getBoolean(key(COL_IOS_V3_BETA), false),
+        v3PullTrace = p.getBoolean(key(COL_V3_PULL_TRACE), false)
     )
     }
 
@@ -1083,6 +1097,7 @@ object DuoPrefs {
         putInt(prefix + COL_IOS_V3_BATTERY_Y, settings.iosV3BatteryY)
         putInt(prefix + COL_IOS_V3_BATTERY_SCALE, settings.iosV3BatteryScale)
         putBoolean(prefix + COL_IOS_V3_BETA, settings.iosV3Beta)
+        putBoolean(prefix + COL_V3_PULL_TRACE, settings.v3PullTrace)
     }
 
     fun revision(context: Context): Long =

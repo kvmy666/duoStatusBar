@@ -34,7 +34,7 @@ internal object SettingsBridge {
     /**
      * Advisory handshake extras for the same push (R26 review R10/A5). Schema 2 keeps the fixed anchors:
      * the row carries [DuoPrefs.COL_WIRE_SCHEMA] at [DuoPrefs.BRIDGE_COLUMNS] 107 and
-     * [DuoPrefs.COL_INSTALL_ID] at 108, *before* the appended v3 pairs (109..154). These extras let a
+     * [DuoPrefs.COL_INSTALL_ID] at 108, *before* the appended v3 pairs (109..156). These extras let a
      * newer module read the schema and install id without parsing the row. Older modules ignore both
      * extras and truncate the row at their own count; a schema-1 reader sees the schema at 107.
      */
@@ -53,7 +53,7 @@ internal object SettingsBridge {
 
     /**
      * Publishes one full settings row to System UI, in the bridge layout: the pre-v3 anchors (indices
-     * 0..106), the fixed wire metadata (107/108), then the appended v3 portrait+landscape pairs (109..154).
+     * 0..106), the fixed wire metadata (107/108), then the appended v3 portrait+landscape pairs (109..156).
      * Never throws. A schema-1 module truncates at its own count and sees the schema at 107, so it rejects
      * rather than misreading; [EXTRA_WIRE_SCHEMA]/[EXTRA_INSTALL_ID] are advisory hints for a newer module.
      */
