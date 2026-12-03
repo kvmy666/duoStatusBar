@@ -277,6 +277,9 @@ internal class IosV3Runtime(
         }
 
         if (shared) {
+            // One row, one block: the QS engine owns it. The shade surface is not a refusal though —
+            // it is served by the same row, so it is published as shared/attached (see publishSurfaces)
+            // instead of `na`, and its role stays locked to `qs`.
             releaseIfAttached(shadeEngine, "shared_with_qs")
             surfaceRows.remove(IosV3Surface.SHADE)
             runCatching { shadeEngine.noteUnavailable("shared_with_qs") }
@@ -406,16 +409,23 @@ internal class IosV3Runtime(
             evidence[keyguardRow] = evidenceText(keyguardShowing, qs, shade, true)
         }
 
-        // One row is shared by construction; two rows only become shared when the same instance is
-        // proven in both the shade and QS states. A QS-first edge must not clear the structural proof.
-        var shared = shadeRows.size == 1
-        if (qs) {
+        // A single row is shared by construction; two rows only become shared when the same instance is
+        // proven in both the shade and QS states. The attach pass owns the decision ([IosV3Status]),
+        // so a QS-first edge cannot clear the structural proof and a shade edge cannot relabel it.
+        val shared = IosV3Status.sharedShadeQs
+        if (shared) {
+            val sharedRow = surfaceRows[IosV3Surface.QS] ?: shadeRows.firstOrNull()
+            if (sharedRow != null) {
+                seenShadeRows[sharedRow] = true
+                roles[sharedRow] = "qs"
+                evidence[sharedRow] = SHARED_SHADE_QS
+            }
+        } else if (qs) {
             val visibleRows = shadeRows.filter { visible(it) }
             val qsRow = visibleRows.firstOrNull()
             if (qsRow != null) {
                 roles[qsRow] = "qs"
                 evidence[qsRow] = evidenceText(keyguardShowing, qs, shade, true)
-                shared = shared || seenShadeRows.containsKey(qsRow)
                 for (other in shadeRows) {
                     if (other === qsRow) continue
                     val otherVisible = visible(other)
@@ -459,12 +469,17 @@ internal class IosV3Runtime(
             applyRole(surface, row, role)
             if (surface != IosV3Surface.HOME) updateRole(row, role, ev)
         }
-
-        if (qs || shade) IosV3Status.sharedShadeQs = shared
     }
 
     /** Pending rows are reported once, at attach time, before any panel evidence exists. */
     private fun logPendingRoles() {
+        if (IosV3Status.sharedShadeQs) {
+            // One row serves both surfaces: log it once as the QS role, locked to the shared evidence.
+            surfaceRows[IosV3Surface.QS]?.let { row ->
+                updateRole(row, "qs", SHARED_SHADE_QS)
+            }
+            return
+        }
         for (surface in listOf(IosV3Surface.SHADE, IosV3Surface.QS)) {
             val row = surfaceRows[surface] ?: continue
             if (currentRole(row) == null) updateRole(row, "pending", "not_shown")
@@ -698,6 +713,15 @@ internal class IosV3Runtime(
                 proof = snapshot.proof
             )
         }
+        // R31f: when the shade and QS headers are one row, the QS engine's block serves both. Publish
+        // the shade surface from that same snapshot as shared/attached, so the verdict never reads the
+        // shared shade as `na`/unmeasured. A QS that failed to attach keeps the honest refusal.
+        if (IosV3Status.sharedShadeQs) {
+            val qs = published["qs"]
+            if (qs != null && qs.attached) {
+                published["shade"] = qs.copy(reason = "shared_with_qs")
+            }
+        }
         IosV3Status.publish(published)
     }
 
@@ -752,6 +776,8 @@ internal class IosV3Runtime(
     }
 
     private companion object {
+        /** One row serves the shade and QS sections; the role/evidence pair is locked to this token. */
+        const val SHARED_SHADE_QS = "shared_shade_qs"
         val SURFACES = listOf(
             IosV3Surface.HOME,
             IosV3Surface.KEYGUARD,

@@ -323,6 +323,211 @@ class IosV3RealLayoutPassInstrumentedTest {
         }
     }
 
+    /**
+     * R31f: the row's end padding is part of the stock battery end. A row with `paddingEnd=11` and a
+     * 0/24 px battery end margin must place the block on that same stock end (delta 0), on every
+     * supported parent shape and on the full-width LinearLayout translation path.
+     */
+    @Test
+    fun paddedRowEndMatchesStockForBatteryMargins() {
+        var error: Throwable? = null
+        instrumentation.runOnMainSync {
+            try {
+                V3.resetForTest()
+                for (margin in listOf(0, PARENT_END_MARGIN)) {
+                    for (kind in listOf(
+                        "home-frame", "home-relative", "keyguard-linear", "qs-constraint",
+                        "full-width-linear"
+                    )) {
+                        val root = FrameLayout(context)
+                        val (row, battery) = paddedShape(kind, margin, root)
+                        val fullWidth = kind == "full-width-linear"
+                        val hold = V3.newHold()
+                        try {
+                            layoutPass(root)
+                            val rowWidthBefore = row.width
+                            val stockEnd = if (fullWidth) {
+                                endX(row) - PADDING_END - margin
+                            } else {
+                                endX(battery)
+                            }
+                            V3.hold(hold, battery)
+                            val block = productionBlock()
+                            assertTrue(
+                                "$kind margin=$margin: the production insert succeeds",
+                                V3.insert(row, battery, block)
+                            )
+                            layoutPass(root)
+                            if (row is LinearLayout && row.orientation == LinearLayout.HORIZONTAL) {
+                                assertTrue(
+                                    "$kind margin=$margin: a horizontal LinearLayout is translated",
+                                    V3.alignEnd(row, block) != null
+                                )
+                            }
+                            val blockEnd = endX(block) + block.translationX.toInt()
+                            val delta = abs(blockEnd - stockEnd)
+                            val proof = "v3 row: surface=home rowWidthBefore=$rowWidthBefore " +
+                                "rowWidthAfter=${row.width} blockWidth=${block.width} " +
+                                "inside=${if (block.left >= 0 && block.right <= row.width) "yes" else "no"} " +
+                                "endEdgeDelta=${delta}px"
+                            println("R31f padded $kind margin=$margin: $proof")
+                            assertTrue(
+                                "$kind margin=$margin: blockEnd=$blockEnd must equal " +
+                                    "stockEnd=$stockEnd: $proof",
+                                delta <= 2
+                            )
+                            assertEquals(
+                                "$kind margin=$margin: the end delta must be zero: $proof",
+                                0,
+                                delta
+                            )
+                        } finally {
+                            V3.releaseAll(hold)
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                error = t
+            }
+        }
+        if (error != null) {
+            throw AssertionError(
+                "padded row end threw ${error!!.javaClass.name}: ${error!!.message}",
+                error!!
+            )
+        }
+    }
+
+    /** One padded parent shape with the battery end-aligned, margin applied by the caller. */
+    private fun paddedShape(
+        kind: String,
+        margin: Int,
+        root: FrameLayout
+    ): Pair<ViewGroup, ZeroAwareView> {
+        return when (kind) {
+            "home-frame" -> {
+                val row = FrameLayout(context).apply {
+                    id = Ids.HOME_ROW
+                    setPadding(0, 0, PADDING_END, 0)
+                }
+                val battery = batteryNode().apply { id = Ids.BATTERY }
+                row.addView(
+                    battery,
+                    FrameLayout.LayoutParams(
+                        BATTERY_WIDTH,
+                        BATTERY_HEIGHT,
+                        Gravity.END or Gravity.CENTER_VERTICAL
+                    ).apply { rightMargin = margin }
+                )
+                root.addView(
+                    row,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        BATTERY_HEIGHT,
+                        Gravity.END or Gravity.CENTER_VERTICAL
+                    )
+                )
+                row to battery
+            }
+            "home-relative" -> {
+                val row = RelativeLayout(context).apply {
+                    id = Ids.HOME_ROW
+                    setPadding(0, 0, PADDING_END, 0)
+                }
+                val battery = batteryNode().apply { id = Ids.BATTERY }
+                row.addView(
+                    battery,
+                    RelativeLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+                        addRule(RelativeLayout.ALIGN_PARENT_RIGHT)
+                        addRule(RelativeLayout.CENTER_VERTICAL)
+                        rightMargin = margin
+                    }
+                )
+                root.addView(
+                    row,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        BATTERY_HEIGHT,
+                        Gravity.END or Gravity.CENTER_VERTICAL
+                    )
+                )
+                row to battery
+            }
+            "keyguard-linear" -> {
+                val row = LinearLayout(context).apply {
+                    id = Ids.SYSTEM_ICONS
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, 0, PADDING_END, 0)
+                }
+                val battery = batteryNode().apply { id = Ids.BATTERY }
+                row.addView(
+                    battery,
+                    LinearLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+                        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                        rightMargin = margin
+                    }
+                )
+                root.addView(
+                    row,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        BATTERY_HEIGHT,
+                        Gravity.END or Gravity.CENTER_VERTICAL
+                    )
+                )
+                row to battery
+            }
+            "qs-constraint" -> {
+                val row = ConstraintLayout(context).apply {
+                    id = Ids.QS_ROW
+                    setPadding(0, 0, PADDING_END, 0)
+                }
+                val battery = batteryNode().apply { id = Ids.BATTERY_REMAINING_ICON }
+                row.addView(
+                    battery,
+                    ConstraintLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+                        endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+                        topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+                        bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+                        rightMargin = margin
+                    }
+                )
+                root.addView(
+                    row,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        BATTERY_HEIGHT,
+                        Gravity.END or Gravity.CENTER_VERTICAL
+                    )
+                )
+                row to battery
+            }
+            else -> {
+                val row = LinearLayout(context).apply {
+                    id = Ids.SYSTEM_ICONS
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, 0, PADDING_END, 0)
+                }
+                val battery = batteryNode().apply { id = Ids.BATTERY }
+                row.addView(
+                    battery,
+                    LinearLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+                        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                        rightMargin = margin
+                    }
+                )
+                root.addView(
+                    row,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        BATTERY_HEIGHT
+                    )
+                )
+                row to battery
+            }
+        }
+    }
+
     @Test
     fun motionLayoutRowEndMatchesStockWithEndMargin() {
         var error: Throwable? = null
@@ -1337,6 +1542,7 @@ class IosV3RealLayoutPassInstrumentedTest {
         const val BLOCK_HEIGHT = 56
         const val SIBLING_WIDTH = 40
         const val PARENT_END_MARGIN = 24
+        const val PADDING_END = 11
         const val BLOCK_TAG = "ios_v3_real_layout_block"
 
         const val NAME_QS = "qs-constraint"

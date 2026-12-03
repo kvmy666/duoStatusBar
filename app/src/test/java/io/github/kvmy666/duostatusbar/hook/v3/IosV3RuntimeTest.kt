@@ -310,6 +310,13 @@ class IosV3RuntimeTest {
         assertFalse("the shade engine must not own the shared block", shade.snapshot().attached)
         assertEquals("shared_with_qs", shade.snapshot().reason)
         assertTrue("the QS engine drives the shared block", qs.snapshot().attached)
+        // R31f: the shade surface is served by the shared row, so it is published as attached/shared
+        // instead of `na`; this is what keeps the verdict out of `surface_unmeasured`.
+        assertTrue(
+            "the shared shade surface must publish attached: ${IosV3Status.surfaces}",
+            IosV3Status.surfaces["shade"]?.attached == true
+        )
+        assertEquals("shared_with_qs", IosV3Status.surfaces["shade"]?.reason)
         assertTrue(IosV3Status.sharedShadeQs)
     }
 
@@ -410,8 +417,16 @@ class IosV3RuntimeTest {
         assertTrue(IosV3Status.sharedShadeQs)
         assertEquals("one row, one block", 1, countBlocks(only))
         val log = L.recentText()
-        assertTrue(log, log.contains("role=shade evidence="))
-        assertTrue(log, log.contains("role=qs evidence="))
+        // R31f: the one row serves both surfaces, so it is logged once as the QS role with the shared
+        // evidence and never flips to `shade` when the shade panel is opened.
+        assertTrue(log, log.contains("role=qs evidence=shared_shade_qs"))
+        assertFalse("a shared row must not log a shade role: $log", log.contains("role=shade"))
+        log.lineSequence().filter { it.contains("v3 role:") }.forEach(::println)
+        println("R31f shared surfaces=${IosV3Status.surfaces}")
+        assertTrue(
+            "the shared shade surface stays attached: ${IosV3Status.surfaces}",
+            IosV3Status.surfaces["shade"]?.attached == true
+        )
     }
 
     @Test

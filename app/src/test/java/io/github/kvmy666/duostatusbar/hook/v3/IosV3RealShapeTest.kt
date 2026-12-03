@@ -362,8 +362,13 @@ class IosV3RealShapeTest {
                 IosV3Status.surfaces["qs"]?.attached == true
             )
             assertTrue(
-                "shade must be skipped: ${IosV3Status.surfaces}",
-                IosV3Status.surfaces["shade"]?.attached != true
+                "shade must be published as shared/attached: ${IosV3Status.surfaces}",
+                IosV3Status.surfaces["shade"]?.attached == true
+            )
+            assertEquals(
+                "the shared shade surface names its refusal reason: ${IosV3Status.surfaces}",
+                "shared_with_qs",
+                IosV3Status.surfaces["shade"]?.reason
             )
         } finally {
             runtime.stop()

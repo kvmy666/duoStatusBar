@@ -522,7 +522,7 @@ internal object IosV3Inserter {
         if (block.parent != null) {
             return IosV3InsertResult(false, IosV3AttachRoute.NONE, "block_attached", -1, false, null)
         }
-        val (params, constrained) = paramsFor(parent, block, battery)
+        val (params, constrained) = paramsFor(parent, row, block, battery)
         val target = insertionIndex(parent, battery)
         val added = runCatching { parent.addView(block, target, params) }.isSuccess
         if (!added) {
@@ -542,7 +542,7 @@ internal object IosV3Inserter {
     fun reappend(row: ViewGroup, battery: View, block: View): IosV3InsertResult {
         val parent = insertionParent(row, battery) ?: row
         (block.parent as? ViewGroup)?.removeView(block)
-        val (params, constrained) = paramsFor(parent, block, battery)
+        val (params, constrained) = paramsFor(parent, row, block, battery)
         val target = insertionIndex(parent, battery)
         val added = runCatching { parent.addView(block, target, params) }.isSuccess
         if (!added) {
@@ -685,6 +685,7 @@ internal object IosV3Inserter {
 
     private fun paramsFor(
         parent: ViewGroup,
+        row: ViewGroup,
         block: View,
         battery: View
     ): Pair<ViewGroup.LayoutParams, Boolean> {
@@ -694,12 +695,12 @@ internal object IosV3Inserter {
         val copied = copyBatteryParams(parent, battery)
         if (copied != null && hasConstraintFields(copied)) {
             copyBlockSize(block, copied)
-            pinInsideParent(copied, block, battery)
+            pinInsideParent(copied, block, plannedEndMargin(parent, row, battery))
             return copied to true
         }
         val width = blockWidth(block)
         val height = blockHeight(block)
-        val endMargin = batteryEndMargin(battery)
+        val endMargin = plannedEndMargin(parent, row, battery)
         val params = when (parent) {
             is FrameLayout -> FrameLayout.LayoutParams(
                 width,
@@ -720,6 +721,41 @@ internal object IosV3Inserter {
             else -> genericEndParams(block, endMargin)
         }
         return params to false
+    }
+
+    /**
+     * R31f fix 1: the end margin the block needs so its end edge lands on the stock battery end.
+     *
+     * A normal end-aligned layout (`FrameLayout`/`RelativeLayout`/`ConstraintLayout`/`MotionLayout`)
+     * already applies the row's end padding itself, so the measured stock distance is reduced by the
+     * padding before it becomes the block's margin. A horizontal `LinearLayout` is different: the
+     * engine moves the block to the end by [IosV3RowEndAlignment], and that manual translation does not
+     * apply the row's end padding, so it consumes the full measured distance
+     * (`row.width - battery.right`), captured before the hold makes the battery 0x0. A full-width row
+     * (battery not actually at the end because the LinearLayout ignores child Gravity.END) falls back
+     * to `paddingEnd + batteryMargin`, which is the intended end spacing.
+     */
+    private fun plannedEndMargin(parent: ViewGroup, row: ViewGroup, battery: View): Int {
+        val batteryMargin = batteryEndMargin(battery)
+        // The measured row geometry only describes where the block goes when the block is a child of
+        // that same row; a redirected parent keeps the battery's own margin.
+        if (parent !== row) return batteryMargin
+        val stockMargin = measuredEndMargin(row, battery)
+        if (row is LinearLayout && row.orientation == LinearLayout.HORIZONTAL) {
+            val intended = row.paddingEnd + batteryMargin
+            return stockMargin?.takeIf { it <= intended + END_MARGIN_SLACK } ?: intended
+        }
+        return stockMargin?.let { (it - row.paddingEnd).coerceAtLeast(0) } ?: batteryMargin
+    }
+
+    /**
+     * The battery's distance to the row's end (`row.width - battery.right`), or null when the row or
+     * battery is not measured yet. This is the measured stock end, so it is only read before the hold
+     * turns the battery 0x0.
+     */
+    private fun measuredEndMargin(row: ViewGroup, battery: View): Int? {
+        if (row.width <= 0 || battery.right <= 0 || battery.right > row.width) return null
+        return row.width - battery.right
     }
 
     /** The fixed block size the engine measured; the layout params hold it before the first measure. */
@@ -814,13 +850,17 @@ internal object IosV3Inserter {
      * margin.
      *
      * So the block gets `endToEnd = PARENT` with `horizontalBias = 1f`, every start/conflicting anchor
-     * is cleared (a copied `startToStart` would center it again), and only the battery's end margin is
+     * is cleared (a copied `startToStart` would center it again), and only the resolved end margin is
      * copied (`rightMargin`/`endMargin`). Top/bottom stay `PARENT` with `verticalBias = 0.5f`, and the
      * block keeps the size the engine measured. The battery and row params are never mutated. The
      * fields are the androidx constraint names reached by reflection; a miss logs once and leaves the
      * copied params untouched so the block is still added (fail silent).
      */
-    private fun pinInsideParent(params: ViewGroup.LayoutParams, block: View, battery: View) {
+    private fun pinInsideParent(
+        params: ViewGroup.LayoutParams,
+        block: View,
+        endMargin: Int
+    ) {
         val type = params.javaClass
         // Resolve the end anchor: androidx `endToEnd`, a vendor `endToEndOf`, or the legacy
         // `rightToRight`. If none can be set the copied params cannot be pinned; leave them untouched.
@@ -842,9 +882,8 @@ internal object IosV3Inserter {
         // Vertical centering is still correct: both edges of the parent, bias 0.5.
         for (name in VERTICAL_ANCHORS) setIntFieldIfPresent(type, params, name, PARENT)
         setFloatField(type, params, "verticalBias", 0.5f)
-        // The block end = row end - endMargin = the stock battery end. Only the end margin is copied;
-        // start/top/bottom margins are cleared so they cannot widen or offset the wrapped row.
-        val endMargin = batteryEndMargin(battery)
+        // The block end = row end - endMargin = the stock battery end. Only the resolved end margin is
+        // copied; start/top/bottom margins are cleared so they cannot widen or offset the wrapped row.
         setIntFieldIfPresent(type, params, "rightMargin", endMargin)
         setIntFieldIfPresent(type, params, "endMargin", endMargin)
         setIntFieldIfPresent(type, params, "leftMargin", 0)
@@ -915,6 +954,8 @@ internal object IosV3Inserter {
 
     private const val PARENT = 0
     private const val UNSET = -1
+    /** A measured stock end may exceed padding + margin by at most this many px. */
+    private const val END_MARGIN_SLACK = 2
     private val END_ANCHORS = arrayOf("endToEnd", "endToEndOf", "rightToRight")
     private val START_ANCHORS = arrayOf(
         "startToStart", "startToStartOf", "startToEnd",
