@@ -292,13 +292,15 @@ class IosV3RealLayoutPassInstrumentedTest {
                 layoutPass(root)
                 V3.alignEnd(row, block)
 
-                val location = IntArray(2)
-                block.getLocationInWindow(location)
-                val visualEnd = location[0] + block.width
+                // The views are not attached to a window, so `getLocationInWindow` would return 0.
+                // Compute the visual end in row coordinates: the production alignment writes only
+                // `translationX`, so the block's end is left + translation + width.
+                val visualEnd = block.left + block.translationX + block.width
                 assertEquals(
                     "the block's visual end must be the row end minus the end margin",
-                    rowWidth - PARENT_END_MARGIN,
-                    visualEnd
+                    (rowWidth - PARENT_END_MARGIN).toFloat(),
+                    visualEnd,
+                    0f
                 )
                 assertTrue(
                     "rowWidth=$rowWidth blockWidth=${block.width} blockLeft=${block.left} " +
@@ -340,7 +342,10 @@ class IosV3RealLayoutPassInstrumentedTest {
                 )
                 val block = productionBlock()
                 val inserted = V3.insert(row, battery, block)
-                layoutPass(row)
+                // Measure the row itself as a wrap_content header (AT_MOST the window width), exactly
+                // like the Robolectric harness. Laying it out with an EXACT 1080 spec let the
+                // MotionLayout row fill the whole window instead of wrapping the block + end margin.
+                wrapLayoutPass(row)
                 assertTrue("the MotionLayout insert succeeds", inserted)
                 assertSame("the block stays in the MotionLayout row", row, block.parent)
                 assertTrue(
