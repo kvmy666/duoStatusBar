@@ -84,6 +84,8 @@ internal class IosV3Runtime(
     @Synchronized
     override fun start() {
         if (started) return
+        // A fresh run must not inherit a previous runtime's merged read.
+        IosV3SharedState.reset()
         val created = LinkedHashMap<IosV3Surface, IosV3Engine>(SURFACES.size)
         for (surface in SURFACES) {
             val engine = buildEngine(surface)
@@ -115,6 +117,8 @@ internal class IosV3Runtime(
     @Synchronized
     override fun stop() {
         for (engine in engines.values) runCatching { engine.stop() }
+        // A restart must not reuse the previous run's signal/Wi-Fi/battery read.
+        IosV3SharedState.reset()
         // Publish the stopped state before dropping the engines so the last status is not a stale attach.
         publishSurfaces()
         engines = emptyMap()
@@ -379,6 +383,7 @@ internal class IosV3Runtime(
             blockBounds = snapshot.blockBounds,
             heldVisibleDescendants = snapshot.heldVisibleDescendants,
             ignoredSlots = snapshot.ignoredSlots,
+            pieces = snapshot.pieces,
             creations = snapshot.creations,
             reasserts = snapshot.reasserts
         )

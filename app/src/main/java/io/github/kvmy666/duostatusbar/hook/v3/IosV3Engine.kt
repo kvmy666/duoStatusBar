@@ -76,6 +76,8 @@ internal data class IosV3TraceSnapshot(
     val blockBounds: String,
     val heldVisibleDescendants: Int,
     val ignoredSlots: String,
+    /** The pieces the block's own state draws, `sig,wifi,bat` order (`-` before any state). */
+    val pieces: String,
     val creations: Int,
     val reasserts: Int
 )
@@ -508,6 +510,9 @@ internal class IosV3Engine(
                 hider?.heldVisibleDescendants(node) ?: 0
             },
             ignoredSlots = ignoredSlots,
+            // Read the state the block was given (lastState) so a partial first frame is visible in a
+            // report instead of looking like a rendering bug.
+            pieces = lastState?.piecesMask() ?: "-",
             creations = creations,
             reasserts = (lifecycle?.reassertCount(surface) ?: 0) + (hider?.reasserts() ?: 0)
         )
@@ -765,6 +770,8 @@ internal class IosV3Engine(
         removeView()
         layoutConfig = config
         val state = lastState ?: ensureSource().snapshot()
+        // Keep the block's state so traceSnapshot().pieces is not "-" on the test attach seam.
+        lastState = state
         val size = resolvedSize()
         selectedSize = size
         val metrics = if (size.source != IosV3SizeSource.NONE) {

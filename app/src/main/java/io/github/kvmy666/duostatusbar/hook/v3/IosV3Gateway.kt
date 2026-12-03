@@ -142,6 +142,15 @@ internal class AndroidIosV3Gateway(context: Context) : IosV3Gateway {
         val battery = readStickyBattery(appContext)
         val powerSave = DeviceStateReader.isPowerSaveOn(appContext)
         val cell = CellReader.read(appContext, airplane)
+        // R31d review fix: a SIM removal must not be mistaken for an unreadable cellular read. A
+        // readable, empty subscription list is a real empty read; a readable non-empty list with no
+        // samples is partial; an unreadable list is incomplete.
+        val activeSubs = runCatching {
+            (appContext.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager)
+                ?.activeSubscriptionInfoList
+        }.getOrNull()
+        val simsComplete = activeSubs != null &&
+            (activeSubs.isEmpty() || cell.samples.isNotEmpty())
         val activeDataSub = try {
             SubscriptionManager.getActiveDataSubscriptionId()
         } catch (t: Throwable) {
@@ -190,7 +199,8 @@ internal class AndroidIosV3Gateway(context: Context) : IosV3Gateway {
             dataNetworkType = dataNetworkType,
             nrConnected = nrBySub[sub] ?: false,
             dataEnabled = CellReader.isMobileDataEnabled(appContext, sub),
-            tint = tint
+            tint = tint,
+            simsComplete = simsComplete
         )
     }
 

@@ -74,8 +74,13 @@ internal class IosV3StateSource(
         return Handle { listeners.remove(listener) }
     }
 
+    /**
+     * Projects the current read for a block that is about to be born. The raw read is merged with the
+     * process-wide last known read first, so a QS/shade block never starts from an empty set while
+     * another surface already has signal/Wi-Fi/battery (evidence: QS birth at 13.4 s).
+     */
     fun snapshot(): IosV3BlockState =
-        project(gateway.read()).copy(revision = revision.get())
+        project(IosV3SharedState.merge(gateway.read())).copy(revision = revision.get())
 
     /** The engine supplies the live bar tint; only the production gateway can carry it. */
     fun updateTint(tint: Int) {
@@ -87,7 +92,9 @@ internal class IosV3StateSource(
     private fun onGatewayChange() {
         if (!started) return
         val base = try {
-            project(gateway.read())
+            // Merge before projection so every surface observes one shared set; [project] keeps this
+            // surface's identity and the per-source null-battery fallback.
+            project(IosV3SharedState.merge(gateway.read()))
         } catch (_: Throwable) {
             // A failing read must not crash the callback thread (SystemUI); keep the last state.
             return

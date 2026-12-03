@@ -37,6 +37,7 @@ import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.hook.v3.Decision
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3BirthWatcher
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Capabilities
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3CrashGuard
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3HeaderLocator
@@ -412,6 +413,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 IosAvailability.routeFailed = false
                 installHooksOnce()
                 if (ModeKeyController.current() != Mode.IOS) {
+                    // R31d fix 1 review: install before the key starts the runtime so the very first
+                    // v3 attach is already covered by the birth signal.
+                    installV3BirthWatcher()
                     val proof = ModeKeyController.enter(Mode.IOS)
                     if (!proof.built) {
                         // Honest refusal: no block exists, so nothing may claim IOS. The persisted beta
@@ -1441,6 +1445,19 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     }
 
     /**
+     * R31d fix 1 review: the shade header is born after process start, so one generic attach signal
+     * retries the v3 pass after the row lays out. It is installed only on the v3 beta path, right
+     * before the IOS key starts the runtime (the runtime's `start()` runs the first attach). Beta-off
+     * and Duo-only processes never see this hook. The install is idempotent, so a later v3 re-entry
+     * reuses the one hook; the callback is a no-op while the runtime is stopped.
+     */
+    private fun installV3BirthWatcher() {
+        L.guard("DuoHook v3 birth watcher") {
+            IosV3BirthWatcher.install(lp.classLoader) { v3Attach() }
+        }
+    }
+
+    /**
      * Bootstraps from the Application that is already alive, if there is one.
      *
      * This is the other half of the early-attach fix: when the module is injected after the Application
@@ -1841,6 +1858,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     runCatching { IosStructuralBattery.restore() }
                     installHooksOnce()
                     if (ModeKeyController.current() != Mode.IOS) {
+                        // R31d fix 1 review: the boot path starts the runtime below; install before
+                        // that so the first attach already has the birth signal.
+                        installV3BirthWatcher()
                         val proof = ModeKeyController.enter(Mode.IOS)
                         if (!proof.built) {
                             // Honest refusal: the beta setting stays persisted, but no live owner may
@@ -2494,6 +2514,15 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                     // iOS branch only (R3 A4/A1): repaint the live v2 surfaces on a real
                                     // panel edge. No Duo host or monitor work is reached here.
                                     iosRefreshAll()
+                                }
+                                // R31d fix 1: the shade header can already exist but not be shown at
+                                // its birth, and QS may be the surface that held the aggregate true.
+                                // Each real panel edge retries the v3 attach once after it settles
+                                // (v3Attach is a no-op while stopped and its running guard coalesces).
+                                // On a ROM where the coverage hook above also fires, this is a second
+                                // idempotent settle pass (one block per row), not a per-frame call.
+                                if (changed && features.iosRuntime) {
+                                    handler.postDelayed({ v3Attach() }, SHADE_SETTLE_MS)
                                 }
                                 // A6: this callback is shared; the Duo part runs only while Duo owns
                                 // the bar and never touches a torn-down host.

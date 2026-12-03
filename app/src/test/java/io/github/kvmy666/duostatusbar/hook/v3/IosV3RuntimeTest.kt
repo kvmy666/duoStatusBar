@@ -32,6 +32,14 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+// R31d fix 1: the measured ids of the simple-QS shade copy, answered by a fixture context so the
+// production entry names (not generated Robolectric ones) drive the locator and the birth watcher.
+private const val BIRTH_SIMPLE_QS_ID = 0x7f0a0d01
+private const val BIRTH_SIMPLE_CONTAINER_ID = 0x7f0a0d02
+private const val BIRTH_HEADER_CONTAINER_ID = 0x7f0a0d03
+private const val BIRTH_QUICK_QS_ID = 0x7f0a0d04
+private const val BIRTH_SYSTEM_ICONS_ID = 0x7f0a0d05
+
 /**
  * R29 production runtime: four engines start only inside IOS, the QS surface refuses a null or
  * shade-shared root, live settings move an attached block, and the master key leaves no label or view
@@ -52,6 +60,7 @@ class IosV3RuntimeTest {
         runCatching { runtime?.stop() }
         runtime = null
         registry = null
+        IosV3BirthWatcher.resetForTest()
         IosV3Status.reset()
         // reset() deliberately keeps the persisted beta; tests must not leak it into the next one.
         IosV3Status.beta = false
@@ -911,6 +920,125 @@ class IosV3RuntimeTest {
         assertTrue(registry!!.empty)
         assertFalse(hasBlock(home))
         assertFalse(IosV3Status.active)
+    }
+
+    // R31d fix 1.1: the OOS shade header is born after start. The start pass sees no shade root, the
+    // real simple-QS tree appears later, and one birth callback (posted from View.onAttachedToWindow)
+    // must attach the shade within one main-loop turn without QS sharing the row or doubling the block.
+    @Test
+    fun `a shade header born after start attaches within one frame and only once`() {
+        val home = row()
+        var shade: ViewGroup? = null
+        // A distinct QS surface with its own battery row: `sharedShadeQs=false` must come from two
+        // genuinely different rows, not from QS being absent.
+        val qsRoot = QsRoot(context)
+        val qsRow = row()
+        qsRoot.addView(qsRow)
+        val freshRegistry = ActiveRegistry()
+        val runtime = IosV3Runtime(
+            context = context,
+            registry = freshRegistry,
+            classLoader = context.classLoader,
+            systemUiPackage = "com.android.systemui",
+            family = { "oxygenos" },
+            rootFor = { surface ->
+                when (surface) {
+                    IosV3Surface.HOME -> home
+                    IosV3Surface.SHADE -> shade
+                    IosV3Surface.QS -> qsRoot
+                    else -> null
+                }
+            },
+            settings = { settings() },
+            beta = { true },
+            clockId = 0
+        )
+        this.runtime = runtime
+        registry = freshRegistry
+        enterIosKey()
+        runtime.start()
+
+        assertEquals("home attaches at start", 1, countBlocks(home))
+        assertEquals("qs attaches at start on its own row", 1, countBlocks(qsRow))
+        val shadeEngine = runtime.engineForTest(IosV3Surface.SHADE)!!
+        val qsEngine = runtime.engineForTest(IosV3Surface.QS)!!
+        assertFalse("no shade root exists at start", shadeEngine.snapshot().attached)
+
+        // The measured OOS simple-QS shade copy: OplusQSSimpleHeader#simple_qs_footer >
+        // simple_qs_container > header_container > header > quick_qs_status_icons > own battery.
+        val fixed = FixedResourcesContext(
+            context,
+            NamedResources(
+                context.resources,
+                mapOf(
+                    BIRTH_SIMPLE_QS_ID to "simple_qs_footer",
+                    BIRTH_SIMPLE_CONTAINER_ID to "simple_qs_container",
+                    BIRTH_HEADER_CONTAINER_ID to "header_container",
+                    BIRTH_QUICK_QS_ID to "quick_qs_status_icons",
+                    BIRTH_SYSTEM_ICONS_ID to "system_icons"
+                )
+            )
+        )
+        val window = FrameLayout(context)
+        val simple = OplusQSSimpleHeader(fixed).apply { id = BIRTH_SIMPLE_QS_ID }
+        val container = AttachedFrameLayout(fixed).apply { id = BIRTH_SIMPLE_CONTAINER_ID }
+        val headerContainer = AttachedFrameLayout(fixed).apply { id = BIRTH_HEADER_CONTAINER_ID }
+        val header = AttachedFrameLayout(fixed)
+        val quick = AttachedFrameLayout(fixed).apply { id = BIRTH_QUICK_QS_ID }
+        val shadeRow = row()
+        quick.addView(shadeRow)
+        header.addView(quick)
+        headerContainer.addView(header)
+        container.addView(headerContainer)
+        simple.addView(container)
+        window.addView(simple)
+        layout(shadeRow)
+        quick.layout(0, 0, 300, 53)
+
+        // Prove the born tree is the structural shade row, not the QS root: the locator resolves the
+        // simple copy's own quick-QS instance while it is shown.
+        val discovered = IosV3HeaderLocator.shadeRoot(simple, window)
+        assertSame("the simple-QS row must be discoverable by structure", quick, discovered)
+        shade = discovered
+
+        var births = 0
+        IosV3BirthWatcher.resetForTest()
+        IosV3BirthWatcher.install(context.classLoader) {
+            births++
+            runtime.attachPass()
+        }
+        val battery = shadeRow.getChildAt(1) as BatteryMeterView
+        assertTrue("a battery birth is classified", IosV3BirthWatcher.handleForTest(battery))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("one coalesced birth callback", 1, births)
+        assertTrue("the shade engine attaches after the birth", shadeEngine.snapshot().attached)
+        assertEquals("exactly one block in the shade row", 1, countBlocks(shadeRow))
+        assertEquals("the QS row owns its own block", 1, countBlocks(qsRow))
+        assertEquals("QS still has one creation", 1, qsEngine.snapshot().creations)
+        assertFalse("the two distinct rows are not shared", IosV3Status.sharedShadeQs)
+
+        // A second birth event is idempotent: one block per row, one creation, same rows.
+        val late = View(fixed).apply { id = BIRTH_SYSTEM_ICONS_ID }
+        assertTrue(IosV3BirthWatcher.handleForTest(late))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("the second birth still runs the callback", 2, births)
+        assertEquals("no second shade block", 1, countBlocks(shadeRow))
+        assertEquals("no second qs block", 1, countBlocks(qsRow))
+        assertEquals("no second creation", 1, shadeEngine.snapshot().creations)
+        assertTrue("the shade engine stays attached", shadeEngine.snapshot().attached)
+
+        // R31d fix 1 review: a birth after the runtime stopped must not attach anything. The callback
+        // still runs (handleForTest keeps the classification path) but attachPass is inert.
+        runtime.stop()
+        assertEquals("stop releases the shade block", 0, countBlocks(shadeRow))
+        assertFalse("the shade engine is stopped", shadeEngine.snapshot().attached)
+        val afterStop = View(fixed).apply { id = BIRTH_SYSTEM_ICONS_ID }
+        assertTrue(IosV3BirthWatcher.handleForTest(afterStop))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("the birth callback still runs", 3, births)
+        assertEquals("a stopped runtime attaches nothing", 0, countBlocks(shadeRow))
     }
 
     private fun layout(row: ViewGroup) {

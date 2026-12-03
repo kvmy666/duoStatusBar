@@ -33,10 +33,14 @@ class PullTraceTest {
         bounds: String = "0,0,1,1",
         held: Int = 1,
         ignored: String = "qs",
+        pieces: String = "sig,wifi,bat",
         creations: Int = 1,
         reasserts: Int = 0
     ) {
-        PullTrace.frame(surface, fraction, blockVisible, blockAlpha, bounds, held, ignored, creations, reasserts)
+        PullTrace.frame(
+            surface, fraction, blockVisible, blockAlpha, bounds, held, ignored, pieces,
+            creations, reasserts
+        )
     }
 
     @Test
@@ -60,16 +64,25 @@ class PullTraceTest {
             blockBounds = "0,0,10\t10",
             heldVisibleDescendants = 2,
             ignoredSlots = "   ",
+            pieces = "sig,wifi,bat",
             creations = 3,
             reasserts = 4
         )
         assertEquals(
             listOf(
                 "v3 trace: t=+1234ms surface=home slot fraction=1.000 block=visible " +
-                    "alpha=0.00 bounds=0,0,10 10 heldVisible=2 ignored=- creations=3 reasserts=4"
+                    "alpha=0.00 bounds=0,0,10 10 heldVisible=2 ignored=- pieces=sig,wifi,bat " +
+                    "creations=3 reasserts=4"
             ),
             PullTrace.dumpLines()
         )
+    }
+
+    @Test
+    fun `a battery only block names only the battery piece`() {
+        PullTrace.enabled = true
+        record(pieces = "bat")
+        assertTrue(PullTrace.dumpLines().single().contains("pieces=bat"))
     }
 
     @Test
@@ -178,7 +191,7 @@ class PullTraceTest {
         assertFalse(without.contains("v3 trace:"))
 
         val frame = "v3 trace: t=+0ms surface=home fraction=1.000 block=visible alpha=1.00 " +
-            "bounds=0,0,1,1 heldVisible=0 ignored=- creations=1 reasserts=0"
+            "bounds=0,0,1,1 heldVisible=0 ignored=- pieces=sig,wifi,bat creations=1 reasserts=0"
         val with = buildDiagnosticDump("tree", "log", listOf(frame))
         assertTrue(with.contains("=== v3 pull trace (1 frames) ==="))
         assertTrue("the report must carry the trace lines: $with", with.contains("v3 trace: t=+0ms"))

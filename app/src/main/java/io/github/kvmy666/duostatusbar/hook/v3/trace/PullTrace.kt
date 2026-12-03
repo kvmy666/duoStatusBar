@@ -101,6 +101,7 @@ internal object PullTrace {
         blockBounds: String,
         heldVisibleDescendants: Int,
         ignoredSlots: String,
+        pieces: String,
         creations: Int,
         reasserts: Int
     ) {
@@ -121,6 +122,7 @@ internal object PullTrace {
             blockBounds = blockBounds,
             heldVisibleDescendants = heldVisibleDescendants,
             ignoredSlots = ignoredSlots,
+            pieces = pieces,
             creations = creations,
             reasserts = reasserts
         )
@@ -172,6 +174,7 @@ internal object PullTrace {
         blockBounds: String,
         heldVisibleDescendants: Int,
         ignoredSlots: String,
+        pieces: String,
         creations: Int,
         reasserts: Int
     ): String = buildString {
@@ -183,6 +186,7 @@ internal object PullTrace {
         append(" bounds=").append(text(blockBounds))
         append(" heldVisible=").append(heldVisibleDescendants)
         append(" ignored=").append(text(ignoredSlots))
+        append(" pieces=").append(text(pieces))
         append(" creations=").append(creations)
         append(" reasserts=").append(reasserts)
     }

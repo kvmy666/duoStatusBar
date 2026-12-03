@@ -79,7 +79,14 @@ internal data class IosV3Raw(
     val dataNetworkType: Int,
     val nrConnected: Boolean,
     val dataEnabled: Boolean,
-    val tint: Int
+    val tint: Int,
+    /**
+     * True when [sims] is a trustworthy read: the active subscription list was readable and either
+     * has no subscriptions (a real, empty read) or every active subscription produced a sample. A
+     * false value means the cellular read was incomplete, so the shared merge may carry the previous
+     * rows/label instead of treating the empty/false values as genuine.
+     */
+    val simsComplete: Boolean = true
 )
 
 /** One per-subscription cellular read; [slot] is 1-based, 0 when unknown. */
