@@ -1,0 +1,130 @@
+# source: .pm/evidence/phone-v3b/sysui-dump.txt
+# source-id: d6b4vq5wgw
+# tree: 1
+# section: View Hierarchy
+# root: com.android.systemui.statusbar.window.StatusBarWindowView
+# window: 0,0-1272,2772
+# pruned: row-subtrees
+# surface: home
+# row_id: status_bar
+# row_class: com.android.systemui.statusbar.phone.PhoneStatusBarView
+# row_instances: 1
+# row_bounds: 0,0-1272,141
+# expected_blocks: 1
+# present_blocks: 1
+# battery_class: com.oplus.systemui.statusbar.pipeline.battery.ui.view.StatBatteryMeterView
+# battery_id: battery
+# battery_bounds: 809,51-895,114
+# battery_vis: 8
+# battery_alpha: 1
+# visible_descendants: 1
+# max_visible_descendants: 1
+# candidates: 8
+# reason: battery=battery; hold=nonzero
+0|com.android.systemui.statusbar.window.StatusBarWindowView|-|0,0-1272,141|0|1
+1|android.widget.FrameLayout|status_bar_container|0,0-1272,141|0|1
+2|com.android.systemui.statusbar.phone.PhoneStatusBarView|status_bar|0,0-1272,141|0|1
+3|com.oplus.systemui.statusbar.seeding.CapsulePluginContainer|seeding_card_container|0,0-1272,141|0|1
+4|com.oplus.systemui.plugins.seedling.capsule.ui.view.CapsuleContainerRoot|seeding_capsule_container_root|0,0-1272,141|0|1
+5|com.oplus.systemui.plugins.seedling.capsule.ui.view.CapsuleContainer|seeding_capsule_container|463,33-809,141|8|1
+6|android.widget.ImageView|left_moon|463,33-463,33|8|1
+6|android.widget.FrameLayout|mimi_view|463,33-463,33|8|1
+7|android.widget.FrameLayout|-|463,33-463,33|0|1
+8|androidx.constraintlayout.utils.widget.ImageFilterView|-|463,33-463,33|0|1
+6|android.widget.ImageView|right_moon|463,33-463,33|8|1
+3|android.widget.ImageView|notification_lights_out|0,0-0,0|8|0
+3|android.widget.LinearLayout|status_bar_contents|0,0-1272,141|0|1
+4|android.widget.FrameLayout|status_bar_start_side_container|0,36-584,130|0|1
+5|android.widget.FrameLayout|status_bar_start_side_content|77,36-188,130|0|1
+6|com.android.systemui.statusbar.HeadsUpStatusBarView|heads_up_status_bar_view|77,36-77,36|8|0
+7|android.widget.Space|icon_placeholder|77,36-77,36|4|1
+7|android.widget.TextView|text|77,36-77,36|0|1
+6|com.oplus.systemui.statusbar.widget.StartSideExceptHeadsUpLayout|status_bar_start_side_except_heads_up|77,36-188,130|0|1
+7|com.android.systemui.statusbar.AlphaOptimizedFrameLayout|operator_name_frame|77,36-77,36|8|1
+8|com.android.systemui.statusbar.OperatorNameView|operator_name|77,36-77,36|0|1
+7|android.widget.FrameLayout|clock_for_fake|77,36-188,130|0|1
+8|com.oplus.systemui.statusbar.widget.StatClock|clock|77,36-188,130|0|1
+7|android.widget.LinearLayout|status_bar_start_side_content_for_fake|188,36-188,130|0|1
+8|com.oplus.systemui.statusbar.widget.HiddenReceiverFrameLayout|prompt_view_group|188,36-188,36|8|1
+8|android.widget.FrameLayout|ongoing_activity_chip_primary|188,36-188,36|8|0
+9|com.android.systemui.statusbar.chips.ui.view.ChipBackgroundContainer|ongoing_activity_chip_background|188,36-188,36|0|1
+10|android.widget.ImageView|ongoing_activity_chip_icon|188,36-188,36|0|1
+10|com.android.systemui.statusbar.chips.ui.view.ChipChronometer|ongoing_activity_chip_time|188,36-188,36|0|1
+10|com.android.systemui.statusbar.chips.ui.view.ChipTextView|ongoing_activity_chip_text|188,36-188,36|8|1
+10|com.android.systemui.statusbar.chips.ui.view.ChipDateTimeView|ongoing_activity_chip_short_time_delta|188,36-188,36|8|1
+8|com.android.systemui.statusbar.chips.ui.view.SecondaryOngoingActivityChip|ongoing_activity_chip_secondary|188,36-188,36|8|0
+9|com.android.systemui.statusbar.chips.ui.view.ChipBackgroundContainer|ongoing_activity_chip_background|188,36-188,36|0|1
+10|android.widget.ImageView|ongoing_activity_chip_icon|188,36-188,36|0|1
+10|com.android.systemui.statusbar.chips.ui.view.ChipChronometer|ongoing_activity_chip_time|188,36-188,36|0|1
+10|com.android.systemui.statusbar.chips.ui.view.ChipTextView|ongoing_activity_chip_text|188,36-188,36|8|1
+10|com.android.systemui.statusbar.chips.ui.view.ChipDateTimeView|ongoing_activity_chip_short_time_delta|188,36-188,36|8|1
+8|com.android.systemui.statusbar.AlphaOptimizedFrameLayout|notification_icon_area|188,36-188,130|0|1
+9|com.android.keyguard.AlphaOptimizedLinearLayout|-|188,36-188,130|0|1
+10|com.oplus.systemui.statusbar.widget.NotificationBadgeView|notification_num_view|188,36-188,36|8|1
+10|com.android.systemui.statusbar.phone.NotificationIconContainer|notificationIcons|188,36-188,130|8|1
+4|android.widget.Space|cutout_space_view|584,36-688,177|0|1
+4|android.widget.FrameLayout|status_bar_end_side_container|688,36-1272,130|0|1
+5|android.widget.FrameLayout|status_bar_end_side_container_for_fake|778,36-1185,130|0|1
+6|com.oplus.systemui.statusbar.widget.EndSideContentLayout|status_bar_end_side_content|778,36-1185,130|0|1
+7|android.widget.LinearLayout|system_icons|778,51-1185,114|0|1
+8|com.android.systemui.statusbar.phone.StatusIconContainer|statusIcons|778,51-968,114|0|1
+9|com.oplus.systemui.statusbar.phone.signal.widget.OplusModernStatusBarWifiView|wifi_combo|778,51-778,114|8|1
+10|com.android.keyguard.AlphaOptimizedLinearLayout|wifi_group|778,51-778,114|0|1
+11|android.widget.FrameLayout|inout_container|778,51-778,51|8|1
+12|android.widget.ImageView|wifi_in|778,51-778,51|8|1
+12|android.widget.ImageView|wifi_out|778,51-778,51|8|1
+11|android.widget.FrameLayout|wifi_combo|778,82-778,82|0|1
+12|com.android.systemui.statusbar.AlphaOptimizedImageView|wifi_signal|781,82-851,133|8|1
+12|com.android.systemui.statusbar.AlphaOptimizedImageView|wifi_inout|778,82-841,133|8|1
+12|com.android.systemui.statusbar.AlphaOptimizedImageView|wifi_left|778,82-851,133|8|1
+11|android.view.View|wifi_signal_spacer|778,51-778,51|8|1
+11|android.view.ViewStub|connected_device_signals_stub|778,51-778,51|8|1
+11|android.view.View|wifi_airplane_spacer|778,51-778,51|8|1
+9|com.oplus.systemui.statusbar.phone.signal.widget.OplusModernStatusBarMobileView|mobile_combo|778,51-841,114|8|1
+10|com.android.keyguard.AlphaOptimizedLinearLayout|mobile_group|778,51-838,114|0|1
+11|android.widget.ImageView|mobile_volte|778,51-778,51|8|1
+11|android.widget.FrameLayout|inout_container|778,51-778,51|8|1
+12|android.widget.ImageView|mobile_in|778,51-778,51|8|1
+12|android.widget.ImageView|mobile_out|778,51-778,51|8|1
+11|android.widget.Space|mobile_roaming_space|778,51-778,51|8|1
+11|android.widget.ImageView|mobile_roaming_large|778,51-778,51|8|1
+11|android.widget.FrameLayout|mobile_combo_real|778,51-838,114|0|1
+12|com.android.systemui.statusbar.AnimatedImageView|mobile_signal|778,57-838,108|0|1
+12|android.widget.ImageView|mobile_type|794,57-860,108|8|1
+12|android.widget.ImageView|mobile_roaming|778,51-778,51|8|1
+12|android.widget.ImageView|data_inout|778,57-860,108|8|1
+9|com.oplus.systemui.statusbar.phone.signal.widget.OplusModernStatusBarMobileView|mobile_combo|778,51-848,114|8|1
+10|com.android.keyguard.AlphaOptimizedLinearLayout|mobile_group|778,51-838,114|0|1
+11|android.widget.ImageView|mobile_volte|778,51-778,51|8|1
+11|android.widget.FrameLayout|inout_container|778,51-778,51|8|1
+12|android.widget.ImageView|mobile_in|778,51-778,51|8|1
+12|android.widget.ImageView|mobile_out|778,51-778,51|8|1
+11|android.widget.Space|mobile_roaming_space|778,51-778,51|8|1
+11|android.widget.ImageView|mobile_roaming_large|778,51-778,51|8|1
+11|android.widget.FrameLayout|mobile_combo_real|778,51-838,114|0|1
+12|com.android.systemui.statusbar.AnimatedImageView|mobile_signal|778,57-838,108|0|1
+12|android.widget.ImageView|mobile_type|778,51-778,51|8|1
+12|android.widget.ImageView|mobile_roaming|778,51-778,51|8|1
+12|android.widget.ImageView|data_inout|778,51-778,51|8|1
+9|com.oplus.systemui.statusbar.phone.dynamic.icon.SecurePaymentIconView|secure_payment_icon|778,82-778,82|8|0
+9|com.android.systemui.statusbar.pipeline.shared.ui.view.SingleBindableStatusBarIconView|-|778,82-778,82|0|1
+10|android.widget.ImageView|icon_view|778,82-778,82|4|1
+8|com.oplus.systemui.statusbar.pipeline.battery.ui.view.StatBatteryMeterView|battery|809,51-895,114|8|1
+9|android.widget.ImageView|battery_charge_reverse|809,51-809,51|8|1
+9|android.widget.FrameLayout|battery_content|809,51-809,51|8|1
+10|android.widget.LinearLayout|-|809,51-809,51|0|1
+11|android.widget.ProgressBar|stat_battery_view|809,51-809,51|0|1
+10|android.widget.TextView|battery_text|809,51-809,51|8|0.85
+9|android.widget.ImageView|battery_icon_view|812,57-894,108|0|1
+9|android.widget.ImageView|battery_charge_icon|809,51-809,51|8|1
+9|android.widget.TextView|battery_percentage_view|809,51-809,51|8|1
+8|io.github.kvmy666.duostatusbar.hook.v3.IosBlockView|-|968,63-1185,101|0|1
+3|android.widget.LinearLayout|dynamic_icon_group|1199,0-1208,141|0|1
+4|com.oplus.systemui.statusbar.phone.dynamic.DynamicContentLayout|dynamic_icon_content|1199,36-1199,130|0|1
+5|com.android.systemui.util.AutoMarqueeTextView|dynamic_icon_text|1199,36-1199,36|8|1
+4|android.widget.LinearLayout|privacy_chip_window|1208,36-1208,130|0|1
+5|android.widget.LinearLayout|privacy_chip_container|1208,36-1208,130|0|1
+6|com.oplus.systemui.privacy.OplusOngoingPrivacyChip|privacy_chip|1208,83-1208,83|8|1
+7|android.widget.FrameLayout|privacy_icons|1208,83-1208,83|0|1
+8|com.oplus.systemui.privacy.OplusPrivacyIconContainer|icons_container|1208,58-1208,109|0|1
+9|android.widget.ImageView|-|1208,83-1208,83|0|1

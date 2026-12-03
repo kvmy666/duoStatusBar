@@ -1,0 +1,321 @@
+# source: .pm/evidence/u1202b/coloros/view-tree-shade-window
+# source-id: 362xlo73y5
+# tree: 1
+# section: view tree (shade window):
+# root: NotificationShadeWindowView
+# window: 0,0-720,1604
+# pruned: row-subtrees
+# surface: keyguard
+# row_id: keyguard_header
+# row_class: KeyguardStatusBarView
+# row_instances: 1
+# row_bounds: 0,0-720,65
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: StatBatteryMeterView
+# battery_id: battery
+# battery_bounds: 621,18-672,65
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 4
+# max_visible_descendants: 4
+# candidates: 9
+# reason: battery=battery; hold=nonzero
+# surface: shade+qs
+# row_id: quick_qs_status_icons
+# row_class: ConstraintLayout
+# row_instances: 2
+# row_bounds: 82,82-672,129
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: StatBatteryMeterView
+# battery_id: batteryRemainingIcon
+# battery_bounds: 621,82-672,129
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 4
+# max_visible_descendants: 4
+# candidates: 18
+# reason: battery=batteryRemainingIcon; hold=nonzero
+0|NotificationShadeWindowView|-|0,0-720,1604|0|1
+1|NotificationPanelView|notification_panel|0,0-720,1604|0|1
+2|NotificationsQuickSettingsContainer|notification_container_parent|0,0-720,1604|0|1
+3|FrameLayout|qs_frame|0,0-720,1604|0|1
+4|OplusQSContainerImpl|quick_settings_container|0,0-720,1604|4|1
+5|OplusQuickStatusBarHeader|header|0,64-720,129|0|1
+6|ConstraintLayout|quick_qs_status_icons|82,82-672,129|0|1
+7|Space|cutout_space_view|82,82-82,82|8|1
+7|FrameLayout|header_text_container|82,82-82,82|8|1
+7|ShadeCarrierGroup|carrier_group|82,82-82,82|8|1
+8|AutoMarqueeTextView|no_carrier_text|82,82-82,82|8|1
+8|ShadeCarrier|carrier1|82,82-82,82|0|1
+9|AutoMarqueeTextView|shade_carrier_text|82,82-82,82|0|1
+9|View|spacer|82,82-82,82|8|1
+9|AlphaOptimizedLinearLayout|mobile_combo|82,82-82,82|8|1
+10|FrameLayout|-|82,82-82,82|0|1
+11|ImageView|mobile_in|82,82-82,82|8|1
+11|ImageView|mobile_out|82,82-82,82|8|1
+10|ImageView|mobile_type|82,82-82,82|8|1
+10|Space|mobile_roaming_space|82,82-82,82|8|1
+10|FrameLayout|-|82,82-82,82|0|1
+11|AnimatedImageView|mobile_signal|82,82-82,82|0|1
+11|ImageView|mobile_roaming|82,82-82,82|8|1
+8|View|shade_carrier_divider1|82,82-82,82|8|1
+8|ShadeCarrier|carrier2|82,82-82,82|8|1
+9|AutoMarqueeTextView|shade_carrier_text|82,82-82,82|0|1
+9|View|spacer|82,82-82,82|8|1
+9|AlphaOptimizedLinearLayout|mobile_combo|82,82-82,82|8|1
+10|FrameLayout|-|82,82-82,82|0|1
+11|ImageView|mobile_in|82,82-82,82|8|1
+11|ImageView|mobile_out|82,82-82,82|8|1
+10|ImageView|mobile_type|82,82-82,82|8|1
+10|Space|mobile_roaming_space|82,82-82,82|8|1
+10|FrameLayout|-|82,82-82,82|0|1
+11|AnimatedImageView|mobile_signal|82,82-82,82|0|1
+11|ImageView|mobile_roaming|82,82-82,82|8|1
+8|View|shade_carrier_divider2|82,82-82,82|8|1
+8|ShadeCarrier|carrier3|82,82-82,82|8|1
+9|AutoMarqueeTextView|shade_carrier_text|82,82-82,82|0|1
+9|View|spacer|82,82-82,82|8|1
+9|AlphaOptimizedLinearLayout|mobile_combo|82,82-82,82|8|1
+10|FrameLayout|-|82,82-82,82|0|1
+11|ImageView|mobile_in|82,82-82,82|8|1
+11|ImageView|mobile_out|82,82-82,82|8|1
+10|ImageView|mobile_type|82,82-82,82|8|1
+10|Space|mobile_roaming_space|82,82-82,82|8|1
+10|FrameLayout|-|82,82-82,82|0|1
+11|AnimatedImageView|mobile_signal|82,82-82,82|0|1
+11|ImageView|mobile_roaming|82,82-82,82|8|1
+7|AlphaOptimizedLinearLayout|icons|96,82-621,129|0|1
+8|OplusQSOngoingPrivacyChip|privacy_chip|497,82-497,129|0|1
+9|FrameLayout|privacy_icons|497,82-497,129|0|1
+10|OplusPrivacyIconContainer|icons_container|497,82-497,129|0|1
+8|StatusIconContainer|statusIcons|503,82-621,129|0|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,83-535,127|0|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatIconView|-|503,105-503,105|8|1
+9|StatusBarMobileView|mobile_combo|535,83-583,127|0|1
+10|AlphaOptimizedLinearLayout|mobile_group|535,83-535,127|0|1
+11|ImageView|mobile_volte|535,83-535,83|8|1
+11|FrameLayout|inout_container|535,88-535,122|0|1
+12|ImageView|mobile_in|535,88-535,88|8|1
+12|ImageView|mobile_out|535,88-535,88|8|1
+11|Space|mobile_roaming_space|535,83-535,83|8|1
+11|ImageView|mobile_roaming_large|535,83-535,83|8|1
+10|FrameLayout|mobile_combo_real|535,83-583,127|0|1
+11|AnimatedImageView|mobile_signal|545,93-583,117|0|1
+11|ImageView|mobile_type|541,93-583,117|0|1
+11|ImageView|mobile_roaming|535,83-535,83|8|1
+11|ImageView|data_inout|535,93-583,117|0|1
+10|StatusBarIconView|-|535,83-535,83|8|1
+9|StatusBarMobileView|mobile_combo|583,83-621,127|0|1
+10|AlphaOptimizedLinearLayout|mobile_group|583,83-583,127|0|1
+11|ImageView|mobile_volte|583,83-583,83|8|1
+11|FrameLayout|inout_container|583,83-583,83|8|1
+12|ImageView|mobile_in|583,83-583,83|8|1
+12|ImageView|mobile_out|583,83-583,83|8|1
+11|Space|mobile_roaming_space|583,83-583,83|8|1
+11|ImageView|mobile_roaming_large|583,83-583,83|8|1
+10|FrameLayout|mobile_combo_real|583,83-621,127|0|1
+11|AnimatedImageView|mobile_signal|583,93-621,117|0|1
+11|ImageView|mobile_type|583,83-583,83|8|1
+11|ImageView|mobile_roaming|583,83-583,83|8|1
+11|ImageView|data_inout|583,83-583,83|8|1
+10|StatusBarIconView|-|583,83-583,83|8|1
+7|AirplaneImageView|airplane|82,82-82,82|8|1
+7|StatBatteryMeterView|batteryRemainingIcon|621,82-672,129|0|1
+8|ImageView|battery_charge_reverse|621,82-621,129|0|1
+8|FrameLayout|battery_content|624,93-672,117|0|1
+9|LinearLayout|-|624,93-672,117|0|1
+10|ProgressBar|stat_battery_view|624,93-672,117|0|1
+9|TextView|battery_text|624,93-670,117|0|1
+8|ImageView|battery_charge_icon|621,82-621,82|8|1
+8|ImageView|battery_icon_view|621,82-621,82|8|1
+8|TwoBatteryDashChargeView|battery_dash_charge_view|621,82-621,82|8|1
+8|TextView|battery_percentage_view|621,82-621,82|8|1
+3|LinearLayout|split_shade_status_bar|0,0-0,0|8|1
+4|RelativeLayout|rightLayout|0,0-0,0|0|1
+5|ConstraintLayout|quick_qs_status_icons|0,0-0,0|0|1
+6|Space|cutout_space_view|0,0-0,0|8|1
+6|FrameLayout|header_text_container|0,0-0,0|8|1
+6|ShadeCarrierGroup|carrier_group|0,0-0,0|8|1
+7|AutoMarqueeTextView|no_carrier_text|0,0-0,0|8|1
+7|ShadeCarrier|carrier1|0,0-0,0|0|1
+8|AutoMarqueeTextView|shade_carrier_text|0,0-0,0|0|1
+8|View|spacer|0,0-0,0|8|1
+8|AlphaOptimizedLinearLayout|mobile_combo|0,0-0,0|8|1
+9|FrameLayout|-|0,0-0,0|0|1
+10|ImageView|mobile_in|0,0-0,0|8|1
+10|ImageView|mobile_out|0,0-0,0|8|1
+9|ImageView|mobile_type|0,0-0,0|8|1
+9|Space|mobile_roaming_space|0,0-0,0|8|1
+9|FrameLayout|-|0,0-0,0|0|1
+10|AnimatedImageView|mobile_signal|0,0-0,0|0|1
+10|ImageView|mobile_roaming|0,0-0,0|8|1
+7|View|shade_carrier_divider1|0,0-0,0|8|1
+7|ShadeCarrier|carrier2|0,0-0,0|8|1
+8|AutoMarqueeTextView|shade_carrier_text|0,0-0,0|0|1
+8|View|spacer|0,0-0,0|8|1
+8|AlphaOptimizedLinearLayout|mobile_combo|0,0-0,0|8|1
+9|FrameLayout|-|0,0-0,0|0|1
+10|ImageView|mobile_in|0,0-0,0|8|1
+10|ImageView|mobile_out|0,0-0,0|8|1
+9|ImageView|mobile_type|0,0-0,0|8|1
+9|Space|mobile_roaming_space|0,0-0,0|8|1
+9|FrameLayout|-|0,0-0,0|0|1
+10|AnimatedImageView|mobile_signal|0,0-0,0|0|1
+10|ImageView|mobile_roaming|0,0-0,0|8|1
+7|View|shade_carrier_divider2|0,0-0,0|8|1
+7|ShadeCarrier|carrier3|0,0-0,0|8|1
+8|AutoMarqueeTextView|shade_carrier_text|0,0-0,0|0|1
+8|View|spacer|0,0-0,0|8|1
+8|AlphaOptimizedLinearLayout|mobile_combo|0,0-0,0|8|1
+9|FrameLayout|-|0,0-0,0|0|1
+10|ImageView|mobile_in|0,0-0,0|8|1
+10|ImageView|mobile_out|0,0-0,0|8|1
+9|ImageView|mobile_type|0,0-0,0|8|1
+9|Space|mobile_roaming_space|0,0-0,0|8|1
+9|FrameLayout|-|0,0-0,0|0|1
+10|AnimatedImageView|mobile_signal|0,0-0,0|0|1
+10|ImageView|mobile_roaming|0,0-0,0|8|1
+6|AlphaOptimizedLinearLayout|icons|0,0-0,0|0|1
+7|OplusQSOngoingPrivacyChip|privacy_chip|0,0-0,0|0|1
+8|FrameLayout|privacy_icons|0,0-0,0|0|1
+9|OplusPrivacyIconContainer|icons_container|0,0-0,0|0|1
+7|StatusIconContainer|statusIcons|0,0-0,0|0|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|0|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatIconView|-|0,0-0,0|8|1
+8|StatusBarMobileView|mobile_combo|0,0-0,0|0|1
+9|AlphaOptimizedLinearLayout|mobile_group|0,0-0,0|0|1
+10|ImageView|mobile_volte|0,0-0,0|8|1
+10|FrameLayout|inout_container|0,0-0,0|0|1
+11|ImageView|mobile_in|0,0-0,0|8|1
+11|ImageView|mobile_out|0,0-0,0|8|1
+10|Space|mobile_roaming_space|0,0-0,0|8|1
+10|ImageView|mobile_roaming_large|0,0-0,0|8|1
+9|FrameLayout|mobile_combo_real|0,0-0,0|0|1
+10|AnimatedImageView|mobile_signal|0,0-0,0|0|1
+10|ImageView|mobile_type|0,0-0,0|0|1
+10|ImageView|mobile_roaming|0,0-0,0|8|1
+10|ImageView|data_inout|0,0-0,0|0|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+8|StatusBarMobileView|mobile_combo|0,0-0,0|0|1
+9|AlphaOptimizedLinearLayout|mobile_group|0,0-0,0|0|1
+10|ImageView|mobile_volte|0,0-0,0|8|1
+10|FrameLayout|inout_container|0,0-0,0|8|1
+11|ImageView|mobile_in|0,0-0,0|8|1
+11|ImageView|mobile_out|0,0-0,0|8|1
+10|Space|mobile_roaming_space|0,0-0,0|8|1
+10|ImageView|mobile_roaming_large|0,0-0,0|8|1
+9|FrameLayout|mobile_combo_real|0,0-0,0|0|1
+10|AnimatedImageView|mobile_signal|0,0-0,0|0|1
+10|ImageView|mobile_type|0,0-0,0|8|1
+10|ImageView|mobile_roaming|0,0-0,0|8|1
+10|ImageView|data_inout|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+6|AirplaneImageView|airplane|0,0-0,0|8|1
+6|StatBatteryMeterView|batteryRemainingIcon|0,0-0,0|0|1
+7|ImageView|battery_charge_reverse|0,0-0,0|0|1
+7|FrameLayout|battery_content|0,0-0,0|0|1
+8|LinearLayout|-|0,0-0,0|0|1
+9|ProgressBar|stat_battery_view|0,0-0,0|0|1
+8|TextView|battery_text|0,0-0,0|0|1
+7|ImageView|battery_charge_icon|0,0-0,0|8|1
+7|ImageView|battery_icon_view|0,0-0,0|8|1
+7|TwoBatteryDashChargeView|battery_dash_charge_view|0,0-0,0|8|1
+7|TextView|battery_percentage_view|0,0-0,0|8|1
+3|KeyguardStatusBarView|keyguard_header|0,0-720,65|0|1
+4|LinearLayout|status_icon_area|398,18-672,65|0|1
+5|StatusBarUserSwitcherContainer|user_switcher_container|398,18-398,18|8|1
+6|ImageView|current_user_avatar|398,18-398,18|0|1
+6|TextView|current_user_name|398,18-398,18|0|1
+5|FrameLayout|system_icons_container|503,18-672,65|0|1
+6|LinearLayout|system_icons|503,18-672,65|0|1
+7|StatusIconContainer|statusIcons|503,18-621,65|0|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|0|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatIconView|-|503,18-503,18|8|1
+8|StatusBarMobileView|mobile_combo|503,18-503,18|0|1
+9|AlphaOptimizedLinearLayout|mobile_group|503,18-503,18|0|1
+10|ImageView|mobile_volte|503,18-503,18|8|1
+10|FrameLayout|inout_container|503,18-503,18|0|1
+11|ImageView|mobile_in|503,18-503,18|8|1
+11|ImageView|mobile_out|503,18-503,18|8|1
+10|Space|mobile_roaming_space|503,18-503,18|8|1
+10|ImageView|mobile_roaming_large|503,18-503,18|8|1
+9|FrameLayout|mobile_combo_real|503,18-503,18|0|1
+10|AnimatedImageView|mobile_signal|503,18-503,18|0|1
+10|ImageView|mobile_type|503,18-503,18|0|1
+10|ImageView|mobile_roaming|503,18-503,18|8|1
+10|ImageView|data_inout|503,18-503,18|0|1
+9|StatusBarIconView|-|503,18-503,18|8|1
+8|StatusBarMobileView|mobile_combo|503,18-503,18|0|1
+9|AlphaOptimizedLinearLayout|mobile_group|503,18-503,18|0|1
+10|ImageView|mobile_volte|503,18-503,18|8|1
+10|FrameLayout|inout_container|503,18-503,18|8|1
+11|ImageView|mobile_in|503,18-503,18|8|1
+11|ImageView|mobile_out|503,18-503,18|8|1
+10|Space|mobile_roaming_space|503,18-503,18|8|1
+10|ImageView|mobile_roaming_large|503,18-503,18|8|1
+9|FrameLayout|mobile_combo_real|503,18-503,18|0|1
+10|AnimatedImageView|mobile_signal|503,18-503,18|0|1
+10|ImageView|mobile_type|503,18-503,18|8|1
+10|ImageView|mobile_roaming|503,18-503,18|8|1
+10|ImageView|data_inout|503,18-503,18|8|1
+9|StatusBarIconView|-|503,18-503,18|8|1
+7|AirplaneImageView|airplane|503,18-503,18|8|1
+7|ViewStub|stealth_mode_group|503,18-503,18|8|1
+7|StatBatteryMeterView|battery|621,18-672,65|0|1
+8|ImageView|battery_charge_reverse|621,18-621,65|0|1
+8|FrameLayout|battery_content|624,29-672,53|0|1
+9|LinearLayout|-|624,29-672,53|0|1
+10|ProgressBar|stat_battery_view|624,29-672,53|0|1
+9|TextView|battery_text|624,29-670,53|0|1
+8|ImageView|battery_charge_icon|621,18-621,18|8|1
+8|ImageView|battery_icon_view|621,18-621,18|8|1
+8|TwoBatteryDashChargeView|battery_dash_charge_view|621,18-621,18|8|1
+8|TextView|battery_percentage_view|621,18-621,18|8|1
+5|ImageView|multi_user_avatar|398,18-398,18|8|1
+4|Space|cutout_space_view|322,9-398,56|0|1
+4|DynamicContentLayout|keyguard_status_bar_contents|46,18-322,65|0|1
+5|KeyguardStatusBarCapsuleContainer|keyguard_seeding_card_container|46,18-46,65|0|1
+5|FrameLayout|prompt_view_group|46,18-46,65|0|1
+6|SystemPromptView|system_prompt_view|46,18-46,18|8|1
+5|OplusStatCarrierText|keyguard_carrier_text|46,18-46,65|0|1
