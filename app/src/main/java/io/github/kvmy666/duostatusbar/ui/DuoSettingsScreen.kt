@@ -763,6 +763,8 @@ fun DuoSettingsScreen(
             },
             autoReport = autoReport,
             onToggleAutoReport = onToggleAutoReport,
+            settings = settings,
+            onUpdate = onUpdate,
             checkingUpdate = checkingUpdate,
             onCheckNow = {
                 checkingUpdate = true

@@ -388,6 +388,7 @@
     <string name="ios_v3_background_placeholder_detail">Owner screenshot pending</string>
     <string name="ios_v3_drag_hint">Drag the block or use the sliders. Changes apply immediately.</string>
     <string name="ios_v3_drag_block">Drag block</string>
+    <string name="ios_v3_shade_locked">On this phone the shade and Quick Settings share one header - use the Quick Settings controls</string>
 
     <!-- Automatic problem reports (on by default; opt-out) -->
     <string name="consent_title">Help fix bugs</string>
@@ -398,6 +399,8 @@
     <string name="consent_no_countdown">No (%1$d)</string>
     <string name="settings_auto_report">Automatic problem reports</string>
     <string name="settings_auto_report_detail">On by default. Turn off at any time to stop automatic reports.</string>
+    <string name="settings_v3_pull_trace">v3 pull trace (developer)</string>
+    <string name="settings_v3_pull_trace_detail">Records shade and Quick Settings frames for 5 minutes and includes them in reports. Off by default.</string>
 
     <!-- SIM &amp; signal -->
     <string name="section_sim">SIM &amp; signal</string>

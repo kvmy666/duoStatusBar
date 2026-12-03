@@ -62,6 +62,7 @@ import io.github.kvmy666.duostatusbar.hook.DuoMapping
 import io.github.kvmy666.duostatusbar.hook.DuoVisual
 import io.github.kvmy666.duostatusbar.settings.DuoActions
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
+import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import io.github.kvmy666.duostatusbar.settings.LoadCause
 import io.github.kvmy666.duostatusbar.settings.LoadDiagnosis
 import io.github.kvmy666.duostatusbar.settings.ModuleHealth
@@ -516,6 +517,27 @@ internal fun AutoReportSetting(
         checked = autoReport,
         modifier = modifier
     ) { on -> onToggleAutoReport(on) }
+}
+
+/**
+ * Developer-only switch for the v3 pull trace.
+ *
+ * When on, the module records shade and Quick Settings frames for five minutes and puts them in the
+ * next report. It is off by default and deliberately plain: it exists to diagnose a pull, not to be a
+ * user-facing feature.
+ */
+@Composable
+internal fun PullTraceSetting(
+    settings: DuoSettings,
+    onUpdate: (DuoSettings) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    SettingSwitch(
+        label = stringResource(R.string.settings_v3_pull_trace),
+        detail = stringResource(R.string.settings_v3_pull_trace_detail),
+        checked = settings.v3PullTrace,
+        modifier = modifier
+    ) { on -> onUpdate(settings.copy(v3PullTrace = on)) }
 }
 
 /**

@@ -90,6 +90,7 @@ import io.github.kvmy666.duostatusbar.settings.DuoOrientation
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import io.github.kvmy666.duostatusbar.settings.IosCapability
+import io.github.kvmy666.duostatusbar.settings.IosV3SharedShade
 import io.github.kvmy666.duostatusbar.settings.SettingsBridge
 import io.github.kvmy666.duostatusbar.settings.StockIconHider
 import kotlinx.coroutines.launch
@@ -590,6 +591,7 @@ fun CustomizationPage() {
         IosV3LivePreviewScreen(
             settings = settings,
             moduleDump = DuoPrefs.dump(context),
+            sharedShadeQs = IosV3SharedShade.parse(DuoPrefs.status(context)),
             onUpdate = { persist(it) },
             onBack = { showIosPreview = false }
         )
