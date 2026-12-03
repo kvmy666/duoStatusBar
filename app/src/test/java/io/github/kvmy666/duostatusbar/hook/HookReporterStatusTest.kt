@@ -1,5 +1,6 @@
 package io.github.kvmy666.duostatusbar.hook
 
+import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.ProcessIdentity
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -96,7 +97,10 @@ class HookReporterStatusTest {
             riveBind = "poll"
         )
         assertTrue("failed status: $failed", failed.startsWith("process=com.android.systemui pid=4321 · owner=duo · "))
-        assertTrue("failed status: $failed", failed.endsWith(" · riveBind=poll"))
+        assertTrue(
+            "failed status: $failed",
+            failed.endsWith(" · riveBind=poll · hookCode=${BuildConfig.VERSION_CODE}")
+        )
     }
 
     @Test
@@ -127,7 +131,10 @@ class HookReporterStatusTest {
             riveAttempts = 1,
             riveBind = RiveBindReport.reasonForStage(2)
         )
-        assertTrue("stage 2 keeps the failure: $stage2", stage2.endsWith(" · riveBind=box"))
+        assertTrue(
+            "stage 2 keeps the failure: $stage2",
+            stage2.endsWith(" · riveBind=box · hookCode=${BuildConfig.VERSION_CODE}")
+        )
     }
 
     @Test
@@ -160,8 +167,29 @@ class HookReporterStatusTest {
         )
         // The log line drops exactly this prefix; L adds the identity itself, so the log keeps one copy.
         assertEquals(
-            "stage=2 · renderer=Rive · attached=true · riveAttempts=0",
+            "stage=2 · renderer=Rive · attached=true · riveAttempts=0 · hookCode=${BuildConfig.VERSION_CODE}",
             line.removePrefix(prefix)
+        )
+    }
+
+    @Test
+    fun `the hook version code is appended after the Rive facts`() {
+        val line = hookStatusText(
+            owner = BarOwner.DUO.tag,
+            stage = 2,
+            renderer = "Canvas",
+            attached = true,
+            settings = null,
+            riveAttempts = 1,
+            riveBind = "box"
+        )
+        assertTrue(
+            "hookCode must be the last fact: $line",
+            line.endsWith(" · riveBind=box · hookCode=${BuildConfig.VERSION_CODE}")
+        )
+        assertTrue(
+            "hookCode must carry the running module build: $line",
+            line.contains(" · hookCode=${BuildConfig.VERSION_CODE}")
         )
     }
 }

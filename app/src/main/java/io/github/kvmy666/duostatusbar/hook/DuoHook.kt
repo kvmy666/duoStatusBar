@@ -41,6 +41,7 @@ import io.github.kvmy666.duostatusbar.hook.v3.IosV3HeaderLocator
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
+import io.github.kvmy666.duostatusbar.hook.v3.trace.PullTrace
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.SettingsBridge
 import io.github.kvmy666.duostatusbar.ui.RestartPolicy
@@ -347,6 +348,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 IosResourceEngine.isActive || IosBatteryV2.isActive ||
                 IosMobileTypePlacement.isActive
             if (snapshot == null && !snap.authoritative) {
+                // Fail off: an unreachable settings provider must not leave the trace recording.
+                PullTrace.enabled = false
                 // NONE or REJECTED: there is no settings answer to apply. That is not an off, so keep
                 // the live element and re-read instead of tearing anything down (C11). With an element
                 // the fast budget is used, exactly like the old KEEP/WAIT split; without one the slow
@@ -361,6 +364,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // the key or the engines. With the beta off this block is skipped and the V2 path below is
             // byte-identical.
             val iosSettings = snapshot ?: ModuleSettings.DEFAULT
+            // R31: the pull trace is only meaningful with the v3 beta; keep it out of the lane-A
+            // runtime branch below so a beta-off apply always turns it off.
+            PullTrace.enabled = iosSettings.iosV3Beta && iosSettings.v3PullTrace
             v3Settings = iosSettings
             IosV3Status.beta = iosSettings.iosV3Beta
             val next = featureSetFor(snapshot, override, iosReady(iosSettings), false)

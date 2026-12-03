@@ -2,9 +2,12 @@ package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
 import android.view.View
+import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.ProcessIdentity
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
+import io.github.kvmy666.duostatusbar.hook.v3.trace.PullTrace
+import io.github.kvmy666.duostatusbar.hook.v3.trace.traceSection
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -109,9 +112,7 @@ internal class HookReporter(
         // where the app cannot run `su` to read LSPosed's log file. Read before logging the tree, so the
         // dump does not log itself into the buffer.
         val moduleLog = L.recentText()
-        val dump = tree +
-            "\n=== module log (from the module, no root needed) ===\n" +
-            moduleLog + (if (moduleLog.isBlank()) "" else "\n")
+        val dump = buildDiagnosticDump(tree, moduleLog, PullTrace.dumpLines())
         DuoSettingsClient.reportDump(ctx, dump)
         if (diagnosticsLogged.compareAndSet(false, true)) {
             L.i("--- diagnostic dump (debug build) ---")
@@ -120,6 +121,20 @@ internal class HookReporter(
         }
     }
 }
+
+/**
+ * Assembles the dump sent to the app: the collected tree, the module log, then the buffered v3 pull
+ * trace when one exists. The trace is appended only when frames are retained, so with none the dump is
+ * byte-identical to the previous shape; a prior session persists by design until a re-arm clears it.
+ */
+internal fun buildDiagnosticDump(
+    tree: String,
+    moduleLog: String,
+    traceFrames: List<String>
+): String = tree +
+    "\n=== module log (from the module, no root needed) ===\n" +
+    moduleLog + (if (moduleLog.isBlank()) "" else "\n") +
+    traceSection(traceFrames)
 
 /**
  * The identity every app-facing status starts with. One shape for the status text and for the other
@@ -162,4 +177,7 @@ internal fun hookStatusText(
     }
     append(" · riveAttempts=").append(riveAttempts)
     if (riveBind != null) append(" · riveBind=").append(riveBind)
+    // R31: the hook's exact build, so the app can print `versions: app=… hook=… match=…`
+    // without parsing the diagnostic dump.
+    append(" · hookCode=").append(BuildConfig.VERSION_CODE)
 }
