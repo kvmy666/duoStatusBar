@@ -2,9 +2,11 @@ package io.github.kvmy666.duostatusbar.hook
 
 import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.ProcessIdentity
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -16,11 +18,13 @@ class HookReporterStatusTest {
     fun pinIdentity() {
         ProcessIdentity.forceForTest("com.android.systemui", 4321)
         RiveBindReport.resetForTest()
+        IosV3Status.reset()
     }
 
     @After
     fun releaseIdentity() {
         RiveBindReport.resetForTest()
+        IosV3Status.reset()
         ProcessIdentity.resetForTest()
     }
 
@@ -191,5 +195,75 @@ class HookReporterStatusTest {
             "hookCode must carry the running module build: $line",
             line.contains(" · hookCode=${BuildConfig.VERSION_CODE}")
         )
+    }
+
+    // R31: an inactive v3 runtime must not add the shared-header fact, so a beta-off OxygenOS status
+    // stays byte-identical to the frozen shape even when the helper is consulted.
+    @Test
+    fun `an inactive v3 runtime leaves the compact status unchanged`() {
+        IosV3Status.reset()
+        assertFalse("v3 must be inactive for this test", IosV3Status.active)
+
+        val line = hookStatusText(
+            owner = BarOwner.DUO.tag,
+            stage = 2,
+            renderer = "Rive",
+            attached = true,
+            settings = null,
+            riveAttempts = 0,
+            v3SharedShadeQs = compactSharedShadeFlag()
+        )
+        assertFalse("inactive v3 must not print the field: $line", line.contains("v3SharedShadeQs="))
+        assertEquals(
+            "stage=2 · renderer=Rive · attached=true · riveAttempts=0 · hookCode=${BuildConfig.VERSION_CODE}",
+            line.removePrefix(hookStatusPrefix(BarOwner.DUO.tag))
+        )
+    }
+
+    @Test
+    fun `a true shared flag is appended before hookCode`() {
+        val line = hookStatusText(
+            owner = BarOwner.DUO.tag,
+            stage = 2,
+            renderer = "Rive",
+            attached = true,
+            settings = null,
+            riveAttempts = 0,
+            v3SharedShadeQs = true
+        )
+        assertTrue(
+            "the field must sit before the final hookCode: $line",
+            line.contains(" · v3SharedShadeQs=true · hookCode=")
+        )
+        assertTrue("hookCode must stay last: $line", line.endsWith(" · hookCode=${BuildConfig.VERSION_CODE}"))
+    }
+
+    @Test
+    fun `a false shared flag is stated explicitly`() {
+        val line = hookStatusText(
+            owner = BarOwner.DUO.tag,
+            stage = 2,
+            renderer = "Rive",
+            attached = true,
+            settings = null,
+            riveAttempts = 0,
+            v3SharedShadeQs = false
+        )
+        assertTrue("the false value must be printed: $line", line.contains("v3SharedShadeQs=false"))
+        assertTrue("hookCode must stay last: $line", line.endsWith(" · hookCode=${BuildConfig.VERSION_CODE}"))
+    }
+
+    // R31: the helper is the only place the active gate lives; an inactive runtime reports nothing.
+    @Test
+    fun `the compact shared flag follows the active runtime`() {
+        IosV3Status.reset()
+        assertNull("inactive v3 must report no flag", compactSharedShadeFlag())
+
+        IosV3Status.active = true
+        IosV3Status.sharedShadeQs = true
+        assertEquals("active and shared must report true", true, compactSharedShadeFlag())
+
+        IosV3Status.sharedShadeQs = false
+        assertEquals("active and not shared must report false", false, compactSharedShadeFlag())
     }
 }

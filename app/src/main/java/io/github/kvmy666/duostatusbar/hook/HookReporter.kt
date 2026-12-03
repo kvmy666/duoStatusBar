@@ -6,6 +6,7 @@ import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.ProcessIdentity
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.trace.PullTrace
 import io.github.kvmy666.duostatusbar.hook.v3.trace.traceSection
 import java.util.concurrent.atomic.AtomicBoolean
@@ -67,7 +68,8 @@ internal class HookReporter(
                 riveAttempts = DuoGuard(ctx).attempts(),
                 // Only a Rive-stage runtime may claim a bind failure; stage 0/1 is not attempting Rive.
                 riveBind = RiveBindReport.reasonForStage(stage),
-                attachPending = pending
+                attachPending = pending,
+                v3SharedShadeQs = compactSharedShadeFlag()
             )
             // L already prefixes process/pid; drop the status's own copy so the log line has one
             // identity while the app-facing status keeps it.
@@ -159,7 +161,12 @@ internal fun hookStatusText(
     /** B3: the Rive bind reason code; appended only when Rive failed. */
     riveBind: String? = null,
     /** True while an attach is still queued: renders `attached=pending` instead of `attached=false`. */
-    attachPending: Boolean = false
+    attachPending: Boolean = false,
+    /**
+     * R31: the v3 shared shade/QS header flag. Null (v3 inactive) keeps the status byte-identical to
+     * the old shape; a value appends `v3SharedShadeQs=<true|false>` before [BuildConfig.VERSION_CODE].
+     */
+    v3SharedShadeQs: Boolean? = null
 ): String = buildString {
     append(hookStatusPrefix(owner))
     append("stage=").append(stage)
@@ -177,7 +184,17 @@ internal fun hookStatusText(
     }
     append(" · riveAttempts=").append(riveAttempts)
     if (riveBind != null) append(" · riveBind=").append(riveBind)
+    // R31: only a live v3 runtime reports the shared-header flag; the app parser reads it here.
+    if (v3SharedShadeQs != null) append(" · v3SharedShadeQs=").append(v3SharedShadeQs)
     // R31: the hook's exact build, so the app can print `versions: app=… hook=… match=…`
     // without parsing the diagnostic dump.
     append(" · hookCode=").append(BuildConfig.VERSION_CODE)
 }
+
+/**
+ * R31: the compact-status view of [IosV3Status.sharedShadeQs]. Null unless the v3 runtime is active, so
+ * an inactive (beta-off) status keeps its frozen shape. Guarded: a read failure is null, not a crash.
+ */
+internal fun compactSharedShadeFlag(): Boolean? = runCatching {
+    if (IosV3Status.active) IosV3Status.sharedShadeQs else null
+}.getOrNull()
