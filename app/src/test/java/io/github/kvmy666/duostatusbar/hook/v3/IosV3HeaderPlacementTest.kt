@@ -137,6 +137,17 @@ class IosV3HeaderPlacementTest {
         )
     }
 
+    /** The QS fixture id answers with the production entry name for the QS-container test. */
+    private val quickQsContext: Context by lazy {
+        FixedResourcesContext(
+            context,
+            NamedResources(
+                context.resources,
+                mapOf(QUICK_QS_FIXTURE_ID to "quick_qs_status_icons")
+            )
+        )
+    }
+
     @Test
     fun `density is 2_625 for the 42 px X assertions`() {
         assertEquals(2.625f, density, 0f)
@@ -286,10 +297,57 @@ class IosV3HeaderPlacementTest {
         assertNull(IosV3HeaderLocator.keyguardHeader(strip, window))
     }
 
-    // R31 fix 2/3: the captured shade header that is really the keyguard row is excluded; with no
-    // distinct shade battery the real QS cluster is returned (shared shade=QS).
+    // R31 review fix 3 (a): the captured header itself contains a QS container, so it proves the QS
+    // header is the shade header and the real QS cluster is returned as the shared root.
     @Test
-    fun `shade skips the keyguard row and falls back to the qs cluster`() {
+    fun `a captured header containing quick qs returns the shared qs root`() {
+        val window = FrameLayout(context)
+        val header = FrameLayout(context)
+        val quick = AttachedFrameLayout(quickQsContext).apply { id = QUICK_QS_FIXTURE_ID }
+        quick.addView(BatteryMeterView(quickQsContext))
+        header.addView(quick)
+        window.addView(header)
+        layout(quick, 95, 56)
+
+        val found = IosV3HeaderLocator.shadeRoot(
+            preferred = header,
+            window = window,
+            quickQsId = QUICK_QS_FIXTURE_ID
+        )
+
+        assertSame("the captured header proves the QS header is the shade row", quick, found)
+    }
+
+    // R31 review fix 3 (b): a captured header with no QS container and no distinct shade battery is
+    // undeterminable even when a QS cluster exists elsewhere in the window; the shade surface must
+    // refuse instead of comparing its own locator output to itself and calling it "shared".
+    @Test
+    fun `a captured header with no qs and no battery is undeterminable`() {
+        val window = FrameLayout(context)
+        val header = FrameLayout(context)
+        header.addView(View(context))
+        window.addView(header)
+        val qsRoot = OplusQSRootView(context)
+        val quick = AttachedFrameLayout(quickQsContext).apply { id = QUICK_QS_FIXTURE_ID }
+        quick.addView(BatteryMeterView(quickQsContext))
+        qsRoot.addView(quick)
+        window.addView(qsRoot)
+        layout(quick, 95, 56)
+
+        assertNull(
+            "a QS cluster outside the captured header is not proof of a shared shade",
+            IosV3HeaderLocator.shadeRoot(
+                preferred = header,
+                window = window,
+                quickQsId = QUICK_QS_FIXTURE_ID
+            )
+        )
+    }
+
+    // R31 review fix 3: the captured keyguard row is excluded from the distinct-shade search and does
+    // not contain QS, so it is undeterminable; the QS node elsewhere in the window is never stolen.
+    @Test
+    fun `a captured keyguard header with no qs is undeterminable`() {
         val window = FrameLayout(context)
         val keyguard = AttachedFrameLayout(context).apply { id = KEYGUARD_HEADER_FIXTURE_ID }
         val keyguardIcons = LinearLayout(context)
@@ -310,7 +368,7 @@ class IosV3HeaderPlacementTest {
             quickQsId = QUICK_QS_FIXTURE_ID
         )
 
-        assertSame("the keyguard row is never the shade row", quick, found)
+        assertNull("the keyguard row is never the shade row", found)
     }
 
     // Fix 4.2: an attached but GONE/0x0 anchor still describes the node we adopted.

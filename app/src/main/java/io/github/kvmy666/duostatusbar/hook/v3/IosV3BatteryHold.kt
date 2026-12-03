@@ -34,8 +34,7 @@ internal class IosV3BatteryHold {
 
     private class Entry(
         val node: View,
-        val views: List<View>,
-        val originals: Map<View, Original>,
+        val originals: MutableMap<View, Original>,
         val listener: View.OnLayoutChangeListener,
         var reapplied: Boolean = false
     )
@@ -50,30 +49,16 @@ internal class IosV3BatteryHold {
     fun hold(view: View) {
         if (synchronized(held) { held.containsKey(view) }) return
         if (view.layoutParams == null) return
-        val views = collect(view)
-        val originals = LinkedHashMap<View, Original>(views.size)
-        for (heldView in views) {
-            val params = heldView.layoutParams
-            originals[heldView] = Original(
-                width = params?.width ?: 0,
-                height = params?.height ?: 0,
-                hasParams = params != null,
-                visibility = heldView.visibility
-            )
-        }
-        val entry = Entry(view, views, originals, reapplyListener(view))
+        val entry = Entry(view, LinkedHashMap(), reapplyListener(view))
         synchronized(held) { held[view] = entry }
         applyHold(entry)
-        IosV3DrawGate.register(views)
-        for (heldView in views) {
-            runCatching { heldView.addOnLayoutChangeListener(entry.listener) }
-        }
     }
 
     /** Restores each view's exact original params/visibility; idempotent. */
     fun release(view: View) {
         val entry = synchronized(held) { held.remove(view) } ?: return
-        for (heldView in entry.views) {
+        val views = entry.originals.keys.toList()
+        for (heldView in views) {
             runCatching { heldView.removeOnLayoutChangeListener(entry.listener) }
         }
         for ((heldView, original) in entry.originals) {
@@ -91,7 +76,7 @@ internal class IosV3BatteryHold {
                 runCatching { heldView.visibility = original.visibility }
             }
         }
-        IosV3DrawGate.unregister(entry.views)
+        IosV3DrawGate.unregister(views)
         runCatching { view.requestLayout() }
     }
 
@@ -108,16 +93,22 @@ internal class IosV3BatteryHold {
      * intermediate ancestors below [view] are VISIBLE. The node's own visibility is not consulted:
      * the hold makes the node INVISIBLE, yet a vendor restoring a child must still be detected.
      */
-    fun visibleDescendants(view: View): Int {
-        val entry = synchronized(held) { held[view] } ?: return 0
+    fun visibleDescendants(view: View): Int = synchronized(held) {
+        val entry = held[view] ?: return 0
+        // R31 review fix 2: the subtree is live. A vendor battery that adds a child after the hold
+        // must be adopted (saved, made INVISIBLE, draw-gated, listener attached) before the count.
+        refresh(entry)
         var count = 0
-        for (descendant in entry.views) {
-            if (descendant === view) continue
-            if (descendant.visibility != View.VISIBLE) continue
-            if (descendant.width <= 0 || descendant.height <= 0) continue
-            if (visibleBetween(descendant, view)) count++
+        walkLive(view) { descendant ->
+            if (descendant !== view &&
+                descendant.visibility == View.VISIBLE &&
+                descendant.width > 0 && descendant.height > 0 &&
+                visibleBetween(descendant, view)
+            ) {
+                count++
+            }
         }
-        return count
+        count
     }
 
     /** True only when the node measures 0x0 and nothing in its subtree is still visibly drawing. */
@@ -184,20 +175,43 @@ internal class IosV3BatteryHold {
         }
     }
 
-    private fun collect(node: View): List<View> {
-        val out = ArrayList<View>()
-        walk(node, out)
-        return out
-    }
-
-    private fun walk(view: View, out: MutableList<View>) {
-        out += view
+    private fun walkLive(view: View, action: (View) -> Unit) {
+        action(view)
         if (view is ViewGroup) {
-            for (index in 0 until view.childCount) walk(view.getChildAt(index), out)
+            for (index in 0 until view.childCount) walkLive(view.getChildAt(index), action)
         }
     }
 
+    /**
+     * R31 review fix 2: adopt every view currently in the subtree that the hold has not seen yet.
+     * The original params/visibility are saved, the view is made INVISIBLE, registered with the draw
+     * gate and given the re-apply listener. Called before every proof and on every apply, so a child a
+     * vendor adds after the hold is still counted, hidden and released exactly.
+     */
+    private fun refresh(entry: Entry): List<View> = synchronized(held) {
+        val added = ArrayList<View>(4)
+        walkLive(entry.node) { view ->
+            if (!entry.originals.containsKey(view)) {
+                val params = view.layoutParams
+                entry.originals[view] = Original(
+                    width = params?.width ?: 0,
+                    height = params?.height ?: 0,
+                    hasParams = params != null,
+                    visibility = view.visibility
+                )
+                added += view
+                runCatching { view.addOnLayoutChangeListener(entry.listener) }
+                if (view.visibility != View.INVISIBLE) {
+                    runCatching { view.visibility = View.INVISIBLE }
+                }
+            }
+        }
+        if (added.isNotEmpty()) IosV3DrawGate.register(added)
+        added
+    }
+
     private fun applyHold(entry: Entry) {
+        refresh(entry)
         val params = entry.node.layoutParams
         if (params != null && (params.width != 0 || params.height != 0)) {
             params.width = 0
@@ -205,7 +219,7 @@ internal class IosV3BatteryHold {
             runCatching { entry.node.layoutParams = params }
             runCatching { entry.node.requestLayout() }
         }
-        for (heldView in entry.views) {
+        for (heldView in entry.originals.keys) {
             if (heldView.visibility != View.INVISIBLE) {
                 runCatching { heldView.visibility = View.INVISIBLE }
             }
@@ -237,6 +251,6 @@ internal class IosV3BatteryHold {
     private fun needsReapply(entry: Entry): Boolean {
         val params = entry.node.layoutParams
         if (params != null && (params.width != 0 || params.height != 0)) return true
-        return entry.views.any { it.visibility != View.INVISIBLE }
+        return entry.originals.keys.any { it.visibility != View.INVISIBLE }
     }
 }

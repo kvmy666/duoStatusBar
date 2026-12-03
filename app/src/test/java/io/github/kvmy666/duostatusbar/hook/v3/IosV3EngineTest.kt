@@ -662,7 +662,9 @@ class IosV3EngineTest {
         assertEquals(row, block.parent)
         val log = L.recentText()
         assertTrue(log, log.contains("v3 attach:"))
-        assertTrue(log, log.contains("reason=anchor_hidden"))
+        // R31 review fix 4: the invisible anchor is our own hold, so the state push stays on the
+        // unchanged fast path and reuses the adopt proof instead of re-running the row check.
+        assertTrue(log, log.contains("reason=attached"))
         assertTrue(log, log.contains("verdict=ok"))
         assertFalse(log, log.contains("verify:"))
     }
@@ -834,9 +836,12 @@ class IosV3EngineTest {
         gateway.raw = raw(level = 79)
         gateway.trigger()
 
-        val log = L.recentText()
-        assertTrue(log, log.contains("data:blacklist_no_slot"))
-        assertFalse(log, log.contains("verdict=ok"))
+        val snapshot = engine.snapshot()
+        assertTrue(
+            "the failed blacklist slot stays in the proof: ${snapshot.hideFailures}",
+            snapshot.hideFailures.contains("data:blacklist_no_slot")
+        )
+        assertFalse("a named hide failure is never a proven verdict", snapshot.proof == "ok")
     }
 
     // The in-memory complement can only hide when the augmenter actually installed its hook.
@@ -868,9 +873,12 @@ class IosV3EngineTest {
 
         assertFalse(engine.snapshot().hideActive)
         assertEquals(0, hide.activateCount)
-        val log = L.recentText()
-        assertTrue(log, log.contains("blacklist_unavailable"))
-        assertFalse(log, log.contains("verdict=ok"))
+        val snapshot = engine.snapshot()
+        assertTrue(
+            "the unavailable blacklist stays in the proof: ${snapshot.hideFailures}",
+            snapshot.hideFailures.any { it.contains("blacklist_unavailable") }
+        )
+        assertFalse("a named hide failure is never a proven verdict", snapshot.proof == "ok")
     }
 
     // Re-attaching is idempotent on the same surface/root; on a different root the old block must go

@@ -217,16 +217,21 @@ internal class IosV3SurfaceLifecycle(
     }
 
     /**
-     * R31 fix 7: the block is in its unchanged row position, measured, and the anchor is still visible,
-     * so a verify has nothing to do. Our own hidden anchor and a reordered block deliberately fail this
-     * check and take the normal path.
+     * R31 fix 7 / review fix 4: the block is in its unchanged row position, measured, and the adopted
+     * node object still sits in the same row/root, so a verify has nothing to do. The battery anchor
+     * being INVISIBLE is *our own* hold, not a change: requiring it visible made the fast path never
+     * run during a pull. A reordered block or a replaced/detached anchor still takes the normal path;
+     * the hider's `reassertIfNeeded` is responsible for re-hiding a vendor-restored battery.
      */
     private fun nothingChanged(entry: Entry, node: IosV3BatteryNode): Boolean {
         val block = entry.block
+        if (node !== entry.node) return false
+        if (node.row !== entry.row) return false
+        if (node.view.parent !== entry.row) return false
+        if (!isAttachedTo(node.view, entry.root)) return false
         if (block.parent !== node.row) return false
         if (node.row.indexOfChild(block) != node.row.indexOfChild(node.view) + 1) return false
-        if (block.width <= 0 || block.height <= 0) return false
-        return IosV3BatteryFinder.effectivelyVisible(node.view, entry.root)
+        return block.width > 0 && block.height > 0
     }
 
     private fun atBatteryPosition(entry: Entry, node: IosV3BatteryNode): Boolean {

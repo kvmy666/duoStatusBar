@@ -830,8 +830,9 @@ internal class IosV3ViewHider(
         synchronized(originals) { originals.clear() }
         synchronized(provenSlots) { provenSlots.clear() }
         runCatching { ignoredSlots.releaseAll() }
+        // R31 review fix 1: release only this hider's own holds. A process-global draw-gate clear here
+        // wiped the suppression of another surface's held battery; releaseAll unregisters its views.
         runCatching { batteryHold.releaseAll() }
-        runCatching { IosV3DrawGate.clear() }
     }
 
     fun hiddenCount(): Int = synchronized(originals) { originals.size }

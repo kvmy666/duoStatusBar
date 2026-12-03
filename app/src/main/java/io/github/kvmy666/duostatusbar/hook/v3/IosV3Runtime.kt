@@ -110,8 +110,16 @@ internal class IosV3Runtime(
         try {
             val roots = HashMap<IosV3Surface, ViewGroup>(SURFACES.size)
             for (surface in SURFACES) {
-                if (engines[surface] == null) continue
-                roots[surface] = resolveRoot(surface) ?: continue
+                val engine = engines[surface] ?: continue
+                val root = resolveRoot(surface)
+                if (root == null) {
+                    // R31 review fix 6: the surface root disappeared while the engine is still
+                    // attached. Release the stale block/listeners instead of leaving them on a
+                    // detached tree. Safe/idempotent when nothing is attached.
+                    runCatching { engine.releaseAttachment("root_gone") }
+                    continue
+                }
+                roots[surface] = root
             }
             val qsRoot = roots[IosV3Surface.QS]
             val shadeRoot = roots[IosV3Surface.SHADE]

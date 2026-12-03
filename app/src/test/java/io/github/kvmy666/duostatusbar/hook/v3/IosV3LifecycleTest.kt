@@ -95,6 +95,32 @@ class IosV3LifecycleTest {
         assertEquals(row.indexOfChild(battery) + 1, row.indexOfChild(block))
     }
 
+    // R31 review fix 4: our own battery hold makes the anchor INVISIBLE. That is not a row change, so
+    // the unchanged fast path must still run during a pull: Same, no creation, no re-append, no reassert.
+    @Test
+    fun `repeated verify stays on the fast path while our hold keeps the battery invisible`() {
+        val (row, battery) = rowWithBattery()
+        val lifecycle = lifecycle()
+        lifecycle.adopt(IosV3Surface.HOME, row)
+        val block = lifecycle.blockForTest(IosV3Surface.HOME)!!
+        laidOut(block, 75, 85)
+        // Exactly what IosV3BatteryHold does to the anchor.
+        battery.visibility = View.INVISIBLE
+
+        val results = ArrayList<IosV3Adoption>(20)
+        repeat(20) { results += lifecycle.verify(IosV3Surface.HOME) }
+
+        assertTrue(
+            "every verify stays on the unchanged fast path (reuses the adopt proof): $results",
+            results.all {
+                it is IosV3Adoption.Same && it.proof.attachReason == "attached"
+            }
+        )
+        assertEquals(1, lifecycle.createdCountForTest(IosV3Surface.HOME))
+        assertEquals(0, lifecycle.reassertCountForTest(IosV3Surface.HOME))
+        assertEquals(row.indexOfChild(battery) + 1, row.indexOfChild(block))
+    }
+
     // attach-points §2 "Re-append (not recreate)": a reordered block is moved back, never rebuilt.
     @Test
     fun `reordered block is reappended and counted`() {

@@ -328,11 +328,35 @@ class IosV3RealShapeTest {
         assertTrue(IosV3QuickQsLocator.identity(real).contains("quick_qs_status_icons"))
     }
 
+    // R31 review fix 3 (d): the captured real header (OplusQuickStatusBarHeader) contains the real QS
+    // cluster, so a shared shade=QS row is proven; this is the phone-v3c shape (`:22309-22435`).
+    @Test
+    fun `a captured header containing the real qs cluster resolves to the shared qs root`() {
+        val window = FrameLayout(viewContext)
+        val real = realQsHeader(window)
+        simpleAndSplitCopies(window)
+        val capturedHeader = real.parent as ViewGroup
+
+        val shade = IosV3HeaderLocator.shadeRoot(
+            preferred = capturedHeader,
+            window = window,
+            quickQsId = Ids.QUICK_QS
+        )
+
+        assertSame("the captured header proves the shared QS root", real, shade)
+        assertEquals(
+            "shade and QS then compare as one header",
+            IosV3QuickQsLocator.identity(real),
+            IosV3QuickQsLocator.identity(shade)
+        )
+    }
+
     @Test
     fun `shared shade and qs attach exactly one block driven by qs settings`() {
         val window = FrameLayout(viewContext)
         val real = realQsHeader(window)
         simpleAndSplitCopies(window)
+        val capturedHeader = real.parent as ViewGroup
         val home = homeRow()
         val runtime = IosV3Runtime(
             context = appContext,
@@ -345,7 +369,7 @@ class IosV3RealShapeTest {
                     IosV3Surface.HOME -> home
                     IosV3Surface.KEYGUARD -> null
                     IosV3Surface.SHADE -> IosV3HeaderLocator.shadeRoot(
-                        null,
+                        capturedHeader,
                         window,
                         excludeKeyguard = null,
                         quickQsId = Ids.QUICK_QS

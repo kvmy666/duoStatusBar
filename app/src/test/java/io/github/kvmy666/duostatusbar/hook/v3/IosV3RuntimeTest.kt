@@ -411,6 +411,80 @@ class IosV3RuntimeTest {
         assertEquals(1, countBlocks(rowB))
     }
 
+    // R31 review fix 6: a surface root that disappears must release the stale block instead of
+    // leaving listeners/views on a detached tree.
+    @Test
+    fun `a null surface root releases the attached block as root gone`() {
+        val parent = FrameLayout(context)
+        val root = FrameLayout(context)
+        val homeRow = row()
+        root.addView(homeRow)
+        parent.addView(root)
+        var currentRoot: ViewGroup? = root
+        val runtime = IosV3Runtime(
+            context = context,
+            registry = ActiveRegistry(),
+            classLoader = context.classLoader,
+            systemUiPackage = "com.android.systemui",
+            family = { "oxygenos" },
+            rootFor = { surface -> if (surface == IosV3Surface.HOME) currentRoot else null },
+            settings = { settings() },
+            beta = { true },
+            clockId = 0,
+            rootAlive = { it.parent != null }
+        )
+        this.runtime = runtime
+        enterIosKey()
+        runtime.start()
+        val engine = runtime.engineForTest(IosV3Surface.HOME)!!
+        assertTrue(engine.snapshot().attached)
+        assertEquals(1, countBlocks(homeRow))
+
+        parent.removeView(root)
+        currentRoot = null
+        runtime.attachPass()
+
+        assertFalse("the stale block must be detached", engine.snapshot().attached)
+        assertEquals("root_gone", engine.snapshot().reason)
+        assertEquals(0, countBlocks(homeRow))
+    }
+
+    // R31 review fix 6: a cached root that detaches and comes back as the same instance is the same
+    // row identity, so no second block is created. Only a genuinely new root may create one.
+    @Test
+    fun `a detaching and reattaching cached root keeps one creation`() {
+        val parent = FrameLayout(context)
+        val root = FrameLayout(context)
+        val homeRow = row()
+        root.addView(homeRow)
+        parent.addView(root)
+        val runtime = IosV3Runtime(
+            context = context,
+            registry = ActiveRegistry(),
+            classLoader = context.classLoader,
+            systemUiPackage = "com.android.systemui",
+            family = { "oxygenos" },
+            rootFor = { surface -> if (surface == IosV3Surface.HOME) root else null },
+            settings = { settings() },
+            beta = { true },
+            clockId = 0,
+            rootAlive = { it.parent != null }
+        )
+        this.runtime = runtime
+        enterIosKey()
+        runtime.start()
+        val engine = runtime.engineForTest(IosV3Surface.HOME)!!
+        assertEquals(1, engine.snapshot().creations)
+
+        parent.removeView(root)
+        runtime.attachPass()
+        parent.addView(root)
+        runtime.attachPass()
+
+        assertEquals("the same root instance never creates a second block", 1, engine.snapshot().creations)
+        assertEquals(1, countBlocks(homeRow))
+    }
+
     // Fix 4: two structurally distinct headers (a shade header FrameLayout and a QS root) each attach
     // their own block with their own per-surface X.
     @Test

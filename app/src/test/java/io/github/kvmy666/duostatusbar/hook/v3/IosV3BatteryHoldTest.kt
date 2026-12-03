@@ -263,6 +263,47 @@ class IosV3BatteryHoldTest {
         assertFalse(IosV3DrawGate.shouldSkip(child))
     }
 
+    /**
+     * R31 review fix 2: the hold is live. A vendor/Compose battery that adds a child after the hold is
+     * adopted on the next proof, not left visible and undraw-gated while the proof still says proven.
+     */
+    @Test
+    fun `a child added after the hold is held gated and restored`() {
+        val node = FrameLayout(context).apply {
+            layoutParams = ViewGroup.LayoutParams(86, 63)
+        }
+        val first = View(context).apply {
+            layoutParams = ViewGroup.LayoutParams(10, 10)
+        }
+        node.addView(first)
+        node.layout(0, 0, 0, 0)
+        first.layout(0, 0, 10, 10)
+        val hold = IosV3BatteryHold()
+        IosV3DrawGate.clear()
+
+        hold.hold(node)
+        node.layout(0, 0, 0, 0)
+
+        val late = ImageView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(82, 51)
+        }
+        node.addView(late)
+        late.layout(3, -25, 85, 26)
+        assertEquals("the late child starts visible", View.VISIBLE, late.visibility)
+        assertFalse("the late child is not gated before the proof", IosV3DrawGate.shouldSkip(late))
+
+        assertTrue("the proof path adopts the live child", hold.proven(node))
+        assertEquals("the late child is hidden by the proof", View.INVISIBLE, late.visibility)
+        assertTrue("the late child is draw-gated", IosV3DrawGate.shouldSkip(late))
+        assertEquals(0, hold.visibleDescendants(node))
+
+        hold.release(node)
+        assertEquals("release restores the late child to VISIBLE", View.VISIBLE, late.visibility)
+        assertEquals(82, late.layoutParams.width)
+        assertEquals(51, late.layoutParams.height)
+        assertFalse(IosV3DrawGate.shouldSkip(late))
+    }
+
     @Test
     fun `a vendor restoring the child makes the proof fail`() {
         val (node, child) = keyguardBatteryWithOutsideChild()
@@ -345,6 +386,30 @@ class IosV3BatteryHoldTest {
         IosV3DrawGate.unregister(listOf(first))
         assertFalse(IosV3DrawGate.shouldSkip(first))
         assertTrue(IosV3DrawGate.shouldSkip(second))
+
+        IosV3DrawGate.clear()
+        assertFalse(IosV3DrawGate.shouldSkip(second))
+    }
+
+    // R31 review fix 5: shouldSkip reads a lock-free snapshot copied on every register/unregister/clear.
+    @Test
+    fun `the draw gate snapshot follows register unregister and clear`() {
+        val first = View(context)
+        val second = View(context)
+        IosV3DrawGate.clear()
+        assertFalse(IosV3DrawGate.shouldSkip(first))
+
+        IosV3DrawGate.register(listOf(first))
+        assertTrue(IosV3DrawGate.shouldSkip(first))
+        assertFalse("an unregistered identity stays out of the snapshot", IosV3DrawGate.shouldSkip(second))
+
+        IosV3DrawGate.register(listOf(second))
+        assertTrue(IosV3DrawGate.shouldSkip(first))
+        assertTrue(IosV3DrawGate.shouldSkip(second))
+
+        IosV3DrawGate.unregister(listOf(first))
+        assertFalse(IosV3DrawGate.shouldSkip(first))
+        assertTrue("another surface's identity survives the unregister", IosV3DrawGate.shouldSkip(second))
 
         IosV3DrawGate.clear()
         assertFalse(IosV3DrawGate.shouldSkip(second))

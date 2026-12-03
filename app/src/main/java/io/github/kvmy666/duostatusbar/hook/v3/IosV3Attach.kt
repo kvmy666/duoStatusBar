@@ -374,10 +374,15 @@ internal object IosV3HeaderLocator {
     private const val HEADER_WALK_LIMIT = 24
 
     /**
-     * R31 fix 2/3: the shade row. [preferred] (the captured shade header) is used only when it holds
-     * a battery outside QS and is not the keyguard row; otherwise the window is searched for a distinct
-     * shade battery. When there is no distinct shade battery, shade and QS are one header and the real
-     * QS cluster is returned so the runtime can share it (brainstorm Q3).
+     * R31 fix 2/3 / review fix 3: the shade row. [preferred] (the captured shade header) is used only
+     * when it holds a battery outside QS and is not the keyguard row; otherwise the window is searched
+     * for a distinct shade battery.
+     *
+     * When there is no distinct shade battery, shade and QS are one header **only if the captured
+     * [preferred] header itself contains a QS container**. The runtime compares the shade and QS roots;
+     * returning a QS cluster found elsewhere in the window would compare two outputs of the same
+     * locator and call an undeterminable shade "shared". A null preferred, or a preferred header with no
+     * QS container, is undeterminable: null, no shade block, stock whole.
      */
     fun shadeRoot(
         preferred: View?,
@@ -400,8 +405,14 @@ internal object IosV3HeaderLocator {
             val header = headerFor(battery, root, excludeKeyguard)
             if (header != null) return header
         }
-        // No distinct shade battery: the shade header is the QS header (OOS16/ColorOS).
-        return IosV3QuickQsLocator.find(root, quickQsId, excludeKeyguard)
+        // No distinct shade battery: only the captured header can prove that the QS header is the shade
+        // header. Anything else is undeterminable, not shared.
+        if (preferredGroup == null || preferredGroup === window ||
+            !containsQuickQs(preferredGroup)
+        ) {
+            return null
+        }
+        return IosV3QuickQsLocator.find(preferredGroup, quickQsId, excludeKeyguard)
     }
 
     fun hasBatteryShape(root: View): Boolean = findBattery(root) != null

@@ -106,6 +106,50 @@ class IosV3HideRouteTest {
         assertEquals(53, battery.layoutParams.height)
     }
 
+    // R31 review fix 1: one engine's hider must not clear the process-global draw gate and release the
+    // suppression of another surface's held battery.
+    @Test
+    fun `restoring one hider keeps another surface battery draw gated`() {
+        IosV3DrawGate.clear()
+        val holdA = IosV3BatteryHold()
+        val holdB = IosV3BatteryHold()
+        val hiderA = IosV3ViewHider(batteryHold = holdA)
+        val hiderB = IosV3ViewHider(batteryHold = holdB)
+        val batteryA = laid(ComposeView(context)).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
+        val childA = laid(ImageView(context)).apply {
+            layoutParams = LinearLayout.LayoutParams(20, 20)
+        }
+        batteryA.addView(childA)
+        val batteryB = laid(ComposeView(context)).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
+        val childB = laid(ImageView(context)).apply {
+            layoutParams = LinearLayout.LayoutParams(20, 20)
+        }
+        batteryB.addView(childB)
+
+        holdA.hold(batteryA)
+        holdB.hold(batteryB)
+        assertTrue(IosV3DrawGate.shouldSkip(batteryA))
+        assertTrue(IosV3DrawGate.shouldSkip(childA))
+        assertTrue(IosV3DrawGate.shouldSkip(batteryB))
+        assertTrue(IosV3DrawGate.shouldSkip(childB))
+
+        hiderA.restoreAll()
+
+        assertFalse("engine A's released node is no longer gated", IosV3DrawGate.shouldSkip(batteryA))
+        assertFalse("engine A's released child is no longer gated", IosV3DrawGate.shouldSkip(childA))
+        assertTrue("engine B's held battery stays gated", IosV3DrawGate.shouldSkip(batteryB))
+        assertTrue("engine B's held child stays gated", IosV3DrawGate.shouldSkip(childB))
+        assertTrue("engine B's battery stays held", holdB.heldCount() == 1)
+
+        hiderB.restoreAll()
+        assertFalse(IosV3DrawGate.shouldSkip(batteryB))
+        IosV3DrawGate.clear()
+    }
+
     @Test
     fun `compose battery is held as one unit`() {
         // R28 Q6/Q7 + R30 fix 2: the Compose battery host is one unit and is held at 0x0.
