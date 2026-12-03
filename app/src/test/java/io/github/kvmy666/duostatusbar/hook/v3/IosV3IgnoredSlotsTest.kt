@@ -196,6 +196,63 @@ class IosV3IgnoredSlotsTest {
         var mSlot: String? = null
     }
 
+    // R31i: the row container must be found while the row is INVISIBLE/alpha 0 and its leaves are
+    // GONE/0x0, because the host is created before the header is shown.
+    @Test
+    fun `findRowContainer sees a hidden row and its unmeasured leaves`() {
+        val row = LinearLayout(context).apply {
+            visibility = View.INVISIBLE
+            alpha = 0f
+        }
+        val container = IgnoringStatusIconContainer(context)
+        val wifi = IgnoredWifiView(context).apply { visibility = View.GONE }
+        val mobile = IgnoredMobileView(context).apply { visibility = View.GONE }
+        container.addView(wifi)
+        container.addView(mobile)
+        row.addView(container)
+        container.layout(0, 0, 0, 0)
+
+        assertSame("a hidden row still owns its ignore-list container", container, IosV3IgnoredSlots.findRowContainer(row))
+    }
+
+    @Test
+    fun `findRowContainer prefers the container holding both slots`() {
+        val row = LinearLayout(context)
+        val wifiOnly = IgnoringStatusIconContainer(context)
+        val both = IgnoringStatusIconContainer(context)
+        wifiOnly.addView(IgnoredWifiView(context))
+        both.addView(IgnoredWifiView(context))
+        both.addView(IgnoredMobileView(context))
+        row.addView(wifiOnly)
+        row.addView(both)
+
+        assertSame("the later container with both leaves wins", both, IosV3IgnoredSlots.findRowContainer(row))
+    }
+
+    @Test
+    fun `findRowContainer returns the nearest supported container when no single one holds both`() {
+        val row = LinearLayout(context)
+        val outer = IgnoringStatusIconContainer(context)
+        val nested = IgnoringStatusIconContainer(context)
+        outer.addView(IgnoredWifiView(context))
+        nested.addView(IgnoredMobileView(context))
+        outer.addView(nested)
+        row.addView(outer)
+
+        assertSame("breadth-first finds the outer container first", outer, IosV3IgnoredSlots.findRowContainer(row))
+    }
+
+    @Test
+    fun `findRowContainer returns null without a supported container`() {
+        val row = LinearLayout(context)
+        row.addView(LinearLayout(context).apply {
+            addView(IgnoredWifiView(context))
+            addView(IgnoredMobileView(context))
+        })
+
+        assertEquals(null, IosV3IgnoredSlots.findRowContainer(row))
+    }
+
     /** HyperOS2-shaped: `setIgnoredSlots(List)` only, so the current slots cannot be read. */
     private class SetterOnlyStatusIconContainer(context: Context) : FrameLayout(context) {
         var setterCalls: Int = 0

@@ -231,8 +231,10 @@ class IosV3HideRouteTest {
             assertEquals(IosV3HideRouteKind.NONE, decision.kind)
             assertEquals("no_visible_node", decision.reason)
             assertTrue(decision.nodes.isEmpty())
-            // An absent piece is not a failure: nothing is drawn, so the slot is proven absent.
-            assertTrue(decision.proven)
+            // R31i: a hidden row has no visible node, so this is pending, never proof of absence.
+            assertFalse(decision.proven)
+            val outcome = IosV3ViewHider().hide(decision)
+            assertTrue("a pending no_visible_node is not a failure: ${outcome.failures}", outcome.failures.isEmpty())
         }
     }
 
@@ -244,7 +246,7 @@ class IosV3HideRouteTest {
         val decision = route(root = root, piece = "data")
         assertEquals(IosV3HideRouteKind.NONE, decision.kind)
         assertEquals("no_visible_node", decision.reason)
-        assertTrue("absence is not a hide failure", decision.proven)
+        assertFalse("R31i: an unseen node is pending, not proof", decision.proven)
         assertTrue(decision.nodes.isEmpty())
 
         val outcome = IosV3ViewHider().hide(decision)

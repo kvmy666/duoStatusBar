@@ -3,6 +3,7 @@ package io.github.kvmy666.duostatusbar.hook.v3
 import android.os.BatteryManager
 import android.telephony.TelephonyDisplayInfo
 import io.github.kvmy666.duostatusbar.hook.IosBatteryReading
+import io.github.kvmy666.duostatusbar.hook.IosDataLabelMapping
 import io.github.kvmy666.duostatusbar.hook.IosGeometry
 import io.github.kvmy666.duostatusbar.hook.SignalMapping
 import io.github.kvmy666.duostatusbar.hook.WifiSample
@@ -86,7 +87,13 @@ internal data class IosV3Raw(
      * false value means the cellular read was incomplete, so the shared merge may carry the previous
      * rows/label instead of treating the empty/false values as genuine.
      */
-    val simsComplete: Boolean = true
+    val simsComplete: Boolean = true,
+    /**
+     * The literal stock data-type label read from the bar (`LTE`, `LTE+`, `LTE-A`, `5G+` ...), when a
+     * caller could read it. A stock label wins over the platform override (the R26 precedence), then
+     * [IosDataLabelMapping] folds it onto `4G`/`4G+`; `null` keeps the platform-only rule.
+     */
+    val stockLabel: String? = null
 )
 
 /** One per-subscription cellular read; [slot] is 1-based, 0 when unknown. */
@@ -101,10 +108,12 @@ internal data class IosV3RawSim(
 /**
  * Pure projection from Android reads to the shared block state.
  *
- * The data-label rule is the contract's, with no guessing: a `TelephonyDisplayInfo` override only
- * adds `5G+` (`NR_ADVANCED`, `NR_NSA_MMWAVE`) or `5G` (`NR_NSA`); every other override falls back to
+ * The data-label rule is the contract's, with no guessing: a readable stock label wins and is folded
+ * by [IosDataLabelMapping] (`LTE`/`LTE_CA` -> `4G`, `LTE+`/`LTE-A` -> `4G+`); otherwise a
+ * `TelephonyDisplayInfo` override adds `5G+` (`NR_ADVANCED`, `NR_NSA_MMWAVE`), `5G` (`NR_NSA`) or
+ * `4G+` (`LTE_ADVANCED_PRO`); every other override falls back to
  * [SignalMapping.networkGeneration] and its `5G/4G/3G/2G -> 5G/4G/3G/E` mapping. Only labels the
- * artboard can draw are returned, so `LTE+` is never invented.
+ * artboard can draw are returned, so an unknown verdict is dropped rather than invented.
  */
 internal object IosV3StateProjector {
 
@@ -152,10 +161,12 @@ internal object IosV3StateProjector {
         }
 
     fun dataLabel(raw: IosV3Raw): String? {
-        val label = when (raw.displayOverride) {
+        val label = raw.stockLabel?.takeIf { it.isNotBlank() } ?: when (raw.displayOverride) {
             TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED,
             TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE -> "5G+"
             TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA -> "5G"
+            // LTE Advanced Pro is the honest 4G+: the mapper folds it onto the drawn label.
+            TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO -> "LTE-A"
             else -> when (
                 SignalMapping.networkGeneration(
                     raw.dataNetworkType,
@@ -170,7 +181,7 @@ internal object IosV3StateProjector {
                 else -> null
             }
         }
-        return label?.takeIf { IosGeometry.DataLabel.supports(it) }
+        return IosDataLabelMapping.normalize(label)?.takeIf { IosGeometry.DataLabel.supports(it) }
     }
 
     fun project(raw: IosV3Raw, surface: IosV3Surface, lowThreshold: Int): IosV3BlockState =

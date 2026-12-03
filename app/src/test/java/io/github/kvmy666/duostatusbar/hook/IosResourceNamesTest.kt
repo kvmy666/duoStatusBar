@@ -160,7 +160,7 @@ class IosResourceNamesTest {
         val nullVzw = samsung.first { it.name == "stat_sys_signal_null_vzw" }
         assertEquals(IosResourceKind.CELL, nullVzw.kind)
         assertEquals(0, nullVzw.value)
-        assertEquals("LTE", samsung.first { it.name == "ic_lte_mobiledata" }.label)
+        assertEquals("4G", samsung.first { it.name == "ic_lte_mobiledata" }.label)
         assertEquals("5G", samsung.first { it.name == "stat_sys_data_type_at_signal_area_5ga" }.label)
     }
 
@@ -199,7 +199,7 @@ class IosResourceNamesTest {
     @Test
     fun `measured tables keep their data and only oxygenos-samsung are live`() {
         val samsung = IosResourceNames.specs("samsung")
-        assertEquals("LTE", samsung.first { it.name == "stat_sys_data_connected_lte" }.label)
+        assertEquals("4G", samsung.first { it.name == "stat_sys_data_connected_lte" }.label)
         assertEquals("5G", samsung.first { it.name == "stat_sys_data_connected_5g" }.label)
         assertEquals("5G+", samsung.first { it.name == "stat_sys_data_connected_5g_plus_connected" }.label)
         assertNotNull(samsung.firstOrNull { it.name == "stat_sys_signal_5level_5" })

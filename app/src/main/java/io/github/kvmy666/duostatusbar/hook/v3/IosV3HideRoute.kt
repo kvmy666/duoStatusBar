@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.hook.LogOnce
 import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.WeakHashMap
 
 /**
@@ -43,6 +44,30 @@ internal data class IosV3IgnoredEnsure(
     val routes: Map<String, String> = emptyMap(),
     val failures: List<String> = emptyList()
 )
+
+/**
+ * R31i: the visibility-independent row hide. [applied] is true only when the row's own container now
+ * lists both slots; an unmeasured/hidden container is `applied=yes containerWidth=0` (pending width),
+ * never a `no_visible_node` success. [container] is the reference the engine keeps for a later assert.
+ */
+internal data class IosV3RowIgnoreOutcome(
+    val applied: Boolean,
+    val container: ViewGroup?,
+    val slots: List<String>,
+    val containerWidth: Int,
+    val reason: String,
+    val hidden: List<View> = emptyList(),
+    val addedSlots: List<String> = emptyList()
+) {
+    fun line(surface: IosV3Surface, row: ViewGroup): String = buildString {
+        append("v3 hide row: row=").append(IosV3Identity.of(row))
+        append(" surface=").append(surface.name.lowercase())
+        append(" slots=").append(slots.joinToString(","))
+        append(" applied=").append(if (applied) "yes" else "no")
+        if (applied) append(" containerWidth=").append(containerWidth)
+        else append(" reason=").append(reason)
+    }
+}
 
 /** What [IosV3ViewHider.hide] actually did: the nodes now GONE, and every named refusal. */
 internal data class IosV3HideOutcome(
@@ -261,16 +286,16 @@ internal object IosV3HideRouter {
                 true
             )
         } else {
-            // An absent piece is not a failure: AOSP 17 has no separate `data` leaf, and Wi-Fi/mobile
-            // can be absent on a Wi-Fi-only or airplane image. Only `no_visible_node` proves that
-            // absence; any other NONE reason is still a named refusal.
+            // R31i: a hidden header row has no visible node, so `no_visible_node` is **not** proof of
+            // absence. It stays pending (and the row hide owns wifi/mobile); any other NONE reason is a
+            // named refusal. `data` is still allowed to be absent without failing the verdict.
             IosV3HideDecision(
                 surface,
                 piece,
                 IosV3HideRouteKind.NONE,
                 emptyList(),
                 reason,
-                reason == "no_visible_node"
+                proven = false
             )
         }
 
@@ -448,15 +473,44 @@ internal class IosV3ViewHider(
     private val provenSlots: MutableMap<ViewGroup, MutableSet<String>> =
         Collections.synchronizedMap(WeakHashMap<ViewGroup, MutableSet<String>>())
 
+    /**
+     * R31i: the row -> container binding for the visibility-independent hide. A weak row key keeps a
+     * discarded header collectable; the state only remembers the last proof so a repeated pass does not
+     * log the same line, while a vendor reset (slots missing, re-added) and a row becoming measured do.
+     */
+    private class RowIgnoreState(
+        val surface: IosV3Surface,
+        var container: ViewGroup,
+        var lastApplied: Boolean? = null,
+        var lastReason: String? = null,
+        var measuredWidthLogged: Boolean = false,
+        var everLogged: Boolean = false
+    )
+
+    private val rowStates: MutableMap<ViewGroup, RowIgnoreState> =
+        Collections.synchronizedMap(WeakHashMap<ViewGroup, RowIgnoreState>())
+
     @Volatile
     private var reassertCount: Int = 0
 
     /** Hides every valid node in [decision]; returns what was hidden and every named refusal. */
     fun hide(decision: IosV3HideDecision): IosV3HideOutcome = when (decision.kind) {
         IosV3HideRouteKind.NONE -> {
-            val failures = if (decision.proven) emptyList() else listOf("${decision.piece}:${decision.reason}")
+            // R31i: a hidden row has no visible node, so `no_visible_node` is pending, never proof and
+            // never a hard failure (the row hide owns wifi/mobile; data is genuinely absent on some
+            // images). Any other NONE reason stays a named failure.
+            val pending = !decision.proven && decision.reason == "no_visible_node"
+            val failures = if (decision.proven || pending) {
+                emptyList()
+            } else {
+                listOf("${decision.piece}:${decision.reason}")
+            }
             val reason = if (failures.isEmpty()) decision.reason else failures.joinToString(";")
-            val state = if (failures.isEmpty() && decision.proven) "proven" else "failed"
+            val state = when {
+                decision.proven -> "proven"
+                pending -> "pending"
+                else -> "failed"
+            }
             log(decision, state, reason, emptyList())
             IosV3HideOutcome(emptyList(), failures, reason)
         }
@@ -662,6 +716,158 @@ internal class IosV3ViewHider(
     }
 
     /**
+     * R31i: hide Wi-Fi/mobile **from the row itself**, independent of visibility. The stock row is
+     * discovered from its own subtree (hidden/INVISIBLE/alpha 0 included), the row container's ignore
+     * list gets exactly `wifi,mobile`, and any currently visible leaves are also GONE as the immediate
+     * safety net. The proof is the slot being in `readIgnored(container)`; a hidden/unmeasured container
+     * is `containerWidth=0` and stays pending width until a later pass reads its measured width. When
+     * the row has no supported container this returns `applied=no reason=no_row_container` and the next
+     * pass retries; it is never marked proven.
+     */
+    fun hideRowSlots(surface: IosV3Surface, row: ViewGroup): IosV3RowIgnoreOutcome {
+        val previous = synchronized(rowStates) { rowStates[row] }
+        val preferred = previous?.container?.takeIf { isUnder(it, row) && IosV3IgnoredSlots.supports(it) }
+        val container = preferred ?: IosV3IgnoredSlots.findRowContainer(row)
+        if (container == null) {
+            // No supported container: leave the visible router to keep its existing view route. Only a
+            // real container apply owns the leaves, so a row without the API is not turned into `none`.
+            val proof = IosV3RowIgnoreOutcome(
+                applied = false,
+                container = null,
+                slots = ROW_SLOTS,
+                containerWidth = 0,
+                reason = "no_row_container"
+            )
+            recordRowProof(surface, row, proof)
+            return proof
+        }
+        return applyRowSlots(surface, row, container)
+    }
+
+    /** Applies the row slots to [container] and records/logs the proof; idempotent on a repeat pass. */
+    private fun applyRowSlots(
+        surface: IosV3Surface,
+        row: ViewGroup,
+        container: ViewGroup
+    ): IosV3RowIgnoreOutcome {
+        val result = runCatching { ignoredSlots.apply(container, ROW_SLOTS) }.getOrElse {
+            IosV3IgnoredSlots.Result(false, emptyList(), "apply_threw", "view")
+        }
+        // The leaves are GONE only while they are actually visible; a hidden row has nothing to hide and
+        // the ignore list alone gets applied at birth.
+        val hidden = hideVisibleRowLeaves(row)
+        val ignored = IosV3IgnoredSlots.readIgnored(container)
+        val listed = ignored != null && ROW_SLOTS.all { it in ignored }
+        val applied = result.applied && listed
+        val widthAfter = container.width
+        val reason = when {
+            applied -> "ignored_slots"
+            result.reason.isNotBlank() -> result.reason
+            else -> "not_ignored"
+        }
+        val proof = IosV3RowIgnoreOutcome(
+            applied = applied,
+            container = container,
+            slots = ROW_SLOTS,
+            containerWidth = widthAfter,
+            reason = reason,
+            hidden = hidden,
+            addedSlots = result.addedSlots
+        )
+        recordRowProof(surface, row, proof)
+        return proof
+    }
+
+    /**
+     * Logs a row proof on row creation, a state change, the first measured width, or a re-add after a
+     * vendor reset. The line is never emitted for the same unchanged row on every open/close cycle.
+     */
+    private fun recordRowProof(
+        surface: IosV3Surface,
+        row: ViewGroup,
+        proof: IosV3RowIgnoreOutcome
+    ) {
+        val shouldLog = synchronized(rowStates) {
+            val state = rowStates[row] ?: RowIgnoreState(surface, proof.container ?: row).also {
+                rowStates[row] = it
+            }
+            proof.container?.let { state.container = it }
+            val first = state.lastApplied == null
+            val changed = state.lastApplied != proof.applied || state.lastReason != proof.reason
+            val measuredFirst = proof.applied && proof.containerWidth > 0 && !state.measuredWidthLogged
+            val reAdded = state.everLogged && proof.addedSlots.isNotEmpty()
+            if (proof.applied && proof.containerWidth > 0) state.measuredWidthLogged = true
+            state.lastApplied = proof.applied
+            state.lastReason = proof.reason
+            val log = first || changed || measuredFirst || reAdded
+            if (log) state.everLogged = true
+            log
+        }
+        if (shouldLog) L.i(proof.line(surface, row))
+    }
+
+    /** Makes every currently visible `wifi`/`mobile` leaf under [row] GONE, tracking its original state. */
+    private fun hideVisibleRowLeaves(row: ViewGroup): List<View> {
+        val hidden = ArrayList<View>()
+        val pending = ArrayDeque<View>()
+        val seen = Collections.newSetFromMap(IdentityHashMap<View, Boolean>())
+        pending.add(row)
+        var inspected = 0
+        while (pending.isNotEmpty() && inspected < ROW_SCAN_LIMIT) {
+            val view = pending.removeLast()
+            if (!seen.add(view)) continue
+            inspected++
+            if (view !== row) {
+                val slot = IosV3IgnoredSlots.readSlot(view)
+                if ((slot == "wifi" || slot == "mobile") &&
+                    !IosV3HideRouter.isAirplaneNode(view) &&
+                    view.width > 0 && view.height > 0 &&
+                    visibleInRow(view, row)
+                ) {
+                    val tracked = synchronized(originals) { originals.containsKey(view) }
+                    if (tracked || view.visibility == View.VISIBLE) {
+                        synchronized(originals) {
+                            if (!originals.containsKey(view)) originals[view] = view.visibility
+                        }
+                        view.visibility = View.GONE
+                        hidden += view
+                    }
+                }
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) pending.add(view.getChildAt(index))
+            }
+        }
+        return hidden
+    }
+
+    /** VISIBLE with alpha > 0 from [view] up to (and including) [row]; size is checked by the caller. */
+    private fun visibleInRow(view: View, row: View): Boolean {
+        var node: View? = view
+        while (node != null) {
+            if (node.visibility != View.VISIBLE || node.alpha <= 0f) return false
+            if (node === row) return true
+            node = node.parent as? View
+        }
+        return false
+    }
+
+    /**
+     * R31i: re-apply a row container whose vendor reset cleared a slot. Never re-hosts or re-attaches;
+     * only the ignore list of the already-bound container is touched.
+     */
+    private fun reassertRows() {
+        val rows = synchronized(rowStates) { rowStates.keys.toList() }
+        for (row in rows) {
+            val state = synchronized(rowStates) { rowStates[row] } ?: continue
+            val container = state.container.takeIf {
+                isUnder(it, row) && IosV3IgnoredSlots.supports(it)
+            } ?: IosV3IgnoredSlots.findRowContainer(row) ?: continue
+            runCatching { applyRowSlots(state.surface, row, container) }
+        }
+    }
+
+    /**
      * R30 fix 1: after a hide/rehide pass, put the Wi-Fi/mobile leaves this hider already hid (tracked
      * in [originals] as `GONE`) onto their container's own ignore list. The visible-only router cannot
      * see them anymore, so without this the home `statusIcons` keeps the space of the GONE leaf forever
@@ -827,6 +1033,9 @@ internal class IosV3ViewHider(
         }
         for (view in pending) view.visibility = View.GONE
         if (pending.isNotEmpty()) reassertCount += pending.size
+        // R31i: a vendor reset can clear the row container's list without replacing the view; re-apply
+        // only the slots this hider added on the row it was bound to. No host/attach work happens here.
+        reassertRows()
         return pending.size
     }
 
@@ -841,6 +1050,7 @@ internal class IosV3ViewHider(
         for ((view, visibility) in snapshot) view.visibility = visibility
         synchronized(originals) { originals.clear() }
         synchronized(provenSlots) { provenSlots.clear() }
+        synchronized(rowStates) { rowStates.clear() }
         runCatching { ignoredSlots.releaseAll() }
         // R31 review fix 1: release only this hider's own holds. A process-global draw-gate clear here
         // wiped the suppression of another surface's held battery; releaseAll unregisters its views.
@@ -956,5 +1166,11 @@ internal class IosV3ViewHider(
     private companion object {
         /** `StatusIconContainer.updateStates` L415-416 sets an ignored slot to `visibleState=2`. */
         const val VISIBLE_STATE_ICON_HIDDEN = 2
+
+        /** The two slots the row hide owns; airplane is always the system's own icon. */
+        val ROW_SLOTS = listOf("wifi", "mobile")
+
+        /** A bounded row scan: a cyclic/absurd tree is undeterminable rather than a hang. */
+        const val ROW_SCAN_LIMIT = 512
     }
 }

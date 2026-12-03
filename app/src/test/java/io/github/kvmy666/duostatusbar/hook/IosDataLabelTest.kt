@@ -123,7 +123,7 @@ class IosDataLabelTest {
     @Test
     fun `supports accepts only the measured labels`() {
         val d = IosGeometry.DataLabel
-        assertEquals(listOf("LTE", "4G", "5G", "5G+", "3G", "E", "G"), d.LABELS)
+        assertEquals(listOf("LTE", "4G", "4G+", "5G", "5G+", "3G", "E", "G"), d.LABELS)
         assertTrue("G is the measured traced glyph and must be supported", d.supports("G"))
         for (label in d.LABELS) assertTrue(label, d.supports(label))
         for (label in listOf("", "L", "WIFI", "lte", "5G++", "NR", "H+")) {
@@ -264,8 +264,8 @@ class IosDataLabelTest {
                 ratioToWifi,
                 0.02f
             )
-            if (label == "5G+") {
-                assertTrue("5G+ must be width-limited", limitedByWidth)
+            if (label in setOf("5G+", "4G+")) {
+                assertTrue("$label must be width-limited", limitedByWidth)
             } else {
                 assertTrue(
                     "$label must be height-limited (byWidth $byWidth vs byHeight $byHeight)",

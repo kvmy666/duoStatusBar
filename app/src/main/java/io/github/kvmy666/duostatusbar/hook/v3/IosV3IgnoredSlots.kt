@@ -7,6 +7,7 @@ import io.github.kvmy666.duostatusbar.hook.LogOnce
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.WeakHashMap
 
 /**
@@ -278,6 +279,10 @@ internal class IosV3IgnoredSlots {
         private const val FIELD = "mIgnoredSlots"
         private const val FIELD_LEGACY = "ignoredSlots"
 
+        /** A bounded row scan: a cyclic/absurd tree is undeterminable rather than a hang. */
+        private const val ROW_SCAN_LIMIT = 64
+        private const val ROW_LEAF_LIMIT = 512
+
         /** The first field/method shape the measured families expose; used only to locate the owner. */
         fun supports(container: ViewGroup): Boolean =
             field(container, FIELD) != null ||
@@ -300,6 +305,58 @@ internal class IosV3IgnoredSlots {
                 parent = parent.parent
             }
             return null
+        }
+
+        /**
+         * R31i: find the ignore-list container from the **row** itself, independent of visibility.
+         *
+         * A header row is often INVISIBLE or alpha 0 when the host is created, so the visible-only
+         * router cannot see its Wi-Fi/mobile leaves. This walks the row's own subtree (hidden, INVISIBLE
+         * and alpha-0 nodes included) for a supported container that carries a `wifi`/`mobile` leaf.
+         * The container holding both is preferred; otherwise the nearest supported container (breadth
+         * first from the row) is returned. Never the battery container and never airplane.
+         */
+        fun findRowContainer(row: ViewGroup): ViewGroup? {
+            val pending = ArrayDeque<ViewGroup>()
+            val seen = Collections.newSetFromMap(IdentityHashMap<View, Boolean>())
+            pending.add(row)
+            var nearest: ViewGroup? = null
+            var inspected = 0
+            while (pending.isNotEmpty() && inspected < ROW_SCAN_LIMIT) {
+                val group = pending.removeFirst()
+                if (!seen.add(group)) continue
+                inspected++
+                if (supports(group)) {
+                    if (nearest == null) nearest = group
+                    val slots = slotSet(group)
+                    if (slots.contains(WIFI) && slots.contains(MOBILE)) return group
+                }
+                for (index in 0 until group.childCount) {
+                    val child = group.getChildAt(index)
+                    if (child is ViewGroup) pending.add(child)
+                }
+            }
+            return nearest
+        }
+
+        /** The `wifi`/`mobile` slots present anywhere under [container], regardless of visibility. */
+        private fun slotSet(container: ViewGroup): Set<String> {
+            val out = HashSet<String>(4)
+            val pending = ArrayDeque<View>()
+            val seen = Collections.newSetFromMap(IdentityHashMap<View, Boolean>())
+            pending.add(container)
+            var inspected = 0
+            while (pending.isNotEmpty() && inspected < ROW_LEAF_LIMIT) {
+                val view = pending.removeLast()
+                if (!seen.add(view)) continue
+                inspected++
+                val slot = readSlot(view)
+                if (slot == WIFI || slot == MOBILE) out += slot
+                if (view is ViewGroup) {
+                    for (index in 0 until view.childCount) pending.add(view.getChildAt(index))
+                }
+            }
+            return out
         }
 
         /**

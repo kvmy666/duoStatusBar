@@ -307,6 +307,13 @@ internal class IosV3Engine(
      * draws into the host canvas. There is no inserted block and no row mutation.
      */
     private var attachedHost: View? = null
+
+    /**
+     * R31i: the row container that owns the attached row's ignore list. Kept so a reassert can re-apply
+     * only Wi-Fi/mobile to the same container; it is never used to re-host or re-attach.
+     */
+    private var attachedRowContainer: ViewGroup? = null
+
     private var hostPlacement: HostPlacementState? = null
     private val hostProofKeys = HashSet<String>()
 
@@ -880,6 +887,9 @@ internal class IosV3Engine(
             runCatching { IosV3HostGate.unregister(node.view) }
             return refuseAttach(surface, "host_children_failed")
         }
+        // R31i: the header row is often hidden/alpha 0 when the host is created. Hide Wi-Fi/mobile from
+        // the row's own subtree now, independent of visibility; the visible router runs after this.
+        val rowIgnore = runCatching { hider().hideRowSlots(surface, node.row) }.getOrNull()
         // R31 fix 1: this attach now owns the surface. A teardown queued by an older attach (a hold
         // failure inside the previous layout pass) sees a stale generation and does not remove it.
         attachGeneration++
@@ -889,6 +899,7 @@ internal class IosV3Engine(
         attachedRoot = parent
         attachedNode = node
         attachedHost = node.view
+        attachedRowContainer = rowIgnore?.container
         attachedStockEnd = stockEnd
         reason = "attached"
         applyHostPlacement(node.view, placement)
@@ -900,18 +911,28 @@ internal class IosV3Engine(
         bindWatchers(surface, node, node.view)
 
         val pass = hidePass(surface, parent, node)
-        hideRoutesSnapshot = pass.routes
-        hideReasonsSnapshot = pass.reasons
-        hideFailuresSnapshot = pass.failures
+        val routes = LinkedHashMap(pass.routes)
+        val reasons = LinkedHashMap(pass.reasons)
+        val failures = pass.failures.toMutableList()
+        // R31i: the row hide is independent of the visible router, so its `ignored_slots` route wins for
+        // Wi-Fi/mobile and clears the old hidden-row `no_visible_node` failure. With no row container the
+        // visible router's route is left intact and the next pass retries.
+        if (rowIgnore != null) {
+            mergeRowIgnore(rowIgnore, routes, reasons, failures)
+            if (rowIgnore.applied) attachedRowContainer = rowIgnore.container
+        }
+        hideRoutesSnapshot = routes
+        hideReasonsSnapshot = reasons
+        hideFailuresSnapshot = failures
         // R31c fix 2: a pass that produced no hold failure proves this shape can be attached, so the
         // shape latch no longer applies. (A later async host failure re-latches it.)
-        if (pass.failures.none { it.endsWith(":hold_unproven") }) clearHoldLatches()
+        if (failures.none { it.endsWith(":hold_unproven") }) clearHoldLatches()
         lastProof = buildProof(
             baseProof(surface, node, parent),
             node,
-            pass.routes,
-            pass.reasons,
-            pass.failures,
+            routes,
+            reasons,
+            failures,
             tintSourceSnapshot
         )
         lastProof?.let { emitProof(it) }
@@ -964,6 +985,9 @@ internal class IosV3Engine(
 
     /** Test seam: the adopted stock battery that is currently registered as the host. */
     internal fun attachedHostForTest(): View? = attachedHost
+
+    /** Test seam: the row container the row hide bound (never used to re-host). */
+    internal fun attachedRowContainerForTest(): ViewGroup? = attachedRowContainer
 
     /** Test seam: placement updates applied to the live host (one per settings change). */
     internal fun hostPlacementAppliesForTest(): Int = hostPlacementApplies
@@ -1317,6 +1341,24 @@ internal class IosV3Engine(
         return IosV3HidePass(routes, reasons, failures)
     }
 
+    /**
+     * R31i: records the row-owned slots as `ignored_slots`/`row_ignored` and drops any pending
+     * Wi-Fi/mobile failure that the row proof just resolved. A non-applied row proof changes nothing.
+     */
+    private fun mergeRowIgnore(
+        proof: IosV3RowIgnoreOutcome,
+        routes: MutableMap<String, String>,
+        reasons: MutableMap<String, String>,
+        failures: MutableList<String>
+    ) {
+        if (!proof.applied) return
+        for (piece in ROW_IGNORE_PIECES) {
+            routes[piece] = "ignored_slots"
+            reasons[piece] = "row_ignored"
+            failures.removeAll { it.startsWith("$piece:") }
+        }
+    }
+
     private fun addFailure(failure: String) {
         if (failure !in hideFailuresSnapshot) hideFailuresSnapshot = hideFailuresSnapshot + failure
     }
@@ -1365,6 +1407,19 @@ internal class IosV3Engine(
         if (ensured.failures.isNotEmpty()) {
             failures += ensured.failures
             changed = true
+        }
+        // R31i: re-apply the row's own slots when a vendor reset cleared them. This is the same
+        // container reference; no host is registered, no row is re-attached and no view is inserted.
+        val rowProof = runCatching { hider().hideRowSlots(surface, node.row) }.getOrNull()
+        if (rowProof != null) {
+            val routesBefore = routes.toMap()
+            val reasonsBefore = reasons.toMap()
+            val failuresBefore = failures.toList()
+            mergeRowIgnore(rowProof, routes, reasons, failures)
+            if (rowProof.applied) attachedRowContainer = rowProof.container
+            if (routes != routesBefore || reasons != reasonsBefore || failures != failuresBefore) {
+                changed = true
+            }
         }
         if (!changed) return
         hideRoutesSnapshot = routes
@@ -1449,6 +1504,7 @@ internal class IosV3Engine(
         attachedRoot = null
         attachedNode = null
         attachedHost = null
+        attachedRowContainer = null
         lastPlacement = null
         lastConfig = null
         lastSizeKey = null
@@ -1629,6 +1685,7 @@ internal class IosV3Engine(
         restoreHostPlacement()
         attachedHost = null
         attachedNode = null
+        attachedRowContainer = null
         attachedRoot = null
         attachedSurface = null
         attached = false
@@ -2122,6 +2179,9 @@ internal class IosV3Engine(
 
         /** Re-evaluated after attach because these views can appear after the battery anchor. */
         val LATE_HIDE_PIECES = listOf("wifi", "mobile", "data")
+
+        /** R31i: the slots the row container owns; the route is recorded as `ignored_slots`. */
+        val ROW_IGNORE_PIECES = listOf("wifi", "mobile")
 
         /** The layout gate preserves the parent's stock end edge, so 2 px is measurement slack. */
         const val HOST_END_TOLERANCE_PX = 2

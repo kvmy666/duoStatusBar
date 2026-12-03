@@ -87,6 +87,33 @@ private class EngineSlotMobileView(context: Context) : FrameLayout(context) {
 }
 
 /**
+ * R31i: a row-nested icon container whose measured width excludes the ignored slots (199 -> 108). It
+ * deliberately does not lay itself out from `addIgnoredSlot`, so a hidden row remains `width=0` at
+ * birth and only a later real measure proves the width.
+ */
+private class EngineRowIgnoringContainer(context: Context) : FrameLayout(context) {
+    @JvmField
+    val mIgnoredSlots: MutableList<String> = mutableListOf("alarm_clock")
+
+    var addCalls: Int = 0
+
+    fun addIgnoredSlot(slot: String) {
+        addCalls++
+        if (!mIgnoredSlots.contains(slot)) mIgnoredSlots.add(slot)
+        requestLayout()
+    }
+
+    fun removeIgnoredSlot(slot: String) {
+        if (mIgnoredSlots.remove(slot)) requestLayout()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = if (mIgnoredSlots.contains("wifi") && mIgnoredSlots.contains("mobile")) 108 else 199
+        setMeasuredDimension(width, 63)
+    }
+}
+
+/**
  * R31g host stand-in: `View.measure`/`layout` are final, so the same policy the Xposed hooks apply is
  * exercised through `onMeasure`, `layout` and `draw`. It is a real `View`, so the production host proof
  * reads the same measured size/end edge it would read on a device.
@@ -1080,6 +1107,315 @@ class IosV3EngineTest {
         assertEquals(View.VISIBLE, mobile.visibility)
         assertEquals("stop restores only our slots", listOf("alarm_clock"), container.mIgnoredSlots)
         assertEquals(190, container.width)
+    }
+
+    /** A hidden header row with a supported icon container and its Wi-Fi/mobile leaves. */
+    private class HiddenRow(
+        val row: LinearLayout,
+        val container: EngineRowIgnoringContainer,
+        val wifi: EngineSlotWifiView,
+        val mobile: EngineSlotMobileView,
+        val battery: HostBatteryMeterView
+    )
+
+    private fun hiddenRow(): HiddenRow {
+        val row = LinearLayout(context).apply {
+            visibility = View.INVISIBLE
+            alpha = 0f
+        }
+        val container = EngineRowIgnoringContainer(context)
+        val wifi = EngineSlotWifiView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+            layout(0, 0, 63, 63)
+        }
+        val mobile = EngineSlotMobileView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+            layout(0, 0, 63, 63)
+        }
+        val battery = HostBatteryMeterView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+            layout(0, 0, 64, 53)
+        }
+        container.addView(wifi)
+        container.addView(mobile)
+        row.addView(container)
+        row.addView(battery)
+        row.layout(0, 0, 300, 63)
+        return HiddenRow(row, container, wifi, mobile, battery)
+    }
+
+    /** Shows the row and lets the container measure: 199 -> 108 when both slots are ignored. */
+    private fun showRow(shape: HiddenRow) {
+        shape.row.visibility = View.VISIBLE
+        shape.row.alpha = 1f
+        shape.row.forceLayout()
+        shape.row.measure(
+            View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        shape.row.layout(0, 0, 300, 63)
+        shape.container.measure(
+            View.MeasureSpec.makeMeasureSpec(199, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        shape.container.layout(0, 0, shape.container.measuredWidth, 63)
+        shape.wifi.layout(0, 0, 63, 63)
+        shape.mobile.layout(0, 0, 63, 63)
+    }
+
+    @Test
+    fun `a hidden row at birth applies wifi and mobile slots`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val shape = hiddenRow()
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, shape.row, shape.battery))
+
+        val log = L.recentText()
+        assertTrue("the row proof must be emitted: $log", log.contains("v3 hide row:"))
+        assertTrue(
+            "a hidden row proves the applied slots with width 0: $log",
+            log.contains("applied=yes containerWidth=0")
+        )
+        assertTrue(shape.container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
+        assertFalse("airplane is never added", shape.container.mIgnoredSlots.contains("airplane"))
+        assertEquals("ignored_slots", engine.snapshot().hideRoutes["wifi"])
+        assertEquals("ignored_slots", engine.snapshot().hideRoutes["mobile"])
+        assertSame(shape.container, engine.attachedRowContainerForTest())
+        println("R31i hidden-row: " + log.lineSequence().filter { it.contains("v3 hide row:") }.joinToString(" | "))
+        // The row is hidden, so no leaf is touched; the width is still pending.
+        assertEquals(View.VISIBLE, shape.wifi.visibility)
+        assertEquals(View.VISIBLE, shape.mobile.visibility)
+        assertEquals(0, shape.container.width)
+    }
+
+    @Test
+    fun `a shown row proves the measured width excludes the slots`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val shape = hiddenRow()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, shape.row, shape.battery))
+
+        showRow(shape)
+        L.clearRecentForTest()
+        engine.rehideLatePieces()
+
+        val log = L.recentText()
+        assertTrue("the visible pass must log the real width: $log", log.contains("v3 hide row:"))
+        assertTrue("199 -> 108 excludes the ignored slots: $log", log.contains("containerWidth=108"))
+        assertEquals("the leaves are GONE as the immediate safety net", View.GONE, shape.wifi.visibility)
+        assertEquals(View.GONE, shape.mobile.visibility)
+        assertTrue(shape.container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
+        println("R31i shown-row: " + log.lineSequence().filter { it.contains("v3 hide row:") }.joinToString(" | "))
+    }
+
+    @Test
+    fun `twenty open and close cycles keep the slots without a re-host`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val shape = hiddenRow()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, shape.row, shape.battery))
+        val host = engine.attachedHostForTest()
+        val creations = engine.snapshot().creations
+
+        repeat(20) { cycle ->
+            showRow(shape)
+            engine.rehideLatePieces()
+            assertTrue("cycle $cycle: wifi slot stays", "wifi" in shape.container.mIgnoredSlots)
+            assertTrue("cycle $cycle: mobile slot stays", "mobile" in shape.container.mIgnoredSlots)
+            assertEquals("cycle $cycle: wifi stays hidden", View.GONE, shape.wifi.visibility)
+            assertEquals("cycle $cycle: mobile stays hidden", View.GONE, shape.mobile.visibility)
+
+            shape.row.visibility = View.INVISIBLE
+            shape.row.alpha = 0f
+            engine.rehideLatePieces()
+            assertTrue("cycle $cycle hidden: wifi slot stays", "wifi" in shape.container.mIgnoredSlots)
+            assertTrue("cycle $cycle hidden: mobile slot stays", "mobile" in shape.container.mIgnoredSlots)
+        }
+
+        assertSame("the host is never replaced", host, engine.attachedHostForTest())
+        assertEquals("no block is created", creations, engine.snapshot().creations)
+        assertSame("the same row container is kept", shape.container, engine.attachedRowContainerForTest())
+        assertEquals("the container excludes the slots", 108, shape.container.width)
+    }
+
+    @Test
+    fun `a vendor reset re-adds both slots without re-hosting and releases only ours`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val shape = hiddenRow()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, shape.row, shape.battery))
+        val host = engine.attachedHostForTest()
+        val creates = engine.snapshot().creations
+
+        // The vendor clears the same container without replacing the view.
+        shape.container.mIgnoredSlots.clear()
+        shape.container.mIgnoredSlots.add("alarm_clock")
+
+        L.clearRecentForTest()
+        engine.rehideLatePieces()
+
+        assertTrue("wifi is re-added", "wifi" in shape.container.mIgnoredSlots)
+        assertTrue("mobile is re-added", "mobile" in shape.container.mIgnoredSlots)
+        assertTrue("the vendor slot is never claimed", "alarm_clock" in shape.container.mIgnoredSlots)
+        assertTrue(L.recentText(), L.recentText().contains("v3 hide row:"))
+        assertTrue(L.recentText(), L.recentText().contains("applied=yes"))
+        assertSame("the host is not re-created", host, engine.attachedHostForTest())
+        assertEquals("no re-host made a block", creates, engine.snapshot().creations)
+        println("R31i vendor-reset: " + L.recentText().lineSequence().filter { it.contains("v3 hide row:") }.joinToString(" | "))
+
+        engine.stop()
+        assertEquals("release removes only our slots", listOf("alarm_clock"), shape.container.mIgnoredSlots)
+        assertEquals("the stock row is restored", View.VISIBLE, shape.wifi.visibility)
+        assertEquals(View.VISIBLE, shape.mobile.visibility)
+    }
+
+    @Test
+    fun `the QS quick qs row applies slots while hidden and excludes them when shown`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val quickId = 0x7f0a0b64
+        val vctx = FixedResourcesContext(
+            context,
+            NamedResources(context.resources, mapOf(quickId to "quick_qs_status_icons"))
+        )
+        val row = ConstraintLayout(vctx).apply {
+            id = quickId
+            visibility = View.INVISIBLE
+            alpha = 0f
+        }
+        val container = EngineRowIgnoringContainer(vctx)
+        val wifi = EngineSlotWifiView(vctx).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+            layout(0, 0, 63, 63)
+        }
+        val mobile = EngineSlotMobileView(vctx).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+            layout(0, 0, 63, 63)
+        }
+        val battery = HostBatteryMeterView(vctx).apply {
+            layoutParams = ConstraintLayout.LayoutParams(64, 53)
+            layout(0, 0, 64, 53)
+        }
+        container.addView(wifi)
+        container.addView(mobile)
+        row.addView(container)
+        row.addView(battery)
+        row.layout(0, 0, 294, 63)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        val birth = L.recentText()
+        assertTrue("the QS row identity is named: $birth", birth.contains("row=ConstraintLayout#quick_qs_status_icons"))
+        assertTrue("the QS row applies at birth: $birth", birth.contains("applied=yes containerWidth=0"))
+        assertTrue(container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
+
+        row.visibility = View.VISIBLE
+        row.alpha = 1f
+        row.forceLayout()
+        row.measure(
+            View.MeasureSpec.makeMeasureSpec(294, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        row.layout(0, 0, 294, 63)
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(199, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, container.measuredWidth, 63)
+        wifi.layout(0, 0, 63, 63)
+        mobile.layout(0, 0, 63, 63)
+        L.clearRecentForTest()
+        engine.rehideLatePieces()
+        val shown = L.recentText()
+        assertTrue("the shown QS row logs the width: $shown", shown.contains("containerWidth=108"))
+        println("R31i qs-row: birth=" + birth.lineSequence().filter { it.contains("v3 hide row:") }.joinToString(" | ") + " shown=" + shown.lineSequence().filter { it.contains("v3 hide row:") }.joinToString(" | "))
+        assertEquals(View.GONE, wifi.visibility)
+        assertEquals(View.GONE, mobile.visibility)
+    }
+
+    @Test
+    fun `the shade simple header container row applies slots at birth`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val quickId = 0x7f0a0b64
+        val headerContainerId = 0x7f0a05e7
+        val vctx = FixedResourcesContext(
+            context,
+            NamedResources(
+                context.resources,
+                mapOf(quickId to "quick_qs_status_icons", headerContainerId to "header_container")
+            )
+        )
+        val window = FrameLayout(vctx)
+        val headerContainer = FrameLayout(vctx).apply { id = headerContainerId }
+        val row = ConstraintLayout(vctx).apply {
+            id = quickId
+            visibility = View.INVISIBLE
+            alpha = 0f
+        }
+        val container = EngineRowIgnoringContainer(vctx)
+        val wifi = EngineSlotWifiView(vctx).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+            layout(0, 0, 63, 63)
+        }
+        val mobile = EngineSlotMobileView(vctx).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+            layout(0, 0, 63, 63)
+        }
+        val battery = HostBatteryMeterView(vctx).apply {
+            layoutParams = ConstraintLayout.LayoutParams(64, 53)
+            layout(0, 0, 64, 53)
+        }
+        container.addView(wifi)
+        container.addView(mobile)
+        row.addView(container)
+        row.addView(battery)
+        headerContainer.addView(row)
+        window.addView(headerContainer)
+        window.layout(0, 0, 1132, 101)
+        row.layout(0, 0, 294, 101)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.SHADE, window, battery))
+        val log = L.recentText()
+        assertTrue("the shade row identity is named: $log", log.contains("row=ConstraintLayout#quick_qs_status_icons"))
+        assertTrue("the shade row applies at birth: $log", log.contains("applied=yes containerWidth=0"))
+        assertTrue(container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
+        assertSame(container, engine.attachedRowContainerForTest())
+        println("R31i shade-row: birth=" + log.lineSequence().filter { it.contains("v3 hide row:") }.joinToString(" | "))
+
+        row.visibility = View.VISIBLE
+        row.alpha = 1f
+        row.forceLayout()
+        row.measure(
+            View.MeasureSpec.makeMeasureSpec(294, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(101, View.MeasureSpec.EXACTLY)
+        )
+        row.layout(0, 0, 294, 101)
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(199, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(101, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, container.measuredWidth, 101)
+        wifi.layout(0, 0, 63, 63)
+        mobile.layout(0, 0, 63, 63)
+        L.clearRecentForTest()
+        engine.rehideLatePieces()
+        assertTrue(
+            "the shown shade row logs the width: ${L.recentText()}",
+            L.recentText().contains("containerWidth=108")
+        )
+        println("R31i shade-row shown: " + L.recentText().lineSequence().filter { it.contains("v3 hide row:") }.joinToString(" | "))
+        assertEquals(View.GONE, wifi.visibility)
+        assertEquals(View.GONE, mobile.visibility)
     }
 
     @Test

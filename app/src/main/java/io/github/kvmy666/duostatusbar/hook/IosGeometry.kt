@@ -288,7 +288,7 @@ internal object IosGeometry {
      */
     object DataLabel {
         /** Supported labels, in reader/reporting order. */
-        val LABELS = listOf("LTE", "4G", "5G", "5G+", "3G", "E", "G")
+        val LABELS = listOf("LTE", "4G", "4G+", "5G", "5G+", "3G", "E", "G")
 
         /** R10 regular sheet: label cap 71.4 units (10 pt). */
         const val CAP_HEIGHT = 71.4f

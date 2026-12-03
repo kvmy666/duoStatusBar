@@ -1,5 +1,7 @@
 package io.github.kvmy666.duostatusbar.hook
 
+import java.util.Locale
+
 /**
  * The Wi-Fi/cellular level mapping and the middle-slot occupant choice.
  *
@@ -379,6 +381,29 @@ object SignalMapping {
             // GPRS, EDGE, CDMA, 1xRTT, IDEN, GSM
             1, 2, 4, 7, 11, 16 -> "2G"
             else -> ""
+        }
+    }
+}
+
+/**
+ * The generic network-type label mapping shared by every display path.
+ *
+ * A stock bar can name LTE in several spellings. The owner asked the status bar to show the generation
+ * the user expects instead of the technology name: `LTE`/`LTE_CA` -> `4G`, and the plus/advanced
+ * spellings (`LTE+`, `LTE-A`, `LTE_CA+`) -> `4G+`. The labels the artboard already draws are returned
+ * unchanged, and an unknown string is rejected (`null`) so a stock label can never invent a generation.
+ * The rule is keyed on the label string only (trimmed, case-insensitive), so it needs no vendor branch.
+ */
+internal object IosDataLabelMapping {
+
+    fun normalize(label: String?): String? {
+        val raw = label?.trim()?.uppercase(Locale.ROOT) ?: return null
+        if (raw.isEmpty()) return null
+        return when (raw) {
+            "LTE", "LTE_CA", "LTE-CA" -> "4G"
+            "LTE-A", "LTE+", "LTE-A+", "LTE_CA+", "LTE-CA+" -> "4G+"
+            "5G", "5G+", "3G", "H", "H+", "E", "G", "4G", "4G+" -> raw
+            else -> null
         }
     }
 }

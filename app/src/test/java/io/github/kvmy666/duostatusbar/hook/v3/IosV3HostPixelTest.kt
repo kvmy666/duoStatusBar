@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -117,6 +118,30 @@ class IosV3HostPixelTest {
         override fun draw(canvas: Canvas) {
             canvas.drawColor(STOCK_RED)
             super.draw(canvas)
+        }
+    }
+
+    /** R31i: a Wi-Fi/mobile leaf that paints red only while it is really dispatched. */
+    private class SlotRedFillView(context: Context, private val slot: String) : View(context) {
+        fun getSlot(): String = slot
+
+        override fun draw(canvas: Canvas) {
+            canvas.drawColor(STOCK_RED)
+            super.draw(canvas)
+        }
+    }
+
+    /** A row-nested icon container with the measured ignore-list shape. */
+    private class PixelIgnoringContainer(context: Context) : FrameLayout(context) {
+        @JvmField
+        val mIgnoredSlots: MutableList<String> = mutableListOf("alarm_clock")
+
+        fun addIgnoredSlot(slot: String) {
+            if (!mIgnoredSlots.contains(slot)) mIgnoredSlots.add(slot)
+        }
+
+        fun removeIgnoredSlot(slot: String) {
+            mIgnoredSlots.remove(slot)
         }
     }
 
@@ -238,6 +263,43 @@ class IosV3HostPixelTest {
         assertEquals("nothing is registered", 0, IosV3HostGate.drawCalls(shared))
         assertNull(IosV3HostGate.lastDrawSize(shared))
         actual.recycle()
+    }
+
+    @Test
+    fun `a hidden row ignores and hides the stock wifi and mobile pixels`() {
+        val row = LinearLayout(context)
+        val container = PixelIgnoringContainer(context)
+        val wifi = SlotRedFillView(context, "wifi").apply { layout(0, 0, 20, 20) }
+        val mobile = SlotRedFillView(context, "mobile").apply { layout(0, 0, 20, 20) }
+        container.addView(wifi, FrameLayout.LayoutParams(20, 20))
+        container.addView(mobile, FrameLayout.LayoutParams(20, 20))
+        row.addView(container)
+        row.measure(exactly(199), exactly(63))
+        row.layout(0, 0, 199, 63)
+
+        val before = render(row)
+        assertTrue("the stock Wi-Fi/mobile pixels draw before the hide", exactPixels(before, STOCK_RED) > 0)
+
+        val hider = IosV3ViewHider()
+        val proof = hider.hideRowSlots(IosV3Surface.HOME, row)
+
+        assertTrue("the row slots are applied", proof.applied)
+        assertTrue(container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
+        assertEquals("the stock leaves are GONE", View.GONE, wifi.visibility)
+        assertEquals(View.GONE, mobile.visibility)
+
+        val after = render(row)
+        assertEquals("no stock Wi-Fi/mobile pixels remain", 0, exactPixels(after, STOCK_RED))
+        println(
+            "R31i row pixel: slots=${proof.slots} applied=${proof.applied} " +
+                "width=${proof.containerWidth} redBefore=${exactPixels(before, STOCK_RED)} redAfter=0"
+        )
+
+        hider.restoreAll()
+        assertEquals("release restores the leaves", View.VISIBLE, wifi.visibility)
+        assertEquals(View.VISIBLE, mobile.visibility)
+        before.recycle()
+        after.recycle()
     }
 
     private fun greenishPixels(bitmap: Bitmap): Int = countPixels(bitmap) { pixel ->

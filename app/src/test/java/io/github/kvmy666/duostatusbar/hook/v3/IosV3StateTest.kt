@@ -43,7 +43,8 @@ class IosV3StateTest {
         dataNetworkType: Int = TelephonyManager.NETWORK_TYPE_UNKNOWN,
         nrConnected: Boolean = false,
         dataEnabled: Boolean = true,
-        tint: Int = 0xFF000000.toInt()
+        tint: Int = 0xFF000000.toInt(),
+        stockLabel: String? = null
     ): IosV3Raw = IosV3Raw(
         battery = battery,
         powerSave = powerSave,
@@ -54,7 +55,8 @@ class IosV3StateTest {
         dataNetworkType = dataNetworkType,
         nrConnected = nrConnected,
         dataEnabled = dataEnabled,
-        tint = tint
+        tint = tint,
+        stockLabel = stockLabel
     )
 
     private fun project(raw: IosV3Raw): IosV3BlockState =
@@ -282,6 +284,42 @@ class IosV3StateTest {
         assertNull(
             IosV3StateProjector.dataLabel(
                 raw(dataNetworkType = TelephonyManager.NETWORK_TYPE_LTE, dataEnabled = false)
+            )
+        )
+    }
+
+    @Test
+    fun `a literal stock LTE label is normalized to 4G`() {
+        assertEquals("4G", IosV3StateProjector.dataLabel(raw(stockLabel = "LTE")))
+        assertEquals("4G", IosV3StateProjector.dataLabel(raw(stockLabel = "lte")))
+        assertEquals("4G", IosV3StateProjector.dataLabel(raw(stockLabel = "LTE_CA")))
+    }
+
+    @Test
+    fun `a literal stock LTE plus or advanced label is normalized to 4G plus`() {
+        assertEquals("4G+", IosV3StateProjector.dataLabel(raw(stockLabel = "LTE+")))
+        assertEquals("4G+", IosV3StateProjector.dataLabel(raw(stockLabel = "LTE-A")))
+    }
+
+    @Test
+    fun `an LTE advanced pro override is drawn as 4G plus`() {
+        assertEquals(
+            "4G+",
+            IosV3StateProjector.dataLabel(
+                raw(displayOverride = TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO)
+            )
+        )
+    }
+
+    @Test
+    fun `the stock label wins over the platform override and is still normalized`() {
+        assertEquals(
+            "4G",
+            IosV3StateProjector.dataLabel(
+                raw(
+                    stockLabel = "LTE",
+                    displayOverride = TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA
+                )
             )
         )
     }

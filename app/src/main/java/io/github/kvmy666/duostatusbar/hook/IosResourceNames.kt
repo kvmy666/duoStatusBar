@@ -105,7 +105,22 @@ internal object IosResourceNames {
         IosResourceSpec(name, IosResourceKind.CELL, 0)
 
     private fun label(name: String, text: String): IosResourceSpec =
-        IosResourceSpec(name, IosResourceKind.LABEL, 0, label = text)
+        IosResourceSpec(name, IosResourceKind.LABEL, 0, label = normalizedLabel(name, text))
+
+    /**
+     * The drawn label for one measured data-type resource. The generic [IosDataLabelMapping] folds the
+     * stock `LTE` spelling onto `4G`; a resource whose own name carries `plus` is the carrier-
+     * aggregation variant and gets the plus the artboard can draw. Only 4G/5G have a plus glyph, so a
+     * 3G/H plus keeps its base label. No vendor branch: the rule reads the measured name/label only.
+     */
+    private fun normalizedLabel(name: String, text: String): String {
+        val base = IosDataLabelMapping.normalize(text) ?: text
+        if (!name.contains("plus", ignoreCase = true)) return base
+        return when (base) {
+            "4G", "5G" -> "$base+"
+            else -> base
+        }
+    }
 
     /** A badge/arrow that the hide-extras gate collapses; the engine captures the stock drawable. */
     private fun hidden(name: String): IosResourceSpec =
