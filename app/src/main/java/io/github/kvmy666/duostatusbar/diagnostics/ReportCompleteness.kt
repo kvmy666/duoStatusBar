@@ -1,11 +1,13 @@
 package io.github.kvmy666.duostatusbar.diagnostics
 
+import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import io.github.kvmy666.duostatusbar.settings.ModuleHealth
 import io.github.kvmy666.duostatusbar.settings.ModuleMode
 import io.github.kvmy666.duostatusbar.settings.ModuleState
 import io.github.kvmy666.duostatusbar.settings.SettingsHistory
 import io.github.kvmy666.duostatusbar.ui.dumpVersion
+import io.github.kvmy666.duostatusbar.ui.dumpVersionCode
 import io.github.kvmy666.duostatusbar.ui.dumpWrittenAt
 import io.github.kvmy666.duostatusbar.ui.formatTimestamp
 
@@ -494,9 +496,27 @@ internal object ReportFacts {
         captureFailure: String? = null,
         formatTimestamp: (Long) -> String = { it.toString() },
         appVersion: String = "",
-        dumpAt: Long = 0L
+        dumpAt: Long = 0L,
+        appCode: Int = BuildConfig.VERSION_CODE
     ): String = buildString {
         appendLine("=== per-piece status ===")
+
+        // Report-only version identity. It is printed before the NEEDS_RESTART/stale-dump early returns
+        // so a pending-update report still says whether the app and the running module share a code.
+        // The live status carries `hookCode=` when the module reports its own build; older modules fall
+        // back to the dump's `version: … (code N, …)` header only when that dump is from the running
+        // build (appVersion, or the previous build named by a NEEDS_RESTART health row). A stale dump
+        // proves nothing about the current hook, so it yields `unknown`, never a guessed match.
+        val dumpBuild = dumpVersion(dump)?.trim()?.takeIf { it.isNotEmpty() }
+        val statusHookCode = field(status, "hookCode")?.toIntOrNull()
+        val dumpTrusted =
+            dumpBuild != null &&
+                (dumpBuild == appVersion ||
+                    (health?.state == ModuleState.NEEDS_RESTART &&
+                        health.runningVersion?.trim() == dumpBuild))
+        val hookCode = statusHookCode ?: dumpVersionCode(dump).takeIf { dumpTrusted }
+        val match = if (hookCode != null && hookCode == appCode) "yes" else "no"
+        appendLine("versions: app=$appCode hook=${hookCode ?: "unknown"} match=$match")
 
         // A pending update makes every stored status/dump line evidence from the previous build. The
         // report states the one true fact and does not print per-piece `missing:` for code that has
@@ -520,7 +540,6 @@ internal object ReportFacts {
         // The app version decides staleness: an unreadable update stamp leaves runningVersion null, but
         // that must not turn an old dump into current evidence.
         val runningBuild = health?.runningVersion?.trim()?.takeIf { it.isNotEmpty() }
-        val dumpBuild = dumpVersion(dump)?.trim()?.takeIf { it.isNotEmpty() }
         if (dumpBuild != null && appVersion.isNotBlank() && dumpBuild != appVersion) {
             val currentBuild = runningBuild ?: appVersion
             appendLine(liveStatusBlock(status))

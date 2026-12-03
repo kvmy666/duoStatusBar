@@ -137,6 +137,27 @@ class DiagnosticsTruthTest {
     }
 
     @Test
+    fun `the dump version code reads the first real header`() {
+        assertEquals(
+            111,
+            dumpVersionCode(
+                "Duo Status Bar diagnostic dump\nversion: 2.1.1 (code 111, debug=false)\n"
+            )
+        )
+        val twoHeaders = "version: 2.1.1 (code 111, debug=false)\n" +
+            "version: 2.2.0 (code 121, debug=false)\n"
+        assertEquals("the first version line wins", 111, dumpVersionCode(twoHeaders))
+    }
+
+    @Test
+    fun `the dump version code is null when absent or malformed`() {
+        assertEquals(null, dumpVersionCode("no version here"))
+        assertEquals(null, dumpVersionCode("version: 2.1.1 (debug=false)"))
+        assertEquals(null, dumpVersionCode("version: 2.1.1 (code abc, debug=false)"))
+        assertEquals(null, dumpVersionCode("version: 2.1.1 (code , debug=false)"))
+    }
+
+    @Test
     fun `reportRom selects an sdk-gated measured profile only inside its range`() {
         val marker = RomMarkers.of(
             systemUiSourceDir = "/system_ext/priv-app/MiuiSystemUI/MiuiSystemUI.apk"
