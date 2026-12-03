@@ -551,17 +551,55 @@ class IosV3EngineTest {
     }
 
     @Test
-    fun `a shared Compose node is not a host and the stock surface stays whole`() {
+    fun `a battery-only Compose node is accepted as a host`() {
         val engine = build(prover = { true })
         enterIos()
+        // AOSP 17's only anchor: `ComposeView#battery_meter_composable_view 80x34`, battery only.
+        val id = 0x7f0f00ba
+        val resources = NamedResources(
+            context.resources,
+            mapOf(id to "battery_meter_composable_view")
+        )
+        val composeContext = FixedResourcesContext(context, resources)
         val row = LinearLayout(context)
         val icons = StatusIconContainer(context)
-        val compose = ComposeView(context)
+        val compose = ComposeView(composeContext).apply { setId(id) }
+        row.addView(icons)
+        row.addView(compose)
+        row.layout(0, 0, 207, 58)
+        icons.layout(0, 0, 53, 53)
+        compose.layout(53, 0, 133, 34)
+
+        assertTrue(engine.start())
+        assertEquals(
+            AttachResult.Attached,
+            engine.attach(IosV3Surface.HOME, row, compose)
+        )
+        assertSame("the battery-only Compose node is the host", compose, engine.attachedHostForTest())
+        assertTrue("the Compose host is registered", IosV3HostGate.isHost(compose))
+        assertTrue("the engine reports the host", engine.snapshot().host)
+        assertEquals("nothing is inserted", 2, row.childCount)
+        assertEquals("the stock node stays visible", View.VISIBLE, compose.visibility)
+    }
+
+    @Test
+    fun `a status_bar_icons Compose node is not a host and the stock surface stays whole`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val id = 0x7f0f00bb
+        val resources = NamedResources(
+            context.resources,
+            mapOf(id to "status_bar_icons")
+        )
+        val composeContext = FixedResourcesContext(context, resources)
+        val row = LinearLayout(context)
+        val icons = StatusIconContainer(context)
+        val compose = ComposeView(composeContext).apply { setId(id) }
         row.addView(icons)
         row.addView(compose)
         row.layout(0, 0, 200, 58)
         icons.layout(0, 0, 83, 53)
-        compose.layout(0, 0, 80, 34)
+        compose.layout(83, 0, 163, 34)
 
         assertTrue(engine.start())
         assertEquals(

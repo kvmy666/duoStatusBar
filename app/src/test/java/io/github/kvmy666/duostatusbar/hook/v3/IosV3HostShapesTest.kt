@@ -155,13 +155,13 @@ class IosV3HostShapesTest {
     fun `a shared Compose node is not a host and the stock surface stays whole`() {
         val row = LinearLayout(context)
         val icons = StatusIconContainer(context)
-        val compose = SharedBatteryFlagComposeView(context).apply {
+        val compose = SharedStatusIconsComposeView(context).apply {
             layoutParams = LinearLayout.LayoutParams(80, 34)
         }
-        // The shared node draws a battery plus a flag in the same view; the flag is why it can never
-        // become the host (it would be hidden with the battery).
+        // The shared node draws a battery plus a signal icon in the same view; the shared shape is why
+        // it can never become the host (it would be hidden with the battery).
         compose.addView(View(context).apply { tag = "battery" }, FrameLayout.LayoutParams(40, 20))
-        compose.addView(View(context).apply { tag = "flag" }, FrameLayout.LayoutParams(20, 20))
+        compose.addView(View(context).apply { tag = "signal" }, FrameLayout.LayoutParams(20, 20))
         row.addView(icons)
         row.addView(compose)
         row.measure(exactly(300), exactly(63))
@@ -562,10 +562,11 @@ class IosV3HostShapesTest {
     }
 
     /**
-     * A wrong host: the shared Compose node draws a battery plus another icon. Its simple name ends in
-     * `ComposeView`, so the finder classifies it COMPOSE and the engine refuses it as `node_shared`.
+     * A wrong host: the shared Compose node draws a battery plus a signal icon and names the icon strip
+     * (`SharedStatusIconsComposeView` / `status_bar_icons`). Its simple name still ends in `ComposeView`,
+     * so the finder classifies it COMPOSE and the engine refuses it as `node_shared`.
      */
-    private class SharedBatteryFlagComposeView(context: Context) : FrameLayout(context) {
+    private class SharedStatusIconsComposeView(context: Context) : FrameLayout(context) {
         var stockDraws: Int = 0
 
         override fun draw(canvas: Canvas) {

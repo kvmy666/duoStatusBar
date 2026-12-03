@@ -22,6 +22,7 @@ import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -538,6 +539,179 @@ class IosV3RuntimeTest {
         val log = L.recentText()
         assertTrue("the attach proof must stay at zero reasserts: $log", log.contains("reasserts=0"))
         assertFalse("no pull may add a reassert: $log", log.contains("reasserts=1"))
+    }
+
+    @Test
+    fun `twenty qs shade cycles keep one host per row and never reattach`() {
+        val first = row()
+        val second = row()
+        val window = shadeWindow(first, second)
+        layout(first)
+        layout(second)
+        L.clearRecentForTest()
+
+        enterIos(
+            mapOf(
+                IosV3Surface.HOME to null,
+                IosV3Surface.KEYGUARD to null,
+                IosV3Surface.SHADE to window,
+                IosV3Surface.QS to window
+            )
+        )
+        val runtime = runtime!!
+        layout(first)
+        layout(second)
+        idle()
+
+        val firstOwner = runtime.engineForRowForTest(first)
+        val secondOwner = runtime.engineForRowForTest(second)
+        assertNotNull("row 1 must be assigned", firstOwner)
+        assertNotNull("row 2 must be assigned", secondOwner)
+        val firstEngine = firstOwner ?: throw AssertionError("row 1 must be assigned")
+        val secondEngine = secondOwner ?: throw AssertionError("row 2 must be assigned")
+        assertNotSame("two row instances must not share one engine", firstEngine, secondEngine)
+        val firstSurface = runtime.assignedSurfaceForTest(first)
+        val secondSurface = runtime.assignedSurfaceForTest(second)
+        assertNotNull(firstSurface)
+        assertNotNull(secondSurface)
+        val firstRole = firstSurface ?: throw AssertionError("row 1 must have a surface")
+        val secondRole = secondSurface ?: throw AssertionError("row 2 must have a surface")
+        assertNotEquals(firstRole, secondRole)
+        assertEquals("row 1 is created once", 1, runtime.hostCreationsForTest(first))
+        assertEquals("row 2 is created once", 1, runtime.hostCreationsForTest(second))
+        val firstHost = findHost(first)
+        val secondHost = findHost(second)
+        assertNotNull(firstHost)
+        assertNotNull(secondHost)
+
+        repeat(20) { cycle ->
+            val qsOpen = cycle % 2 == 0
+            // Alternate the tree order and visibility as a vendor re-inflate would, without ever
+            // destroying either row instance.
+            window.removeAllViews()
+            if (cycle % 4 < 2) {
+                window.addView(first)
+                window.addView(second)
+            } else {
+                window.addView(second)
+                window.addView(first)
+            }
+            if (qsOpen) {
+                first.alpha = 1f
+                second.alpha = 0f
+                runtime.onPanelState(qsExpanded = true, notificationExpanded = false)
+            } else {
+                first.alpha = 0f
+                second.alpha = 1f
+                runtime.onPanelState(qsExpanded = false, notificationExpanded = true)
+            }
+            // The frame the old code lost: before discovery the host must still be attached; after the
+            // pass the same host must still be there. No re-attach, no stock-icon window.
+            assertSame("cycle $cycle: row 1 host is live before discovery", first, firstEngine.attachedRow())
+            assertSame("cycle $cycle: row 2 host is live before discovery", second, secondEngine.attachedRow())
+            runtime.attachPass()
+            layout(first)
+            layout(second)
+            idle()
+
+            assertSame("cycle $cycle: row 1 keeps its engine", firstEngine, runtime.engineForRowForTest(first))
+            assertSame("cycle $cycle: row 2 keeps its engine", secondEngine, runtime.engineForRowForTest(second))
+            assertEquals(
+                "cycle $cycle: row 1 keeps its surface",
+                firstSurface,
+                runtime.assignedSurfaceForTest(first)
+            )
+            assertEquals(
+                "cycle $cycle: row 2 keeps its surface",
+                secondSurface,
+                runtime.assignedSurfaceForTest(second)
+            )
+            assertEquals(
+                "cycle $cycle: row 1 host created exactly once",
+                1,
+                runtime.hostCreationsForTest(first)
+            )
+            assertEquals(
+                "cycle $cycle: row 2 host created exactly once",
+                1,
+                runtime.hostCreationsForTest(second)
+            )
+            assertEquals("cycle $cycle: row 1 never reattached", 0, runtime.reattachesForTest(first))
+            assertEquals("cycle $cycle: row 2 never reattached", 0, runtime.reattachesForTest(second))
+            assertEquals("cycle $cycle: row 1 never re-hidden", 0, runtime.rehidesForTest(first))
+            assertEquals("cycle $cycle: row 2 never re-hidden", 0, runtime.rehidesForTest(second))
+            assertSame("cycle $cycle: row 1 host stays", firstHost, findHost(first))
+            assertSame("cycle $cycle: row 2 host stays", secondHost, findHost(second))
+            assertSame("cycle $cycle: row 1 attached after the pass", first, firstEngine.attachedRow())
+            assertSame("cycle $cycle: row 2 attached after the pass", second, secondEngine.attachedRow())
+            println(
+                "R31h cycle=$cycle state=${if (qsOpen) "qs" else "shade"} " +
+                    "row1=${firstRole.name.lowercase()} hosts=${runtime.hostCreationsForTest(first)} " +
+                    "reattach=${runtime.reattachesForTest(first)} rehide=${runtime.rehidesForTest(first)} " +
+                    "row2=${secondRole.name.lowercase()} hosts=${runtime.hostCreationsForTest(second)} " +
+                    "reattach=${runtime.reattachesForTest(second)} rehide=${runtime.rehidesForTest(second)}"
+            )
+        }
+
+        val log = L.recentText()
+        assertEquals(
+            "the first row gets exactly one host creation line: $log",
+            1,
+            count(log, "v3 host create: row=${IosV3Identity.of(first)} surface=${firstRole.name.lowercase()} count=1")
+        )
+        assertEquals(
+            "the second row gets exactly one host creation line: $log",
+            1,
+            count(log, "v3 host create: row=${IosV3Identity.of(second)} surface=${secondRole.name.lowercase()} count=1")
+        )
+        assertEquals("no row may ever be reported as row_changed: $log", 0, count(log, "row_changed"))
+        assertEquals("the shade engine attaches once: $log", 1, count(log, "v3 attach: surface=shade"))
+        assertEquals("the qs engine attaches once: $log", 1, count(log, "v3 attach: surface=qs"))
+        assertTrue(
+            "a role change must re-place the same host",
+            firstEngine.hostPlacementAppliesForTest() + secondEngine.hostPlacementAppliesForTest() > 0
+        )
+    }
+
+    @Test
+    fun `a third battery row gets its own extra engine and is never dropped`() {
+        val first = row()
+        val second = row()
+        val third = row()
+        val window = shadeWindow(first, second, third)
+        layout(first)
+        layout(second)
+        layout(third)
+        L.clearRecentForTest()
+
+        enterIos(
+            mapOf(
+                IosV3Surface.HOME to null,
+                IosV3Surface.KEYGUARD to null,
+                IosV3Surface.SHADE to window,
+                IosV3Surface.QS to window
+            )
+        )
+        val runtime = runtime!!
+        layout(first)
+        layout(second)
+        layout(third)
+        idle()
+
+        assertEquals("row 1 hosts one block", 1, countBlocks(first))
+        assertEquals("row 2 hosts one block", 1, countBlocks(second))
+        assertEquals("row 3 hosts one block", 1, countBlocks(third))
+        assertEquals("one extra engine serves the third row", 1, runtime.extraEngineCountForTest())
+        assertNotNull(runtime.engineForRowForTest(third))
+        assertEquals(1, runtime.hostCreationsForTest(third))
+
+        repeat(5) { runtime.attachPass() }
+        idle()
+
+        assertEquals("an extra engine is not spawned per pass", 1, runtime.extraEngineCountForTest())
+        assertEquals("the third row keeps one host", 1, runtime.hostCreationsForTest(third))
+        assertEquals(0, runtime.reattachesForTest(third))
+        assertEquals(0, runtime.rehidesForTest(third))
     }
 
     @Test

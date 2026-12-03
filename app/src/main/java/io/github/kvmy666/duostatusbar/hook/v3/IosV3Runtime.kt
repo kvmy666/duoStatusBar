@@ -85,6 +85,21 @@ internal class IosV3Runtime(
     private val rowEvidence: MutableMap<View, String> = java.util.IdentityHashMap()
     /** R31f: rows already seen in the notification-shade (non-QS) state, for the shared-row proof. */
     private val seenShadeRows: MutableMap<View, Boolean> = java.util.IdentityHashMap()
+    /**
+     * R31h: the persistent row -> owner assignment. A row is assigned once, at discovery, and keeps the
+     * same engine for its whole life. A later pass never re-selects rows[0]/rows[1], never detaches a
+     * live row and never re-hides it; the role only re-applies placement/config to that host.
+     */
+    private val rowAssignments: MutableMap<ViewGroup, IosV3Surface> = java.util.IdentityHashMap()
+    /** R31h: the actual engine that owns each row (canonical surfaces plus extra per-row engines). */
+    private val rowEngines: MutableMap<ViewGroup, IosV3Engine> = java.util.IdentityHashMap()
+    /** R31h: how many hosts were created for each row instance; must stay 1 for a session. */
+    private val rowHostCreations: MutableMap<ViewGroup, Int> = java.util.IdentityHashMap()
+    /** R31h: reattaches/re-hides after the first attach, so a test can prove the steady state is silent. */
+    private val rowReattaches: MutableMap<ViewGroup, Int> = java.util.IdentityHashMap()
+    private val rowRehides: MutableMap<ViewGroup, Int> = java.util.IdentityHashMap()
+    /** R31h: engines created for battery rows beyond the SHADE/QS pair (one row per extra engine). */
+    private val extraEngines: MutableList<IosV3Engine> = ArrayList()
     /** R31 fix 5: one measured stock-ink size shared by every surface (home always wins). */
     private var sizeOwner: IosV3Size? = null
     private var sharedLog: LogOnce = LogOnce()
@@ -135,6 +150,8 @@ internal class IosV3Runtime(
     @Synchronized
     override fun stop() {
         for (engine in engines.values) runCatching { engine.stop() }
+        for (engine in extraEngines) runCatching { engine.stop() }
+        extraEngines.clear()
         // A restart must not reuse the previous run's signal/Wi-Fi/battery read.
         IosV3SharedState.reset()
         // Publish the stopped state before dropping the engines so the last status is not a stale attach.
@@ -146,6 +163,11 @@ internal class IosV3Runtime(
         rowRoles.clear()
         rowEvidence.clear()
         seenShadeRows.clear()
+        rowAssignments.clear()
+        rowEngines.clear()
+        rowHostCreations.clear()
+        rowReattaches.clear()
+        rowRehides.clear()
         settingsApplies.clear()
         sizeOwner = null
         sharedLog = LogOnce()
@@ -189,8 +211,9 @@ internal class IosV3Runtime(
                     // R31 review fix 6: the surface root disappeared while the engine is still
                     // attached. Release the stale block/listeners instead of leaving them on a
                     // detached tree. Safe/idempotent when nothing is attached.
-                    runCatching { engine.releaseAttachment("root_gone") }
-                    surfaceRows.remove(surface)
+                    // R31h: a row that left its root loses its assignment so a new row instance gets
+                    // a new host; a still-live row under a cached root is kept.
+                    releaseSurface(surface, engine, "root_gone")
                     continue
                 }
                 roots[surface] = root
@@ -232,9 +255,12 @@ internal class IosV3Runtime(
     }
 
     /**
-     * The shade window holds one row per header that carries a battery. Two rows -> SHADE and QS each
-     * own one (tree order, pending until a panel edge proves the role). One row -> QS owns it and the
-     * shade surface is `shared_with_qs`; no row -> note unavailable and retry on birth/panel.
+     * R31h: discovers the shade/QS battery rows and keeps a persistent row -> engine assignment.
+     *
+     * Two rows normally map to SHADE and QS (tree order, pending until a panel edge proves the role).
+     * One row is shared and owned once. Rows beyond the SHADE/QS pair get their own extra engine with
+     * QS settings, so every row instance owns exactly one host. A row that is still assigned and
+     * attached is never re-selected, released or re-hidden: only the role's settings are re-applied.
      */
     private fun attachShadeWindow(window: ViewGroup, shadePresent: Boolean, qsPresent: Boolean) {
         val shadeEngine = engines[IosV3Surface.SHADE] ?: return
@@ -249,75 +275,143 @@ internal class IosV3Runtime(
         ).distinctByIdentity()
         val rows = runCatching { IosV3RowDiscovery.rows(window) }.getOrDefault(emptyList())
             .filterNot { node -> excluded.any { isUnder(node.row, it) } }
-        val bothWindows = shadePresent && qsPresent
-        val shadeChoice: IosV3BatteryNode?
-        val qsChoice: IosV3BatteryNode?
-        val shared: Boolean
-        when {
-            bothWindows && rows.size >= 2 -> {
-                shadeChoice = rows[0]
-                qsChoice = rows[1]
-                shared = false
+
+        // Free only rows that really left this window (destroyed, or the window was replaced). A row
+        // that is merely hidden/0x0 is still alive and keeps its host.
+        for (entry in rowAssignments.entries.toList()) {
+            val row = entry.key
+            val surface = entry.value
+            if (!isShadeSurface(surface)) continue
+            if (rows.any { it.row === row }) continue
+            if (rowAlive(row) && isUnder(row, window)) continue
+            val owner = rowEngines[row]
+            if (owner != null && engineAttachedTo(owner, row)) {
+                runCatching { owner.releaseAttachment("row_gone") }
             }
-            bothWindows && rows.size == 1 -> {
-                shadeChoice = null
-                qsChoice = rows[0]
-                shared = true
-            }
-            shadePresent -> {
-                shadeChoice = rows.getOrNull(0)
-                qsChoice = null
-                shared = false
-            }
-            else -> {
-                shadeChoice = null
-                qsChoice = rows.getOrNull(0)
-                shared = false
-            }
+            forgetRow(row)
+            if (surfaceRows[surface] === row) surfaceRows.remove(surface)
         }
 
-        if (shared) {
-            // One row, one block: the QS engine owns it. The shade surface is not a refusal though —
-            // it is served by the same row, so it is published as shared/attached (see publishSurfaces)
-            // instead of `na`, and its role stays locked to `qs`.
-            releaseIfAttached(shadeEngine, "shared_with_qs")
-            surfaceRows.remove(IosV3Surface.SHADE)
-            runCatching { shadeEngine.noteUnavailable("shared_with_qs") }
-        } else if (shadeChoice != null) {
-            attachRow(IosV3Surface.SHADE, shadeEngine, window, shadeChoice)
-        } else if (rows.isEmpty() && !isAttached(shadeEngine)) {
-            runCatching { shadeEngine.noteUnavailable("no_shade_battery") }
+        val assignedHere = rowAssignments.keys.filter { row ->
+            val surface = rowAssignments[row]
+            surface != null && isShadeSurface(surface) && isUnder(row, window)
+        }
+        val effectiveRows = (rows.map { it.row } + assignedHere).distinctByIdentity()
+        if (rows.isEmpty() && assignedHere.isEmpty()) {
+            IosV3Status.sharedShadeQs = false
+            if (!isAttached(shadeEngine)) runCatching { shadeEngine.noteUnavailable("no_shade_battery") }
+            if (!isAttached(qsEngine)) runCatching { qsEngine.noteUnavailable("no_battery_row") }
+            return
         }
 
-        if (qsChoice != null) {
-            attachRow(IosV3Surface.QS, qsEngine, window, qsChoice)
-        } else if (rows.isEmpty() && !isAttached(qsEngine)) {
-            runCatching { qsEngine.noteUnavailable("no_battery_row") }
-        }
-
+        val shared = shadePresent && qsPresent && effectiveRows.size == 1
         IosV3Status.sharedShadeQs = shared
+        if (shared) {
+            attachSharedRow(
+                rows.firstOrNull(),
+                assignedHere.firstOrNull(),
+                shadeEngine,
+                qsEngine,
+                window
+            )
+            return
+        }
+
+        for (node in rows) {
+            val row = node.row
+            val surface = rowAssignments[row]
+            val owner = rowEngines[row]
+            if (surface != null && owner != null && engineAttachedTo(owner, row)) {
+                // The row never moves: only its role's placement/config may change.
+                recordAssignment(row, surface, owner)
+                applyRole(row, currentRole(row) ?: defaultRole(surface))
+                continue
+            }
+            if (surface != null && owner != null) {
+                // The engine lost its host while the row instance survived; re-adopt this same row.
+                if (assignAndAttach(surface, owner, window, node)) continue
+            }
+            val free = chooseFreeSurface(shadePresent, qsPresent)
+            if (free != null) {
+                assignAndAttach(free, engines[free] ?: continue, window, node)
+                continue
+            }
+            val extra = ensureExtraEngine()
+            if (extra != null) {
+                assignAndAttach(IosV3Surface.QS, extra, window, node)
+            } else {
+                L.i("v3 host: extra_row skipped row=${IosV3Identity.of(row)} reason=no_extra_engine")
+            }
+        }
     }
 
-    /** Attaches one surface to the chosen row; a row that moved drops the old block first. */
-    private fun attachRow(
+    /** One row shared by the shade and QS surfaces: the owner is kept, never moved or re-created. */
+    private fun attachSharedRow(
+        node: IosV3BatteryNode?,
+        assignedRow: ViewGroup?,
+        shadeEngine: IosV3Engine,
+        qsEngine: IosV3Engine,
+        window: ViewGroup
+    ) {
+        val row = node?.row ?: assignedRow ?: return
+        val surface = rowAssignments[row]
+        val owner = rowEngines[row]
+        if (owner != null && engineAttachedTo(owner, row)) {
+            recordAssignment(row, surface ?: IosV3Surface.QS, owner)
+            applyRole(row, currentRole(row) ?: "qs")
+        } else {
+            val targetSurface = when (surface) {
+                IosV3Surface.SHADE -> IosV3Surface.SHADE
+                IosV3Surface.QS -> IosV3Surface.QS
+                else -> IosV3Surface.QS
+            }
+            val target = owner ?: engines[targetSurface] ?: qsEngine
+            if (node != null) assignAndAttach(targetSurface, target, window, node)
+        }
+        val ownerNow = rowEngines[row]
+        if (ownerNow !== shadeEngine && !isAttached(shadeEngine)) {
+            runCatching { shadeEngine.noteUnavailable("shared_with_qs") }
+            surfaceRows.remove(IosV3Surface.SHADE)
+        }
+        if (ownerNow !== qsEngine && !isAttached(qsEngine)) {
+            runCatching { qsEngine.noteUnavailable("shared_with_qs") }
+            surfaceRows.remove(IosV3Surface.QS)
+        }
+    }
+
+    /**
+     * One surface's attach/reapply pass for HOME/KEYGUARD. A row already owned by this engine and still
+     * under the current root is never re-attached or re-hidden; the legacy finder path is used only
+     * when discovery cannot name the row.
+     */
+    private fun attachSurface(
         surface: IosV3Surface,
         engine: IosV3Engine,
-        window: ViewGroup,
-        node: IosV3BatteryNode
+        root: ViewGroup,
+        anchor: View?
     ) {
-        val attachedRow = if (isAttached(engine)) {
-            runCatching { engine.attachedRow() }.getOrNull()
-        } else {
-            null
+        val assigned = canonicalRow(surface)
+        if (assigned != null && isUnder(assigned, root)) {
+            if (engineAttachedTo(engine, assigned)) {
+                recordAssignment(assigned, surface, engine)
+                applyRole(assigned, currentRole(assigned) ?: defaultRole(surface))
+                return
+            }
+            val node = runCatching { IosV3RowDiscovery.rows(root) }.getOrDefault(emptyList())
+                .firstOrNull { it.row === assigned }
+            if (node != null && assignAndAttach(surface, engine, root, node)) return
+        } else if (assigned != null) {
+            // The root was replaced: the old row is no longer under it. Never keep a stale host.
+            releaseSurface(surface, engine, "row_gone")
         }
-        if (attachedRow != null && attachedRow !== node.row) {
-            runCatching { engine.releaseAttachment("row_changed") }
-        }
-        attachSurface(surface, engine, window, node.view)
+        val node = runCatching { IosV3RowDiscovery.rows(root) }.getOrDefault(emptyList())
+            .firstOrNull()
+        if (node != null && assignAndAttach(surface, engine, root, node)) return
+        attachSurfaceLegacy(surface, engine, root, anchor)
     }
 
-    /** One surface's attach/reapply pass; a cached root that is still alive is reused. */
-    private fun attachSurface(
+    /** Legacy finder fallback: attach through the engine's own anchor finder, then record the row. */
+    private fun attachSurfaceLegacy(
         surface: IosV3Surface,
         engine: IosV3Engine,
         root: ViewGroup,
@@ -333,26 +427,163 @@ internal class IosV3Runtime(
             val result = runCatching {
                 engine.attach(surface, root, anchor, placement, config)
             }.getOrNull()
-            if (result == AttachResult.Attached) {
-                runCatching { engine.attachedBatteryView() }.getOrNull()
-                    ?.let { anchors[surface] = it }
-            }
             result == AttachResult.Attached
         } else {
-            // Late vendor icons (Wi-Fi/mobile) can appear after the one-shot attach pass.
-            runCatching { engine.rehideLatePieces() }
             false
         }
         val row = runCatching { engine.attachedRow() }.getOrNull()
         if (row != null) {
+            recordAssignment(row, surface, engine)
             surfaceRows[surface] = row
             runCatching { engine.attachedBatteryView() }.getOrNull()
                 ?.let { anchors[surface] = it }
+            if (attachedNow) {
+                if ((rowHostCreations[row] ?: 0) == 0) noteHostCreated(row, surface)
+                seedTint(engine, root)
+            } else if (applied) {
+                // Late vendor icons (Wi-Fi/mobile) can appear after the one-shot attach pass. This is
+                // the only path that re-hides, and only when discovery could not name the row.
+                rowRehides[row] = (rowRehides[row] ?: 0) + 1
+                runCatching { engine.rehideLatePieces() }
+            }
         } else {
             surfaceRows.remove(surface)
         }
-        // R29: seed the tint only on the pass that actually attached a block.
-        if (attachedNow) seedTint(engine, root)
+    }
+
+    /**
+     * Attaches [node]'s row to [engine] exactly once. An engine that already owns this row only gets the
+     * role settings; an engine that owns a different live row is never stolen.
+     */
+    private fun assignAndAttach(
+        surface: IosV3Surface,
+        engine: IosV3Engine,
+        window: ViewGroup,
+        node: IosV3BatteryNode
+    ): Boolean {
+        val row = node.row
+        val ownedSurface = rowAssignments[row]
+        val ownedEngine = rowEngines[row]
+        if (ownedEngine != null && ownedEngine !== engine) {
+            // A row instance already has its one host; never move it to another engine.
+            return engineAttachedTo(ownedEngine, row)
+        }
+        if (engineAttachedTo(engine, row)) {
+            recordAssignment(row, ownedSurface ?: surface, engine)
+            applyRole(row, currentRole(row) ?: defaultRole(ownedSurface ?: surface))
+            return true
+        }
+        val oldRow = runCatching { engine.attachedRow() }.getOrNull()
+        if (oldRow != null && oldRow !== row) {
+            if (rowAlive(oldRow)) return false
+            runCatching { engine.releaseAttachment("row_gone") }
+            forgetRow(oldRow)
+        }
+        val ownerSurface = ownedSurface ?: surface
+        val placement = runCatching { current.iosV3Placement(ownerSurface) }
+            .getOrDefault(IosV3Placement.NONE)
+        val config = runCatching { current.iosV3LayoutConfig(ownerSurface) }
+            .getOrDefault(IosV3LayoutConfig())
+        val result = runCatching {
+            engine.attach(ownerSurface, window, node.view, placement, config)
+        }.getOrNull()
+        if (result != AttachResult.Attached) return false
+        val actualRow = runCatching { engine.attachedRow() }.getOrNull() ?: row
+        recordAssignment(actualRow, ownerSurface, engine)
+        runCatching { engine.attachedBatteryView() }.getOrNull()
+            ?.let { anchors[ownerSurface] = it }
+        noteHostCreated(actualRow, ownerSurface)
+        seedTint(engine, window)
+        return true
+    }
+
+    /** The canonical surface engine that is still free for a new row, in the current window order. */
+    private fun chooseFreeSurface(shadePresent: Boolean, qsPresent: Boolean): IosV3Surface? {
+        val order = if (qsPresent && !shadePresent) {
+            listOf(IosV3Surface.QS, IosV3Surface.SHADE)
+        } else {
+            listOf(IosV3Surface.SHADE, IosV3Surface.QS)
+        }
+        return order.firstOrNull { surface ->
+            val engine = engines[surface] ?: return@firstOrNull false
+            canonicalRow(surface) == null && !isAttached(engine)
+        }
+    }
+
+    /** The row the canonical engine for [surface] owns, or null if the surface is free. */
+    private fun canonicalRow(surface: IosV3Surface): ViewGroup? {
+        for (entry in rowAssignments.entries) {
+            if (entry.value == surface && rowEngines[entry.key] === engines[surface]) return entry.key
+        }
+        return null
+    }
+
+    /** One extra engine (QS settings) for a battery row beyond the SHADE/QS pair. */
+    private fun ensureExtraEngine(): IosV3Engine? {
+        for (engine in extraEngines) {
+            val row = runCatching { engine.attachedRow() }.getOrNull()
+            if (row == null || rowAssignments[row] == null) return engine
+        }
+        val created = runCatching { buildEngine(IosV3Surface.QS) }.getOrNull() ?: return null
+        val accepted = runCatching { created.start() }.getOrDefault(false)
+        if (!accepted) {
+            runCatching { created.stop() }
+            return null
+        }
+        extraEngines += created
+        return created
+    }
+
+    /** Records the one host creation per row and counts any later reattach honestly. */
+    private fun noteHostCreated(row: ViewGroup, surface: IosV3Surface) {
+        val previous = rowHostCreations[row] ?: 0
+        val count = previous + 1
+        rowHostCreations[row] = count
+        if (previous > 0) rowReattaches[row] = (rowReattaches[row] ?: 0) + 1
+        L.i("v3 host create: row=${IosV3Identity.of(row)} surface=${surface.name.lowercase()} count=$count")
+    }
+
+    /** Binds a row to its one engine; canonical surfaces also keep [surfaceRows] current. */
+    private fun recordAssignment(row: ViewGroup, surface: IosV3Surface, engine: IosV3Engine) {
+        rowAssignments[row] = surface
+        rowEngines[row] = engine
+        if (engines[surface] === engine) surfaceRows[surface] = row
+    }
+
+    /** Drops every assignment/role/counter for a row instance that no longer exists. */
+    private fun forgetRow(row: ViewGroup) {
+        rowAssignments.remove(row)
+        rowEngines.remove(row)
+        rowHostCreations.remove(row)
+        rowReattaches.remove(row)
+        rowRehides.remove(row)
+        rowRoles.remove(row)
+        rowEvidence.remove(row)
+        seenShadeRows.remove(row)
+    }
+
+    /** Releases one surface's host and forgets the rows that engine owned. */
+    private fun releaseSurface(surface: IosV3Surface, engine: IosV3Engine, reason: String) {
+        runCatching { engine.releaseAttachment(reason) }
+        for (entry in rowAssignments.entries.toList()) {
+            if (rowEngines[entry.key] === engine) forgetRow(entry.key)
+        }
+        surfaceRows.remove(surface)
+    }
+
+    private fun engineAttachedTo(engine: IosV3Engine?, row: ViewGroup): Boolean =
+        engine != null && runCatching { engine.attachedRow() }.getOrNull() === row
+
+    private fun rowAlive(row: View): Boolean =
+        runCatching { row.isAttachedToWindow || row.parent != null }.getOrDefault(false)
+
+    private fun isShadeSurface(surface: IosV3Surface?): Boolean =
+        surface == IosV3Surface.SHADE || surface == IosV3Surface.QS
+
+    private fun defaultRole(surface: IosV3Surface): String = when (surface) {
+        IosV3Surface.HOME -> "home"
+        IosV3Surface.KEYGUARD -> "keyguard"
+        else -> "pending"
     }
 
     private fun unavailableReason(surface: IosV3Surface): String =
@@ -394,12 +625,9 @@ internal class IosV3Runtime(
         val qs = qsExpanded
         val shade = notificationExpanded && !qs
         val keyguardShowing = runCatching { keyguardLockedProvider() }.getOrDefault(false)
-        val shadeRows = listOfNotNull(
-            surfaceRows[IosV3Surface.SHADE],
-            surfaceRows[IosV3Surface.QS]
-        ).distinctByIdentity()
-        val keyguardRow = surfaceRows[IosV3Surface.KEYGUARD]
-        val homeRow = surfaceRows[IosV3Surface.HOME]
+        val shadeRows = assignedShadeRows()
+        val keyguardRow = assignedRow(IosV3Surface.KEYGUARD)
+        val homeRow = assignedRow(IosV3Surface.HOME)
 
         val roles = java.util.IdentityHashMap<View, String>()
         val evidence = java.util.IdentityHashMap<View, String>()
@@ -409,12 +637,11 @@ internal class IosV3Runtime(
             evidence[keyguardRow] = evidenceText(keyguardShowing, qs, shade, true)
         }
 
-        // A single row is shared by construction; two rows only become shared when the same instance is
-        // proven in both the shade and QS states. The attach pass owns the decision ([IosV3Status]),
-        // so a QS-first edge cannot clear the structural proof and a shade edge cannot relabel it.
+        // A single row is shared by construction; the attach pass owns the decision ([IosV3Status]).
+        // The role is keyed by row identity, so a change never moves the host between rows.
         val shared = IosV3Status.sharedShadeQs
         if (shared) {
-            val sharedRow = surfaceRows[IosV3Surface.QS] ?: shadeRows.firstOrNull()
+            val sharedRow = shadeRows.firstOrNull()
             if (sharedRow != null) {
                 seenShadeRows[sharedRow] = true
                 roles[sharedRow] = "qs"
@@ -454,45 +681,70 @@ internal class IosV3Runtime(
             }
         }
 
-        for ((surface, row) in surfaceRows.toMap()) {
-            val fallback = when (surface) {
-                IosV3Surface.HOME -> "home"
-                IosV3Surface.KEYGUARD -> "keyguard"
-                else -> "pending"
-            }
+        for (entry in rowAssignments.entries.toList()) {
+            val row = entry.key
+            val surface = entry.value
+            val fallback = defaultRole(surface)
             val role = roles[row] ?: currentRole(row) ?: fallback
             val ev = evidence[row] ?: if (role == "pending") {
                 "not_shown"
             } else {
                 evidenceText(keyguardShowing, qs, shade, visible(row))
             }
-            applyRole(surface, row, role)
+            applyRole(row, role)
             if (surface != IosV3Surface.HOME) updateRole(row, role, ev)
         }
+    }
+
+    /** Every row currently assigned to the shade/QS window, canonical surfaces first. */
+    private fun assignedShadeRows(): List<ViewGroup> {
+        val out = ArrayList<ViewGroup>(4)
+        fun add(row: ViewGroup?) {
+            if (row == null) return
+            val surface = rowAssignments[row] ?: return
+            if (!isShadeSurface(surface)) return
+            if (out.any { it === row }) return
+            out += row
+        }
+        add(surfaceRows[IosV3Surface.SHADE])
+        add(surfaceRows[IosV3Surface.QS])
+        for (entry in rowAssignments.entries) add(entry.key)
+        return out
+    }
+
+    /** The row the canonical engine for [surface] owns (HOME/KEYGUARD included). */
+    private fun assignedRow(surface: IosV3Surface): ViewGroup? {
+        surfaceRows[surface]?.let { row ->
+            if (rowAssignments[row] == surface) return row
+        }
+        for (entry in rowAssignments.entries) {
+            if (entry.value == surface && rowEngines[entry.key] === engines[surface]) return entry.key
+        }
+        return null
     }
 
     /** Pending rows are reported once, at attach time, before any panel evidence exists. */
     private fun logPendingRoles() {
         if (IosV3Status.sharedShadeQs) {
             // One row serves both surfaces: log it once as the QS role, locked to the shared evidence.
-            surfaceRows[IosV3Surface.QS]?.let { row ->
+            assignedShadeRows().firstOrNull()?.let { row ->
                 updateRole(row, "qs", SHARED_SHADE_QS)
             }
             return
         }
-        for (surface in listOf(IosV3Surface.SHADE, IosV3Surface.QS)) {
-            val row = surfaceRows[surface] ?: continue
+        for (row in assignedShadeRows()) {
             if (currentRole(row) == null) updateRole(row, "pending", "not_shown")
         }
     }
 
     /**
-     * Applies the role's placement/config to the engine that holds [row]. Pending uses QS settings, the
-     * same default the row starts with. This only re-places the existing block.
+     * Applies the role's placement/config to the engine that actually holds [row]. Pending uses QS
+     * settings, the same default the row starts with. This only re-places the existing host: it never
+     * attaches, releases, hides or moves it.
      */
-    private fun applyRole(surface: IosV3Surface, row: ViewGroup, role: String) {
-        val engine = engines[surface] ?: return
-        if (runCatching { engine.attachedRow() }.getOrNull() !== row) return
+    private fun applyRole(row: ViewGroup, role: String) {
+        val engine = rowEngines[row] ?: return
+        if (!engineAttachedTo(engine, row)) return
         val owner = when (role) {
             "shade" -> IosV3Surface.SHADE
             "keyguard" -> IosV3Surface.KEYGUARD
@@ -503,11 +755,7 @@ internal class IosV3Runtime(
             .getOrDefault(IosV3Placement.NONE)
         val config = runCatching { current.iosV3LayoutConfig(owner) }
             .getOrDefault(IosV3LayoutConfig())
-        val root = when (surface) {
-            IosV3Surface.SHADE, IosV3Surface.QS ->
-                cachedRoots[IosV3Surface.SHADE] ?: cachedRoots[IosV3Surface.QS]
-            else -> resolveRoot(surface)
-        } ?: return
+        val root = runCatching { engine.attachedRootView() }.getOrNull() as? ViewGroup
         runCatching { engine.applyLayout(root, placement, config) }
     }
 
@@ -619,13 +867,6 @@ internal class IosV3Runtime(
         }
     }
 
-    /** R31 review R2: release a block an earlier pass attached before the surface is skipped. */
-    private fun releaseIfAttached(engine: IosV3Engine, reason: String) {
-        if (runCatching { engine.snapshot().attached }.getOrDefault(false)) {
-            runCatching { engine.releaseAttachment(reason) }
-        }
-    }
-
     /**
      * Records one pull-trace frame from the real v3 engine state for [surfaceName] (`shade`/`qs`).
      *
@@ -641,15 +882,13 @@ internal class IosV3Runtime(
         }
         // Only the on path takes the runtime lock, so the off path stays a single volatile read.
         val snapshot = synchronized(this) {
-            // Shared header: the QS engine owns the one block, so the "shade" trace reads QS while the
-            // emitted label stays "shade".
-            val engineSurface =
-                if (surface == IosV3Surface.SHADE && IosV3Status.sharedShadeQs) {
-                    IosV3Surface.QS
-                } else {
-                    surface
-                }
-            val engine = engines[engineSurface] ?: return
+            // A shared row is traced through the engine that actually owns it (QS on a fresh start,
+            // the surviving owner if the pair collapsed to one row).
+            val engine = if (surface == IosV3Surface.SHADE && IosV3Status.sharedShadeQs) {
+                sharedOwnerEngine() ?: engines[IosV3Surface.QS]
+            } else {
+                engines[surface]
+            } ?: return
             runCatching { engine.traceSnapshot() }.getOrNull()
         } ?: return
         PullTrace.frame(
@@ -692,11 +931,35 @@ internal class IosV3Runtime(
     private fun attachedForTrace(surface: IosV3Surface): Boolean =
         runCatching { engines[surface]?.snapshot()?.attached == true }.getOrDefault(false)
 
+    /** The engine that owns the one shared shade/QS row, or null when no row is assigned. */
+    private fun sharedOwnerEngine(): IosV3Engine? {
+        val row = assignedShadeRows().firstOrNull() ?: return null
+        return rowEngines[row]
+    }
+
     /** Test seam: the engine that owns [surface] while the runtime is started. */
     internal fun engineForTest(surface: IosV3Surface): IosV3Engine? = engines[surface]
 
     /** Test seam: settings-diff placement applies for [surface] (attach passes excluded). */
     internal fun settingsAppliesForTest(surface: IosV3Surface): Int = settingsApplies[surface] ?: 0
+
+    /** Test seam: the surface role a row was assigned once at discovery. */
+    internal fun assignedSurfaceForTest(row: ViewGroup): IosV3Surface? = rowAssignments[row]
+
+    /** Test seam: the actual engine (canonical or extra) that owns [row]. */
+    internal fun engineForRowForTest(row: ViewGroup): IosV3Engine? = rowEngines[row]
+
+    /** Test seam: hosts created for [row]; must stay 1 for the row's session. */
+    internal fun hostCreationsForTest(row: ViewGroup): Int = rowHostCreations[row] ?: 0
+
+    /** Test seam: reattaches after the first host creation for [row]. */
+    internal fun reattachesForTest(row: ViewGroup): Int = rowReattaches[row] ?: 0
+
+    /** Test seam: late-piece re-hides the runtime asked for on [row]. */
+    internal fun rehidesForTest(row: ViewGroup): Int = rowRehides[row] ?: 0
+
+    /** Test seam: per-row engines created beyond SHADE/QS. */
+    internal fun extraEngineCountForTest(): Int = extraEngines.size
 
     /** Publishes the last per-surface status so the diagnostics verdict can report the real v3 states. */
     private fun publishSurfaces() {
@@ -713,17 +976,33 @@ internal class IosV3Runtime(
                 proof = snapshot.proof
             )
         }
-        // R31f: when the shade and QS headers are one row, the QS engine's block serves both. Publish
-        // the shade surface from that same snapshot as shared/attached, so the verdict never reads the
-        // shared shade as `na`/unmeasured. A QS that failed to attach keeps the honest refusal.
+        // R31f/R31h: when the shade and QS headers are one row, whichever engine owns that row serves
+        // both surfaces. Publish the missing one from the same snapshot as shared/attached, so the
+        // verdict never reads the shared surface as `na`/unmeasured. A failed owner keeps its refusal.
         if (IosV3Status.sharedShadeQs) {
-            val qs = published["qs"]
-            if (qs != null && qs.attached) {
-                published["shade"] = qs.copy(reason = "shared_with_qs")
+            val owner = runCatching { sharedOwnerEngine()?.snapshot() }.getOrNull()
+            if (owner != null && owner.attached) {
+                if (published["shade"]?.attached != true) {
+                    published["shade"] = owner.toSurfaceStatus(reason = "shared_with_qs")
+                }
+                if (published["qs"]?.attached != true) {
+                    published["qs"] = owner.toSurfaceStatus(reason = "shared_with_qs")
+                }
             }
         }
         IosV3Status.publish(published)
     }
+
+    private fun IosV3EngineSnapshot.toSurfaceStatus(reason: String): IosV3SurfaceStatus =
+        IosV3SurfaceStatus(
+            attached = attached,
+            reason = reason,
+            creations = creations,
+            hideRoutes = hideRoutes,
+            hideFailures = hideFailures,
+            tintSource = tintSource,
+            proof = proof
+        )
 
     private fun buildEngine(surface: IosV3Surface): IosV3Engine = IosV3Engine(
         context = context,

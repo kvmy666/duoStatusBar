@@ -7,6 +7,7 @@ import android.graphics.RectF
 import android.os.BatteryManager
 import io.github.kvmy666.duostatusbar.hook.IosBatteryState
 import io.github.kvmy666.duostatusbar.hook.IosGeometry
+import io.github.kvmy666.duostatusbar.hook.IosLabelGlyphs
 import io.github.kvmy666.duostatusbar.hook.IosMapping
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -17,6 +18,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * Robolectric NATIVE raster of [IosBlockRenderer]: every piece leaves ink in its own ink box, the
@@ -107,6 +110,43 @@ class IosBlockRendererTest {
         return count
     }
 
+    /** Tight drawn-ink bounds inside the [xFrom, xTo) columns, or null when nothing was drawn. */
+    private data class InkBounds(val top: Int, val bottom: Int) {
+        val height: Int get() = bottom - top + 1
+    }
+
+    private fun inkBounds(bitmap: Bitmap, xFrom: Float, xTo: Float): InkBounds? {
+        val left = floor(xFrom).toInt().coerceIn(0, bitmap.width - 1)
+        val right = ceil(xTo).toInt().coerceIn(left + 1, bitmap.width)
+        var top = Int.MAX_VALUE
+        var bottom = Int.MIN_VALUE
+        for (y in 0 until bitmap.height) {
+            for (x in left until right) {
+                val c = bitmap.getPixel(x, y)
+                val lum = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
+                if (lum < 240) {
+                    if (y < top) top = y
+                    if (y > bottom) bottom = y
+                }
+            }
+        }
+        return if (bottom < top) null else InkBounds(top, bottom)
+    }
+
+    /** Tight drawn-ink height of [label] in artboard units, from the same paths the renderer draws. */
+    private fun tracedLabelInkHeight(label: String): Float {
+        val union = android.graphics.Path()
+        var pen = IosGeometry.Wifi.ARTBOARD_MARGIN
+        for (ch in label) {
+            val glyph = IosLabelGlyphs.glyph(ch) ?: continue
+            union.addPath(IosLabelGlyphs.buildPath(glyph, pen, IosGeometry.DataLabel.TOP))
+            pen += glyph.advance
+        }
+        val bounds = RectF()
+        union.computeBounds(bounds, true)
+        return bounds.height()
+    }
+
     private fun hasColor(bitmap: Bitmap, rect: RectF, expected: Int, tolerance: Int = 30): Boolean {
         val left = rect.left.toInt().coerceIn(0, bitmap.width)
         val top = rect.top.toInt().coerceIn(0, bitmap.height)
@@ -137,6 +177,58 @@ class IosBlockRendererTest {
                 ink(bitmap, piece.inkRect) > 100
             )
         }
+    }
+
+    @Test
+    fun `data label pixel height follows the V2 cap over body ratio against the cell`() {
+        val inkPx = 100f
+        val state = state(wifi = IosV3Wifi(0, IosV3WifiState.OFF))
+        val metrics = metrics(state, percentInside = true, inkPx = inkPx)
+        val cellRect = metrics.pieces.first { it.piece == IosV3Piece.CELL }.inkRect
+        val labelRect = metrics.pieces.first { it.piece == IosV3Piece.WIFI }.inkRect
+        val bitmap = render(state, metrics)
+        val cellInk = requireNotNull(inkBounds(bitmap, cellRect.left, cellRect.right))
+        val labelInk = requireNotNull(inkBounds(bitmap, labelRect.left, labelRect.right))
+        // Geometry sizes the label by V2: CAP_HEIGHT / BODY_H x base ink (IosSlotLayout.kt:451-455).
+        val v2NominalRatio = IosGeometry.DataLabel.CAP_HEIGHT / IosGeometry.Battery.BODY_H
+        assertEquals(inkPx * v2NominalRatio, labelRect.height(), 0.5f)
+        // The V2 artboard scale is baseInkPx / BODY_H; the traced "5G" path overshoots its nominal cap
+        // (5G = 75.06 units, cap = 71.4), so the drawn ink is the same V2 scale x the real path extent.
+        val tracedLabelH = tracedLabelInkHeight("5G")
+        val expectedLabelH = tracedLabelH * (inkPx / IosGeometry.Battery.BODY_H)
+        val expectedRatio = expectedLabelH / cellInk.height
+        val actualRatio = labelInk.height.toFloat() / cellInk.height
+        println(
+            "R31h label pixel: labelH=${labelInk.height} cellH=${cellInk.height} " +
+                "ratio=$actualRatio expected=$expectedRatio nominal=${inkPx * v2NominalRatio} " +
+                "(photo 19476d28-image.jpg)"
+        )
+        assertEquals(expectedRatio, actualRatio, 0.03f)
+        assertEquals(expectedLabelH, labelInk.height.toFloat(), 2f)
+        // The old Wi-Fi-sized label (0.944 x ink) would be much taller than this.
+        val oldLabelH = tracedLabelH * 0.944f * inkPx / IosGeometry.DataLabel.CAP_HEIGHT
+        assertTrue(
+            "label is still Wi-Fi sized",
+            actualRatio < oldLabelH / cellInk.height - 0.1f
+        )
+        bitmap.recycle()
+    }
+
+    @Test
+    fun `normal wifi glyph pixel keeps the 0_944 ratio`() {
+        val inkPx = 100f
+        val state = state(wifi = IosV3Wifi(2, IosV3WifiState.VALIDATED))
+        val metrics = metrics(state, percentInside = true, inkPx = inkPx)
+        val cellRect = metrics.pieces.first { it.piece == IosV3Piece.CELL }.inkRect
+        val wifiRect = metrics.pieces.first { it.piece == IosV3Piece.WIFI }.inkRect
+        val bitmap = render(state, metrics)
+        val cellInk = requireNotNull(inkBounds(bitmap, cellRect.left, cellRect.right))
+        val wifiInk = requireNotNull(inkBounds(bitmap, wifiRect.left, wifiRect.right))
+        val actualRatio = wifiInk.height.toFloat() / cellInk.height
+        val expectedRatio = 0.944f * inkPx / cellInk.height
+        println("R31h wifi pixel: wifiH=${wifiInk.height} cellH=${cellInk.height} ratio=$actualRatio")
+        assertEquals(expectedRatio, actualRatio, 0.04f)
+        bitmap.recycle()
     }
 
     @Test

@@ -103,6 +103,40 @@ class IosBlockGeometryTest {
     }
 
     @Test
+    fun `data label uses the V2 cap over body ratio not the wifi ratio`() {
+        val inkPx = 40f
+        val m = measure(
+            state(wifi = IosV3Wifi(0, IosV3WifiState.OFF), dataLabel = "5G"),
+            inkPx = inkPx,
+            percentInside = true
+        )
+        val cell = m.pieces.first { it.piece == IosV3Piece.CELL }.inkRect
+        val label = m.pieces.first { it.piece == IosV3Piece.WIFI }.inkRect
+        // The V2 rule: label ink = CAP_HEIGHT / BODY_H x base ink (IosSlotLayout.kt:451-455).
+        val v2Ratio = IosGeometry.DataLabel.CAP_HEIGHT / IosGeometry.Battery.BODY_H
+        assertEquals(inkPx * v2Ratio, label.height(), 0.5f)
+        val cellRatio = cell.height() / inkPx
+        assertEquals(v2Ratio / cellRatio, label.height() / cell.height(), 0.001f)
+        // Not the old Wi-Fi 0.944 ratio, which was ~32 % larger than V2.
+        assertTrue(label.height() / cell.height() < 0.944f / cellRatio)
+        // The smaller label still sits after the cell with no overlap; the height scales its width.
+        assertTrue("label must not overlap the cell", label.left > cell.right)
+        assertTrue("label ink height is below the old Wi-Fi size", label.height() < 0.944f * inkPx)
+    }
+
+    @Test
+    fun `normal wifi glyph keeps the 0_944 ratio`() {
+        val inkPx = 40f
+        val m = measure(
+            state(wifi = IosV3Wifi(2, IosV3WifiState.VALIDATED), dataLabel = "5G"),
+            inkPx = inkPx,
+            percentInside = true
+        )
+        val middle = m.pieces.first { it.piece == IosV3Piece.WIFI }
+        assertEquals(0.944f, middle.inkRect.height() / inkPx, 0.001f)
+    }
+
+    @Test
     fun `dual SIM is one stacked cell with SIM1 bars and SIM2 dots`() {
         val m = measure(state(sims = listOf(sim(1, 3), sim(2, 1))))
         val cell = m.pieces.first { it.piece == IosV3Piece.CELL }

@@ -1939,9 +1939,18 @@ internal class IosV3Engine(
         runCatching { detachAttachment() }
     }
 
-    /** A Compose or structural node that draws other icons cannot be a dedicated battery host. */
+    /**
+     * A Compose or structural node that draws other icons cannot be a dedicated battery host.
+     *
+     * R31g2: a battery-only Compose node *is* a valid host. AOSP 17's only anchor is
+     * `ComposeView#battery_meter_composable_view 80x34`, which draws nothing but the battery; the old
+     * "every Compose node is shared" rule left the module at `node_shared` with the stock surface
+     * intact. A Compose node is accepted only when it is battery-specific by id/class **and** its bounds
+     * are a battery slot (not the full row, no overlap with the signal/wifi cluster). A shared
+     * icon-cluster Compose node (e.g. `status_bar_icons`, or a class that names the strip) keeps stock.
+     */
     private fun isSharedHost(node: IosV3BatteryNode): Boolean {
-        if (node.kind == IosV3BatteryKind.COMPOSE) return true
+        if (node.kind == IosV3BatteryKind.COMPOSE) return isSharedComposeHost(node)
         val group = node.view as? ViewGroup ?: return false
         for (index in 0 until group.childCount) {
             val child = group.getChildAt(index)
@@ -1951,6 +1960,43 @@ internal class IosV3Engine(
             if (SHARED_HOST_TOKENS.any { token -> name.contains(token) || id.contains(token) }) {
                 return true
             }
+        }
+        return false
+    }
+
+    /**
+     * A Compose node is shared unless its id/class names the battery and its measured bounds stay in
+     * the battery slot. A cached node (`laidOut=false`) was already accepted by shape, so only the
+     * name rule applies to it; a fresh find always has real bounds to check.
+     */
+    private fun isSharedComposeHost(node: IosV3BatteryNode): Boolean {
+        val name = IosV3NodeNames.typeName(node.view).lowercase()
+        val id = IosV3NodeNames.idName(node.view).lowercase()
+        val batterySpecific = id.contains("battery") || name.contains("battery")
+        val sharedShape = COMPOSE_SHARED_TOKENS.any { token ->
+            id.contains(token) || name.contains(token)
+        }
+        if (!batterySpecific || sharedShape) return true
+        return spansIconCluster(node)
+    }
+
+    /**
+     * True when a laid-out Compose node is not a battery slot: it fills the row or crosses into the
+     * sibling signal/wifi cluster. A battery-only Compose view is narrower than the row and sits clear
+     * of the cluster; a shared node (battery plus signal/wifi) spans both.
+     */
+    private fun spansIconCluster(node: IosV3BatteryNode): Boolean {
+        val view = node.view
+        val row = node.row
+        if (!node.laidOut || view.width <= 0 || view.height <= 0) return false
+        if (row.width > 0 && view.width >= row.width) return true
+        for (index in 0 until row.childCount) {
+            val child = row.getChildAt(index)
+            if (child === view) continue
+            if (!IosV3BatteryFinder.isIconContainer(child)) continue
+            if (child.width <= 0 || child.height <= 0) continue
+            val overlap = minOf(view.right, child.right) - maxOf(view.left, child.left)
+            if (overlap > HOST_CLUSTER_OVERLAP_TOLERANCE_PX) return true
         }
         return false
     }
@@ -2087,5 +2133,16 @@ internal class IosV3Engine(
         val SHARED_HOST_TOKENS = listOf(
             "wifi", "mobile", "signal", "airplane", "bluetooth", "clock", "carrier", "alarm"
         )
+
+        /**
+         * A Compose id/class with one of these shapes is an icon-cluster/strip node, never a battery
+         * slot. `status_bar_icons` is the AOSP shared-node name; the rest are the same strip shapes.
+         */
+        val COMPOSE_SHARED_TOKENS = SHARED_HOST_TOKENS + listOf(
+            "icons", "cluster", "status_bar", "shade_header"
+        )
+
+        /** Nothing but the icon cluster may share a pixel row with the battery host. */
+        const val HOST_CLUSTER_OVERLAP_TOLERANCE_PX = 2
     }
 }
