@@ -135,20 +135,17 @@ class IosV3BirthWatcherTest {
         assertEquals(1, births)
     }
 
-    // R31e fix 1: the born view is classified by structural ancestry, never by shown/alpha. The
-    // collapsed OOS16 shade header is INVISIBLE while its own battery is laid out
-    // (phone-r31d/dump.txt:11433,11561), so the shade battery must still route SHADE.
-    private fun surfaceFixture(): Context = FixedResourcesContext(
-        context,
-        NamedResources(
-            context.resources,
-            mapOf(SIMPLE_ID to "simple_qs_footer", QS_ID to "quick_qs_status_icons")
+    // R31f: the birth signal is surface-agnostic; the row's role is learned from panel behaviour.
+
+    @Test
+    fun `a simple qs shade battery still triggers a birth`() {
+        val fixed = FixedResourcesContext(
+            context,
+            NamedResources(
+                context.resources,
+                mapOf(SIMPLE_ID to "simple_qs_footer", QS_ID to "quick_qs_status_icons")
+            )
         )
-    )
-
-    @Test
-    fun `a simple qs shade battery classifies as shade`() {
-        val fixed = surfaceFixture()
         val window = FrameLayout(fixed)
         val simple = OplusQSSimpleHeader(fixed).apply { id = SIMPLE_ID }
         val quick = AttachedFrameLayout(fixed).apply { id = QS_ID }
@@ -157,48 +154,21 @@ class IosV3BirthWatcherTest {
         simple.addView(quick)
         window.addView(simple)
 
-        assertEquals(IosV3Surface.SHADE, IosV3BirthWatcher.surfaceFor(battery))
-    }
-
-    @Test
-    fun `a qs path battery classifies as qs`() {
-        val fixed = surfaceFixture()
-        val window = FrameLayout(fixed)
-        val root = OplusQSRootView(fixed)
-        val quick = AttachedFrameLayout(fixed).apply { id = QS_ID }
-        val battery = BatteryMeterView(fixed)
-        quick.addView(battery)
-        root.addView(quick)
-        window.addView(root)
-
-        assertEquals(IosV3Surface.QS, IosV3BirthWatcher.surfaceFor(battery))
-    }
-
-    @Test
-    fun `an unrelated view has no surface`() {
-        val unrelated = viewWithName(0x7f0a0e12, "wifi")
-
-        assertNull(IosV3BirthWatcher.surfaceFor(unrelated))
-    }
-
-    @Test
-    fun `the birth callback receives the shade surface`() {
-        val fixed = surfaceFixture()
-        val window = FrameLayout(fixed)
-        val simple = OplusQSSimpleHeader(fixed).apply { id = SIMPLE_ID }
-        val quick = AttachedFrameLayout(fixed).apply { id = QS_ID }
-        val battery = BatteryMeterView(fixed)
-        quick.addView(battery)
-        simple.addView(quick)
-        window.addView(simple)
-
-        var surface: IosV3Surface? = null
-        IosV3BirthWatcher.install(context.classLoader) { surface = it }
-
+        var births = 0
+        IosV3BirthWatcher.install(context.classLoader) { births++ }
         assertTrue(IosV3BirthWatcher.handleForTest(battery))
         idle()
+        assertEquals(1, births)
+    }
 
-        assertEquals(IosV3Surface.SHADE, surface)
+    @Test
+    fun `an unrelated view is not a birth`() {
+        install()
+        val unrelated = viewWithName(0x7f0a0e12, "wifi")
+
+        assertFalse(IosV3BirthWatcher.handleForTest(unrelated))
+        idle()
+        assertEquals(0, births)
     }
 
     private companion object {

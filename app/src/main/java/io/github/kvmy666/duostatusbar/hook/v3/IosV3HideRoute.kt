@@ -360,8 +360,8 @@ internal object IosV3HideRouter {
 
     /**
      * A container is any icon container, shared signal cluster, or `*Container` that is not itself the
-     * battery leaf. `MiuiStatusBatteryContainer` is the measured foreign-child case (AGENTS C7), so it is
-     * refused even though its name contains `Battery`.
+     * battery leaf. A foreign-child battery container is the measured case (AGENTS C7), so it is
+     * refused even when its name contains `Battery`.
      */
     private fun isContainer(v: View): Boolean {
         if (isIconContainer(v) || isSharedCluster(v)) return true

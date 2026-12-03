@@ -188,12 +188,12 @@ class V3TreeFixtureTest {
         val qs = fixture.surfaces.single { it.name == "shade+qs" }
         assertEquals("QS row id", "quick_qs_status_icons", qs.rowId)
         assertEquals("QS row instances", 3, qs.rowInstances)
-        assertEquals("QS expected blocks", 1, qs.expectedBlocks)
+        assertEquals("QS expected blocks", 2, qs.expectedBlocks)
         assertEquals("QS present blocks", 1, qs.presentBlocks)
     }
 
     @Test
-    fun `phone-v3c home and phone-v3b trees keep one block per row`() {
+    fun `phone-v3c home and phone-v3b trees keep the committed row counts`() {
         val v3cHome = fixtures.getValue("v3c-home.txt").surfaces.single { it.name == "home" }
         assertEquals("v3c home expected", 1, v3cHome.expectedBlocks)
         assertEquals("v3c home present", 1, v3cHome.presentBlocks)
@@ -202,7 +202,7 @@ class V3TreeFixtureTest {
         val v3bShade = fixtures.getValue("v3b-shade.txt")
         assertEquals("v3b keyguard expected", 1, v3bShade.surfaces.single { it.name == "keyguard" }.expectedBlocks)
         assertEquals("v3b keyguard present", 1, v3bShade.surfaces.single { it.name == "keyguard" }.presentBlocks)
-        assertEquals("v3b QS expected", 1, v3bShade.surfaces.single { it.name == "shade+qs" }.expectedBlocks)
+        assertEquals("v3b QS expected", 2, v3bShade.surfaces.single { it.name == "shade+qs" }.expectedBlocks)
         assertEquals("v3b QS present", 1, v3bShade.surfaces.single { it.name == "shade+qs" }.presentBlocks)
         val v3bHome = fixtures.getValue("v3b-home.txt").surfaces.single { it.name == "home" }
         assertEquals("v3b home expected", 1, v3bHome.expectedBlocks)

@@ -117,6 +117,18 @@ class IosV3RealLayoutPassTest {
         }
     }
 
+    /** R31f fix 1: a vendor parent that returns the battery's own params object from `generateLayoutParams`. */
+    private class SameParamsParent(context: Context) : FrameLayout(context) {
+        override fun generateLayoutParams(p: ViewGroup.LayoutParams?): ViewGroup.LayoutParams =
+            p ?: ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+    }
+
+    /** A params class with no `(ViewGroup.LayoutParams)` constructor, so the defensive copy must fail. */
+    private class NoCopyParams(width: Int, height: Int) : ViewGroup.MarginLayoutParams(width, height)
+
     @Before
     fun setUp() {
         IosV3MeasureGate.clear()
@@ -178,6 +190,287 @@ class IosV3RealLayoutPassTest {
     @Test
     fun qsRootRowWidthMatchesBlockWidthMatchConstraint() {
         assertQsRootRowKeepsBlockWidth(BatterySizing.MATCH_CONSTRAINT)
+    }
+
+    /**
+     * R31f: the block must end at the stock battery end even when the row (and the battery) carries a
+     * nonzero end margin. The row is laid out with a fixed right edge, like the real header, so the
+     * end comparison is the actual window edge, not the wrap width.
+     */
+    @Test
+    fun qsRootRowEndMatchesStockWithEndMargin() {
+        assertQsRootRowKeepsBlockWidth(BatterySizing.FIXED, endMargin = 24)
+    }
+
+    /**
+     * R31f fix 1: non-constraint rows get their own end-aligned params. Each row is a `wrap_content`
+     * child placed at the end of a 1080 px parent, so the end edge is fixed while the row width follows
+     * the block; the block must end where the stock battery did (row end - end margin).
+     */
+    @Test
+    fun frameRowEndMatchesStockWithEndMargin() {
+        assertParentRowEndAligned("home-frame") { root ->
+            val row = FrameLayout(context).apply { id = Ids.HOME_ROW }
+            val battery = batteryNode().apply { id = Ids.BATTERY }
+            row.addView(
+                battery,
+                FrameLayout.LayoutParams(
+                    BATTERY_WIDTH,
+                    BATTERY_HEIGHT,
+                    Gravity.END or Gravity.CENTER_VERTICAL
+                ).apply { rightMargin = PARENT_END_MARGIN }
+            )
+            root.addView(
+                row,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    BATTERY_HEIGHT,
+                    Gravity.END or Gravity.CENTER_VERTICAL
+                )
+            )
+            row to battery
+        }
+    }
+
+    @Test
+    fun relativeRowEndMatchesStockWithEndMargin() {
+        assertParentRowEndAligned("home-relative") { root ->
+            val row = RelativeLayout(context).apply { id = Ids.HOME_ROW }
+            val battery = batteryNode().apply { id = Ids.BATTERY }
+            row.addView(
+                battery,
+                RelativeLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+                    addRule(RelativeLayout.ALIGN_PARENT_RIGHT)
+                    addRule(RelativeLayout.CENTER_VERTICAL)
+                    rightMargin = PARENT_END_MARGIN
+                }
+            )
+            root.addView(
+                row,
+                FrameLayout.LayoutParams(
+                    BLOCK_WIDTH + PARENT_END_MARGIN,
+                    BATTERY_HEIGHT,
+                    Gravity.END or Gravity.CENTER_VERTICAL
+                )
+            )
+            row to battery
+        }
+    }
+
+    @Test
+    fun linearRowEndMatchesStockWithEndMargin() {
+        assertParentRowEndAligned("keyguard-linear") { root ->
+            val row = LinearLayout(context).apply {
+                id = Ids.SYSTEM_ICONS
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val battery = batteryNode().apply { id = Ids.BATTERY }
+            row.addView(
+                battery,
+                LinearLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+                    gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                    rightMargin = PARENT_END_MARGIN
+                }
+            )
+            root.addView(
+                row,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    BATTERY_HEIGHT,
+                    Gravity.END or Gravity.CENTER_VERTICAL
+                )
+            )
+            row to battery
+        }
+    }
+
+    /**
+     * R31f fix 2: a full-width horizontal `LinearLayout` ignores the block's horizontal `Gravity.END`.
+     * The battery's params are end-aligned with [PARENT_END_MARGIN]; after the hold and insert the block
+     * is laid out at the left, then the post-layout translation moves its visual end to the row end
+     * minus the copied end margin.
+     */
+    @Test
+    fun fullWidthLinearRowMovesBlockToRowEndWithEndMargin() {
+        val root = FrameLayout(context)
+        val row = LinearLayout(context).apply {
+            id = Ids.SYSTEM_ICONS
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val battery = batteryNode().apply { id = Ids.BATTERY }
+        row.addView(
+            battery,
+            LinearLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                rightMargin = PARENT_END_MARGIN
+            }
+        )
+        root.addView(
+            row,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                BATTERY_HEIGHT
+            )
+        )
+        val hold = IosV3BatteryHold()
+        try {
+            layoutPass(root)
+            val rowWidth = row.width
+            assertEquals("the row is full width", ROW_WIDTH, rowWidth)
+            // The battery's own params ask for the end, which a horizontal LinearLayout ignores; the
+            // intended stock end is therefore the row end minus the copied end margin.
+            val stockBatteryEnd = rowWidth - PARENT_END_MARGIN
+
+            hold.hold(battery)
+            val block = productionBlock()
+            val inserted = IosV3Inserter.insert(row, battery, block)
+            assertTrue(
+                "the production inserter must place the block: ${inserted.reason}",
+                inserted.inserted
+            )
+            assertSame("the block stays in the row", row, block.parent)
+
+            layoutPass(root)
+            val translation = IosV3RowEndAlignment.apply(row, block)
+            assertTrue("a horizontal LinearLayout must be end-translated", translation != null)
+
+            val visualEnd = IosV3RowProof.endInWindow(block) ?: -1
+            val check = IosV3RowProof.check(row, block, rowWidth, stockBatteryEnd)
+            val proof = check.line(IosV3Surface.HOME)
+            println(
+                "R31f full-width-linear: rowWidth=$rowWidth blockWidth=${check.blockWidth} " +
+                    "blockLeft=${block.left} translationX=${block.translationX} " +
+                    "visualEnd=$visualEnd expectedEnd=${rowWidth - PARENT_END_MARGIN} " +
+                    "stockEnd=$stockBatteryEnd endEdgeDelta=${check.endEdgeDelta}"
+            )
+            assertEquals(
+                "the block's visual end must be the row end minus the end margin",
+                rowWidth - PARENT_END_MARGIN,
+                visualEnd
+            )
+            assertTrue(
+                "the visual end must match the intended stock battery end ±2: $proof",
+                abs(visualEnd - stockBatteryEnd) <= 2
+            )
+            assertTrue("the block must stay inside the row: $proof", check.inside)
+            assertEquals("the row keeps its full width", rowWidth, check.rowWidthAfter)
+            assertEquals("the end delta is measured after the translation", 0, check.endEdgeDelta)
+        } finally {
+            hold.releaseAll()
+        }
+    }
+
+    /**
+     * R31f fix 1: a vendor `generateLayoutParams` may return the battery's own params. Mutating that
+     * object would corrupt the held battery, so the inserter must copy it before pinning.
+     */
+    @Test
+    fun sameObjectBatteryParamsAreCopiedAndNeverMutated() {
+        val parent = SameParamsParent(context)
+        val battery = batteryNode().apply { id = Ids.BATTERY }
+        val batteryParams = ConstraintLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+            startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+            startToEnd = 0x7f0b0010
+            endToStart = 0x7f0b0011
+            endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+            bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+            leftMargin = 7
+            topMargin = 11
+            rightMargin = PARENT_END_MARGIN
+            bottomMargin = 13
+            horizontalBias = 0.25f
+            verticalBias = 0.75f
+        }
+        battery.layoutParams = batteryParams
+        parent.addView(battery, batteryParams)
+        val before = listOf(
+            batteryParams.width,
+            batteryParams.height,
+            batteryParams.startToStart,
+            batteryParams.startToEnd,
+            batteryParams.endToStart,
+            batteryParams.endToEnd,
+            batteryParams.topToTop,
+            batteryParams.bottomToBottom,
+            batteryParams.leftMargin,
+            batteryParams.topMargin,
+            batteryParams.rightMargin,
+            batteryParams.bottomMargin,
+            batteryParams.horizontalBias,
+            batteryParams.verticalBias
+        )
+        val block = View(context).apply {
+            layoutParams = ViewGroup.LayoutParams(BLOCK_WIDTH, BLOCK_HEIGHT)
+        }
+
+        val result = IosV3Inserter.insert(parent, battery, block)
+
+        assertTrue("the block is still added: ${result.reason}", result.inserted)
+        assertSame("the block stays in the row", parent, block.parent)
+        assertSame("the battery keeps its exact params object", batteryParams, battery.layoutParams)
+        assertEquals(
+            "the battery params are unchanged after the insert",
+            before,
+            listOf(
+                batteryParams.width,
+                batteryParams.height,
+                batteryParams.startToStart,
+                batteryParams.startToEnd,
+                batteryParams.endToStart,
+                batteryParams.endToEnd,
+                batteryParams.topToTop,
+                batteryParams.bottomToBottom,
+                batteryParams.leftMargin,
+                batteryParams.topMargin,
+                batteryParams.rightMargin,
+                batteryParams.bottomMargin,
+                batteryParams.horizontalBias,
+                batteryParams.verticalBias
+            )
+        )
+        assertFalse("the block must not share the battery params", block.layoutParams === batteryParams)
+        val blockParams = block.layoutParams as ConstraintLayout.LayoutParams
+        assertEquals(
+            "the copied block params are end pinned",
+            ConstraintLayout.LayoutParams.PARENT_ID,
+            blockParams.endToEnd
+        )
+        assertEquals("the copied block is end biased", 1f, blockParams.horizontalBias, 0.001f)
+        assertEquals("the end margin is copied", PARENT_END_MARGIN, blockParams.rightMargin)
+    }
+
+    /**
+     * R31f fix 1 fail-soft: when the same-object params cannot be copied, the inserter returns null and
+     * falls through to the parent's own end-aligned params; the battery is still untouched.
+     */
+    @Test
+    fun uncopyableSameObjectParamsFallBackWithoutMutation() {
+        val parent = SameParamsParent(context)
+        val battery = batteryNode().apply { id = Ids.BATTERY }
+        val batteryParams = NoCopyParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+            rightMargin = PARENT_END_MARGIN
+        }
+        battery.layoutParams = batteryParams
+        parent.addView(battery, batteryParams)
+        val block = View(context).apply {
+            layoutParams = ViewGroup.LayoutParams(BLOCK_WIDTH, BLOCK_HEIGHT)
+        }
+
+        val result = IosV3Inserter.insert(parent, battery, block)
+
+        assertTrue("the block is still added: ${result.reason}", result.inserted)
+        assertSame("the battery keeps its exact params object", batteryParams, battery.layoutParams)
+        assertEquals("the width is untouched", BATTERY_WIDTH, batteryParams.width)
+        assertEquals("the height is untouched", BATTERY_HEIGHT, batteryParams.height)
+        assertEquals("the end margin is untouched", PARENT_END_MARGIN, batteryParams.rightMargin)
+        val blockParams = block.layoutParams as FrameLayout.LayoutParams
+        assertEquals(
+            "the fallback still end-aligns the block",
+            Gravity.END or Gravity.CENTER_VERTICAL,
+            blockParams.gravity
+        )
+        assertEquals("the fallback copies the end margin", PARENT_END_MARGIN, blockParams.rightMargin)
     }
 
     /**
@@ -396,16 +689,20 @@ class IosV3RealLayoutPassTest {
         assertEquals("$label: hold empty after teardown", 0, hold.heldCount())
     }
 
-    private fun assertQsRootRowKeepsBlockWidth(sizing: BatterySizing) {
-        val label = "qs-root-${sizing.label}"
-        val shape = qsConstraintShape(sizing, Ids.QUICK_QS_STATUS_ICONS)
+    private fun assertQsRootRowKeepsBlockWidth(sizing: BatterySizing, endMargin: Int = 0) {
+        val label = "qs-root-${sizing.label}-margin$endMargin"
+        val shape = qsConstraintShape(sizing, Ids.QUICK_QS_STATUS_ICONS, endMargin)
         val row = shape.parent
         val battery = shape.battery
         val hold = IosV3BatteryHold()
 
-        // A stock baseline first, then the same hold + production insert the engine performs.
-        wrapLayoutPass(row)
+        // A stock baseline first, with a fixed right edge (the real header anchors the row's end).
+        // The battery is end-aligned, so the stock cluster end is the row end minus its end margin
+        // even when the MATCH_CONSTRAINT stock width measures 0 in this wrap harness.
+        rightAnchoredWrapPass(row)
         val rowWidthBefore = row.width
+        val stockBatteryEnd = endEdge(row) - endMargin
+
         hold.hold(battery)
         val block = productionBlock()
         val inserted = IosV3Inserter.insert(row, battery, block)
@@ -414,18 +711,80 @@ class IosV3RealLayoutPassTest {
             inserted.inserted
         )
 
-        wrapLayoutPass(row)
-        val check = IosV3RowProof.check(row, block, rowWidthBefore)
+        rightAnchoredWrapPass(row)
+        val check = IosV3RowProof.check(row, block, rowWidthBefore, stockBatteryEnd)
         val proof = check.line(IosV3Surface.QS)
         assertTrue("$label: block must stay inside the row: $proof", check.inside)
         assertTrue(
-            "$label: rowWidthAfter must track blockWidth within 5 px: $proof",
-            abs(check.rowWidthAfter - check.blockWidth) <= 5
+            "$label: rowWidthAfter=${check.rowWidthAfter} must be blockWidth+endMargin=" +
+                "${check.blockWidth + endMargin}: $proof",
+            abs(check.rowWidthAfter - (check.blockWidth + endMargin)) <= 5
+        )
+        assertTrue(
+            "$label: the block must end at the stock battery end: $proof",
+            check.endEdgeDelta in 0..2
         )
         assertTrue("$label: the block must have a real measured width: $proof", check.blockWidth > 0)
         assertTrue("$label: proof must say inside=yes: $proof", proof.contains("inside=yes"))
+        assertTrue("$label: proof must name the end delta: $proof", proof.contains("endEdgeDelta="))
 
         hold.releaseAll()
+    }
+
+    /**
+     * R31f fix 1: a row that wraps its children and sits at the end of its parent. The stock battery is
+     * end-aligned with [PARENT_END_MARGIN]; after the production insert and hold the block must end at
+     * the same stock cluster end and the row must be `blockWidth + endMargin` wide.
+     */
+    private fun assertParentRowEndAligned(
+        label: String,
+        build: (FrameLayout) -> Pair<ViewGroup, ZeroAwareView>
+    ) {
+        val root = FrameLayout(context)
+        val (row, battery) = build(root)
+        val hold = IosV3BatteryHold()
+        try {
+            layoutPass(root)
+            val rowWidthBefore = row.width
+            val stockBatteryEnd = endEdge(battery)
+            assertTrue("$label: baseline battery must measure positive", battery.width > 0)
+
+            hold.hold(battery)
+            val block = productionBlock()
+            val inserted = IosV3Inserter.insert(row, battery, block)
+            assertTrue(
+                "$label: the production inserter must place the block: ${inserted.reason}",
+                inserted.inserted
+            )
+            assertSame("$label: the block stays in the row", row, block.parent)
+
+            layoutPass(root)
+            val check = IosV3RowProof.check(row, block, rowWidthBefore, stockBatteryEnd)
+            val proof = check.line(IosV3Surface.HOME)
+            println(
+                "R31f $label: rowWidthBefore=$rowWidthBefore rowWidthAfter=${check.rowWidthAfter} " +
+                    "blockWidth=${check.blockWidth} stockEnd=$stockBatteryEnd " +
+                    "blockEnd=${IosV3RowProof.endInWindow(block)} endEdgeDelta=${check.endEdgeDelta}"
+            )
+            assertTrue("$label: the held battery is 0x0: $proof", battery.width == 0)
+            assertTrue("$label: the block must be measured: $proof", check.measured)
+            assertTrue("$label: the block must stay inside the row: $proof", check.inside)
+            assertTrue(
+                "$label: block must end at the stock battery end ${stockBatteryEnd}px: $proof",
+                check.endEdgeDelta in 0..2
+            )
+            // A horizontal LinearLayout stacks the block after the held battery, and the battery's own
+            // end margin is never mutated, so the wrapped row keeps that extra margin.
+            val retainedMargin = if (row is LinearLayout) PARENT_END_MARGIN else 0
+            val expectedRowWidth = check.blockWidth + PARENT_END_MARGIN + retainedMargin
+            assertTrue(
+                "$label: rowWidthAfter=${check.rowWidthAfter} must be blockWidth+endMargin=" +
+                    "$expectedRowWidth: $proof",
+                abs(check.rowWidthAfter - expectedRowWidth) <= 5
+            )
+        } finally {
+            hold.releaseAll()
+        }
     }
 
     private fun runParent(name: String, cycles: Int, build: () -> Shape) {
@@ -573,7 +932,8 @@ class IosV3RealLayoutPassTest {
 
     private fun qsConstraintShape(
         sizing: BatterySizing = BatterySizing.FIXED,
-        rowId: Int = Ids.QS_ROW
+        rowId: Int = Ids.QS_ROW,
+        endMargin: Int = 0
     ): Shape {
         val parent = ConstraintLayout(context).apply { id = rowId }
         // The QS battery node keeps the real `batteryRemainingIcon` id. It is a ZeroAwareView (a
@@ -584,7 +944,7 @@ class IosV3RealLayoutPassTest {
             id = Ids.STATUS_ICONS
             text = "icons"
         }
-        val batteryLp = qsBatteryLayoutParams(sizing)
+        val batteryLp = qsBatteryLayoutParams(sizing, endMargin)
         val iconsLp = ConstraintLayout.LayoutParams(SIBLING_WIDTH, BATTERY_HEIGHT).apply {
             endToStart = battery.id
             topToTop = ConstraintLayout.LayoutParams.PARENT_ID
@@ -602,7 +962,10 @@ class IosV3RealLayoutPassTest {
      *   measure hook look zero while `ConstraintLayout.onLayout` restored the solver size),
      * - `WRAP_CONTENT`.
      */
-    private fun qsBatteryLayoutParams(sizing: BatterySizing): ConstraintLayout.LayoutParams =
+    private fun qsBatteryLayoutParams(
+        sizing: BatterySizing,
+        endMargin: Int = 0
+    ): ConstraintLayout.LayoutParams =
         when (sizing) {
             BatterySizing.FIXED -> ConstraintLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT)
             BatterySizing.MATCH_CONSTRAINT -> ConstraintLayout.LayoutParams(0, 0).apply {
@@ -621,6 +984,7 @@ class IosV3RealLayoutPassTest {
                 topToTop = ConstraintLayout.LayoutParams.PARENT_ID
                 bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
             }
+            rightMargin = endMargin
         }
 
     private fun keyguardLinearShape(): Shape {
@@ -733,6 +1097,41 @@ class IosV3RealLayoutPassTest {
         }
     }
 
+    /**
+     * R31f: a `wrap_content` header row whose **right** edge is fixed at [ROW_WIDTH], like the real
+     * `quick_qs_status_icons` inside the header. The row width may follow the block, but its end edge
+     * does not move, so the stock battery end and the block end are directly comparable.
+     */
+    private fun rightAnchoredWrapPass(row: View) {
+        row.measure(
+            View.MeasureSpec.makeMeasureSpec(ROW_WIDTH, View.MeasureSpec.AT_MOST),
+            exactly(ROW_HEIGHT)
+        )
+        val width = row.measuredWidth
+        val height = row.measuredHeight
+        val left = (ROW_WIDTH - width).coerceAtLeast(0)
+        row.layout(left, 0, left + width, height)
+        if (width > 0 && height > 0) {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                row.draw(Canvas(bitmap))
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    /** The view's end edge in window coordinates (the in-process parent-chain fallback). */
+    private fun endEdge(view: View): Int {
+        var x = 0
+        var node: View? = view
+        while (node != null) {
+            x += node.left
+            node = node.parent as? View
+        }
+        return x + view.width
+    }
+
     /** The production measured block size; the inserter is the same production primitive the engine uses. */
     private fun productionBlock(): View = View(context).apply {
         layoutParams = ViewGroup.LayoutParams(BLOCK_WIDTH, BLOCK_HEIGHT)
@@ -798,6 +1197,7 @@ class IosV3RealLayoutPassTest {
         const val BLOCK_WIDTH = 230
         const val BLOCK_HEIGHT = 56
         const val SIBLING_WIDTH = 40
+        const val PARENT_END_MARGIN = 24
         const val BLOCK_TAG = "ios_v3_real_layout_block"
     }
 }

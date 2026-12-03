@@ -26,7 +26,8 @@
 # row_class: LinearLayout
 # row_instances: 1
 # row_bounds: 32,-59-32,-59
-# expected_blocks: 1
+# r31f: the shade row is 0x0 in this dump, so a 0x0 row is skipped; only the keyguard row attaches.
+# expected_blocks: 0
 # present_blocks: 0
 # battery_class: BatteryMeterView
 # battery_id: batteryRemainingIcon

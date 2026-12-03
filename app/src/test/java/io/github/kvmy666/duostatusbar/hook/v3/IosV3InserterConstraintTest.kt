@@ -3,6 +3,7 @@ package io.github.kvmy666.duostatusbar.hook.v3
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
+import androidx.constraintlayout.motion.widget.MotionLayout
 import androidx.constraintlayout.widget.ConstraintLayout as AndroidxConstraintLayout
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -116,7 +117,7 @@ class IosV3InserterConstraintTest {
     }
 
     @Test
-    fun `the copied params are pinned to par and conflicting anchors are cleared`() {
+    fun `the copied params are end aligned to par and start anchors are cleared`() {
         val (row, battery) = qsRow()
         // A battery with an end-to-start style anchor to prove the conflicting fields are cleared.
         (battery.layoutParams as AndroidxConstraintLayout.LayoutParams).apply {
@@ -128,30 +129,34 @@ class IosV3InserterConstraintTest {
         IosV3Inserter.insert(row, battery, block)
 
         val lp = block.layoutParams as AndroidxConstraintLayout.LayoutParams
-        assertEquals(AndroidxConstraintLayout.LayoutParams.PARENT_ID, lp.startToStart)
         assertEquals(AndroidxConstraintLayout.LayoutParams.PARENT_ID, lp.endToEnd)
         assertEquals(AndroidxConstraintLayout.LayoutParams.PARENT_ID, lp.topToTop)
         assertEquals(AndroidxConstraintLayout.LayoutParams.PARENT_ID, lp.bottomToBottom)
+        // R31f: only the end edge is pinned. A copied start anchor or a centered bias is what put the
+        // block 58 px past the stock end on phone 126.
+        assertEquals(-1, lp.startToStart)
         assertEquals(-1, lp.startToEnd)
         assertEquals(-1, lp.endToStart)
         assertEquals(-1, lp.topToBottom)
         assertEquals(-1, lp.bottomToTop)
         assertEquals(-1, lp.baselineToBaseline)
+        assertEquals("the horizontal bias is pushed to the end", 1f, lp.horizontalBias, 0.001f)
+        assertEquals("the vertical bias stays centered", 0.5f, lp.verticalBias, 0.001f)
     }
 
     /**
-     * R31e: the battery carries nonzero margins and a non-0.5 bias. A vendor `generateLayoutParams`
-     * copy can carry them into the block, which would make the wrapped row `block.width + margins`
-     * wide and shift the block off center. The hardening zeroes the copied margins and centers the
-     * bias, so the row still follows the block. (The bundled androidx 2.0.1 copy already resets these
-     * fields; this test pins the invariant that the hardening must keep for vendor forks.)
+     * R31f: the block must end where the stock battery ended. The battery carries a nonzero end
+     * margin (`rightMargin`/`marginEnd`), so the block copies that same margin and is end-aligned; the
+     * wrapped row is `block.width + endMargin` wide, and the block's end edge is the stock battery's
+     * end edge, not the held battery's zero-width anchor.
      */
     @Test
-    fun `copied battery margins and bias do not widen the row`() {
+    fun `the block is end aligned to the stock battery end and its end margin`() {
+        val endMargin = 24
         val row = AndroidxConstraintLayout(context)
         row.addView(
             View(context),
-            fixedLp(20, 56).apply {
+            fixedLp(126, 56).apply {
                 startToStart = AndroidxConstraintLayout.LayoutParams.PARENT_ID
                 topToTop = AndroidxConstraintLayout.LayoutParams.PARENT_ID
                 bottomToBottom = AndroidxConstraintLayout.LayoutParams.PARENT_ID
@@ -161,44 +166,43 @@ class IosV3InserterConstraintTest {
         row.addView(
             battery,
             fixedLp(86, 56).apply {
-                startToStart = AndroidxConstraintLayout.LayoutParams.PARENT_ID
                 endToEnd = AndroidxConstraintLayout.LayoutParams.PARENT_ID
                 topToTop = AndroidxConstraintLayout.LayoutParams.PARENT_ID
                 bottomToBottom = AndroidxConstraintLayout.LayoutParams.PARENT_ID
-                leftMargin = 8
-                rightMargin = 6
-                topMargin = 6
-                bottomMargin = 6
-                horizontalBias = 0.1f
+                rightMargin = endMargin
             }
         )
-        val block = View(context).apply { layoutParams = fixedLp(230, 56) }
+        val block = View(context).apply { layoutParams = fixedLp(212, 56) }
 
         val result = IosV3Inserter.insert(row, battery, block)
         measureAndLayout(row)
 
         val lp = block.layoutParams as AndroidxConstraintLayout.LayoutParams
         println(
-            "R31e margins/bias: row=${row.width}x${row.height}, " +
-                "block=${block.left}..${block.right}x${block.top}..${block.bottom} " +
-                "(${block.width}x${block.height}), " +
-                "margins=${lp.leftMargin}/${lp.rightMargin}/${lp.topMargin}/${lp.bottomMargin}, " +
-                "bias=${lp.horizontalBias}/${lp.verticalBias}"
+            "R31f end margin: row=${row.width}x${row.height}, " +
+                "battery=${battery.left}..${battery.right}, " +
+                "block=${block.left}..${block.right}, " +
+                "margins=${lp.leftMargin}/${lp.rightMargin} bias=${lp.horizontalBias}"
         )
         assertTrue(result.inserted)
         assertTrue("the copied params are constrained", result.constrained)
         assertSame(row, block.parent)
-        assertEquals("the block keeps its measured width", 230, block.width)
+        assertEquals("the block keeps its measured width", 212, block.width)
         assertEquals("the block keeps its measured height", 56, block.height)
-        assertEquals("copied left margin is cleared", 0, lp.leftMargin)
-        assertEquals("copied right margin is cleared", 0, lp.rightMargin)
-        assertEquals("copied top margin is cleared", 0, lp.topMargin)
-        assertEquals("copied bottom margin is cleared", 0, lp.bottomMargin)
-        assertEquals("copied horizontal bias is centered", 0.5f, lp.horizontalBias, 0.001f)
-        assertEquals("copied vertical bias is centered", 0.5f, lp.verticalBias, 0.001f)
+        assertEquals("the stock end margin is copied", endMargin, lp.rightMargin)
+        assertEquals("the start margin is cleared", 0, lp.leftMargin)
+        assertEquals("the block is end aligned", 1f, lp.horizontalBias, 0.001f)
         assertTrue(
-            "row.width=${row.width} must follow block.width=${block.width}",
-            abs(row.width - block.width) <= 5
+            "block.right=${block.right} == row.width-endMargin=${row.width - endMargin}",
+            abs((row.width - endMargin) - block.right) <= 1
+        )
+        assertTrue(
+            "block end=${block.right} == stock battery end=${battery.right}",
+            abs(block.right - battery.right) <= 2
+        )
+        assertTrue(
+            "row.width=${row.width} must follow block.width+endMargin=${block.width + endMargin}",
+            abs(row.width - (block.width + endMargin)) <= 5
         )
         assertTrue("block left inside the row: ${block.left}", block.left >= 0)
         assertTrue(
@@ -209,6 +213,57 @@ class IosV3InserterConstraintTest {
         assertTrue(
             "block bottom inside the row: ${block.bottom} <= ${row.height}",
             block.bottom <= row.height
+        )
+    }
+
+    /**
+     * R31f fix 1: `MotionLayout` extends `ConstraintLayout`, so the end pin must not be gated on the
+     * parent's simple name ending in `ConstraintLayout`. The copied params carry the real constraint
+     * fields and the same end rule applies.
+     */
+    @Test
+    fun `a MotionLayout row is end aligned to the stock battery end`() {
+        val endMargin = 24
+        val row = MotionLayout(context)
+        val battery = View(context)
+        row.addView(
+            battery,
+            AndroidxConstraintLayout.LayoutParams(86, 56).apply {
+                endToEnd = AndroidxConstraintLayout.LayoutParams.PARENT_ID
+                topToTop = AndroidxConstraintLayout.LayoutParams.PARENT_ID
+                bottomToBottom = AndroidxConstraintLayout.LayoutParams.PARENT_ID
+                rightMargin = endMargin
+            }
+        )
+        val block = View(context).apply {
+            layoutParams = AndroidxConstraintLayout.LayoutParams(212, 56)
+        }
+
+        val result = IosV3Inserter.insert(row, battery, block)
+        measureAndLayout(row)
+
+        val lp = block.layoutParams as AndroidxConstraintLayout.LayoutParams
+        println(
+            "R31f MotionLayout: row=${row.width}x${row.height}, " +
+                "battery=${battery.left}..${battery.right}, " +
+                "block=${block.left}..${block.right}"
+        )
+        assertTrue(result.inserted)
+        assertTrue("the copied params are constrained", result.constrained)
+        assertEquals(AndroidxConstraintLayout.LayoutParams.PARENT_ID, lp.endToEnd)
+        assertEquals("the horizontal bias is pushed to the end", 1f, lp.horizontalBias, 0.001f)
+        assertEquals("the end margin is copied", endMargin, lp.rightMargin)
+        assertTrue(
+            "block end=${block.right} == row.width-endMargin=${row.width - endMargin}",
+            abs((row.width - endMargin) - block.right) <= 1
+        )
+        assertTrue(
+            "block end=${block.right} == stock battery end=${battery.right}",
+            abs(block.right - battery.right) <= 2
+        )
+        assertTrue(
+            "row.width=${row.width} must follow block.width+endMargin=${block.width + endMargin}",
+            abs(row.width - (block.width + endMargin)) <= 5
         )
     }
 }

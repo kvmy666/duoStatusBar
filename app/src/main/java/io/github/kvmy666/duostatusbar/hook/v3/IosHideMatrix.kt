@@ -26,8 +26,8 @@ internal data class IosHideCell(
  *
  * OxygenOS stays on the frozen V2 path with beta off, so every piece is `stock` there. The battery is
  * held at 0x0 (VISIBLE, never GONE) on every family; the data label is a leaf view; Wi-Fi and mobile use
- * the icon container's own ignore list on the families whose decoded corpus has one (ColorOS/realme,
- * Samsung One UI 7/8.5, HyperOS, vivo OriginOS, AOSP/Pixel, Flyme) and fall back to the view route.
+ * the icon container's own ignore list on the families whose decoded corpus has one and falls back
+ * to the view route otherwise.
  * Honor/Motorola/Nothing keep the view route. A bare `BlockableLinearLayout` (vivo) and an undecoded One
  * UI 9 tree are not promoted: the view/Compose route stays and the cell is `unverified`. An iOS airplane
  * is always the system's own icon, on every family and surface. Keyguard, shade and QS remain

@@ -42,7 +42,6 @@ import io.github.kvmy666.duostatusbar.hook.v3.IosV3Capabilities
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3CrashGuard
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3HeaderLocator
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3LayoutPass
-import io.github.kvmy666.duostatusbar.hook.v3.IosV3QuickQsLocator
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
@@ -1069,16 +1068,16 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     }
 
     /**
-     * R29: the root the v3 engine attaches into for [surface]. Every lookup is guarded and returns null
-     * on failure; the engine then refuses that surface and keeps the stock bar.
+     * R29: the window root the v3 engine attaches into for [surface]. Every lookup is guarded and
+     * returns null on failure; the engine then refuses that surface and keeps the stock bar.
+     *
+     * R31f: this returns window/subtree roots, never a vendor header row. HOME is the status-bar
+     * window, KEYGUARD is the generic keyguard header above the stored strip, and SHADE/QS are the
+     * same shade window. The runtime discovers the battery rows inside that window and learns their
+     * roles from panel behaviour.
      */
     private fun v3Root(surface: IosV3Surface): ViewGroup? = try {
-        // R31 fix 2 / review R1: the keyguard row is the header above the stored strip; Duo V2 keeps
-        // its own root. Only the surfaces that need the row identity pay for the walk; the runtime
-        // caches the result. An undeterminable row (null) refuses KEYGUARD instead of using the strip.
-        val keyguardStrip = if (surface == IosV3Surface.KEYGUARD ||
-            surface == IosV3Surface.SHADE
-        ) {
+        val keyguardStrip = if (surface == IosV3Surface.KEYGUARD) {
             keyguardRoot ?: shadeRoot?.let { resolveKeyguardRoot(it) }
         } else {
             null
@@ -1086,31 +1085,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         val keyguardHeader = keyguardStrip?.let {
             IosV3HeaderLocator.keyguardHeader(it, shadeRoot)
         }
-        // R31 fix 2: the real QS cluster id is measured by the ROM adapter, never guessed.
-        val quickQsId = if (surface == IosV3Surface.SHADE || surface == IosV3Surface.QS) {
-            app?.let { ctx -> RomResources.id(ctx, rom, "quick_qs_status_icons") } ?: 0
-        } else {
-            0
-        }
         val view = when (surface) {
             IosV3Surface.HOME -> liveStatusBarRoot() ?: statusBarRoot
             IosV3Surface.KEYGUARD -> keyguardHeader
-            // R30 fix 4: the shade root is the real shade header (captured, or found structurally around
-            // a battery outside the QS containers), never the whole shade window. R31 fix 2/3 excludes the
-            // keyguard row and falls back to the real QS cluster when shade and QS are one header.
-            IosV3Surface.SHADE -> IosV3HeaderLocator.shadeRoot(
-                shadeHeader,
-                shadeRoot,
-                // Review R1: when the header cannot be computed, still exclude the stored keyguard
-                // battery strip so it cannot become the shade row.
-                excludeKeyguard = keyguardHeader ?: keyguardRoot,
-                quickQsId = quickQsId
-            )
-            IosV3Surface.QS -> shadeRoot?.let {
-                IosV3QuickQsLocator.find(it, quickQsId)
-            } ?: app?.let { ctx ->
-                shadeRoot?.let { ContainerFinder(ctx, rom, LogOnce()).findVisibleQuickQsCluster(it) }
-            }
+            IosV3Surface.SHADE, IosV3Surface.QS -> shadeRoot
         }
         view as? ViewGroup
     } catch (_: Throwable) {
@@ -1451,14 +1429,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      * and Duo-only processes never see this hook. The install is idempotent, so a later v3 re-entry
      * reuses the one hook; the callback is a no-op while the runtime is stopped.
      *
-     * R31e fix 1: the watcher classifies the born view by structure (`shade`/`qs`/none). The line is
-     * proof that the collapsed simple-QS battery routed to the shade surface; the attach itself is the
-     * one full idempotent pass, which keeps one block per row.
+     * R31f: the watcher is a surface-agnostic birth signal; the role of the row it belongs to is learned
+     * later from panel behaviour. The attach itself is the one full idempotent pass, which keeps one
+     * block per row.
      */
     private fun installV3BirthWatcher() {
         L.guard("DuoHook v3 birth watcher") {
-            IosV3BirthWatcher.install(lp.classLoader) { surface ->
-                L.i("v3 birth: surface=${surface?.name?.lowercase(java.util.Locale.ROOT) ?: "none"}")
+            IosV3BirthWatcher.install(lp.classLoader) {
+                L.i("v3 birth")
                 v3Attach()
             }
         }
@@ -2397,6 +2375,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         // after the panel settles; the pass is idempotent (an attached surface keeps
                         // its one block, so creations stays 1).
                         if (changed && features.iosRuntime) {
+                            // R31f: learn the shade/QS row roles from the same panel edge (one call
+                            // per real change, never per frame), then run the idempotent attach.
+                            v3?.onPanelState(qsExpanded, notificationExpanded)
                             // R31: the per-frame panel hook is absent here (AOSP 17 has no
                             // PanelType), so record the edge synchronously, before the settle
                             // delay, to capture the state at the transition. On ROMs with the
@@ -2529,6 +2510,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 // On a ROM where the coverage hook above also fires, this is a second
                                 // idempotent settle pass (one block per row), not a per-frame call.
                                 if (changed && features.iosRuntime) {
+                                    // R31f: one role-learning call per real panel edge; the row roles
+                                    // decide which settings the block uses without reattaching it.
+                                    v3?.onPanelState(qsExpanded, notificationExpanded)
                                     handler.postDelayed({ v3Attach() }, SHADE_SETTLE_MS)
                                 }
                                 // A6: this callback is shared; the Duo part runs only while Duo owns

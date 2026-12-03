@@ -322,49 +322,12 @@ class IosV3RealShapeTest {
         return fakeQuick
     }
 
-    @Test
-    fun `quick qs locator picks the real OplusQuickStatusBarHeader instance`() {
-        val window = FrameLayout(viewContext)
-        val real = realQsHeader(window)
-        simpleAndSplitCopies(window)
-
-        val chosen = IosV3QuickQsLocator.find(window, Ids.QUICK_QS)
-
-        assertSame("the real header instance wins over simple/split copies", real, chosen)
-        assertTrue(IosV3QuickQsLocator.identity(real).contains("quick_qs_status_icons"))
-    }
-
-    // R31c item 3 (corrected): the real QS header is not the shade row on OOS16. The shown simple
-    // copy under `OplusQSSimpleHeader` is its own instance (open1-dump.txt:11327,11345) while the QS
-    // row lives under `panel_view_pager`/`OplusQSRootView` (:10448-10456). A captured QS container
-    // therefore resolves the shade surface to the shown simple copy, not to the QS row.
-    @Test
-    fun `a captured qs container resolves to the shown simple shade copy`() {
-        val window = FrameLayout(viewContext)
-        val real = realQsHeader(window)
-        val simple = simpleAndSplitCopies(window)
-        val capturedHeader = real.parent as ViewGroup
-
-        val shade = IosV3HeaderLocator.shadeRoot(
-            preferred = capturedHeader,
-            window = window,
-            quickQsId = Ids.QUICK_QS
-        )
-
-        assertSame("the supported simple copy is the shade row", simple, shade)
-        assertFalse(
-            "the shade row is not the QS row",
-            IosV3QuickQsLocator.identity(real) == IosV3QuickQsLocator.identity(shade)
-        )
-    }
-
     // R31c item 3: only a real same-instance row is shared. The captured QS instance is the row the
     // QS surface resolves, so the runtime skips the shade engine and QS owns the one block.
     @Test
     fun `shared shade and qs attach exactly one block driven by qs settings`() {
         val window = FrameLayout(viewContext)
         val real = realQsHeader(window)
-        simpleAndSplitCopies(window)
         val home = homeRow()
         val runtime = IosV3Runtime(
             context = appContext,
@@ -376,13 +339,7 @@ class IosV3RealShapeTest {
                 when (surface) {
                     IosV3Surface.HOME -> home
                     IosV3Surface.KEYGUARD -> null
-                    IosV3Surface.SHADE -> IosV3HeaderLocator.shadeRoot(
-                        real,
-                        window,
-                        excludeKeyguard = null,
-                        quickQsId = Ids.QUICK_QS
-                    )
-                    IosV3Surface.QS -> IosV3QuickQsLocator.find(window, Ids.QUICK_QS)
+                    IosV3Surface.SHADE, IosV3Surface.QS -> window
                 }
             },
             settings = { ModuleSettings.DEFAULT.copy(iosMode = true, iosV3Beta = true) },
@@ -440,13 +397,7 @@ class IosV3RealShapeTest {
                 when (surface) {
                     IosV3Surface.HOME -> home
                     IosV3Surface.KEYGUARD -> null
-                    IosV3Surface.SHADE -> IosV3HeaderLocator.shadeRoot(
-                        null,
-                        window,
-                        excludeKeyguard = null,
-                        quickQsId = Ids.QUICK_QS
-                    )
-                    IosV3Surface.QS -> IosV3QuickQsLocator.find(window, Ids.QUICK_QS)
+                    IosV3Surface.SHADE, IosV3Surface.QS -> window
                 }
             },
             settings = { ModuleSettings.DEFAULT.copy(iosMode = true, iosV3Beta = true) },

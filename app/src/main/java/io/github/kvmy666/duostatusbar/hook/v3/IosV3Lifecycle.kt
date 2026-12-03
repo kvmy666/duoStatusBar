@@ -12,14 +12,15 @@ internal sealed class IosV3Adoption {
 
 /**
  * One block per surface, keyed by row identity (`.pm/out-r28/attach-points.md` §2 "One block per
- * surface", §8 Samsung One UI 9; `.pm/R28-report.md` "What the v3 engine must implement" and risk 3).
+ * surface", §8 a measured One UI surface; `.pm/R28-report.md` "What the v3 engine must implement"
+ * and risk 3).
  *
  * General rule: the first `adopt` creates one block and inserts it after the visible battery node. While
  * the same row owns the same battery position, `adopt` returns [IosV3Adoption.Same] and rebuilds
  * nothing. If the block was detached or reordered, the existing block is re-appended and the reassert
  * count rises. A different row creates and inserts exactly one new block for the new row, and only then
  * removes the old block, so a failed create/insert never leaves the stock battery hidden with no block.
- * When the visible node becomes a Compose sibling after the classic stub (Samsung One UI 9 ordering), the
+ * When the visible node becomes a Compose sibling after the classic stub (vendor One UI ordering), the
  * block is re-appended after that node with reason `visible_battery_born`, without a rebuild.
  *
  * UNVERIFIED: the hide route is the planned view/Compose route from attach-points §10 (hide execution is

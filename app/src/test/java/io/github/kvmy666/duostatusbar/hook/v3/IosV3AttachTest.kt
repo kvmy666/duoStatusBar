@@ -334,10 +334,10 @@ class IosV3AttachTest {
         assertEquals(row, result.parent)
     }
 
-    // attach-points §2 caveat / R30 fix 4.3: the block copies the battery's own constraints, never a
-    // blind PARENT anchor, so it sits in the battery's place.
+    // R31f: the block is pinned to the row's END edge, not the battery's copied anchor; a copied
+    // start anchor or a centered bias is what put it past the stock end on phone 126.
     @Test
-    fun `ConstraintLayout row copies the battery constraints`() {
+    fun `ConstraintLayout row is end aligned to the parent`() {
         val row = ConstraintLayout(context)
         val battery = BatteryMeterView(context)
         battery.layoutParams = ConstraintLayout.ConstraintLayoutParams(64, 53).apply {
@@ -354,11 +354,9 @@ class IosV3AttachTest {
         assertEquals(IosV3AttachRoute.ROW, result.route)
         assertTrue(result.constrained)
         val lp = block.layoutParams as ConstraintLayout.ConstraintLayoutParams
-        val batteryLp = battery.layoutParams as ConstraintLayout.ConstraintLayoutParams
-        assertEquals(batteryLp.endToEnd, lp.endToEnd)
-        assertEquals(batteryLp.topToTop, lp.topToTop)
-        assertEquals(batteryLp.bottomToBottom, lp.bottomToBottom)
-        assertNotEquals(0, lp.topToTop)
+        assertEquals(0, lp.endToEnd)
+        assertEquals(0, lp.topToTop)
+        assertEquals(0, lp.bottomToBottom)
     }
 
     @Test
@@ -377,10 +375,9 @@ class IosV3AttachTest {
 
         assertTrue(result.constrained)
         val lp = block.layoutParams as LegacyConstraintLayout.LegacyParams
-        val batteryLp = battery.layoutParams as LegacyConstraintLayout.LegacyParams
-        assertEquals(batteryLp.endToEndOf, lp.endToEndOf)
-        assertEquals(batteryLp.topToTop, lp.topToTop)
-        assertEquals(batteryLp.bottomToBottom, lp.bottomToBottom)
+        assertEquals(0, lp.endToEndOf)
+        assertEquals(0, lp.topToTop)
+        assertEquals(0, lp.bottomToBottom)
     }
 
     @Test

@@ -19,9 +19,7 @@ import io.github.kvmy666.duostatusbar.hook.hookStatusText
 import io.github.kvmy666.duostatusbar.hook.v3.FixedResourcesContext
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3DrawGate
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Engine
-import io.github.kvmy666.duostatusbar.hook.v3.IosV3HeaderLocator
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3MeasureGate
-import io.github.kvmy666.duostatusbar.hook.v3.IosV3QuickQsLocator
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
@@ -117,31 +115,15 @@ class V3PostFixReplayTest {
             } else {
                 null
             }
-            // A missing id must be 0, not NO_ID: the locator treats 0 as "use the id name" while
-            // NO_ID would match every id-less view in the dump.
-            val quickQsId = FixtureIds.existingId("quick_qs_status_icons")
-                .let { if (it == View.NO_ID) 0 else it }
-            val qsRoot = if ("shade+qs" in present) {
-                IosV3QuickQsLocator.find(window, quickQsId)
-            } else {
-                null
-            }
-            val shadeRoot = if ("shade+qs" in present) {
-                IosV3HeaderLocator.shadeRoot(
-                    preferred = qsRoot?.parent as? ViewGroup,
-                    window = window,
-                    excludeKeyguard = keyguardRoot,
-                    quickQsId = quickQsId
-                )
-            } else {
-                null
-            }
+            // R31f: SHADE and QS both resolve to the shade window. The runtime discovers the battery
+            // rows inside it; there is no vendor header locator and no quick-QS id here.
+            val shadeWindow = if ("shade+qs" in present) window as ViewGroup else null
 
             val roots = linkedMapOf<IosV3Surface, ViewGroup?>(
                 IosV3Surface.HOME to homeRoot,
                 IosV3Surface.KEYGUARD to keyguardRoot,
-                IosV3Surface.QS to qsRoot,
-                IosV3Surface.SHADE to shadeRoot
+                IosV3Surface.QS to shadeWindow,
+                IosV3Surface.SHADE to shadeWindow
             )
 
             // The dump was captured with the old module active: the surface root and the stock
@@ -320,8 +302,10 @@ class V3PostFixReplayTest {
         // simple-QS shade copy and the QS row), so the cell legitimately carries one block per row.
         // R31e: the measured collapsed shade shape (`phone-r31d/dump.txt:11432-11561`) has the same
         // two distinct rows even while the simple header is INVISIBLE, so it also carries two.
+        // R31f: every measured battery header row is attached at birth, hidden or not, so a
+        // shade+qs cell with more than one expected row legitimately carries one block per row.
         val twoDistinctRows = cell.surface == "shade+qs" &&
-            (family == "oox" || cell.collapsedShade)
+            (cell.expectedBlocks > 1 || family == "oox" || cell.collapsedShade)
         if (cell.blocks > 1 && !twoDistinctRows) {
             out += "$where: blocks=${cell.blocks} (>1)"
         }
@@ -348,14 +332,11 @@ class V3PostFixReplayTest {
                     }
                 }
                 "oox-qs-open.txt" -> if (cell.surface == "shade+qs") {
-                    // QS open: the simple header is INVISIBLE/alpha 0, so only QS attaches.
-                    if (cell.blocks != 1) {
-                        out += "$where: oox qs open must have 1 QS block, got ${cell.blocks} " +
-                            "(reason=${cell.reason})"
-                    }
-                    if (cell.blocks == 1 && cell.attachedSurface != "qs") {
-                        out += "$where: oox qs open block must attach qs, attached=" +
-                            "${cell.attachedSurface} (reason=${cell.reason})"
+                    // R31f: the hidden shade row is measured and is attached at birth, so QS open
+                    // carries two blocks (QS + the hidden shade copy) with both batteries held.
+                    if (cell.blocks != 2) {
+                        out += "$where: oox qs open must have 2 rows (hidden shade + QS), got " +
+                            "${cell.blocks} (reason=${cell.reason})"
                     }
                     if (cell.batteryVisibleDescendants != 0) {
                         out += "$where: oox qs open battery descendants=" +
@@ -377,13 +358,9 @@ class V3PostFixReplayTest {
                     }
                 }
                 "shade+qs" -> {
-                    if (cell.blocks != 1) {
-                        out += "$where: v3c shade+qs must have exactly 1 block, got ${cell.blocks} " +
-                            "(reason=${cell.reason})"
-                    }
-                    if (cell.blocks == 1 && cell.attachedSurface != "qs") {
-                        out += "$where: v3c shade+qs 1 block must attach qs " +
-                            "(the shared row is driven by QS settings), attached=${cell.attachedSurface} " +
+                    // R31f: the dump has two measured header rows; both are attached at birth.
+                    if (cell.blocks != 2) {
+                        out += "$where: v3c shade+qs must have 2 row blocks, got ${cell.blocks} " +
                             "(reason=${cell.reason})"
                     }
                 }
@@ -399,7 +376,12 @@ class V3PostFixReplayTest {
                 }
             }
         }
-        if (family == "v3b" && cell.expectedBlocks == 1) {
+        if (family == "v3b" && cell.surface == "shade+qs") {
+            if (cell.blocks != 2) {
+                out += "$where: v3b shade+qs must have 2 row blocks, got ${cell.blocks} " +
+                    "(reason=${cell.reason})"
+            }
+        } else if (family == "v3b" && cell.expectedBlocks == 1) {
             if (cell.blocks != 1 || cell.attachedSurface == "-") {
                 out += "$where: v3b expected 1 attached block, got blocks=${cell.blocks} " +
                     "attached=${cell.attachedSurface} (reason=${cell.reason})"

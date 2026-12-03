@@ -26,7 +26,8 @@
 # row_class: androidx.constraintlayout.widget.ConstraintLayout
 # row_instances: 3
 # row_bounds: 954,140-1146,203
-# expected_blocks: 1
+# r31f: two measured header rows exist, and every battery header row is attached at birth (owner order).
+# expected_blocks: 2
 # present_blocks: 1
 # battery_class: com.oplus.systemui.statusbar.pipeline.battery.ui.view.StatBatteryMeterView
 # battery_id: batteryRemainingIcon

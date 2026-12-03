@@ -10,7 +10,8 @@
 # row_class: androidx.constraintlayout.widget.ConstraintLayout
 # row_instances: 3
 # row_bounds: 726,143-1020,199
-# expected_blocks: 1
+# r31f: QS open still has two laid-out rows; the hidden shade row is attached at birth (owner order).
+# expected_blocks: 2
 # present_blocks: 0
 # battery_class: com.oplus.systemui.statusbar.pipeline.battery.ui.view.StatBatteryMeterView
 # battery_id: batteryRemainingIcon

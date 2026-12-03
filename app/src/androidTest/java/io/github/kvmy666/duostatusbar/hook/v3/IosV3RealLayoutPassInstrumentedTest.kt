@@ -10,6 +10,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
 import android.widget.TextView
+import androidx.constraintlayout.motion.widget.MotionLayout
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -156,6 +157,210 @@ class IosV3RealLayoutPassInstrumentedTest {
     @Test
     fun qsRootRowWidthMatchesBlockWidthMatchConstraint() {
         assertQsRootRowKeepsBlockWidth(BatterySizing.MATCH_CONSTRAINT)
+    }
+
+    /** R31f: a nonzero stock end margin must be copied, so the block end stays the stock battery end. */
+    @Test
+    fun qsRootRowEndMatchesStockWithEndMargin() {
+        assertQsRootRowKeepsBlockWidth(BatterySizing.FIXED, endMargin = 24)
+    }
+
+    /**
+     * R31f fix 1: non-constraint rows get their own end-aligned params (FrameLayout, RelativeLayout,
+     * LinearLayout). The row wraps at the end of a 1080 px parent; after the production insert and hold
+     * the block must end at the stock battery end and the row must be `blockWidth + endMargin` wide.
+     */
+    @Test
+    fun frameRowEndMatchesStockWithEndMargin() {
+        assertParentRowEndAligned("home-frame") { root ->
+            val row = FrameLayout(context).apply { id = Ids.HOME_ROW }
+            val battery = batteryNode().apply { id = Ids.BATTERY }
+            row.addView(
+                battery,
+                FrameLayout.LayoutParams(
+                    BATTERY_WIDTH,
+                    BATTERY_HEIGHT,
+                    Gravity.END or Gravity.CENTER_VERTICAL
+                ).apply { rightMargin = PARENT_END_MARGIN }
+            )
+            root.addView(
+                row,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    BATTERY_HEIGHT,
+                    Gravity.END or Gravity.CENTER_VERTICAL
+                )
+            )
+            row to battery
+        }
+    }
+
+    @Test
+    fun relativeRowEndMatchesStockWithEndMargin() {
+        assertParentRowEndAligned("home-relative") { root ->
+            val row = RelativeLayout(context).apply { id = Ids.HOME_ROW }
+            val battery = batteryNode().apply { id = Ids.BATTERY }
+            row.addView(
+                battery,
+                RelativeLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+                    addRule(RelativeLayout.ALIGN_PARENT_RIGHT)
+                    addRule(RelativeLayout.CENTER_VERTICAL)
+                    rightMargin = PARENT_END_MARGIN
+                }
+            )
+            root.addView(
+                row,
+                FrameLayout.LayoutParams(
+                    BLOCK_WIDTH + PARENT_END_MARGIN,
+                    BATTERY_HEIGHT,
+                    Gravity.END or Gravity.CENTER_VERTICAL
+                )
+            )
+            row to battery
+        }
+    }
+
+    @Test
+    fun linearRowEndMatchesStockWithEndMargin() {
+        assertParentRowEndAligned("keyguard-linear") { root ->
+            val row = LinearLayout(context).apply {
+                id = Ids.SYSTEM_ICONS
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val battery = batteryNode().apply { id = Ids.BATTERY }
+            row.addView(
+                battery,
+                LinearLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+                    gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                    rightMargin = PARENT_END_MARGIN
+                }
+            )
+            root.addView(
+                row,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    BATTERY_HEIGHT,
+                    Gravity.END or Gravity.CENTER_VERTICAL
+                )
+            )
+            row to battery
+        }
+    }
+
+    /**
+     * R31f fix 2: a full-width horizontal `LinearLayout` ignores the block's `Gravity.END`. After the
+     * block is laid out at the left, the production end-alignment hook translates its visual end to the
+     * row end minus the copied end margin.
+     */
+    @Test
+    fun fullWidthLinearRowMovesBlockToRowEndWithEndMargin() {
+        var error: Throwable? = null
+        instrumentation.runOnMainSync {
+            var hold: Any? = null
+            try {
+                V3.resetForTest()
+                val root = FrameLayout(context)
+                val row = LinearLayout(context).apply {
+                    id = Ids.SYSTEM_ICONS
+                    orientation = LinearLayout.HORIZONTAL
+                }
+                val battery = batteryNode().apply { id = Ids.BATTERY }
+                row.addView(
+                    battery,
+                    LinearLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+                        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                        rightMargin = PARENT_END_MARGIN
+                    }
+                )
+                root.addView(
+                    row,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        BATTERY_HEIGHT
+                    )
+                )
+                layoutPass(root)
+                val rowWidth = row.width
+                assertEquals("the row is full width", ROW_WIDTH, rowWidth)
+                val stockBatteryEnd = rowWidth - PARENT_END_MARGIN
+
+                val currentHold = V3.newHold()
+                hold = currentHold
+                V3.hold(currentHold, battery)
+                val block = productionBlock()
+                assertTrue("the production insert succeeds", V3.insert(row, battery, block))
+                layoutPass(root)
+                V3.alignEnd(row, block)
+
+                val location = IntArray(2)
+                block.getLocationInWindow(location)
+                val visualEnd = location[0] + block.width
+                assertEquals(
+                    "the block's visual end must be the row end minus the end margin",
+                    rowWidth - PARENT_END_MARGIN,
+                    visualEnd
+                )
+                assertTrue(
+                    "rowWidth=$rowWidth blockWidth=${block.width} blockLeft=${block.left} " +
+                        "translationX=${block.translationX} visualEnd=$visualEnd " +
+                        "stockEnd=$stockBatteryEnd",
+                    abs(visualEnd - stockBatteryEnd) <= 2
+                )
+                assertTrue("the block stays inside the row", block.left >= 0 && visualEnd <= rowWidth)
+            } catch (t: Throwable) {
+                error = t
+            } finally {
+                hold?.let { V3.releaseAll(it) }
+            }
+        }
+        if (error != null) {
+            throw AssertionError(
+                "full-width linear row threw ${error!!.javaClass.name}: ${error!!.message}",
+                error!!
+            )
+        }
+    }
+
+    @Test
+    fun motionLayoutRowEndMatchesStockWithEndMargin() {
+        var error: Throwable? = null
+        instrumentation.runOnMainSync {
+            try {
+                V3.resetForTest()
+                val row = MotionLayout(context)
+                val battery = batteryNode()
+                row.addView(
+                    battery,
+                    ConstraintLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+                        endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+                        topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+                        bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+                        rightMargin = PARENT_END_MARGIN
+                    }
+                )
+                val block = productionBlock()
+                val inserted = V3.insert(row, battery, block)
+                layoutPass(row)
+                assertTrue("the MotionLayout insert succeeds", inserted)
+                assertSame("the block stays in the MotionLayout row", row, block.parent)
+                assertTrue(
+                    "row.width=${row.width} must follow block.width+margin=${block.width + PARENT_END_MARGIN}",
+                    abs(row.width - (block.width + PARENT_END_MARGIN)) <= 5
+                )
+                assertTrue(
+                    "block end=${endX(block)} must equal stock battery end=${endX(battery)}",
+                    abs(endX(block) - endX(battery)) <= 2
+                )
+            } catch (t: Throwable) {
+                error = t
+            }
+        }
+        if (error != null) {
+            throw AssertionError(
+                "motion row end threw ${error!!.javaClass.name}: ${error!!.message}",
+                error!!
+            )
+        }
     }
 
     /** The honest pre-fix guard: without the measure identity, a held ConstraintLayout battery stays big. */
@@ -444,20 +649,23 @@ class IosV3RealLayoutPassInstrumentedTest {
         }
     }
 
-    private fun assertQsRootRowKeepsBlockWidth(sizing: BatterySizing) {
-        val label = "qs-root-${sizing.label}"
+    private fun assertQsRootRowKeepsBlockWidth(sizing: BatterySizing, endMargin: Int = 0) {
+        val label = "qs-root-${sizing.label}-margin$endMargin"
         var error: Throwable? = null
         instrumentation.runOnMainSync {
             var hold: Any? = null
             try {
                 V3.resetForTest()
-                val shape = qsConstraintShape(sizing, Ids.QUICK_QS_STATUS_ICONS)
+                val shape = qsConstraintShape(sizing, Ids.QUICK_QS_STATUS_ICONS, endMargin)
                 val row = shape.parent
                 val battery = shape.battery
 
-                // A stock baseline first, then the same hold + production insert the engine performs.
-                wrapLayoutPass(row)
+                // A stock baseline first with a fixed right edge (the real header anchors the row end).
+                // The battery is end-aligned, so the stock cluster end is the row end minus its end
+                // margin even when the MATCH_CONSTRAINT stock width measures 0 in this wrap harness.
+                rightAnchoredWrapPass(row)
                 val rowWidthBefore = row.width
+                val stockBatteryEnd = endX(row) - endMargin
                 hold = V3.newHold()
                 V3.hold(hold, battery)
                 val block = productionBlock()
@@ -466,21 +674,96 @@ class IosV3RealLayoutPassInstrumentedTest {
                     V3.insert(row, battery, block)
                 )
 
-                wrapLayoutPass(row)
+                rightAnchoredWrapPass(row)
                 val rowWidthAfter = row.width
                 val blockWidth = block.width
+                val blockEnd = endX(block)
+                val endEdgeDelta = abs(blockEnd - stockBatteryEnd)
                 val inside = block.left >= 0 && block.right <= rowWidthAfter &&
                     block.top >= 0 && block.bottom <= row.height
                 val proof = "v3 row: surface=qs rowWidthBefore=$rowWidthBefore " +
                     "rowWidthAfter=$rowWidthAfter blockWidth=$blockWidth " +
-                    "inside=${if (inside) "yes" else "no"}"
+                    "inside=${if (inside) "yes" else "no"} endEdgeDelta=${endEdgeDelta}px"
                 assertTrue("$label: block must stay inside the row: $proof", inside)
                 assertTrue(
-                    "$label: rowWidthAfter must track blockWidth within 5 px: $proof",
-                    abs(rowWidthAfter - blockWidth) <= 5
+                    "$label: rowWidthAfter=$rowWidthAfter must be blockWidth+endMargin=" +
+                        "${blockWidth + endMargin} within 5 px: $proof",
+                    abs(rowWidthAfter - (blockWidth + endMargin)) <= 5
+                )
+                assertTrue(
+                    "$label: blockEnd=$blockEnd must equal stockBatteryEnd=$stockBatteryEnd: $proof",
+                    endEdgeDelta <= 2
                 )
                 assertTrue("$label: the block must have a real measured width: $proof", blockWidth > 0)
                 assertTrue("$label: proof must say inside=yes: $proof", proof.contains("inside=yes"))
+                assertTrue("$label: proof must name the end delta: $proof", proof.contains("endEdgeDelta="))
+            } catch (t: Throwable) {
+                error = t
+            } finally {
+                val h = hold
+                if (h != null) V3.releaseAll(h)
+            }
+        }
+        if (error != null) {
+            throw AssertionError(
+                "$label threw ${error!!.javaClass.name}: ${error!!.message}",
+                error!!
+            )
+        }
+    }
+
+    private fun assertParentRowEndAligned(
+        label: String,
+        build: (FrameLayout) -> Pair<ViewGroup, ZeroAwareView>
+    ) {
+        var error: Throwable? = null
+        instrumentation.runOnMainSync {
+            var hold: Any? = null
+            try {
+                V3.resetForTest()
+                val root = FrameLayout(context)
+                val (row, battery) = build(root)
+
+                layoutPass(root)
+                val rowWidthBefore = row.width
+                val stockBatteryEnd = endX(battery)
+                assertTrue("$label: baseline battery must measure positive", battery.width > 0)
+
+                hold = V3.newHold()
+                V3.hold(hold, battery)
+                val block = productionBlock()
+                assertTrue(
+                    "$label: the production inserter must place the block",
+                    V3.insert(row, battery, block)
+                )
+                assertSame("$label: the block stays in the row", row, block.parent)
+
+                layoutPass(root)
+                val rowWidthAfter = row.width
+                val blockWidth = block.width
+                val blockEnd = endX(block)
+                val inside = block.left >= 0 && block.right <= rowWidthAfter &&
+                    block.top >= 0 && block.bottom <= row.height
+                val delta = abs(blockEnd - stockBatteryEnd)
+                val proof = "v3 row: surface=home rowWidthBefore=$rowWidthBefore " +
+                    "rowWidthAfter=$rowWidthAfter blockWidth=$blockWidth " +
+                    "inside=${if (inside) "yes" else "no"} endEdgeDelta=${delta}px"
+                assertTrue("$label: the held battery is 0x0", battery.width == 0)
+                assertTrue("$label: the block must be measured: $proof", blockWidth > 0)
+                assertTrue("$label: the block must stay inside the row: $proof", inside)
+                assertTrue(
+                    "$label: block end=$blockEnd must equal stockBatteryEnd=$stockBatteryEnd: $proof",
+                    delta <= 2
+                )
+                // The held battery's own end margin is never mutated, so a horizontal LinearLayout
+                // keeps it in the wrapped row in addition to the block's copied margin.
+                val retainedMargin = if (row is LinearLayout) PARENT_END_MARGIN else 0
+                val expectedRowWidth = blockWidth + PARENT_END_MARGIN + retainedMargin
+                assertTrue(
+                    "$label: rowWidthAfter=$rowWidthAfter must be blockWidth+endMargin=" +
+                        "$expectedRowWidth: $proof",
+                    abs(rowWidthAfter - expectedRowWidth) <= 5
+                )
             } catch (t: Throwable) {
                 error = t
             } finally {
@@ -683,7 +966,8 @@ class IosV3RealLayoutPassInstrumentedTest {
 
     private fun qsConstraintShape(
         sizing: BatterySizing = BatterySizing.FIXED,
-        rowId: Int = Ids.QS_ROW
+        rowId: Int = Ids.QS_ROW,
+        endMargin: Int = 0
     ): Shape {
         val parent = ConstraintLayout(context).apply { id = rowId }
         // The QS battery node keeps the real `batteryRemainingIcon` id. It is a ZeroAwareView (a
@@ -694,7 +978,7 @@ class IosV3RealLayoutPassInstrumentedTest {
             id = Ids.STATUS_ICONS
             text = "icons"
         }
-        val batteryLp = qsBatteryLayoutParams(sizing)
+        val batteryLp = qsBatteryLayoutParams(sizing, endMargin)
         val iconsLp = ConstraintLayout.LayoutParams(SIBLING_WIDTH, BATTERY_HEIGHT).apply {
             endToStart = battery.id
             topToTop = ConstraintLayout.LayoutParams.PARENT_ID
@@ -712,7 +996,10 @@ class IosV3RealLayoutPassInstrumentedTest {
      *   measure hook look zero while `ConstraintLayout.onLayout` restored the solver size),
      * - `WRAP_CONTENT`.
      */
-    private fun qsBatteryLayoutParams(sizing: BatterySizing): ConstraintLayout.LayoutParams =
+    private fun qsBatteryLayoutParams(
+        sizing: BatterySizing,
+        endMargin: Int = 0
+    ): ConstraintLayout.LayoutParams =
         when (sizing) {
             BatterySizing.FIXED -> ConstraintLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT)
             BatterySizing.MATCH_CONSTRAINT -> ConstraintLayout.LayoutParams(0, 0).apply {
@@ -731,6 +1018,7 @@ class IosV3RealLayoutPassInstrumentedTest {
                 topToTop = ConstraintLayout.LayoutParams.PARENT_ID
                 bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
             }
+            rightMargin = endMargin
         }
 
     private fun keyguardLinearShape(): Shape {
@@ -835,6 +1123,41 @@ class IosV3RealLayoutPassInstrumentedTest {
         }
     }
 
+    /**
+     * R31f: a `wrap_content` header row whose right edge is fixed at [ROW_WIDTH], like the real
+     * `quick_qs_status_icons`. The row width may follow the block while its end edge stays put, so the
+     * stock battery end and the block end are directly comparable.
+     */
+    private fun rightAnchoredWrapPass(row: View) {
+        row.measure(
+            View.MeasureSpec.makeMeasureSpec(ROW_WIDTH, View.MeasureSpec.AT_MOST),
+            exactly(ROW_HEIGHT)
+        )
+        val width = row.measuredWidth
+        val height = row.measuredHeight
+        val left = (ROW_WIDTH - width).coerceAtLeast(0)
+        row.layout(left, 0, left + width, height)
+        if (width > 0 && height > 0) {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                row.draw(Canvas(bitmap))
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    /** The view's end edge in window coordinates (the in-process parent-chain fallback). */
+    private fun endX(view: View): Int {
+        var x = 0
+        var node: View? = view
+        while (node != null) {
+            x += node.left
+            node = node.parent as? View
+        }
+        return x + view.width
+    }
+
     /** The production measured block size; the inserter is the same production primitive the engine uses. */
     private fun productionBlock(): View = View(context).apply {
         layoutParams = ViewGroup.LayoutParams(BLOCK_WIDTH, BLOCK_HEIGHT)
@@ -921,6 +1244,14 @@ class IosV3RealLayoutPassInstrumentedTest {
         private val insertResultClass = Class.forName(PREFIX + "IosV3InsertResult")
         private val insertedGetter = insertResultClass.getMethod("getInserted")
 
+        private val rowEndAlignmentClass = Class.forName(PREFIX + "IosV3RowEndAlignment")
+        private val rowEndAlignment = rowEndAlignmentClass.getField("INSTANCE").get(null)
+        private val alignEndMethod = rowEndAlignmentClass.getMethod(
+            "apply",
+            ViewGroup::class.java,
+            View::class.java
+        )
+
         fun shouldZero(view: View): Boolean = shouldZeroMethod.invoke(measureGate, view) as Boolean
 
         fun clearMeasureGate() {
@@ -965,6 +1296,9 @@ class IosV3RealLayoutPassInstrumentedTest {
             return insertedGetter.invoke(result) as Boolean
         }
 
+        fun alignEnd(row: ViewGroup, block: View): Float? =
+            alignEndMethod.invoke(rowEndAlignment, row, block) as? Float
+
         fun runInPass(op: String, key: String, action: () -> Unit) {
             val function = object : Function0<Unit> {
                 override fun invoke() {
@@ -997,6 +1331,7 @@ class IosV3RealLayoutPassInstrumentedTest {
         const val BLOCK_WIDTH = 230
         const val BLOCK_HEIGHT = 56
         const val SIBLING_WIDTH = 40
+        const val PARENT_END_MARGIN = 24
         const val BLOCK_TAG = "ios_v3_real_layout_block"
 
         const val NAME_QS = "qs-constraint"

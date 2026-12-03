@@ -1651,6 +1651,48 @@ class IosV3EngineTest {
         assertTrue(log, log.contains("verdict="))
     }
 
+    // R31f: the row proof is emitted on the device path with the stock-end delta, and a second Same
+    // attach must not re-log the attach line.
+    @Test
+    fun `the row proof names the end delta and a same attach does not duplicate the attach line`() {
+        val gateway = FakeGateway(raw())
+        val pending = ArrayDeque<Runnable>()
+        val engine = build(
+            gateway,
+            prover = { true },
+            proofPost = { _, runnable -> pending += runnable }
+        )
+        enterIos()
+        val row = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+        val battery = BatteryMeterView(context)
+        row.addView(battery)
+        row.layout(0, 0, 125, 53)
+        battery.layout(0, 0, 64, 53)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
+        block.layout(0, 0, block.layoutParams.width, block.layoutParams.height)
+        while (pending.isNotEmpty()) pending.removeFirst().run()
+
+        val first = L.recentText()
+        assertTrue(first, first.contains("v3 row:"))
+        assertTrue(first, first.contains("endEdgeDelta="))
+        val attachCount = count(first, "v3 attach:")
+
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        while (pending.isNotEmpty()) pending.removeFirst().run()
+
+        val second = L.recentText()
+        assertEquals(
+            "an unchanged Same attach must not duplicate the attach line",
+            attachCount,
+            count(second, "v3 attach:")
+        )
+        engine.stop()
+    }
+
     @Test
     fun `repeated attach on the same root keeps exactly one block`() {
         val engine = build(prover = { true })
