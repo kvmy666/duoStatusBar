@@ -138,6 +138,12 @@ internal class IosV3Engine(
     private val capabilityGate: (String) -> Boolean = { IosV3Capabilities.enabled(it) },
     /** R29: copied into the proof so a dump says whether the v3 beta opt-in produced this run. */
     private val beta: () -> Boolean = { false },
+    /**
+     * R31 fix 5: one size owner. A non-HOME surface reuses the owner's size when present; otherwise it
+     * resolves its own stock ink. Production wires these to the shared per-process holder.
+     */
+    private val sizeOwnerProvider: () -> IosV3Size? = { null },
+    private val sizeOwnerSink: (IosV3Size, IosV3Surface) -> Unit = { _, _ -> },
     /** Test seam: production leaves this null and the hider posts on the UI thread. */
     private val proofPost: ((View, Runnable) -> Unit)? = null
 ) {
@@ -179,6 +185,9 @@ internal class IosV3Engine(
     private var lastPlacement: IosV3Placement? = null
     private var lastConfig: IosV3LayoutConfig? = null
 
+    /** R31 fix 5: the size identity the block was last measured with; part of the fast-path key. */
+    private var lastSizeKey: String? = null
+
     private var attachedSurface: IosV3Surface? = null
     private var attachedRoot: ViewGroup? = null
     private var attachedNode: IosV3BatteryNode? = null
@@ -215,6 +224,10 @@ internal class IosV3Engine(
         val family = runCatching { familyProvider() }.getOrDefault("unknown")
         val allowed = runCatching { capabilityGate(family) }.getOrDefault(false)
         if (!allowed) return refuse("capability_off:$family")
+
+        // R31 fix 1: the draw gate is a process-wide, identity-only safety net for held subtrees. A
+        // failed install is contained inside install() and the 0x0/INVISIBLE hold still applies.
+        runCatching { IosV3DrawGate.install(systemUiClassLoader) }
 
         val stateSource = source ?: IosV3StateSource(
             gatewayFactory(),
@@ -269,6 +282,7 @@ internal class IosV3Engine(
         layoutConfig = IosV3LayoutConfig()
         lastPlacement = null
         lastConfig = null
+        lastSizeKey = null
         lastState = null
         lastMetrics = null
         lastFollow = null
@@ -309,7 +323,7 @@ internal class IosV3Engine(
         try {
             val block = view ?: return
             val state = lastState ?: return
-            val size = selectedSize
+            val size = resolvedSize()
             if (size.source == IosV3SizeSource.NONE) return
             val metrics = IosBlockGeometry.measure(
                 state,
@@ -346,16 +360,17 @@ internal class IosV3Engine(
         if (!active || !attached) return false
         val block = view ?: return false
         val state = lastState ?: return false
-        val size = selectedSize
+        val size = resolvedSize()
         if (size.source == IosV3SizeSource.NONE) return false
+        val sizeKey = sizeKey(size)
         if (root != null && attachedRoot !== root) return false
         // A detached block is not laid out anymore: let the runtime re-attach it instead of poking a
         // view that is not in the hierarchy.
         if (block.parent == null) return false
-        // R29/R30 fast path: only skip when this exact placement/config was applied *and* the on-screen
-        // delta was proven. A pending/failed measurement must be retried.
+        // R29/R30 fast path: only skip when this exact placement/config/size was applied *and* the
+        // on-screen delta was proven. A pending/failed measurement or an owner-size change must retry.
         if (lastPlacement == placement && lastConfig == config &&
-            placementApplier().isProven(block, placement)
+            lastSizeKey == sizeKey && placementApplier().isProven(block, placement)
         ) {
             return true
         }
@@ -386,6 +401,7 @@ internal class IosV3Engine(
             )
             lastPlacement = placement
             lastConfig = config
+            lastSizeKey = sizeKey
             true
         } catch (_: Throwable) {
             false
@@ -488,8 +504,7 @@ internal class IosV3Engine(
         } catch (_: Throwable) {
             return refuseAttach(surface, "state_unavailable")
         }
-        val size = resolver().resolve(appContext, barRootProvider(), clockViewProvider())
-        resolver().logOnce(size, surface.name.lowercase())
+        val size = resolvedSize()
         selectedSize = size
         if (size.source == IosV3SizeSource.NONE) return refuseAttach(surface, "size_none")
 
@@ -535,6 +550,7 @@ internal class IosV3Engine(
         )
         lastPlacement = placement
         lastConfig = config
+        lastSizeKey = sizeKey(size)
 
         bindWatchers(surface, node, block)
 
@@ -567,13 +583,14 @@ internal class IosV3Engine(
         removeView()
         layoutConfig = config
         val state = lastState ?: ensureSource().snapshot()
-        val size = resolver().resolve(appContext, barRootProvider(), clockViewProvider())
+        val size = resolvedSize()
         selectedSize = size
         val metrics = if (size.source != IosV3SizeSource.NONE) {
             IosBlockGeometry.measure(state, size.px, density(), config, percentInside)
         } else {
             null
         }
+        lastSizeKey = sizeKey(size)
         val block = IosBlockView(appContext)
         val width = metrics?.drawWidth ?: 0
         val height = metrics?.drawHeight ?: 0
@@ -603,9 +620,7 @@ internal class IosV3Engine(
         // This runs on a SystemUI callback thread: nothing may escape from here.
         try {
             lastState = state
-            val resolver = resolver()
-            val size = resolver.resolve(appContext, barRootProvider(), clockViewProvider())
-            resolver.logOnce(size, surfaceKey())
+            val size = resolvedSize()
             selectedSize = size
 
             if (size.source != IosV3SizeSource.NONE) {
@@ -886,6 +901,7 @@ internal class IosV3Engine(
         attachedNode = null
         lastPlacement = null
         lastConfig = null
+        lastSizeKey = null
         lastProof = null
         hideRoutesSnapshot = emptyMap()
         hideReasonsSnapshot = emptyMap()
@@ -955,6 +971,7 @@ internal class IosV3Engine(
 
     private fun hider(): IosV3ViewHider = hider ?: IosV3ViewHider(
         onProofFailure = ::onHiderProofFailure,
+        onBatteryHoldFailed = ::onBatteryHoldFailed,
         postProof = proofPost ?: { view, runnable ->
             view.post(runnable)
             Unit
@@ -985,10 +1002,23 @@ internal class IosV3Engine(
         emitProof(proof)
     }
 
+    /**
+     * R31 fix 1: a battery hold that cannot prove the subtree is not a partial success. Roll the whole
+     * surface back (block, holds, hidden leaves) and record `hold_unproven`; the stock row is whole.
+     */
+    @Synchronized
+    private fun onBatteryHoldFailed(failure: String) {
+        if (!active) return
+        addFailure(failure)
+        reason = "hold_unproven"
+        runCatching { detachAttachment() }
+    }
+
     private fun newBlock(): IosBlockView {
         // A fresh block has no placement yet; never let the fast path skip applying it.
         lastPlacement = null
         lastConfig = null
+        lastSizeKey = null
         creations++
         val block = IosBlockView(appContext)
         val state = lastState
@@ -1049,6 +1079,47 @@ internal class IosV3Engine(
             { measuredStockInk ?: stockHeightProvider() },
             { measuredBoxPx }
         ).also { resolver = it }
+
+    /**
+     * R31 fix 5: the single size resolution used by attach/onState/applyLayout/setPercentInside.
+     *
+     * A non-HOME surface reuses the owner's size (home first, else the first measured surface). A
+     * surface with no owner resolves its own stock ink. Every own STOCK_INK resolution is published to
+     * the sink so the next surface can reuse it. NONE means no stock ink was measurable anywhere; the
+     * caller refuses to attach and the stock icons stay whole.
+     */
+    private fun resolvedSize(): IosV3Size {
+        if (surface != IosV3Surface.HOME) {
+            val owner = runCatching { sizeOwnerProvider() }.getOrNull()
+            if (owner != null && owner.source != IosV3SizeSource.NONE) {
+                val reused = owner.copy(
+                    ownerSurface = owner.ownerSurface.takeIf { it != "-" } ?: "first",
+                    reusedBy = surfaceKey()
+                )
+                resolver().logOnce(reused, surfaceKey())
+                return reused
+            }
+        }
+        val own = resolver().resolve(appContext, barRootProvider(), clockViewProvider())
+        val size = if (own.source == IosV3SizeSource.STOCK_INK) {
+            own.copy(
+                ownerSurface = if (surface == IosV3Surface.HOME) "home" else "first",
+                reusedBy = surfaceKey()
+            )
+        } else {
+            own
+        }
+        if (size.source == IosV3SizeSource.STOCK_INK) {
+            runCatching { sizeOwnerSink(size, surface) }
+        }
+        resolver().logOnce(size, surfaceKey())
+        return size
+    }
+
+    /** The size identity: an owner-size change must remeasure the same block without recreation. */
+    private fun sizeKey(size: IosV3Size): String =
+        "${size.source}:${size.inkPx ?: 0}:${size.boxPx ?: 0}:" +
+            "${size.ownerSurface}:${size.reusedBy}"
 
     private fun placementApplier(): IosV3PlacementApplier =
         applier ?: IosV3PlacementApplier(surfaceKey()).also { applier = it }

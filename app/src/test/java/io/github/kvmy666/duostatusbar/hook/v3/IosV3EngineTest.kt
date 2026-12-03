@@ -252,24 +252,30 @@ class IosV3EngineTest {
         familyProvider: () -> String = { "aosp" },
         lowThreshold: Int = IosMapping.FALLBACK_LOW_THRESHOLD,
         beta: () -> Boolean = { false },
-        proofPost: ((View, Runnable) -> Unit)? = null
+        proofPost: ((View, Runnable) -> Unit)? = null,
+        surface: IosV3Surface = IosV3Surface.HOME,
+        stockHeight: Int? = 44,
+        sizeOwnerProvider: () -> IosV3Size? = { null },
+        sizeOwnerSink: (IosV3Size, IosV3Surface) -> Unit = { _, _ -> }
     ): IosV3Engine {
         var hideCreated = 0
         val engine = IosV3Engine(
             context = context,
             systemUiPackage = "com.android.systemui",
-            surface = IosV3Surface.HOME,
+            surface = surface,
             gatewayFactory = { gateway },
             hideFactory = { hideCreated++; hide },
             surfaceProver = prover,
-            stockHeightProvider = { 44 },
+            stockHeightProvider = { stockHeight },
             percentInside = percentInside,
             lowThreshold = lowThreshold,
             userListProvider = userListProvider,
             familyProvider = familyProvider,
             capabilityGate = capabilityGate,
             beta = beta,
-            proofPost = proofPost
+            proofPost = proofPost,
+            sizeOwnerProvider = sizeOwnerProvider,
+            sizeOwnerSink = sizeOwnerSink
         )
         engine.stateExecutor = direct
         this.engine = engine
@@ -433,8 +439,8 @@ class IosV3EngineTest {
         val index = row.indexOfChild(battery) + 1
         val block = row.getChildAt(index) as IosBlockView
         assertEquals(1, (0 until row.childCount).count { row.getChildAt(it) is IosBlockView })
-        // R30 fix 2: the battery is held at 0x0 and stays VISIBLE; wifi/data keep the view hide.
-        assertEquals(View.VISIBLE, battery.visibility)
+        // R31 fix 1: the battery subtree is held at 0x0 and INVISIBLE; wifi/data keep the view hide.
+        assertEquals(View.INVISIBLE, battery.visibility)
         assertEquals(0, battery.layoutParams.width)
         assertEquals(0, battery.layoutParams.height)
         assertEquals(View.GONE, wifi.visibility)
@@ -450,7 +456,9 @@ class IosV3EngineTest {
         assertTrue(log, log.contains("tint=seed"))
         assertTrue(
             log,
-            log.contains("v3 size: source=STOCK_INK inkPx=35 boxPx=53 surface=home")
+            log.contains(
+                "v3 size: owner=home source=STOCK_INK inkPx=35 boxPx=53 reusedBy=home surface=home"
+            )
         )
         assertTrue(
             log,
@@ -569,8 +577,8 @@ class IosV3EngineTest {
 
         val block = row.getChildAt(row.indexOfChild(compose) + 1)
         assertTrue(block is IosBlockView)
-        // R30 fix 2: the Compose battery is held at 0x0, never GONE.
-        assertEquals(View.VISIBLE, compose.visibility)
+        // R31 fix 1: the Compose battery subtree is held at 0x0 and INVISIBLE, never GONE.
+        assertEquals(View.INVISIBLE, compose.visibility)
         assertEquals(0, compose.layoutParams.width)
         assertEquals(0, compose.layoutParams.height)
 
@@ -614,7 +622,7 @@ class IosV3EngineTest {
     }
 
     // A state push must not write visibility on our held battery: the lifecycle keeps the stored node,
-    // the hold keeps it VISIBLE at 0x0, and no visibility write happens.
+    // the hold keeps it INVISIBLE at 0x0, and no visibility write happens.
     @Test
     fun `a state push keeps our held battery at zero and writes no visibility`() {
         val gateway = FakeGateway(raw())
@@ -637,7 +645,7 @@ class IosV3EngineTest {
         assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
         val block = row.getChildAt(row.indexOfChild(battery) + 1) as IosBlockView
         block.layout(0, 0, block.layoutParams.width, block.layoutParams.height)
-        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(View.INVISIBLE, battery.visibility)
         assertEquals(0, battery.layoutParams.width)
 
         battery.visibilityWrites = 0
@@ -648,13 +656,13 @@ class IosV3EngineTest {
         gateway.trigger()
 
         assertEquals(0, battery.visibilityWrites)
-        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(View.INVISIBLE, battery.visibility)
         assertEquals(0, battery.layoutParams.width)
         assertEquals(row.indexOfChild(battery) + 1, row.indexOfChild(block))
         assertEquals(row, block.parent)
         val log = L.recentText()
         assertTrue(log, log.contains("v3 attach:"))
-        assertTrue(log, log.contains("reason=same"))
+        assertTrue(log, log.contains("reason=anchor_hidden"))
         assertTrue(log, log.contains("verdict=ok"))
         assertFalse(log, log.contains("verify:"))
     }
@@ -713,7 +721,7 @@ class IosV3EngineTest {
         assertEquals(rowB, newBlock.parent)
         assertEquals(rowB.indexOfChild(batteryB) + 1, rowB.indexOfChild(newBlock))
         assertNull(oldBlock.parent)
-        assertEquals(View.VISIBLE, batteryB.visibility)
+        assertEquals(View.INVISIBLE, batteryB.visibility)
         assertEquals("the new row's battery is held at zero", 0, batteryB.layoutParams.width)
 
         newBlock.layout(0, 0, newBlock.layoutParams.width, newBlock.layoutParams.height)
@@ -744,7 +752,7 @@ class IosV3EngineTest {
 
         assertTrue(engine.start())
         assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, root, batteryA))
-        assertEquals(View.VISIBLE, batteryA.visibility)
+        assertEquals(View.INVISIBLE, batteryA.visibility)
         assertEquals(0, batteryA.layoutParams.width)
 
         // Row A still exists but is hidden, so the visible finder picks row B.
@@ -759,9 +767,9 @@ class IosV3EngineTest {
         gateway.raw = raw(level = 79)
         gateway.trigger()
 
-        assertEquals(View.VISIBLE, batteryA.visibility)
+        assertEquals(View.INVISIBLE, batteryA.visibility)
         assertEquals(0, batteryA.layoutParams.width)
-        assertEquals(View.VISIBLE, batteryB.visibility)
+        assertEquals(View.INVISIBLE, batteryB.visibility)
         assertEquals(0, batteryB.layoutParams.width)
         val blocks = mutableListOf<IosBlockView>()
         collectBlocks(root, blocks)
@@ -795,7 +803,7 @@ class IosV3EngineTest {
         assertEquals(1, blocks.size)
         assertNotSame(first, blocks.single())
         assertSame(row, blocks.single().parent)
-        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(View.INVISIBLE, battery.visibility)
         assertEquals(0, battery.layoutParams.width)
         assertTrue(engine.snapshot().attached)
         engine.stop()
@@ -1368,7 +1376,7 @@ class IosV3EngineTest {
             log,
             log.contains("hide=battery:hold,wifi:ignored_slots,mobile:ignored_slots,data:view")
         )
-        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(View.INVISIBLE, battery.visibility)
         assertEquals("the battery is held at zero width", 0, battery.layoutParams.width)
         assertEquals("the battery is held at zero height", 0, battery.layoutParams.height)
         assertTrue(container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
@@ -1642,6 +1650,177 @@ class IosV3EngineTest {
         val rel = "src/main/java/io/github/kvmy666/duostatusbar/hook/v3/IosV3Engine.kt"
         return listOf(File(rel), File("app/$rel"), File("../$rel")).firstOrNull { it.isFile }
             ?: throw AssertionError("IosV3Engine.kt not found from ${File(".").absolutePath}")
+    }
+
+    // R31 fix 5: a non-home surface reuses the home owner's 38 px instead of its own 70 px.
+    @Test
+    fun `keyguard reuses the home owner size over its own 70px`() {
+        val home = IosV3Size(
+            IosV3SizeSource.STOCK_INK,
+            38f,
+            "stock-ink 38px box 63px",
+            38,
+            63,
+            ownerSurface = "home",
+            reusedBy = "home"
+        )
+        val published = ArrayList<Pair<IosV3Size, IosV3Surface>>()
+        val engine = build(
+            surface = IosV3Surface.KEYGUARD,
+            stockHeight = 70,
+            sizeOwnerProvider = { home },
+            sizeOwnerSink = { size, surface -> published += size to surface }
+        )
+        enterIos()
+        val parent = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attachForTest(parent))
+
+        val log = L.recentText()
+        assertTrue(
+            log,
+            log.contains(
+                "v3 size: owner=home source=STOCK_INK inkPx=38 boxPx=63 " +
+                    "reusedBy=keyguard surface=keyguard"
+            )
+        )
+        assertFalse("a reused size is not re-published", log.contains("inkPx=70"))
+        assertTrue("the provider size is not a new resolution", published.isEmpty())
+        assertEquals(IosV3SizeSource.STOCK_INK, engine.snapshot().sizeSource)
+    }
+
+    @Test
+    fun `a home measurement is published to the owner sink`() {
+        var published: IosV3Size? = null
+        val engine = build(
+            stockHeight = 38,
+            sizeOwnerSink = { size, _ -> published = size }
+        )
+        enterIos()
+        val parent = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attachForTest(parent))
+
+        assertEquals(38, published?.inkPx)
+        assertEquals("home", published?.ownerSurface)
+        assertEquals("home", published?.reusedBy)
+        assertTrue(
+            L.recentText(),
+            L.recentText().contains(
+                "v3 size: owner=home source=STOCK_INK inkPx=38 boxPx=0 reusedBy=home surface=home"
+            )
+        )
+    }
+
+    @Test
+    fun `attach refuses size_none when only the 70px dimension is available`() {
+        val engine = build(stockHeight = null, prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val battery = BatteryMeterView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
+        row.addView(battery)
+        row.layout(0, 0, 125, 53)
+        battery.layout(0, 0, 64, 53)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(
+            AttachResult.Refused("size_none"),
+            engine.attach(IosV3Surface.HOME, row, battery)
+        )
+
+        assertEquals("no block is created", 1, row.childCount)
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(64, battery.layoutParams.width)
+        assertEquals(53, battery.layoutParams.height)
+        assertFalse(engine.snapshot().attached)
+        val log = L.recentText()
+        assertTrue(log, log.contains("v3 attach: none surface=home reason=size_none"))
+        assertFalse("the 70 px fallback must never be used", log.contains("inkPx=70"))
+    }
+
+    @Test
+    fun `a proven battery subtree hold logs the exact line and keeps the block`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val icons = StatusIconContainer(context)
+        val wifi = fakeWifi(inkPx = 38, boxPx = 63)
+        val battery = BatteryMeterView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
+        row.addView(icons)
+        row.addView(wifi)
+        row.addView(battery)
+        row.layout(0, 0, 125, 53)
+        icons.layout(0, 0, 53, 53)
+        wifi.layout(0, 0, 20, 63)
+        battery.layout(0, 0, 64, 53)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        // Apply the 0x0 hold and trigger a real layout-pass proof (unit-test views have no window).
+        battery.layout(0, 0, 0, 0)
+
+        val log = L.recentText()
+        assertTrue(
+            log,
+            log.contains(
+                "v3 hide: surface=home piece=battery route=hold state=proven reason=0x0 " +
+                    "visibleDescendants=0 widthBefore=64 heightBefore=53 container=BatteryMeterView"
+            )
+        )
+        assertTrue("a proven hold keeps the surface", engine.snapshot().attached)
+        val blocks = mutableListOf<IosBlockView>()
+        collectBlocks(row, blocks)
+        assertEquals(1, blocks.size)
+        assertNotNull(blocks.single().parent)
+        engine.stop()
+    }
+
+    @Test
+    fun `a failed battery subtree proof rolls the surface back and leaves no block`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val wifi = fakeWifi(inkPx = 38, boxPx = 63)
+        val battery = BatteryMeterView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
+        row.addView(wifi)
+        row.addView(battery)
+        row.layout(0, 0, 125, 53)
+        wifi.layout(0, 0, 20, 63)
+        battery.layout(0, 0, 64, 53)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, battery))
+        // The vendor keeps the stock box despite the 0x0 params: the proof must fail and roll back.
+        battery.layout(0, 0, 86, 63)
+
+        val blocks = mutableListOf<IosBlockView>()
+        collectBlocks(row, blocks)
+        assertTrue("a failed hold must leave no block", blocks.isEmpty())
+        assertFalse(engine.snapshot().attached)
+        assertEquals("hold_unproven", engine.snapshot().reason)
+        assertEquals("the stock battery is restored whole", View.VISIBLE, battery.visibility)
+        assertEquals(64, battery.layoutParams.width)
+        assertEquals(53, battery.layoutParams.height)
+        assertTrue(
+            L.recentText(),
+            L.recentText().contains(
+                "v3 hide: surface=home piece=battery route=hold state=failed reason=not_zero " +
+                    "visibleDescendants=0"
+            )
+        )
     }
 
     private fun count(text: String, needle: String): Int {

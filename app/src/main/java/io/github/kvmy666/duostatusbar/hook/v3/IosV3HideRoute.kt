@@ -177,7 +177,7 @@ internal object IosV3HideRouter {
         val view = battery?.view
         val kind = battery?.kind
         if (view != null && kind != null && isVisible(view) && isBatteryLeaf(view, kind)) {
-            // R30 fix 2: every battery (classic, Compose or structural) is held at 0x0, never GONE.
+            // R31 fix 1: every battery (classic, Compose or structural) is held at 0x0/INVISIBLE, never GONE.
             return IosV3HideDecision(
                 surface,
                 PIECE_BATTERY,
@@ -419,8 +419,13 @@ internal object IosV3HideRouter {
 internal class IosV3ViewHider(
     private val ignoredSlots: IosV3IgnoredSlots = IosV3IgnoredSlots(),
     private val batteryHold: IosV3BatteryHold = IosV3BatteryHold(),
-    /** R30: a post-layout proof failure (ignored width / battery not zero) must fail the engine proof. */
+    /** R30: a post-layout ignored-slot proof failure must fail the engine proof. */
     private val onProofFailure: (String) -> Unit = {},
+    /**
+     * R31 fix 1: a battery hold whose subtree proof fails must roll the whole surface back (the engine
+     * detaches the block and releases the stock views), never leave a block over a held battery.
+     */
+    private val onBatteryHoldFailed: (String) -> Unit = {},
     /** Test seam: production posts the probe on the UI thread; a test may queue it explicitly. */
     private val postProof: (View, Runnable) -> Unit = { view, runnable ->
         view.post(runnable)
@@ -468,8 +473,9 @@ internal class IosV3ViewHider(
     }
 
     /**
-     * R30 fix 2: hold the battery at 0x0. The view stays VISIBLE so its controllers keep updating; one
-     * `post` proves the measured size became zero. No GONE and no polling.
+     * R31 fix 1: hold the battery node **and its whole subtree** at 0x0 / INVISIBLE. The views stay
+     * attached and alive so their controllers keep updating. Proof is the node measuring 0x0 with zero
+     * visible descendants; a failure rolls the surface back through [onBatteryHoldFailed].
      */
     private fun hideBattery(decision: IosV3HideDecision): IosV3HideOutcome {
         val view = decision.nodes.firstOrNull()
@@ -491,18 +497,23 @@ internal class IosV3ViewHider(
         val heightBefore = view.height
         val container = IosV3NodeNames.typeName(view)
         batteryHold.hold(view)
-        postProof(view) {
-            val zero = view.width == 0 && view.height == 0
-            val state = if (zero) "proven" else "failed"
-            val reason = if (zero) "0x0" else "not_zero"
-            logOnce.once("hold-post|${decision.surface}|${decision.piece}|$state|$reason") {
+        batteryHold.awaitProof(view) { nodeZero, visibleDescendants ->
+            val proven = nodeZero && visibleDescendants == 0
+            val state = if (proven) "proven" else "failed"
+            val reason = if (proven) "0x0" else "not_zero"
+            logOnce.once(
+                "hold-post|${decision.surface}|${decision.piece}|$state|$reason|$visibleDescendants"
+            ) {
                 L.i(
                     "v3 hide: surface=${decision.surface.name.lowercase()} piece=${decision.piece} " +
-                        "route=hold state=$state reason=$reason widthBefore=$widthBefore " +
+                        "route=hold state=$state reason=$reason " +
+                        "visibleDescendants=$visibleDescendants widthBefore=$widthBefore " +
                         "heightBefore=$heightBefore container=$container"
                 )
             }
-            if (!zero) runCatching { onProofFailure("${decision.piece}:not_zero") }
+            if (!proven) {
+                runCatching { onBatteryHoldFailed("${decision.piece}:hold_unproven") }
+            }
         }
         return IosV3HideOutcome(
             hidden = listOf(view),
@@ -820,6 +831,7 @@ internal class IosV3ViewHider(
         synchronized(provenSlots) { provenSlots.clear() }
         runCatching { ignoredSlots.releaseAll() }
         runCatching { batteryHold.releaseAll() }
+        runCatching { IosV3DrawGate.clear() }
     }
 
     fun hiddenCount(): Int = synchronized(originals) { originals.size }

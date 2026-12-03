@@ -1,10 +1,13 @@
 package io.github.kvmy666.duostatusbar.hook.v3
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.L
@@ -23,6 +26,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * R29 production runtime: four engines start only inside IOS, the QS surface refuses a null or
@@ -31,6 +35,7 @@ import org.robolectric.annotation.Config
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class IosV3RuntimeTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
@@ -54,6 +59,31 @@ class IosV3RuntimeTest {
     private fun settings(beta: Boolean = true): ModuleSettings =
         ModuleSettings.DEFAULT.copy(iosMode = true, iosV3Beta = beta)
 
+    /** A stock Wi-Fi ink source: R31 refuses to attach when no stock ink is measurable. */
+    private class RuntimeWifiView(context: Context) : FrameLayout(context)
+
+    private fun stockWifi(inkPx: Int = 38, boxPx: Int = 63): RuntimeWifiView {
+        val image = ImageView(context).apply {
+            setImageDrawable(
+                BitmapDrawable(
+                    context.resources,
+                    Bitmap.createBitmap(1, inkPx, Bitmap.Config.ARGB_8888)
+                )
+            )
+            layoutParams = FrameLayout.LayoutParams(20, boxPx)
+            layout(0, 0, 20, boxPx)
+        }
+        return RuntimeWifiView(context).apply {
+            addView(image)
+            layoutParams = LinearLayout.LayoutParams(20, boxPx)
+            measure(
+                View.MeasureSpec.makeMeasureSpec(20, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(boxPx, View.MeasureSpec.EXACTLY)
+            )
+            layout(0, 0, 20, boxPx)
+        }
+    }
+
     private fun row(): LinearLayout {
         val row = LinearLayout(context).apply { gravity = Gravity.RIGHT }
         val battery = BatteryMeterView(context)
@@ -61,10 +91,15 @@ class IosV3RuntimeTest {
         row.addView(StatusIconContainer(context))
         row.addView(battery)
         row.addView(data)
+        // Appended last so `getChildAt(1)` stays the battery, as the cached-anchor test assumes.
+        val wifi = stockWifi()
+        row.addView(wifi)
         row.layout(0, 0, 125, 53)
         row.getChildAt(0).layout(0, 0, 53, 53)
         battery.layout(0, 0, 64, 53)
         data.layout(0, 0, 8, 8)
+        // A direct layout keeps the stock ink measurable even before a real measure pass.
+        wifi.layout(0, 0, 20, 63)
         return row
     }
 

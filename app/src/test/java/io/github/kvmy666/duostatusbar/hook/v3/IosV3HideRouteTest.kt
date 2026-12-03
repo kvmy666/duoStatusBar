@@ -83,7 +83,7 @@ class IosV3HideRouteTest {
 
     @Test
     fun `classic battery leaf is held at zero and restored`() {
-        // R30 fix 2: classic BatteryMeterView stays VISIBLE and measures 0x0; no GONE.
+        // R31 fix 1: the held subtree measures 0x0 and is INVISIBLE (never GONE); the node stays alive.
         val battery = laid(BatteryMeterView(context)).apply {
             layoutParams = LinearLayout.LayoutParams(64, 53)
         }
@@ -94,7 +94,7 @@ class IosV3HideRouteTest {
 
         val hider = IosV3ViewHider()
         val outcome = hider.hide(decision)
-        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(View.INVISIBLE, battery.visibility)
         assertEquals(0, battery.layoutParams.width)
         assertEquals(0, battery.layoutParams.height)
         assertEquals(listOf<View>(battery), outcome.hidden)
@@ -118,7 +118,7 @@ class IosV3HideRouteTest {
 
         val hider = IosV3ViewHider()
         hider.hide(decision)
-        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(View.INVISIBLE, battery.visibility)
         assertEquals(0, battery.layoutParams.width)
     }
 
@@ -425,7 +425,7 @@ class IosV3HideRouteTest {
 
         battery.layoutParams = LinearLayout.LayoutParams(64, 53)
         val outcome = IosV3ViewHider().hide(decision)
-        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(View.INVISIBLE, battery.visibility)
         assertEquals(0, battery.layoutParams.width)
         assertTrue("the id-only battery must hold cleanly: ${outcome.failures}", outcome.failures.isEmpty())
     }
@@ -474,7 +474,7 @@ class IosV3HideRouteTest {
         assertEquals(IosV3HideRouteKind.HOLD, decision.kind)
         assertEquals(listOf<View>(trailing), decision.nodes)
         IosV3ViewHider().hide(decision)
-        assertEquals(View.VISIBLE, trailing.visibility)
+        assertEquals(View.INVISIBLE, trailing.visibility)
         assertEquals(0, trailing.layoutParams.width)
 
         // The same position held by a clock text has no battery evidence and is never hidden.
