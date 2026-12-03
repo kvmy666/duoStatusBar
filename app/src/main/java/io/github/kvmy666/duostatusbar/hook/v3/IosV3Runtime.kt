@@ -37,7 +37,12 @@ internal class IosV3Runtime(
     private val beta: () -> Boolean,
     private val clockId: Int,
     /** R31 fix 2: a cached root is reused while it is alive; tests can supply a fixture predicate. */
-    private val rootAlive: (View) -> Boolean = { it.isAttachedToWindow }
+    private val rootAlive: (View) -> Boolean = { it.isAttachedToWindow },
+    /**
+     * R31 merge gate 1: test seam for the stock-ink pixel height a view dump cannot carry. Production
+     * callers pass nothing, so the resolver still measures the live stock icons.
+     */
+    private val stockHeightProvider: () -> Int? = { null }
 ) : ModeRuntime {
 
     override val mode: Mode = Mode.IOS
@@ -342,7 +347,7 @@ internal class IosV3Runtime(
             }
         },
         barRootProvider = { runCatching { rootFor(surface) }.getOrNull() },
-        stockHeightProvider = { null },
+        stockHeightProvider = stockHeightProvider,
         percentInside = current.iosPercentInside,
         systemUiClassLoader = classLoader,
         userListProvider = { null },

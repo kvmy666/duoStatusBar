@@ -1,10 +1,6 @@
 package io.github.kvmy666.duostatusbar.hook.v3.replay
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -48,10 +44,10 @@ import java.util.IdentityHashMap
  * The remaining nodes keep their captured class shape, id, visibility, alpha and measured width/height.
  *
  * The dumps were captured with the old module active, so the stock Wi-Fi/mobile icons are already
- * hidden (GONE/INVISIBLE). A view dump cannot carry the rasterised ink the production size resolver
- * measures, so each surface root that still contains a `wifi_signal`/`mobile_signal` node gets one
- * synthetic visible 1x38 ink `ImageView`. That is the only injected node; a surface without a signal
- * node is left alone and the runtime is allowed to refuse it honestly (`size_none`).
+ * hidden and may be GONE/0x0. A view dump cannot carry the rasterised ink the production size resolver
+ * measures, so the replay supplies the measured stock-ink pixel height as an explicit test input
+ * ([REPLAY_STOCK_INK_PX]) through the runtime's `stockHeightProvider` seam. No view node is added or
+ * resized; visibility is restored only on the surface root -> battery path, to model a shown surface.
  *
  * The test writes `build/reports/r31/postfix-replay.tsv` and prints the same counts the run log
  * needs. Hard failures are accumulated so the whole matrix is written before the test fails.
@@ -64,8 +60,6 @@ class V3PostFixReplayTest {
 
     private var fixtures: List<Fixture> = emptyList()
     private val violations = mutableListOf<String>()
-    private val injected = mutableListOf<String>()
-    private val noInk = mutableListOf<String>()
 
     @After
     fun tearDown() {
@@ -148,34 +142,19 @@ class V3PostFixReplayTest {
             // the visibility on root -> fixture battery_id; every other captured vis/alpha is kept.
             for (surface in fixture.surfaces) restoreBatteryPath(surface, roots)
 
-            for (surface in fixture.surfaces) {
-                val surfaceRoot = surfaceRoot(surface, roots)
-                if (surfaceRoot != null && !containsSignalNode(surfaceRoot)) {
-                    noInk += "${fixture.name}/${surface.name}"
-                }
-            }
-
-            // Substitutes only the raster pixels a dump cannot carry; existing tree nodes are untouched.
-            val distinctRoots = roots.values.filterNotNull().distinct()
-            for (root in distinctRoots) {
-                if (containsSignalNode(root)) {
-                    if (injectStockInk(root)) {
-                        injected += "${fixture.name}/${surfaceKeyForRoot(roots, root)}"
-                    }
-                }
-            }
-
             val registry = ActiveRegistry()
             val runtime = IosV3Runtime(
                 context = appContext,
                 registry = registry,
                 classLoader = appContext.classLoader,
                 systemUiPackage = "com.android.systemui",
-                family = { "aosp" },
+                family = { familyForFixture(fixture.name) },
                 rootFor = { surface -> roots[surface] },
                 settings = { settings },
                 beta = { true },
-                clockId = 0
+                clockId = 0,
+                // The only test input standing in for the dump's missing raster ink.
+                stockHeightProvider = { REPLAY_STOCK_INK_PX }
             )
 
             try {
@@ -226,7 +205,7 @@ class V3PostFixReplayTest {
                 "expected1=$expected1 attached1=$attached1 zeroBlock=$zeroBlock " +
                 "violations=${violations.size} tsv=${report.absolutePath} lines=${rows.size + 1}"
         )
-        println("R31 post-fix replay: injectedInk=${injected.size} noSignalNode=${noInk.size}")
+        println("R31 post-fix replay: sizeSeam=$REPLAY_STOCK_INK_PX")
 
         if (violations.isNotEmpty()) {
             val shown = violations.take(60).joinToString("\n  - ", prefix = "\n  - ")
@@ -345,6 +324,11 @@ class V3PostFixReplayTest {
                 "shade+qs" -> {
                     if (cell.blocks != 1) {
                         out += "$where: v3c shade+qs must have exactly 1 block, got ${cell.blocks} " +
+                            "(reason=${cell.reason})"
+                    }
+                    if (cell.blocks == 1 && cell.attachedSurface != "qs") {
+                        out += "$where: v3c shade+qs 1 block must attach qs " +
+                            "(the shared row is driven by QS settings), attached=${cell.attachedSurface} " +
                             "(reason=${cell.reason})"
                     }
                 }
@@ -514,9 +498,6 @@ class V3PostFixReplayTest {
             else -> View.VISIBLE
         }
         view.alpha = node.alpha
-        if (view is ImageView && isSignalId(node.id)) {
-            view.setImageDrawable(inkDrawable(context))
-        }
         if (view is ViewGroup) {
             for (child in node.children) view.addView(createView(child, context))
         }
@@ -572,7 +553,7 @@ class V3PostFixReplayTest {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Ink substitution
+    // Surface visibility
     // ---------------------------------------------------------------------------------------------
 
     /**
@@ -608,64 +589,6 @@ class V3PostFixReplayTest {
             return
         }
     }
-
-    private fun surfaceRoot(
-        surface: SurfaceHeader,
-        roots: Map<IosV3Surface, ViewGroup?>
-    ): View? = when (surface.name) {
-        "home" -> roots[IosV3Surface.HOME]
-        "keyguard" -> roots[IosV3Surface.KEYGUARD]
-        "shade+qs" -> roots[IosV3Surface.QS] ?: roots[IosV3Surface.SHADE]
-        else -> null
-    }
-
-    private fun containsSignalNode(root: View): Boolean {
-        val wifi = FixtureIds.existingId("wifi_signal")
-        val mobile = FixtureIds.existingId("mobile_signal")
-        if (wifi == View.NO_ID && mobile == View.NO_ID) return false
-        fun walk(view: View): Boolean {
-            if ((wifi != View.NO_ID && view.id == wifi) ||
-                (mobile != View.NO_ID && view.id == mobile)
-            ) {
-                return true
-            }
-            if (view is ViewGroup) {
-                for (index in 0 until view.childCount) {
-                    if (walk(view.getChildAt(index))) return true
-                }
-            }
-            return false
-        }
-        return walk(root)
-    }
-
-    private fun injectStockInk(root: ViewGroup): Boolean {
-        val wifi = FixtureIds.existingId("wifi_signal")
-        val mobile = FixtureIds.existingId("mobile_signal")
-        val id = when {
-            wifi != View.NO_ID -> wifi
-            mobile != View.NO_ID -> mobile
-            else -> return false
-        }
-        val image = FixtureImageView(root.context).apply {
-            this.id = id
-            setImageDrawable(inkDrawable(root.context))
-            layoutParams = FrameLayout.LayoutParams(1, 38)
-            visibility = View.VISIBLE
-            alpha = 1f
-            layout(0, 0, 1, 38)
-        }
-        root.addView(image)
-        image.layout(0, 0, 1, 38)
-        return true
-    }
-
-    private fun isSignalId(id: String): Boolean = id == "wifi_signal" || id == "mobile_signal"
-
-    private fun inkDrawable(context: Context): Drawable =
-        BitmapDrawable(context.resources, Bitmap.createBitmap(1, 38, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(Color.WHITE)
-        })
 
     // ---------------------------------------------------------------------------------------------
     // Runtime helpers
@@ -741,11 +664,6 @@ class V3PostFixReplayTest {
             }
         }
         return null
-    }
-
-    private fun surfaceKeyForRoot(roots: Map<IosV3Surface, ViewGroup?>, root: View): String {
-        val names = roots.filterValues { it === root }.keys.map { it.name.lowercase() }
-        return names.joinToString("+").ifEmpty { "-" }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -885,7 +803,16 @@ class V3PostFixReplayTest {
     }
 
     private companion object {
+        /**
+         * The measured stock Wi-Fi/mobile ink height. A view dump carries no raster ink and the old
+         * module left the hidden stock icons GONE/0x0, so this is the one explicit test input standing
+         * in for the production resolver's measurement.
+         */
+        const val REPLAY_STOCK_INK_PX = 38
+
         val BOUNDS = Regex("""^(-?\d+),(-?\d+)-(-?\d+),(-?\d+)$""")
+        /** `u1202b-<token>` fixtures carry their measured ROM family in the file name. */
+        val U1202B = Regex("""^u1202b-([^-]+)""")
 
         fun simpleName(className: String): String =
             className.substringAfterLast('.').substringBefore('$')
@@ -894,6 +821,13 @@ class V3PostFixReplayTest {
             name.contains("v3c", ignoreCase = true) -> "v3c"
             name.contains("v3b", ignoreCase = true) -> "v3b"
             else -> "corpus"
+        }
+
+        /** The ROM family the runtime must be told it is on, so it picks the real profiles. */
+        fun familyForFixture(name: String): String = when {
+            name.contains("v3c", ignoreCase = true) ||
+                name.contains("v3b", ignoreCase = true) -> "oxygenos"
+            else -> U1202B.find(name)?.groupValues?.get(1) ?: "aosp"
         }
     }
 }
