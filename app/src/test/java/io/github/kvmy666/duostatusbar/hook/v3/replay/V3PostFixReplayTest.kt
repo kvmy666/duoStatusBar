@@ -302,7 +302,8 @@ class V3PostFixReplayTest {
             blocks = blocks,
             attachedSurface = attachedSurface,
             reason = reason,
-            batteryVisibleDescendants = batteryVisible
+            batteryVisibleDescendants = batteryVisible,
+            collapsedShade = fixture.collapsedShade
         )
     }
 
@@ -317,7 +318,10 @@ class V3PostFixReplayTest {
         val family = familyOf(cell.fixture)
         // R31c item 3: the corrected oox-shade-open tree has two genuinely different rows (the shown
         // simple-QS shade copy and the QS row), so the cell legitimately carries one block per row.
-        val twoDistinctRows = family == "oox" && cell.surface == "shade+qs"
+        // R31e: the measured collapsed shade shape (`phone-r31d/dump.txt:11432-11561`) has the same
+        // two distinct rows even while the simple header is INVISIBLE, so it also carries two.
+        val twoDistinctRows = cell.surface == "shade+qs" &&
+            (family == "oox" || cell.collapsedShade)
         if (cell.blocks > 1 && !twoDistinctRows) {
             out += "$where: blocks=${cell.blocks} (>1)"
         }
@@ -797,7 +801,33 @@ class V3PostFixReplayTest {
         val window: Bounds,
         val surfaces: List<SurfaceHeader>,
         val root: TreeNode
-    )
+    ) {
+        /**
+         * R31e: the measured collapsed shade shape (`phone-r31d/dump.txt:11432-11561`): a hidden
+         * `simple_qs_footer` under `qs_frame`, its own laid-out `quick_qs_status_icons` row, and a
+         * second QS row outside that copy. One shade block and one QS block are both correct here;
+         * a duplicate on any other shape still fails the `blocks > 1` rule.
+         */
+        val collapsedShade: Boolean by lazy {
+            val nodes = ArrayList<TreeNode>()
+            fun walk(node: TreeNode) {
+                nodes += node
+                node.children.forEach(::walk)
+            }
+            walk(root)
+            val simple = nodes.firstOrNull { it.id == "simple_qs_footer" } ?: return@lazy false
+            val hidden = simple.visibility != View.VISIBLE || simple.alpha <= 0f
+            val underFrame = generateSequence(simple) { it.parent }.any { it.id == "qs_frame" }
+            val rows = nodes.filter { it.id == "quick_qs_status_icons" }
+            val hiddenRow = rows.any { row ->
+                generateSequence(row) { it.parent }.any { it === simple }
+            }
+            val otherRow = rows.any { row ->
+                !generateSequence(row) { it.parent }.any { it === simple }
+            }
+            hidden && underFrame && hiddenRow && otherRow
+        }
+    }
 
     private data class Cell(
         val fixture: String,
@@ -806,7 +836,8 @@ class V3PostFixReplayTest {
         val blocks: Int,
         val attachedSurface: String,
         val reason: String,
-        val batteryVisibleDescendants: Int
+        val batteryVisibleDescendants: Int,
+        val collapsedShade: Boolean
     )
 
     private object FixtureIds {

@@ -79,8 +79,42 @@ internal data class IosV3TraceSnapshot(
     /** The pieces the block's own state draws, `sig,wifi,bat` order (`-` before any state). */
     val pieces: String,
     val creations: Int,
-    val reasserts: Int
+    val reasserts: Int,
+    /** The attached row's width, or `-1` when no row is attached. */
+    val rowWidth: Int,
+    /** The attached header root's own alpha, or `-1` when unknown. */
+    val headerAlpha: Float,
+    /** Alpha product from the block's parent up to the attached root, or `-1` when unknown. */
+    val ancestorAlpha: Float
 )
+
+/**
+ * The observable row geometry of one real attach: the row width before the block was adopted/held,
+ * the width after the layout, and whether the block stayed inside the row. Pure and read-only so both
+ * the engine log and the real-layout harness assert the same numbers.
+ */
+internal data class IosV3RowCheck(
+    val rowWidthBefore: Int,
+    val rowWidthAfter: Int,
+    val blockWidth: Int,
+    val inside: Boolean
+) {
+    fun line(surface: IosV3Surface): String =
+        "v3 row: surface=${surface.name.lowercase()} rowWidthBefore=$rowWidthBefore " +
+            "rowWidthAfter=$rowWidthAfter blockWidth=$blockWidth " +
+            "inside=${if (inside) "yes" else "no"}"
+}
+
+/** Reads the real laid-out bounds without mutating the tree (called once per attach). */
+internal object IosV3RowProof {
+    fun check(row: ViewGroup, block: View, rowWidthBefore: Int): IosV3RowCheck {
+        val rowWidthAfter = row.width
+        val blockWidth = block.width
+        val inside = block.left >= 0 && block.right <= rowWidthAfter &&
+            block.top >= 0 && block.bottom <= row.height
+        return IosV3RowCheck(rowWidthBefore, rowWidthAfter, blockWidth, inside)
+    }
+}
 
 /** Closed outcome of an [IosV3Engine.attach] call. */
 internal sealed class AttachResult {
@@ -492,6 +526,8 @@ internal class IosV3Engine(
     internal fun traceSnapshot(): IosV3TraceSnapshot {
         val block = view
         val node = attachedNode?.view
+        val row = attachedNode?.row
+        val root = attachedRoot
         val ignoredSlots = hideRoutesSnapshot
             .filterValues { it == "ignored_slots" }
             .keys
@@ -514,8 +550,35 @@ internal class IosV3Engine(
             // report instead of looking like a rendering bug.
             pieces = lastState?.piecesMask() ?: "-",
             creations = creations,
-            reasserts = (lifecycle?.reassertCount(surface) ?: 0) + (hider?.reasserts() ?: 0)
+            reasserts = (lifecycle?.reassertCount(surface) ?: 0) + (hider?.reasserts() ?: 0),
+            rowWidth = row?.width ?: -1,
+            headerAlpha = root?.alpha ?: -1f,
+            ancestorAlpha = ancestorAlpha(block, root)
         )
+    }
+
+    /**
+     * Read-only alpha product from the block's parent up to [root]. Returns `0` when any node on that
+     * path is not VISIBLE or has alpha <= 0, and `-1` when the path is unknown (no block/parent/root,
+     * or [root] is not an ancestor). No view is touched or allocated.
+     */
+    private fun ancestorAlpha(block: View?, root: ViewGroup?): Float {
+        if (block == null || root == null) return -1f
+        var node: View? = block.parent as? View ?: return -1f
+        var alpha = 1f
+        var reachedRoot = false
+        while (node != null) {
+            if (node.visibility != View.VISIBLE) return 0f
+            val value = node.alpha
+            if (!value.isFinite() || value <= 0f) return 0f
+            alpha *= value.coerceIn(0f, 1f)
+            if (node === root) {
+                reachedRoot = true
+                break
+            }
+            node = node.parent as? View
+        }
+        return if (reachedRoot) alpha.coerceIn(0f, 1f) else -1f
     }
 
     /**
@@ -699,6 +762,9 @@ internal class IosV3Engine(
         lastMetrics = metrics
         layoutConfig = config
 
+        // R31e: the row width before the block is adopted/held. A real attach must leave the block as a
+        // measured child and the row stock-equivalent, never a row narrower than the block.
+        val rowWidthBefore = node.row.width
         val adoption = lifecycle().adopt(surface, parent, node)
         val block: View
         val baseProof: IosV3ProofData
@@ -754,6 +820,8 @@ internal class IosV3Engine(
             tintSourceSnapshot
         )
         lastProof?.let { emitProof(it) }
+        // R31e: one read-only proof line per real attach, emitted after the row has laid the block out.
+        RowProofOnce(surface, node.row, block, rowWidthBefore, attachGeneration).install()
         return AttachResult.Attached
     }
 
@@ -803,6 +871,65 @@ internal class IosV3Engine(
 
     /** Test-only: the source owns exactly the listener [start] registered, and none after [stop]. */
     internal fun listenerCountForTest(): Int = source?.listenerCount ?: 0
+
+    /**
+     * R31e: one-shot row observer. A real layout change or a posted early probe emits the geometry
+     * once, removes itself, and never mutates the tree; a probe that runs before the block is measured
+     * leaves the layout listener in place for the real pass.
+     */
+    private inner class RowProofOnce(
+        private val surface: IosV3Surface,
+        private val row: ViewGroup,
+        private val block: View,
+        private val rowWidthBefore: Int,
+        private val generation: Int
+    ) : Runnable {
+
+        private val lock = Any()
+        private var emitted = false
+        private val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            emit(requireMeasured = false)
+        }
+
+        fun install() {
+            runCatching { row.addOnLayoutChangeListener(listener) }
+            runCatching { row.post(this) }
+        }
+
+        override fun run() = emit(requireMeasured = true)
+
+        private fun emit(requireMeasured: Boolean) {
+            if (requireMeasured && (block.width <= 0 || block.height <= 0)) return
+            synchronized(lock) {
+                if (emitted) return
+                emitted = true
+            }
+            runCatching { row.removeOnLayoutChangeListener(listener) }
+            runCatching { row.removeCallbacks(this) }
+            emitRowProof(surface, row, block, rowWidthBefore, generation)
+        }
+    }
+
+    /**
+     * Reads the final row/block bounds once and logs the `v3 row:` proof. It is deliberately
+     * read-only: a block that ends up outside the row is reported with a warning and the existing
+     * fail-safe path is left alone.
+     */
+    @Synchronized
+    private fun emitRowProof(
+        surface: IosV3Surface,
+        row: ViewGroup,
+        block: View,
+        rowWidthBefore: Int,
+        generation: Int
+    ) {
+        if (generation != attachGeneration || !attached) return
+        val target = if (block.parent === row) block else view ?: return
+        val check = IosV3RowProof.check(row, target, rowWidthBefore)
+        val line = check.line(surface)
+        L.i(line)
+        if (!check.inside) L.w(line)
+    }
 
     @Synchronized
     private fun onState(state: IosV3BlockState) {

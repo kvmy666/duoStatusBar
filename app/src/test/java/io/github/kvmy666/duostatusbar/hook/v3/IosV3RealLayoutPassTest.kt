@@ -25,6 +25,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import kotlin.math.abs
 
 /**
  * R31b fix 3: a real layout-pass harness for the battery hold, not a synthetic measure call.
@@ -161,6 +162,22 @@ class IosV3RealLayoutPassTest {
         for (sizing in BatterySizing.values()) {
             runVariantParent(sizing, CYCLES)
         }
+    }
+
+    /**
+     * R31e: the QS-root row must keep stock-equivalent geometry after the production block replaces the
+     * held battery. The row is measured as a `wrap_content` header (`quick_qs_status_icons`), so its
+     * width comes from its children: a held battery must not collapse the row below the block, which is
+     * what made the OOS slide target degenerate on the phone.
+     */
+    @Test
+    fun qsRootRowWidthMatchesBlockWidthFixed() {
+        assertQsRootRowKeepsBlockWidth(BatterySizing.FIXED)
+    }
+
+    @Test
+    fun qsRootRowWidthMatchesBlockWidthMatchConstraint() {
+        assertQsRootRowKeepsBlockWidth(BatterySizing.MATCH_CONSTRAINT)
     }
 
     /**
@@ -379,6 +396,38 @@ class IosV3RealLayoutPassTest {
         assertEquals("$label: hold empty after teardown", 0, hold.heldCount())
     }
 
+    private fun assertQsRootRowKeepsBlockWidth(sizing: BatterySizing) {
+        val label = "qs-root-${sizing.label}"
+        val shape = qsConstraintShape(sizing, Ids.QUICK_QS_STATUS_ICONS)
+        val row = shape.parent
+        val battery = shape.battery
+        val hold = IosV3BatteryHold()
+
+        // A stock baseline first, then the same hold + production insert the engine performs.
+        wrapLayoutPass(row)
+        val rowWidthBefore = row.width
+        hold.hold(battery)
+        val block = productionBlock()
+        val inserted = IosV3Inserter.insert(row, battery, block)
+        assertTrue(
+            "$label: the production inserter must place the block: ${inserted.reason}",
+            inserted.inserted
+        )
+
+        wrapLayoutPass(row)
+        val check = IosV3RowProof.check(row, block, rowWidthBefore)
+        val proof = check.line(IosV3Surface.QS)
+        assertTrue("$label: block must stay inside the row: $proof", check.inside)
+        assertTrue(
+            "$label: rowWidthAfter must track blockWidth within 5 px: $proof",
+            abs(check.rowWidthAfter - check.blockWidth) <= 5
+        )
+        assertTrue("$label: the block must have a real measured width: $proof", check.blockWidth > 0)
+        assertTrue("$label: proof must say inside=yes: $proof", proof.contains("inside=yes"))
+
+        hold.releaseAll()
+    }
+
     private fun runParent(name: String, cycles: Int, build: () -> Shape) {
         for (cycle in 1..cycles) {
             val shape = build()
@@ -522,8 +571,11 @@ class IosV3RealLayoutPassTest {
 
     // ---- real parent shapes -----------------------------------------------------------------------
 
-    private fun qsConstraintShape(sizing: BatterySizing = BatterySizing.FIXED): Shape {
-        val parent = ConstraintLayout(context).apply { id = Ids.QS_ROW }
+    private fun qsConstraintShape(
+        sizing: BatterySizing = BatterySizing.FIXED,
+        rowId: Int = Ids.QS_ROW
+    ): Shape {
+        val parent = ConstraintLayout(context).apply { id = rowId }
         // The QS battery node keeps the real `batteryRemainingIcon` id. It is a ZeroAwareView (a
         // ViewGroup stand-in, not literally a TextView) so the forced-failure child can live in the
         // battery subtree; it is constrained and end-aligned exactly like the real QS row.
@@ -658,6 +710,34 @@ class IosV3RealLayoutPassTest {
         }
     }
 
+    /**
+     * Measures the row itself as a `wrap_content` header, then lays it out at its own measured size.
+     * That is the production `quick_qs_status_icons` contract: its width is its children, not a fixed
+     * 1080 px window.
+     */
+    private fun wrapLayoutPass(row: View) {
+        row.measure(
+            View.MeasureSpec.makeMeasureSpec(ROW_WIDTH, View.MeasureSpec.AT_MOST),
+            exactly(ROW_HEIGHT)
+        )
+        row.layout(0, 0, row.measuredWidth, row.measuredHeight)
+        val width = row.measuredWidth
+        val height = row.measuredHeight
+        if (width > 0 && height > 0) {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                row.draw(Canvas(bitmap))
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    /** The production measured block size; the inserter is the same production primitive the engine uses. */
+    private fun productionBlock(): View = View(context).apply {
+        layoutParams = ViewGroup.LayoutParams(BLOCK_WIDTH, BLOCK_HEIGHT)
+    }
+
     private fun exactly(size: Int): Int =
         View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
 
@@ -706,6 +786,7 @@ class IosV3RealLayoutPassTest {
         const val BATTERY = 0x7f0b0006
         const val BATTERY_ICON = 0x7f0b0007
         const val WIFI = 0x7f0b0008
+        const val QUICK_QS_STATUS_ICONS = 0x7f0b0009
     }
 
     private companion object {
@@ -714,6 +795,8 @@ class IosV3RealLayoutPassTest {
         const val ROW_HEIGHT = 200
         const val BATTERY_WIDTH = 86
         const val BATTERY_HEIGHT = 56
+        const val BLOCK_WIDTH = 230
+        const val BLOCK_HEIGHT = 56
         const val SIBLING_WIDTH = 40
         const val BLOCK_TAG = "ios_v3_real_layout_block"
     }

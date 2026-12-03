@@ -35,11 +35,14 @@ class PullTraceTest {
         ignored: String = "qs",
         pieces: String = "sig,wifi,bat",
         creations: Int = 1,
-        reasserts: Int = 0
+        reasserts: Int = 0,
+        rowWidth: Int = 228,
+        headerAlpha: Float = 1f,
+        ancestorAlpha: Float = 1f
     ) {
         PullTrace.frame(
             surface, fraction, blockVisible, blockAlpha, bounds, held, ignored, pieces,
-            creations, reasserts
+            creations, reasserts, rowWidth, headerAlpha, ancestorAlpha
         )
     }
 
@@ -66,16 +69,27 @@ class PullTraceTest {
             ignoredSlots = "   ",
             pieces = "sig,wifi,bat",
             creations = 3,
-            reasserts = 4
+            reasserts = 4,
+            rowWidth = 229,
+            headerAlpha = 0.5f,
+            ancestorAlpha = 0.25f
         )
         assertEquals(
             listOf(
                 "v3 trace: t=+1234ms surface=home slot fraction=1.000 block=visible " +
                     "alpha=0.00 bounds=0,0,10 10 heldVisible=2 ignored=- pieces=sig,wifi,bat " +
-                    "creations=3 reasserts=4"
+                    "creations=3 reasserts=4 rowWidth=229 headerAlpha=0.500 ancAlpha=0.250"
             ),
             PullTrace.dumpLines()
         )
+    }
+
+    @Test
+    fun `unknown row width and alphas format as minus one`() {
+        PullTrace.enabled = true
+        record(rowWidth = -1, headerAlpha = -1f, ancestorAlpha = -1f)
+        val line = PullTrace.dumpLines().single()
+        assertTrue(line, line.contains("rowWidth=-1 headerAlpha=-1 ancAlpha=-1"))
     }
 
     @Test

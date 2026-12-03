@@ -1450,10 +1450,17 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      * before the IOS key starts the runtime (the runtime's `start()` runs the first attach). Beta-off
      * and Duo-only processes never see this hook. The install is idempotent, so a later v3 re-entry
      * reuses the one hook; the callback is a no-op while the runtime is stopped.
+     *
+     * R31e fix 1: the watcher classifies the born view by structure (`shade`/`qs`/none). The line is
+     * proof that the collapsed simple-QS battery routed to the shade surface; the attach itself is the
+     * one full idempotent pass, which keeps one block per row.
      */
     private fun installV3BirthWatcher() {
         L.guard("DuoHook v3 birth watcher") {
-            IosV3BirthWatcher.install(lp.classLoader) { v3Attach() }
+            IosV3BirthWatcher.install(lp.classLoader) { surface ->
+                L.i("v3 birth: surface=${surface?.name?.lowercase(java.util.Locale.ROOT) ?: "none"}")
+                v3Attach()
+            }
         }
     }
 

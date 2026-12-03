@@ -24,6 +24,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * reference after the post. The callback is supplied by the hook (`v3Attach`), which is a no-op while
  * the v3 runtime is stopped.
  *
+ * R31e fix 1: the callback also receives the surface the born view structurally belongs to. A battery or
+ * header under the simple-QS shade path (`isShadeCopy`) is SHADE; one under the QS-root path
+ * (`isQsPath`) is QS; anything else (home/keyguard/split) is null and still triggers the full pass. The
+ * classification is structural ancestry only, never a shown/alpha check: the collapsed shade header is
+ * INVISIBLE at birth (`phone-r31d/dump.txt:11433`).
+ *
  * Evidence for the measured ids (`phone-r31c/m.txt:3300`, `report/x2/diagnostics-dump.txt`,
  * `oox-shade-open.txt`):
  * `qs_frame > OplusQSSimpleHeader#simple_qs_footer > simple_qs_container > header_container >
@@ -68,13 +74,13 @@ internal object IosV3BirthWatcher {
     private val installed = AtomicBoolean(false)
 
     @Volatile
-    private var onBirth: (() -> Unit)? = null
+    private var onBirth: ((IosV3Surface?) -> Unit)? = null
 
     /**
      * Installs the single `View.onAttachedToWindow` after-hook. Fail-silent: a missing/hookless method
      * logs one `L.w` and leaves the module exactly as it was.
      */
-    fun install(classLoader: ClassLoader, onBirth: () -> Unit) {
+    fun install(classLoader: ClassLoader, onBirth: (IosV3Surface?) -> Unit) {
         this.onBirth = onBirth
         if (!installed.compareAndSet(false, true)) return
         try {
@@ -130,13 +136,26 @@ internal object IosV3BirthWatcher {
             pending.set(false)
             return true
         }
+        // Classify now, while the tree is known; the posted runnable captures only the enum.
+        val surface = surfaceFor(view)
         val runnable = Runnable {
             // Release the burst before invoking, so a callback that attaches a new view can be seen.
             pending.set(false)
-            runCatching { callback() }
+            runCatching { callback(surface) }
         }
         post(view, runnable)
         return true
+    }
+
+    /**
+     * R31e fix 1: the surface a born view structurally belongs to, by ancestry only (never shown/alpha).
+     * A simple-QS shade copy (including its battery/header) routes SHADE; a QS-root path routes QS;
+     * everything else is null and still triggers the full idempotent attach pass.
+     */
+    internal fun surfaceFor(view: View): IosV3Surface? = when {
+        IosV3QuickQsLocator.isShadeCopy(view) -> IosV3Surface.SHADE
+        IosV3QuickQsLocator.isQsPath(view) -> IosV3Surface.QS
+        else -> null
     }
 
     private fun matches(view: View): Boolean {

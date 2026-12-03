@@ -362,6 +362,14 @@ internal object IosV3HeaderShape {
 
     const val SPLIT_SHADE_ID = "split_shade_status_bar"
 
+    /**
+     * The measured OOS16 shade header frame: the live simple-QS copy sits under
+     * `qs_frame > OplusQSSimpleHeader#simple_qs_footer` (`phone-r31d/dump.txt:11432-11433`). A
+     * simple-QS header outside this frame (the older `phone-v3c` tree, where it hangs directly under
+     * `notification_panel`) is not the live shade row.
+     */
+    const val SHADE_FRAME_ID = "qs_frame"
+
     const val QUICK_QS_STATUS_ICONS_ID = "quick_qs_status_icons"
     val QS_CONTAINER_IDS = setOf(QUICK_QS_STATUS_ICONS_ID, "quick_settings_container")
 
@@ -420,16 +428,20 @@ internal object IosV3HeaderLocator {
     private const val HEADER_WALK_LIMIT = 24
 
     /**
-     * R31 fix 2/3 / review fix 3, corrected by R31c item 3: the shade row. [preferred] (the captured
-     * shade header) is used only when it holds a battery outside QS and is not the keyguard row;
-     * otherwise the window is searched for a distinct shade battery.
+     * R31 fix 2/3 / review fix 3, corrected by R31c item 3 and R31e item 1: the shade row. [preferred]
+     * (the captured shade header) is used only when it holds a battery outside QS and is not the
+     * keyguard row; otherwise the window is searched for a distinct shade battery.
      *
      * R31c fix 3: the shared rule is a real **same-instance** row only. If [preferred] is exactly the
      * instance [IosV3QuickQsLocator.find] resolves for the QS surface, that one row is shared. A
      * captured header on the simple-QS path keeps its own `quick_qs_status_icons`
-     * (`phone-r31b/open1-dump.txt:11327,11345`). Otherwise the window is searched for the shown simple-QS
-     * copy; when QS is open that copy is INVISIBLE/alpha 0 (`open2-dump.txt:10486,10504`) and no shade
-     * block is created. The QS root is never used as a shade fallback.
+     * (`phone-r31b/open1-dump.txt:11327,11345`).
+     *
+     * R31e fix 1: do not require the simple-QS copy to be shown. The collapsed OOS16 shade header is
+     * INVISIBLE at birth (`phone-r31d/dump.txt:11433`) yet its own row and battery are laid out, so the
+     * row is attached while hidden. The window-wide hidden fallback is limited to the measured shade
+     * frame (`qs_frame`, `:11432`) and is skipped while the QS surface is the shown one (QS open keeps
+     * its own single row). The QS root is never used as a shade fallback.
      */
     fun shadeRoot(
         preferred: View?,
@@ -451,11 +463,11 @@ internal object IosV3HeaderLocator {
             findBattery(preferredGroup) != null
         ) {
             val own = IosV3QuickQsLocator.find(preferredGroup, quickQsId, excludeKeyguard)
-            // The captured copy is only a live shade row while it is actually shown; with QS open the
-            // simple header is INVISIBLE and its quick QS alpha 0 (open2-dump.txt:10486,10504), so the
-            // search falls through to the window (and then to null) instead of attaching a hidden row.
-            if (own != null && IosV3QuickQsLocator.isShown(own)) return own
-            if (own == null && IosV3QuickQsLocator.isShown(preferredGroup)) return preferredGroup
+            // R31e fix 1: the captured simple-QS header is the shade row even while INVISIBLE/alpha 0
+            // (collapsed birth). The search is scoped to the captured copy, so it can never return the
+            // QS-root instance from another subtree.
+            if (own != null) return own
+            return preferredGroup
         }
 
         // A captured header with its own battery that is neither the simple-QS copy nor part of the QS
@@ -470,6 +482,17 @@ internal object IosV3HeaderLocator {
 
         // The shown simple-QS copy in the window is the shade's own row when the shade is open.
         IosV3QuickQsLocator.findShownShadeCopy(root, quickQsId, excludeKeyguard)?.let { return it }
+
+        // R31e fix 1: collapsed birth. The hidden simple-QS copy is the shade row, but only under the
+        // measured shade frame and only while QS is not the shown surface. This attaches the row while
+        // the header is INVISIBLE (`phone-r31d/dump.txt:11433`) and keeps QS-open at its own block.
+        val qsShown = qs != null && IosV3QuickQsLocator.isShown(qs)
+        if (!qsShown) {
+            val hiddenCopy = IosV3QuickQsLocator.findShadeCopy(root, quickQsId, excludeKeyguard)
+            if (hiddenCopy != null && IosV3QuickQsLocator.isUnderShadeFrame(hiddenCopy)) {
+                return hiddenCopy
+            }
+        }
 
         // A distinct shade battery outside QS (AOSP split_shade_status_bar) is the last structural row.
         val battery = findBatteryOutsideQs(root, excludeKeyguard)
@@ -620,6 +643,24 @@ internal object IosV3QuickQsLocator {
             .maxWithOrNull(compareBy<ViewGroup>({ score(it) }, { area(it) }))
     }
 
+    /**
+     * R31e fix 1: the live simple-QS row by ancestry, even while its header is INVISIBLE/alpha 0.
+     * The collapsed OOS16 shade header is not shown at birth (`phone-r31d/dump.txt:11433` is `I` while
+     * its `quick_qs_status_icons` and battery are laid out), so the shade surface must be able to
+     * resolve it hidden. Contrast [findShownShadeCopy], which keeps the shown-only rule.
+     */
+    fun findShadeCopy(root: View, quickQsId: Int, exclude: View? = null): ViewGroup? {
+        val candidates = ArrayList<ViewGroup>(4)
+        collect(root, quickQsId, exclude, candidates)
+        return candidates
+            .filter { isShadeCopy(it) }
+            .maxWithOrNull(compareBy<ViewGroup>({ score(it) }, { area(it) }))
+    }
+
+    /** True when [view] sits under the measured shade frame (`qs_frame`), not another container. */
+    internal fun isUnderShadeFrame(view: View): Boolean =
+        chainMatches(view) { _, id -> id == IosV3HeaderShape.SHADE_FRAME_ID }
+
     private inline fun chainMatches(view: View, match: (String, String) -> Boolean): Boolean {
         var node: View? = view
         var depth = 0
@@ -762,11 +803,12 @@ internal data class IosV3InsertResult(
  *
  * Two structural exceptions, each with its own reason token:
  *
- * - `ConstraintLayout` rows do not lay out an unconstrained child, so the params come from
- *   `generateDefaultLayoutParams()` and `endToEnd`/`topToTop`/`bottomToBottom` are set to PARENT (0)
- *   by reflection (with `endToEndOf` as a guarded fallback); there is no compile-time
- *   `androidx.constraintlayout` dependency. Reflection failure is guarded (`constrained=false`) and the
- *   block is still added.
+ * - `ConstraintLayout` rows do not lay out an unconstrained child, so the params are copied from the
+ *   battery and then pinned to the parent (`startToStart`/`endToEnd`/`topToTop`/`bottomToBottom` = PARENT,
+ *   conflicting anchors cleared to -1) by reflection; there is no compile-time
+ *   `androidx.constraintlayout` dependency. A reflection miss is guarded (`constrained=true`) and the
+ *   block is still added. This keeps the block inside the row so the row's wrap_content includes it
+ *   (R31e fix 2).
  * - Custom `onLayout` containers that do not measure foreign children (Xiaomi
  *   `MiuiStatusBatteryContainer` shape, R28 risk 1) are detected after a real layout pass by
  *   `block.width<=0 || block.height<=0`; the block moves once to the nearest standard ancestor row with
@@ -921,12 +963,14 @@ internal object IosV3Inserter {
             val copied = copyBatteryParams(parent, battery)
             if (copied != null && hasConstraintFields(copied)) {
                 copyBlockSize(block, copied)
+                pinInsideParent(copied, block)
                 return copied to true
             }
             val fallback = constraintParams(parent)
             L.i("v3 constraints=parent_fallback parent=${IosV3Identity.of(parent)}")
             if (fallback != null) {
                 copyBlockSize(block, fallback)
+                pinInsideParent(fallback, block)
                 return fallback to true
             }
         }
@@ -966,6 +1010,65 @@ internal object IosV3Inserter {
         if (own != null) {
             target.width = own.width
             target.height = own.height
+        }
+    }
+
+    /**
+     * R31e fix 2: pin the block to the row's parent bounds so the ConstraintLayout counts it in the
+     * row's own measured size. The copied battery anchors are degenerate on OOS (the held battery is
+     * laid out at the row edge / 0x0), which let the block hang outside the row (`-220..10`) and the
+     * row collapse to 9 px (`phone-r31d/dump.txt:10562`). The block's measured width/height stay as the
+     * engine set them.
+     *
+     * The copied battery margins/bias are cleared as well: a margin would make the wrapped row
+     * `block.width + margins` wide, and a copied bias would offset a fixed-size block inside the row.
+     * The battery and row params are never mutated. The field names are the androidx constraint names,
+     * reached by reflection; a miss logs once and leaves the copied params untouched so the block is
+     * still added (fail silent).
+     */
+    private fun pinInsideParent(params: ViewGroup.LayoutParams, block: View) {
+        val type = params.javaClass
+        val legacyAnchors = arrayOf("leftToLeft", "leftToRight", "rightToLeft", "rightToRight")
+        val marginFields = arrayOf("leftMargin", "rightMargin", "topMargin", "bottomMargin")
+        val biasFields = arrayOf("horizontalBias", "verticalBias")
+        // Resolve the start anchor: the androidx `startToStart`, a vendor `startToStartOf`, or the
+        // legacy `leftToLeft` field. If none can be set the copied params cannot be pinned; leave them
+        // untouched (guarded, fail silent).
+        val start = sequenceOf(PARENT_ANCHORS.first(), "startToStartOf", "leftToLeft")
+            .mapNotNull { runCatching { type.getField(it) }.getOrNull() }
+            .firstOrNull()
+        if (start == null || !runCatching { start.setInt(params, PARENT) }.isSuccess) {
+            L.w(
+                "v3 constraints=reflection_unavailable params=${type.name} " +
+                    "block=${IosV3Identity.of(block)}"
+            )
+            return
+        }
+        for (name in PARENT_ANCHORS.drop(1)) {
+            val field = runCatching { type.getField(name) }.getOrNull() ?: continue
+            runCatching { field.setInt(params, PARENT) }
+        }
+        for (name in CONFLICT_ANCHORS) {
+            val field = runCatching { type.getField(name) }.getOrNull() ?: continue
+            runCatching { field.setInt(params, UNSET) }
+        }
+        // The legacy left/right anchors can override the resolved start/end on some forks; clear them
+        // unless the legacy field is the one that carries the start anchor.
+        for (name in legacyAnchors) {
+            if (name == start.name) continue
+            val field = runCatching { type.getField(name) }.getOrNull() ?: continue
+            runCatching { field.setInt(params, UNSET) }
+        }
+        // Copied battery margins would make the wrapped row `block.width + margins` wide; zero them so
+        // the row equals the block. Only the copied params are touched.
+        for (name in marginFields) {
+            val field = runCatching { type.getField(name) }.getOrNull() ?: continue
+            runCatching { field.setInt(params, 0) }
+        }
+        // A copied battery bias would offset a fixed-size block; center it inside the wrapped row.
+        for (name in biasFields) {
+            val field = runCatching { type.getField(name) }.getOrNull() ?: continue
+            runCatching { field.setFloat(params, 0.5f) }
         }
     }
 
@@ -1017,6 +1120,13 @@ internal object IosV3Inserter {
     }
 
     private const val PARENT = 0
+    private const val UNSET = -1
+    private val PARENT_ANCHORS =
+        arrayOf("startToStart", "endToEnd", "topToTop", "bottomToBottom")
+    private val CONFLICT_ANCHORS = arrayOf(
+        "startToEnd", "endToStart", "topToBottom", "bottomToTop",
+        "baselineToBaseline", "circleConstraint"
+    )
     private val STANDARD_ROW_SUFFIXES =
         listOf("FrameLayout", "LinearLayout", "RelativeLayout", "GridLayout")
 }

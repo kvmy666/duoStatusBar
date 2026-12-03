@@ -33,6 +33,7 @@ internal open class AttachedFrameLayout(context: Context) : FrameLayout(context)
 
 private const val QUICK_QS_FIXTURE_ID = 0x7f0a0b64
 private const val KEYGUARD_HEADER_FIXTURE_ID = 0x7f0a06d1
+private const val QS_FRAME_FIXTURE_ID = 0x7f0a0b2d
 
 /**
  * A row whose `onLayout` ignores child margins, like the vendor `EndSideContentLayout` that only lays
@@ -147,6 +148,17 @@ class IosV3HeaderPlacementTest {
             NamedResources(
                 context.resources,
                 mapOf(QUICK_QS_FIXTURE_ID to "quick_qs_status_icons")
+            )
+        )
+    }
+
+    /** R31e: the measured shade frame id answers `qs_frame` so the hidden-shade path is exercised. */
+    private val shadeFrameContext: Context by lazy {
+        FixedResourcesContext(
+            context,
+            NamedResources(
+                context.resources,
+                mapOf(QS_FRAME_FIXTURE_ID to "qs_frame")
             )
         )
     }
@@ -357,10 +369,12 @@ class IosV3HeaderPlacementTest {
         )
     }
 
-    // R31c item 3: QS open. The simple header is INVISIBLE and its quick QS alpha 0.0
-    // (open2-dump.txt:10486,10504), so the shade surface is stock while QS keeps its own row.
+    // R31c item 3 / R31e fix 1: QS open. The simple header is INVISIBLE and its quick QS alpha 0.0
+    // (open2-dump.txt:10486,10504) and the QS surface is shown, so the window-wide shade search stays
+    // stock. A *captured* simple-QS header, however, is the shade row even while hidden: the row is
+    // attached at birth and never waits for isShown (R31e root cause 1).
     @Test
-    fun `qs open hides the simple copy so the shade surface stays stock`() {
+    fun `qs open leaves the shade stock but a captured hidden simple header is still the shade row`() {
         val window = FrameLayout(context)
         val qs = qsPath(window, alpha = 1f, rootVisibility = View.VISIBLE)
         val simple = simplePath(window, visible = false, quickAlpha = 0f)
@@ -378,8 +392,58 @@ class IosV3HeaderPlacementTest {
         )
 
         assertSame("QS keeps its own row", qs.quick, qsRoot)
-        assertNull("the hidden simple copy is not a shade row", shade)
-        assertNull("a captured hidden simple header is not a shade row", capturedHidden)
+        assertNull("the hidden simple copy is not a window-wide shade row while QS is shown", shade)
+        assertSame(
+            "a captured hidden simple header still owns its shade row",
+            simple.quick,
+            capturedHidden
+        )
+    }
+
+    // R31e fix 1: the collapsed birth. The simple-QS header is INVISIBLE and its row alpha 0, and QS
+    // is not the shown surface, so the window-wide search takes the hidden copy under the measured
+    // shade frame `qs_frame` (phone-r31d/dump.txt:11432-11433). This is the row that was refused by
+    // the old `isShown(own)` requirement.
+    @Test
+    fun `a collapsed hidden simple copy under qs_frame is the shade row`() {
+        val window = FrameLayout(context)
+        val qs = qsPath(window, alpha = 0f, rootVisibility = View.INVISIBLE)
+        val simple = simplePath(window, visible = false, quickAlpha = 0f)
+        window.removeView(simple.root)
+        val frame = AttachedFrameLayout(shadeFrameContext).apply { id = QS_FRAME_FIXTURE_ID }
+        frame.addView(simple.root)
+        window.addView(frame)
+        layout(simple.quick, 294, 101)
+
+        val shade = IosV3HeaderLocator.shadeRoot(
+            preferred = qs.quick.parent as ViewGroup,
+            window = window,
+            quickQsId = QUICK_QS_FIXTURE_ID
+        )
+
+        assertSame("the hidden simple copy under qs_frame is the shade row", simple.quick, shade)
+        assertFalse(
+            "the collapsed shade row is not the QS row",
+            IosV3QuickQsLocator.identity(shade) == IosV3QuickQsLocator.identity(qs.quick)
+        )
+    }
+
+    // R31e fix 1 evidence boundary: the older phone-v3c tree has the simple header directly under
+    // `notification_panel`, outside `qs_frame`. That copy is not the live collapsed shade row; the
+    // window-wide hidden search must not attach it (v3c stays QS-only).
+    @Test
+    fun `a hidden simple copy outside qs_frame is not the window wide shade row`() {
+        val window = FrameLayout(context)
+        val qs = qsPath(window, alpha = 0f, rootVisibility = View.INVISIBLE)
+        simplePath(window, visible = false, quickAlpha = 0f)
+
+        val shade = IosV3HeaderLocator.shadeRoot(
+            preferred = qs.quick.parent as ViewGroup,
+            window = window,
+            quickQsId = QUICK_QS_FIXTURE_ID
+        )
+
+        assertNull("a copy outside the measured shade frame is not attached", shade)
     }
 
     // R31c item 3: the captured header is the simple-QS shade copy. It keeps its own quick QS row

@@ -385,7 +385,10 @@ internal class IosV3Runtime(
             ignoredSlots = snapshot.ignoredSlots,
             pieces = snapshot.pieces,
             creations = snapshot.creations,
-            reasserts = snapshot.reasserts
+            reasserts = snapshot.reasserts,
+            rowWidth = snapshot.rowWidth,
+            headerAlpha = snapshot.headerAlpha,
+            ancestorAlpha = snapshot.ancestorAlpha
         )
     }
 

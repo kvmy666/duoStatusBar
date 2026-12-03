@@ -24,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.jvm.functions.Function0
 import kotlin.jvm.functions.Function2
+import kotlin.math.abs
 
 /**
  * R31b fix 3: the same real layout-pass harness as IosV3RealLayoutPassTest, executed on the emulator.
@@ -140,6 +141,21 @@ class IosV3RealLayoutPassInstrumentedTest {
         for (sizing in BatterySizing.values()) {
             runVariantParent(sizing, CYCLES)
         }
+    }
+
+    /**
+     * R31e: the QS-root row must keep stock-equivalent geometry after the production block replaces the
+     * held battery. The same `wrap_content` row measurement as the Robolectric harness is used, so the
+     * OOS slide target cannot collapse to the held battery's 0x0.
+     */
+    @Test
+    fun qsRootRowWidthMatchesBlockWidthFixed() {
+        assertQsRootRowKeepsBlockWidth(BatterySizing.FIXED)
+    }
+
+    @Test
+    fun qsRootRowWidthMatchesBlockWidthMatchConstraint() {
+        assertQsRootRowKeepsBlockWidth(BatterySizing.MATCH_CONSTRAINT)
     }
 
     /** The honest pre-fix guard: without the measure identity, a held ConstraintLayout battery stays big. */
@@ -428,6 +444,58 @@ class IosV3RealLayoutPassInstrumentedTest {
         }
     }
 
+    private fun assertQsRootRowKeepsBlockWidth(sizing: BatterySizing) {
+        val label = "qs-root-${sizing.label}"
+        var error: Throwable? = null
+        instrumentation.runOnMainSync {
+            var hold: Any? = null
+            try {
+                V3.resetForTest()
+                val shape = qsConstraintShape(sizing, Ids.QUICK_QS_STATUS_ICONS)
+                val row = shape.parent
+                val battery = shape.battery
+
+                // A stock baseline first, then the same hold + production insert the engine performs.
+                wrapLayoutPass(row)
+                val rowWidthBefore = row.width
+                hold = V3.newHold()
+                V3.hold(hold, battery)
+                val block = productionBlock()
+                assertTrue(
+                    "$label: the production inserter must place the block",
+                    V3.insert(row, battery, block)
+                )
+
+                wrapLayoutPass(row)
+                val rowWidthAfter = row.width
+                val blockWidth = block.width
+                val inside = block.left >= 0 && block.right <= rowWidthAfter &&
+                    block.top >= 0 && block.bottom <= row.height
+                val proof = "v3 row: surface=qs rowWidthBefore=$rowWidthBefore " +
+                    "rowWidthAfter=$rowWidthAfter blockWidth=$blockWidth " +
+                    "inside=${if (inside) "yes" else "no"}"
+                assertTrue("$label: block must stay inside the row: $proof", inside)
+                assertTrue(
+                    "$label: rowWidthAfter must track blockWidth within 5 px: $proof",
+                    abs(rowWidthAfter - blockWidth) <= 5
+                )
+                assertTrue("$label: the block must have a real measured width: $proof", blockWidth > 0)
+                assertTrue("$label: proof must say inside=yes: $proof", proof.contains("inside=yes"))
+            } catch (t: Throwable) {
+                error = t
+            } finally {
+                val h = hold
+                if (h != null) V3.releaseAll(h)
+            }
+        }
+        if (error != null) {
+            throw AssertionError(
+                "$label threw ${error!!.javaClass.name}: ${error!!.message}",
+                error!!
+            )
+        }
+    }
+
     private fun runParent(name: String, cycles: Int, build: () -> Shape) {
         for (cycle in 1..cycles) {
             lateinit var shape: Shape
@@ -613,8 +681,11 @@ class IosV3RealLayoutPassInstrumentedTest {
 
     // ---- real parent shapes -----------------------------------------------------------------------
 
-    private fun qsConstraintShape(sizing: BatterySizing = BatterySizing.FIXED): Shape {
-        val parent = ConstraintLayout(context).apply { id = Ids.QS_ROW }
+    private fun qsConstraintShape(
+        sizing: BatterySizing = BatterySizing.FIXED,
+        rowId: Int = Ids.QS_ROW
+    ): Shape {
+        val parent = ConstraintLayout(context).apply { id = rowId }
         // The QS battery node keeps the real `batteryRemainingIcon` id. It is a ZeroAwareView (a
         // ViewGroup stand-in, not literally a TextView) so the forced-failure child can live in the
         // battery subtree; it is constrained and end-aligned exactly like the real QS row.
@@ -741,6 +812,34 @@ class IosV3RealLayoutPassInstrumentedTest {
         }
     }
 
+    /**
+     * Measures the row itself as a `wrap_content` header, then lays it out at its own measured size.
+     * That is the production `quick_qs_status_icons` contract: its width is its children, not a fixed
+     * 1080 px window.
+     */
+    private fun wrapLayoutPass(row: View) {
+        row.measure(
+            View.MeasureSpec.makeMeasureSpec(ROW_WIDTH, View.MeasureSpec.AT_MOST),
+            exactly(ROW_HEIGHT)
+        )
+        row.layout(0, 0, row.measuredWidth, row.measuredHeight)
+        val width = row.measuredWidth
+        val height = row.measuredHeight
+        if (width > 0 && height > 0) {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                row.draw(Canvas(bitmap))
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    /** The production measured block size; the inserter is the same production primitive the engine uses. */
+    private fun productionBlock(): View = View(context).apply {
+        layoutParams = ViewGroup.LayoutParams(BLOCK_WIDTH, BLOCK_HEIGHT)
+    }
+
     private fun exactly(size: Int): Int =
         View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
 
@@ -811,6 +910,17 @@ class IosV3RealLayoutPassInstrumentedTest {
             Function2::class.java
         )
 
+        private val inserterClass = Class.forName(PREFIX + "IosV3Inserter")
+        private val inserter = inserterClass.getField("INSTANCE").get(null)
+        private val insertMethod = inserterClass.getMethod(
+            "insert",
+            ViewGroup::class.java,
+            View::class.java,
+            View::class.java
+        )
+        private val insertResultClass = Class.forName(PREFIX + "IosV3InsertResult")
+        private val insertedGetter = insertResultClass.getMethod("getInserted")
+
         fun shouldZero(view: View): Boolean = shouldZeroMethod.invoke(measureGate, view) as Boolean
 
         fun clearMeasureGate() {
@@ -850,6 +960,11 @@ class IosV3RealLayoutPassInstrumentedTest {
             forceInPassMethod.invoke(layoutPass, forced)
         }
 
+        fun insert(row: ViewGroup, battery: View, block: View): Boolean {
+            val result = insertMethod.invoke(inserter, row, battery, block)
+            return insertedGetter.invoke(result) as Boolean
+        }
+
         fun runInPass(op: String, key: String, action: () -> Unit) {
             val function = object : Function0<Unit> {
                 override fun invoke() {
@@ -870,6 +985,7 @@ class IosV3RealLayoutPassInstrumentedTest {
         const val BATTERY = 0x7f0b0006
         const val BATTERY_ICON = 0x7f0b0007
         const val WIFI = 0x7f0b0008
+        const val QUICK_QS_STATUS_ICONS = 0x7f0b0009
     }
 
     private companion object {
@@ -878,6 +994,8 @@ class IosV3RealLayoutPassInstrumentedTest {
         const val ROW_HEIGHT = 200
         const val BATTERY_WIDTH = 86
         const val BATTERY_HEIGHT = 56
+        const val BLOCK_WIDTH = 230
+        const val BLOCK_HEIGHT = 56
         const val SIBLING_WIDTH = 40
         const val BLOCK_TAG = "ios_v3_real_layout_block"
 

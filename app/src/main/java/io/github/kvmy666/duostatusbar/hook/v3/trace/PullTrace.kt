@@ -103,7 +103,10 @@ internal object PullTrace {
         ignoredSlots: String,
         pieces: String,
         creations: Int,
-        reasserts: Int
+        reasserts: Int,
+        rowWidth: Int = -1,
+        headerAlpha: Float = -1f,
+        ancestorAlpha: Float = -1f
     ) {
         if (!recording) return
         val timestampMs: Long
@@ -124,7 +127,10 @@ internal object PullTrace {
             ignoredSlots = ignoredSlots,
             pieces = pieces,
             creations = creations,
-            reasserts = reasserts
+            reasserts = reasserts,
+            rowWidth = rowWidth,
+            headerAlpha = headerAlpha,
+            ancestorAlpha = ancestorAlpha
         )
         beforeAppendForTest?.invoke()
         synchronized(lock) {
@@ -176,7 +182,10 @@ internal object PullTrace {
         ignoredSlots: String,
         pieces: String,
         creations: Int,
-        reasserts: Int
+        reasserts: Int,
+        rowWidth: Int,
+        headerAlpha: Float,
+        ancestorAlpha: Float
     ): String = buildString {
         append("v3 trace: t=+").append(timestampMs).append("ms")
         append(" surface=").append(text(surface))
@@ -189,6 +198,9 @@ internal object PullTrace {
         append(" pieces=").append(text(pieces))
         append(" creations=").append(creations)
         append(" reasserts=").append(reasserts)
+        append(" rowWidth=").append(rowWidth)
+        append(" headerAlpha=").append(alpha(headerAlpha))
+        append(" ancAlpha=").append(alpha(ancestorAlpha))
     }
 
     /** Clamps to 0..1, treats NaN as 0, and formats with a fixed decimal point under [Locale.ROOT]. */
@@ -196,6 +208,10 @@ internal object PullTrace {
         val safe = if (value.isNaN()) 0f else value.coerceIn(0f, 1f)
         return String.format(Locale.ROOT, "%.${places}f", safe)
     }
+
+    /** A trace alpha: three decimals, or `-1` when the snapshot did not know it. */
+    private fun alpha(value: Float): String =
+        if (!value.isFinite() || value < 0f) "-1" else decimal(value, 3)
 
     /** One-line free text: line breaks/tabs become spaces, trimmed, capped, blank becomes `-`. */
     private fun text(raw: String): String {

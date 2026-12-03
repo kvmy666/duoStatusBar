@@ -1,0 +1,53 @@
+# source: .pm/evidence/phone-r31d/dump.txt
+# source-id: r31dcollapsed
+# tree: 0
+# section: View Hierarchy
+# root: com.android.systemui.shade.NotificationShadeWindowView
+# window: 0,0-1272,2772
+# pruned: row-subtrees
+# surface: shade+qs
+# row_id: quick_qs_status_icons
+# row_class: androidx.constraintlayout.widget.ConstraintLayout
+# row_instances: 3
+# row_bounds: 838,0-1132,101
+# expected_blocks: 2
+# present_blocks: 0
+# battery_class: com.oplus.systemui.statusbar.pipeline.battery.ui.view.StatBatteryMeterView
+# battery_id: batteryRemainingIcon
+# battery_bounds: 208,0-294,101
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 1
+# max_visible_descendants: 1
+# candidates: 3
+# reason: collapsed birth: simple_qs_footer INVISIBLE, its quick QS row and battery laid out
+#
+# R31e root cause 1: this is the collapsed OOS16 tree from phone-r31d/dump.txt around
+# `qs_frame > OplusQSSimpleHeader#simple_qs_footer > simple_qs_container > header_container >
+# OplusQuickStatusBarHeader#header > quick_qs_status_icons` (:11432-11561). The simple header is
+# INVISIBLE (`I`) while its row is laid out and its own battery is 208,0-294,101, and the QS root is
+# INVISIBLE (`I`, :10526) with its row alpha 0.0. The dump was captured after the old module held the
+# QS battery to 0x0, so the QS leaf keeps the measured stock bounds from the same header family
+# (`oox-shade-open.txt` 812,143-898,199); the harness cannot resize a node.
+0|com.android.systemui.shade.NotificationShadeWindowView|legacy_window_root|0,0-1272,2772|4|1
+1|com.oplus.systemui.separate.OplusPanelViewPager|panel_view_pager|0,0-1272,2772|0|1
+2|com.oplus.systemui.plugins.qs.OplusQSRootView|-|0,0-1272,2772|4|1
+3|androidx.constraintlayout.widget.ConstraintLayout|qs_container_area_layout|0,0-1272,2772|0|1
+4|android.widget.RelativeLayout|qs_status_bar_container_layout|0,140-1272,203|0|1
+5|com.oplus.systemui.qs.OplusQuickStatusBarHeader|header|126,140-1146,203|0|1
+6|androidx.constraintlayout.widget.ConstraintLayout|quick_qs_status_icons|726,143-1020,199|0|0.0
+7|android.widget.Space|cutout_space_view|726,143-726,143|8|1
+7|com.oplus.systemui.statusbar.pipeline.battery.ui.view.StatBatteryMeterView|batteryRemainingIcon|812,143-898,199|0|1
+8|android.widget.ImageView|battery_icon_view|815,168-897,219|0|1
+1|android.widget.FrameLayout|qs_frame|51,0-1221,2772|0|1
+2|com.oplus.systemui.separate.OplusQSSimpleHeader|simple_qs_footer|0,0-1170,2772|4|1
+3|android.widget.LinearLayout|simple_qs_container|0,140-1170,419|0|1
+4|android.widget.LinearLayout|header_container|0,0-1170,127|0|1
+5|com.oplus.systemui.qs.OplusQuickStatusBarHeader|header|19,13-1151,114|0|1
+6|androidx.constraintlayout.widget.ConstraintLayout|quick_qs_status_icons|838,0-1132,101|0|0.0
+7|android.widget.Space|cutout_space_view|838,0-838,0|8|1
+7|com.oplus.systemui.statusbar.pipeline.battery.ui.view.StatBatteryMeterView|batteryRemainingIcon|208,0-294,101|0|1
+8|android.widget.ImageView|battery_icon_view|211,25-293,76|0|1
+1|android.widget.LinearLayout|split_shade_status_bar|0,0-0,0|8|1
+2|androidx.constraintlayout.widget.ConstraintLayout|quick_qs_status_icons|0,0-0,0|0|1
+3|com.oplus.systemui.statusbar.pipeline.battery.ui.view.StatBatteryMeterView|batteryRemainingIcon|0,0-0,0|0|1

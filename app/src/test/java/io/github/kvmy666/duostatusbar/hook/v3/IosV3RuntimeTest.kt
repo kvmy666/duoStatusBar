@@ -1041,6 +1041,135 @@ class IosV3RuntimeTest {
         assertEquals("a stopped runtime attaches nothing", 0, countBlocks(shadeRow))
     }
 
+    // R31e root cause 1: the collapsed OOS16 shade header is INVISIBLE while its own row and battery
+    // are laid out (phone-r31d/dump.txt:11433,11551,11561). The shade surface must resolve that row
+    // anyway and attach at start/birth, while QS keeps its own distinct block; a repeated birth must
+    // not duplicate either.
+    @Test
+    fun `a collapsed hidden simple qs shade attaches at start and birth without duplication`() {
+        val quickId = 0x7f0a0d11
+        val simpleId = 0x7f0a0d12
+        val frameId = 0x7f0a0d13
+        val fixed = FixedResourcesContext(
+            context,
+            NamedResources(
+                context.resources,
+                mapOf(
+                    quickId to "quick_qs_status_icons",
+                    simpleId to "simple_qs_footer",
+                    frameId to "qs_frame"
+                )
+            )
+        )
+        val window = FrameLayout(fixed)
+
+        // QS root path: collapsed, so the root is INVISIBLE and its row alpha 0.
+        val qsRoot = OplusQSRootView(fixed).apply { visibility = View.INVISIBLE }
+        val qsArea = AttachedFrameLayout(fixed)
+        val qsStatus = AttachedFrameLayout(fixed)
+        val qsHeader = AttachedFrameLayout(fixed)
+        val qsQuick = AttachedFrameLayout(fixed).apply {
+            id = quickId
+            alpha = 0f
+        }
+        val qsRow = row()
+        // A real parent layout must keep the fake battery measured like the phone node (86x101); a
+        // bare View measures 0 under wrap_content, which would make the battery finder skip it.
+        (qsRow.getChildAt(1) as BatteryMeterView).layoutParams =
+            LinearLayout.LayoutParams(64, 53)
+        qsQuick.addView(qsRow)
+        qsHeader.addView(qsQuick)
+        qsStatus.addView(qsHeader)
+        qsArea.addView(qsStatus)
+        qsRoot.addView(qsArea)
+        window.addView(qsRoot)
+        layout(qsRow)
+        qsQuick.layout(0, 0, 300, 53)
+
+        // The measured shade frame with the INVISIBLE simple-QS copy and its own laid-out battery.
+        val frame = AttachedFrameLayout(fixed).apply { id = frameId }
+        val simple = OplusQSSimpleHeader(fixed).apply {
+            id = simpleId
+            visibility = View.INVISIBLE
+        }
+        val simpleContainer = AttachedFrameLayout(fixed)
+        val headerContainer = AttachedFrameLayout(fixed)
+        val shadeHeader = AttachedFrameLayout(fixed)
+        val shadeQuick = AttachedFrameLayout(fixed).apply {
+            id = quickId
+            alpha = 0f
+        }
+        val shadeRow = row()
+        // Same fixed box as the QS row: the collapsed shade row must keep a measured battery.
+        (shadeRow.getChildAt(1) as BatteryMeterView).layoutParams =
+            LinearLayout.LayoutParams(64, 53)
+        shadeQuick.addView(shadeRow)
+        shadeHeader.addView(shadeQuick)
+        headerContainer.addView(shadeHeader)
+        simpleContainer.addView(headerContainer)
+        simple.addView(simpleContainer)
+        frame.addView(simple)
+        window.addView(frame)
+        layout(shadeRow)
+        shadeQuick.layout(0, 0, 300, 53)
+
+        val qsResolved = IosV3QuickQsLocator.find(window, quickId)
+        val shadeResolved = IosV3HeaderLocator.shadeRoot(
+            preferred = qsResolved?.parent as? ViewGroup,
+            window = window,
+            quickQsId = quickId
+        )
+        assertSame("the hidden simple-QS row is the shade row", shadeQuick, shadeResolved)
+        assertSame("QS keeps its own row", qsQuick, qsResolved)
+
+        val freshRegistry = ActiveRegistry()
+        val runtime = IosV3Runtime(
+            context = context,
+            registry = freshRegistry,
+            classLoader = context.classLoader,
+            systemUiPackage = "com.android.systemui",
+            family = { "oxygenos" },
+            rootFor = { surface ->
+                when (surface) {
+                    IosV3Surface.SHADE -> shadeResolved
+                    IosV3Surface.QS -> qsResolved
+                    else -> null
+                }
+            },
+            settings = { settings() },
+            beta = { true },
+            clockId = 0
+        )
+        this.runtime = runtime
+        registry = freshRegistry
+        enterIosKey()
+        runtime.start()
+
+        val shadeEngine = runtime.engineForTest(IosV3Surface.SHADE)!!
+        val qsEngine = runtime.engineForTest(IosV3Surface.QS)!!
+        assertTrue("the collapsed shade attaches at start", shadeEngine.snapshot().attached)
+        assertEquals("the shade row owns one block", 1, countBlocks(shadeRow))
+        assertEquals("the QS row owns one block", 1, countBlocks(qsRow))
+        assertFalse("the two distinct rows are not shared", IosV3Status.sharedShadeQs)
+        assertEquals(1, shadeEngine.snapshot().creations)
+        assertEquals(1, qsEngine.snapshot().creations)
+
+        var births = 0
+        IosV3BirthWatcher.resetForTest()
+        IosV3BirthWatcher.install(context.classLoader) { surface ->
+            births++
+            if (surface == IosV3Surface.SHADE) runtime.attachPass()
+        }
+        val battery = shadeRow.getChildAt(1) as BatteryMeterView
+        assertTrue("the collapsed shade battery is a birth", IosV3BirthWatcher.handleForTest(battery))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("one coalesced birth callback", 1, births)
+        assertEquals("no duplicate shade block", 1, countBlocks(shadeRow))
+        assertEquals("no duplicate QS block", 1, countBlocks(qsRow))
+        assertEquals("no second shade creation", 1, shadeEngine.snapshot().creations)
+    }
+
     private fun layout(row: ViewGroup) {
         row.measure(
             View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
