@@ -19,12 +19,14 @@ class HookReporterStatusTest {
         ProcessIdentity.forceForTest("com.android.systemui", 4321)
         RiveBindReport.resetForTest()
         IosV3Status.reset()
+        IosV3Status.beta = false
     }
 
     @After
     fun releaseIdentity() {
         RiveBindReport.resetForTest()
         IosV3Status.reset()
+        IosV3Status.beta = false
         ProcessIdentity.resetForTest()
     }
 
@@ -253,17 +255,26 @@ class HookReporterStatusTest {
         assertTrue("hookCode must stay last: $line", line.endsWith(" · hookCode=${BuildConfig.VERSION_CODE}"))
     }
 
-    // R31: the helper is the only place the active gate lives; an inactive runtime reports nothing.
+    // R31: the helper is the only place the active+beta gate lives; a beta-off runtime reports nothing,
+    // even when a stale active flag was left behind by a beta-off settings apply.
     @Test
     fun `the compact shared flag follows the active runtime`() {
         IosV3Status.reset()
+        IosV3Status.beta = false
         assertNull("inactive v3 must report no flag", compactSharedShadeFlag())
 
+        IosV3Status.beta = true
         IosV3Status.active = true
         IosV3Status.sharedShadeQs = true
         assertEquals("active and shared must report true", true, compactSharedShadeFlag())
 
         IosV3Status.sharedShadeQs = false
         assertEquals("active and not shared must report false", false, compactSharedShadeFlag())
+
+        // Beta was turned off after the settings apply, but the active flag is stale.
+        IosV3Status.sharedShadeQs = true
+        IosV3Status.active = true
+        IosV3Status.beta = false
+        assertNull("stale active + beta off must report no flag", compactSharedShadeFlag())
     }
 }

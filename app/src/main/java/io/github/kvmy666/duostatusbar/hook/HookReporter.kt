@@ -192,9 +192,10 @@ internal fun hookStatusText(
 }
 
 /**
- * R31: the compact-status view of [IosV3Status.sharedShadeQs]. Null unless the v3 runtime is active, so
- * an inactive (beta-off) status keeps its frozen shape. Guarded: a read failure is null, not a crash.
+ * R31: the compact-status view of [IosV3Status.sharedShadeQs]. Null unless the v3 runtime is both
+ * active and beta-enabled, so a beta-off status keeps its frozen shape even if a stale [active] flag
+ * survives a beta-off settings apply. Guarded: a read failure is null, not a crash.
  */
 internal fun compactSharedShadeFlag(): Boolean? = runCatching {
-    if (IosV3Status.active) IosV3Status.sharedShadeQs else null
+    if (IosV3Status.active && IosV3Status.beta) IosV3Status.sharedShadeQs else null
 }.getOrNull()
