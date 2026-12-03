@@ -47,6 +47,8 @@ class IosV3SharedStateTest {
     fun setUp() {
         IosV3SharedState.resetForTest()
         ModeKeyController.resetForTest()
+        IosV3HostGate.clear()
+        IosV3HostGate.markInstalledForTest()
         engines.clear()
     }
 
@@ -58,6 +60,7 @@ class IosV3SharedStateTest {
         ModeKeyController.resetForTest()
         IosV3DrawGate.clear()
         IosV3MeasureGate.clear()
+        IosV3HostGate.clear()
         IosV3LayoutPass.resetForTest()
     }
 
@@ -280,7 +283,7 @@ class IosV3SharedStateTest {
         val parent = LinearLayout(context).apply { gravity = Gravity.RIGHT }
         assertEquals(AttachResult.Attached, qs.attachForTest(parent))
 
-        val block = parent.getChildAt(0) as IosBlockView
+        val block = qs.rendererForTest()!!
         val description = block.contentDescription?.toString() ?: ""
         assertTrue(description, description.contains("SIM 1"))
         assertTrue(description, description.contains("Wi-Fi 3 of 3 bars"))

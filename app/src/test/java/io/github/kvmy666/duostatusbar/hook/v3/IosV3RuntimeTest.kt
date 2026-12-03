@@ -18,6 +18,7 @@ import io.github.kvmy666.duostatusbar.hook.ModeFactory
 import io.github.kvmy666.duostatusbar.hook.ModeKeyController
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -46,6 +47,13 @@ class IosV3RuntimeTest {
 
     private var runtime: IosV3Runtime? = null
     private var registry: ActiveRegistry? = null
+
+    @Before
+    fun setUp() {
+        // Engine host tests use the in-process policy seam; the real Xposed hook cannot install here.
+        IosV3HostGate.clear()
+        IosV3HostGate.markInstalledForTest()
+    }
 
     @After
     fun tearDown() {
@@ -170,30 +178,31 @@ class IosV3RuntimeTest {
         assertTrue("the IOS runtime must be built: $proof", proof.built)
     }
 
-    private fun hasBlock(view: View): Boolean {
-        if (view is IosBlockView) return true
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) {
-                if (hasBlock(view.getChildAt(index))) return true
-            }
-        }
-        return false
-    }
-
-    private fun countBlocks(view: View): Int {
-        var count = if (view is IosBlockView) 1 else 0
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) count += countBlocks(view.getChildAt(index))
-        }
-        return count
-    }
-
-    private fun findBlock(root: View): IosBlockView? {
-        if (root is IosBlockView) return root
+    private fun findHost(root: View): View? {
+        if (IosV3HostGate.isHost(root)) return root
         if (root is ViewGroup) {
-            for (index in 0 until root.childCount) findBlock(root.getChildAt(index))?.let { return it }
+            for (index in 0 until root.childCount) findHost(root.getChildAt(index))?.let { return it }
         }
         return null
+    }
+
+    private fun hasBlock(view: View): Boolean = findHost(view) != null
+
+    /** R31g: one registered host is one logical block (no `IosBlockView` is in the tree). */
+    private fun countBlocks(view: View): Int = if (findHost(view) != null) 1 else 0
+
+    private fun findBlock(root: View): IosBlockView? =
+        findHost(root)?.let { IosV3HostGate.spec(it)?.renderer }
+
+    private fun hostSpecWidth(root: View): Int =
+        findHost(root)?.let { IosV3HostGate.spec(it)?.width } ?: 0
+
+    private fun countRealBlocks(view: View): Int {
+        var count = if (view is IosBlockView) 1 else 0
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) count += countRealBlocks(view.getChildAt(index))
+        }
+        return count
     }
 
     private fun shadeWindow(vararg rows: ViewGroup): FrameLayout =
@@ -370,7 +379,7 @@ class IosV3RuntimeTest {
         layout(qsRow)
         layout(shadeRow)
         idle()
-        val shadeWidth = findBlock(shadeRow)!!.layoutParams.width
+        val shadeWidth = hostSpecWidth(shadeRow)
 
         // QS open: the first row is visible and was never the shade row; the second stays the shade row.
         qsRow.alpha = 1f
@@ -380,7 +389,7 @@ class IosV3RuntimeTest {
         layout(shadeRow)
         idle()
 
-        val qsWidth = findBlock(qsRow)!!.layoutParams.width
+        val qsWidth = hostSpecWidth(qsRow)
         assertTrue(
             "the shade row must use the shade scale (${shadeWidth}px) over the qs scale (${qsWidth}px)",
             shadeWidth > qsWidth
@@ -604,7 +613,7 @@ class IosV3RuntimeTest {
     }
 
     @Test
-    fun `an unproven hold refuses the same root once and leaves the stock battery whole`() {
+    fun `a host without the gate keeps the stock battery whole and never inserts a block`() {
         val home = row()
         val battery = home.getChildAt(1) as BatteryMeterView
         val widthBefore = battery.layoutParams.width
@@ -621,26 +630,17 @@ class IosV3RuntimeTest {
         val runtime = runtime!!
         battery.layout(0, 0, 86, 63)
 
-        assertFalse(runtime.engineForTest(IosV3Surface.HOME)!!.snapshot().attached)
-        assertEquals(
-            "hold_unproven",
-            runtime.engineForTest(IosV3Surface.HOME)!!.snapshot().reason
-        )
+        val engine = runtime.engineForTest(IosV3Surface.HOME)!!
+        assertTrue("the stock battery is the host", engine.snapshot().attached)
+        assertSame(battery, engine.attachedBatteryView())
+        assertEquals("the stock battery stays whole", View.VISIBLE, battery.visibility)
+        assertEquals("the stock params are untouched", widthBefore, battery.layoutParams.width)
+        assertEquals(heightBefore, battery.layoutParams.height)
+        assertEquals("the host is registered", 1, countBlocks(home))
 
         repeat(5) { runtime.attachPass() }
-
-        val engine = runtime.engineForTest(IosV3Surface.HOME)!!
-        assertFalse("the latch must keep the surface refused", engine.snapshot().attached)
-        assertEquals("hold_unproven", engine.snapshot().reason)
-        val log = L.recentText()
-        assertEquals(
-            "only one hold_unproven refusal: $log",
-            1,
-            count(log, "v3 attach: none surface=home reason=hold_unproven")
-        )
-        assertEquals("the stock battery is visible", View.VISIBLE, battery.visibility)
-        assertEquals("the stock battery size is restored", widthBefore, battery.layoutParams.width)
-        assertEquals(heightBefore, battery.layoutParams.height)
+        assertEquals("repeated passes never insert a block", 0, countRealBlocks(home))
+        assertSame("the same host stays attached", battery, engine.attachedBatteryView())
     }
 
     @Test
@@ -703,14 +703,12 @@ class IosV3RuntimeTest {
         val battery = home.getChildAt(1) as BatteryMeterView
         assertSame(battery, engine.attachedBatteryView())
 
-        val block = findBlock(home)!!
-        home.removeView(block)
-        battery.visibility = View.GONE
-
+        val renderer = findBlock(home)
         runtime.attachPass()
 
-        assertEquals("only one block after the cached re-attach", 1, countBlocks(home))
+        assertEquals("only one host after the cached re-attach", 1, countBlocks(home))
         assertSame("the adopted battery node is reused", battery, engine.attachedBatteryView())
+        assertSame("the renderer is reused", renderer, findBlock(home))
         assertTrue(IosV3Status.surfaces["home"]?.attached == true)
     }
 
@@ -737,8 +735,9 @@ class IosV3RuntimeTest {
         val qsCreations = qsEngine.snapshot().creations
         val qsAttachBefore = count(L.recentText(), "v3 attach: surface=qs")
         assertTrue("the QS attach line must exist before the change", qsAttachBefore > 0)
-        val homeBlock = findBlock(home) ?: throw AssertionError("the home block is missing")
-        val marginBefore = (homeBlock.layoutParams as ViewGroup.MarginLayoutParams).marginEnd
+        val homeHost = findHost(home) ?: throw AssertionError("the home host is missing")
+        val homeRenderer = findBlock(home)
+        val marginBefore = (homeHost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd
 
         runtime.applySettings(settings().copy(iosV3HomeX = -10))
 
@@ -758,8 +757,9 @@ class IosV3RuntimeTest {
             qsAttachBefore,
             count(L.recentText(), "v3 attach: surface=qs")
         )
-        assertEquals("the HOME block must not be recreated", homeBlock, findBlock(home))
-        val marginAfter = (homeBlock.layoutParams as ViewGroup.MarginLayoutParams).marginEnd
+        assertEquals("the HOME block must not be recreated", homeRenderer, findBlock(home))
+        assertSame("the same host stays in the row", homeHost, findHost(home))
+        val marginAfter = (homeHost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd
         assertNotEquals("the HOME placement must move", marginBefore, marginAfter)
     }
 
@@ -775,19 +775,21 @@ class IosV3RuntimeTest {
             )
         )
         val runtime = runtime!!
-        val block = findBlock(home)
-        assertNotNull(block)
-        val widthBefore = block!!.layoutParams.width
+        val host = findHost(home)
+        assertNotNull(host)
+        val renderer = findBlock(home)
+        val widthBefore = IosV3HostGate.spec(host!!)!!.width
         val marginEndBefore =
-            (block.layoutParams as ViewGroup.MarginLayoutParams).marginEnd
+            (host.layoutParams as ViewGroup.MarginLayoutParams).marginEnd
 
         runtime.applySettings(settings().copy(iosV3HomeScale = 150, iosV3HomeX = -10))
 
-        assertEquals("one block only", 1, countBlocks(home))
-        assertEquals("the same view stays attached", block, findBlock(home))
-        assertTrue("scale must grow the block", block.layoutParams.width > widthBefore)
+        assertEquals("one host only", 1, countBlocks(home))
+        assertSame("the same host stays attached", host, findHost(home))
+        assertSame("the same renderer is reused", renderer, findBlock(home))
+        assertTrue("scale must grow the block", IosV3HostGate.spec(host)!!.width > widthBefore)
         val marginEndAfter =
-            (block.layoutParams as ViewGroup.MarginLayoutParams).marginEnd
+            (host.layoutParams as ViewGroup.MarginLayoutParams).marginEnd
         assertTrue("the x setting must move the end margin", marginEndAfter > marginEndBefore)
     }
 

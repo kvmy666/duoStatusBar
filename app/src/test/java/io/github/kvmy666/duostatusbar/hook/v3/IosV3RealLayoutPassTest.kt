@@ -13,6 +13,12 @@ import android.widget.RelativeLayout
 import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.hook.ActiveRegistry
+import io.github.kvmy666.duostatusbar.hook.IosBatteryReading
+import io.github.kvmy666.duostatusbar.hook.Mode
+import io.github.kvmy666.duostatusbar.hook.ModeFactory
+import io.github.kvmy666.duostatusbar.hook.ModeKeyController
+import io.github.kvmy666.duostatusbar.hook.ModeRuntime
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1350,6 +1356,123 @@ class IosV3RealLayoutPassTest {
         var count = 0
         for (index in 0 until parent.childCount) {
             if (parent.getChildAt(index) === target) count++
+        }
+        return count
+    }
+
+    /** R31g host stand-in: the same measure/layout policy the production hooks apply. */
+    private class HostBatteryView(context: Context) : View(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val size = IosV3HostGate.measureSize(this)
+            if (size != null) setMeasuredDimension(size[0], size[1])
+            else super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+
+        override fun layout(left: Int, top: Int, right: Int, bottom: Int) {
+            val edges = IosV3HostGate.rewriteLayout(this, left, top, right, bottom)
+            if (edges != null) super.layout(edges[0], edges[1], edges[2], edges[3])
+            else super.layout(left, top, right, bottom)
+        }
+    }
+
+    private class EngineGateway : IosV3Gateway {
+        var raw = IosV3Raw(
+            battery = IosBatteryReading(80, plugged = false, status = 3),
+            powerSave = false,
+            airplane = false,
+            sims = emptyList(),
+            wifi = null,
+            displayOverride = 0,
+            dataNetworkType = 0,
+            nrConnected = false,
+            dataEnabled = true,
+            tint = 0xFF000000.toInt()
+        )
+        var callback: (() -> Unit)? = null
+        override fun start(onChange: () -> Unit) {
+            callback = onChange
+            onChange()
+        }
+        override fun stop() { callback = null }
+        override fun read(): IosV3Raw = raw
+    }
+
+    private fun enterIosForEngine() {
+        ModeKeyController.resetForTest()
+        ModeKeyController.register(Mode.IOS, ModeFactory {
+            object : ModeRuntime {
+                override val mode = Mode.IOS
+                override fun start() = Unit
+                override fun stop() = Unit
+            }
+        })
+        ModeKeyController.enter(Mode.IOS)
+    }
+
+    /**
+     * R31g engine-level family shape: the stock battery inside a real [ConstraintLayout] is the host.
+     * No inserted block, the row keeps its child count, the host measures the block size, its end edge
+     * stays the stock end and fifty real layout passes leave the row width identical.
+     */
+    @Test
+    fun `engine hosts a ConstraintLayout battery without inserting a block`() {
+        IosV3HostGate.clear()
+        IosV3HostGate.markInstalledForTest()
+        val parent = ConstraintLayout(context)
+        val battery = HostBatteryView(context).apply {
+            layoutParams = ConstraintLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
+                topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+                bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+                endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            }
+        }
+        parent.addView(battery)
+        parent.measure(exactly(500), exactly(82))
+        parent.layout(0, 0, 500, 82)
+        val stockEnd = endEdge(battery)
+        val childrenBefore = parent.childCount
+
+        val engine = IosV3Engine(
+            context = context,
+            systemUiPackage = "com.android.systemui",
+            surface = IosV3Surface.HOME,
+            gatewayFactory = { EngineGateway() },
+            surfaceProver = { true },
+            stockHeightProvider = { 44 },
+            familyProvider = { "aosp" },
+            capabilityGate = { true }
+        )
+        engine.stateExecutor = java.util.concurrent.Executor { it.run() }
+        try {
+            enterIosForEngine()
+            assertTrue(engine.start())
+            assertEquals(
+                AttachResult.Attached,
+                engine.attach(IosV3Surface.HOME, parent, battery)
+            )
+            val spec = IosV3HostGate.spec(battery) ?: throw AssertionError("battery must be the host")
+            assertEquals("no inserted block", childrenBefore, parent.childCount)
+            assertEquals(0, countRealBlocks(parent))
+
+            repeat(CYCLES) { pass ->
+                parent.measure(exactly(500), exactly(82))
+                parent.layout(0, 0, 500, 82)
+                assertEquals("pass $pass host width", spec.width, battery.measuredWidth)
+                assertEquals("pass $pass host height", spec.height, battery.measuredHeight)
+                assertEquals("pass $pass stock end", stockEnd, endEdge(battery))
+                assertEquals("pass $pass row width", 500, parent.width)
+                assertEquals("pass $pass child count", childrenBefore, parent.childCount)
+            }
+        } finally {
+            engine.stop()
+        }
+        assertFalse("detach unregisters the host", IosV3HostGate.isHost(battery))
+    }
+
+    private fun countRealBlocks(view: View): Int {
+        var count = if (view is IosBlockView) 1 else 0
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) count += countRealBlocks(view.getChildAt(index))
         }
         return count
     }

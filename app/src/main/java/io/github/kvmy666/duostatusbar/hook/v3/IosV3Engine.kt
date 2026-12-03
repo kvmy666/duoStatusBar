@@ -53,6 +53,10 @@ internal data class IosV3EngineSnapshot(
     val hideAvailable: Boolean,
     val hideActive: Boolean,
     val attached: Boolean,
+    /** R31g: the adopted stock battery is registered as the draw host (no inserted block). */
+    val host: Boolean = false,
+    /** R31g: the host measured/lays out at the block size with its stock end edge preserved. */
+    val hostProven: Boolean = false,
     val reason: String,
     /** R29: the number of blocks this engine created, surfaced to the diagnostics verdict. */
     val creations: Int,
@@ -299,11 +303,19 @@ internal class IosV3Engine(
     private var attachedNode: IosV3BatteryNode? = null
 
     /**
-     * R31f: the stock cluster's end edge, captured before the hold makes the battery 0x0, and the row's
-     * own end. The row proof compares the laid-out block end against this; null means unknown (`-1`).
+     * R31g: the adopted stock battery view is the draw host. It stays in the tree and keeps its own
+     * layout params/position; [view] is the offscreen [IosBlockView] renderer that [IosV3HostGate]
+     * draws into the host canvas. There is no inserted block and no row mutation.
+     */
+    private var attachedHost: View? = null
+    private var hostPlacement: HostPlacementState? = null
+    private val hostProofKeys = HashSet<String>()
+
+    /**
+     * R31g: the stock battery's end edge captured before the host gate owns its layout. The host proof
+     * compares the laid-out host end against this; null means unknown.
      */
     private var attachedStockEnd: Int? = null
-    private var attachedStockRowEnd: Int? = null
 
     /** One row proof per attach/re-placement: the same block/placement never logs twice. */
     private val rowProofKeys = HashSet<String>()
@@ -371,6 +383,9 @@ internal class IosV3Engine(
         // R31 fix 1: the draw gate is a process-wide, identity-only safety net for held subtrees. A
         // failed install is contained inside install() and the 0x0/INVISIBLE hold still applies.
         runCatching { IosV3DrawGate.install(systemUiClassLoader) }
+        // R31g: the host gate owns the adopted battery's measure/layout/draw. A failed install is
+        // contained and the stock bar stays whole; the host proof then reports `drawn=stock`.
+        runCatching { IosV3HostGate.install(systemUiClassLoader) }
         // R31 fix 1: the measure gate and the layout-pass observer keep every tree mutation out of a
         // traversal; a failed install is contained inside install() and the engine keeps running.
         runCatching { IosV3MeasureGate.install(systemUiClassLoader) }
@@ -383,7 +398,6 @@ internal class IosV3Engine(
             executor = stateExecutor
         ).also { source = it }
         resolver()
-        placementApplier()
         if (hide == null) {
             val created = hideFactory(systemUiClassLoader)
             hide = created
@@ -487,14 +501,21 @@ internal class IosV3Engine(
                 layoutConfig,
                 percentInside
             )
+            val previous = lastMetrics
             lastMetrics = metrics
-            val layoutParams = block.layoutParams as? ViewGroup.MarginLayoutParams
-            if (layoutParams != null) {
-                layoutParams.width = metrics.drawWidth
-                layoutParams.height = metrics.drawHeight
-                block.layoutParams = layoutParams
-            }
             block.setBlock(state, metrics, lowThreshold, percentInside)
+            val host = attachedHost
+            if (host != null) {
+                if (previous == null ||
+                    previous.drawWidth != metrics.drawWidth ||
+                    previous.drawHeight != metrics.drawHeight
+                ) {
+                    IosV3HostGate.update(host, metrics.drawWidth, metrics.drawHeight)
+                    runCatching { host.requestLayout() }
+                }
+                runCatching { host.invalidate() }
+                scheduleHostProof(surface, host, metrics, attachGeneration)
+            }
         } catch (_: Throwable) {
         }
     }
@@ -513,24 +534,24 @@ internal class IosV3Engine(
         config: IosV3LayoutConfig
     ): Boolean {
         if (!active || !attached) return false
-        val block = view ?: return false
+        val renderer = view ?: return false
         val state = lastState ?: return false
         val size = resolvedSize()
         if (size.source == IosV3SizeSource.NONE) return false
         val sizeKey = sizeKey(size)
         if (root != null && attachedRoot !== root) return false
-        // A detached block is not laid out anymore: let the runtime re-attach it instead of poking a
-        // view that is not in the hierarchy.
-        if (block.parent == null) return false
-        // R29/R30 fast path: only skip when this exact placement/config/size was applied *and* the
-        // on-screen delta was proven. A pending/failed measurement or an owner-size change must retry.
-        if (lastPlacement == placement && lastConfig == config &&
-            lastSizeKey == sizeKey && placementApplier().isProven(block, placement)
-        ) {
+        val host = attachedHost ?: return false
+        // A host that is no longer registered or detached is not ours anymore: let the runtime
+        // re-attach instead of drawing onto a stale stock view.
+        if (!IosV3HostGate.isHost(host)) return false
+        // R29/R30 fast path: only skip when this exact placement/config/size was applied to the live
+        // host. A size change must update the gate/renderer even when the placement is unchanged.
+        if (lastPlacement == placement && lastConfig == config && lastSizeKey == sizeKey) {
             return true
         }
         return try {
             layoutConfig = config
+            val previous = lastMetrics
             val metrics = IosBlockGeometry.measure(
                 state,
                 size.px,
@@ -539,33 +560,20 @@ internal class IosV3Engine(
                 percentInside
             )
             lastMetrics = metrics
-            val layoutParams = block.layoutParams as? ViewGroup.MarginLayoutParams
-            if (layoutParams != null) {
-                layoutParams.width = metrics.drawWidth
-                layoutParams.height = metrics.drawHeight
-                block.layoutParams = layoutParams
+            renderer.setBlock(state, metrics, lowThreshold, percentInside)
+            if (previous == null ||
+                previous.drawWidth != metrics.drawWidth ||
+                previous.drawHeight != metrics.drawHeight
+            ) {
+                IosV3HostGate.update(host, metrics.drawWidth, metrics.drawHeight)
+                runCatching { host.requestLayout() }
             }
-            block.setBlock(state, metrics, lowThreshold, percentInside)
-            val node = attachedNode ?: return false
-            // R31f: the row width before this in-place re-placement, for the device row proof.
-            val rowWidthBefore = node.row.width
-            placementApplier().apply(
-                block,
-                node.row,
-                placement,
-                endAligned(node.row),
-                node.row.height
-            )
+            applyHostPlacement(host, placement)
+            runCatching { host.invalidate() }
             lastPlacement = placement
             lastConfig = config
             lastSizeKey = sizeKey
-            scheduleRowProof(
-                surface,
-                node.row,
-                block,
-                rowWidthBefore,
-                rowProofKey(block, placement, config)
-            )
+            scheduleHostProof(surface, host, metrics, attachGeneration)
             true
         } catch (_: Throwable) {
             false
@@ -582,6 +590,10 @@ internal class IosV3Engine(
         hideAvailable = hideAvailable,
         hideActive = hideActive,
         attached = attached,
+        host = attachedHost != null && IosV3HostGate.isHost(attachedHost!!),
+        hostProven = runCatching {
+            attachedHost?.let { IosV3HostGate.isHost(it) && hostProofNow(it) } ?: false
+        }.getOrDefault(false),
         reason = reason,
         creations = creations,
         hideRoutes = hideRoutesSnapshot,
@@ -597,7 +609,8 @@ internal class IosV3Engine(
      */
     @Synchronized
     internal fun traceSnapshot(): IosV3TraceSnapshot {
-        val block = view
+        val renderer = view
+        val host = attachedHost
         val node = attachedNode?.view
         val row = attachedNode?.row
         val root = attachedRoot
@@ -607,13 +620,13 @@ internal class IosV3Engine(
             .joinToString(",")
             .ifBlank { "-" }
         return IosV3TraceSnapshot(
-            blockVisible = block != null && block.parent != null &&
-                block.visibility == View.VISIBLE && block.alpha > 0f,
-            blockAlpha = block?.alpha ?: 0f,
-            blockBounds = if (block == null) {
+            blockVisible = host != null && IosV3HostGate.isHost(host) &&
+                host.visibility == View.VISIBLE && host.alpha > 0f,
+            blockAlpha = host?.alpha ?: 0f,
+            blockBounds = if (host == null) {
                 "-"
             } else {
-                "${block.left},${block.top}-${block.right},${block.bottom}"
+                "${host.left},${host.top}-${host.right},${host.bottom}"
             },
             heldVisibleDescendants = if (node == null) 0 else {
                 hider?.heldVisibleDescendants(node) ?: 0
@@ -623,10 +636,10 @@ internal class IosV3Engine(
             // report instead of looking like a rendering bug.
             pieces = lastState?.piecesMask() ?: "-",
             creations = creations,
-            reasserts = (lifecycle?.reassertCount(surface) ?: 0) + (hider?.reasserts() ?: 0),
+            reasserts = hider?.reasserts() ?: 0,
             rowWidth = row?.width ?: -1,
             headerAlpha = root?.alpha ?: -1f,
-            ancestorAlpha = ancestorAlpha(block, root)
+            ancestorAlpha = ancestorAlpha(host ?: renderer, root)
         )
     }
 
@@ -768,10 +781,15 @@ internal class IosV3Engine(
         // attach for real. Any other target drops the old block first so a refused re-attach can never
         // leave a block behind or keep the stock battery hidden.
         if (view != null) {
-            if (attachedSurface == surface && attachedRoot === parent && view?.parent != null) {
+            val host = attachedHost
+            if (attachedSurface == surface && attachedRoot === parent && host != null &&
+                host.parent != null && isInRoot(host, parent)
+            ) {
                 return AttachResult.Attached
             }
-            detachAttachment()
+            // A host released for a row replacement keeps the renderer offscreen; only an actually
+            // attached surface (or a stale root) needs the full teardown.
+            if (host != null || attachedRoot != null) detachAttachment()
         }
         val family = runCatching { familyProvider() }.getOrDefault("unknown")
         val allowed = runCatching { capabilityGate(family) }.getOrDefault(false)
@@ -797,6 +815,9 @@ internal class IosV3Engine(
             is IosV3FindResult.Found -> result.node
             is IosV3FindResult.None -> return refuseAttach(surface, result.reason)
         }
+        // R31g: a shared Compose/non-battery node draws other icons in the same view. Making it the
+        // host would hide those icons, so the stock surface stays whole.
+        if (isSharedHost(node)) return refuseAttach(surface, "node_shared")
         // R31c fix 2: refuse a re-inflated row of the same shape before holding/detaching/creating.
         // The instance chain is deliberately not part of the key: every new `quick_qs_status_icons`
         // under a new parent is the same wire shape and must not be re-held. A different shape clears
@@ -835,66 +856,50 @@ internal class IosV3Engine(
         lastMetrics = metrics
         layoutConfig = config
 
-        // R31e: the row width before the block is adopted/held. A real attach must leave the block as a
-        // measured child and the row stock-equivalent, never a row narrower than the block.
-        val rowWidthBefore = node.row.width
-        val adoption = lifecycle().adopt(surface, parent, node)
-        val block: View
-        val baseProof: IosV3ProofData
-        when (adoption) {
-            is IosV3Adoption.Attached -> {
-                block = adoption.block
-                baseProof = adoption.proof
-            }
-            is IosV3Adoption.Same -> {
-                block = adoption.block
-                baseProof = adoption.proof
-            }
-            is IosV3Adoption.None -> return refuseAttach(surface, adoption.reason)
+        // R31g: the stock battery is the host. Its end edge is captured before the gate owns its
+        // measure/layout; the renderer is offscreen and is never inserted into the tree.
+        val stockEnd = IosV3RowProof.endInWindow(node.view)
+        val renderer = view ?: newBlock()
+        renderer.setBlock(state, metrics, lowThreshold, percentInside)
+        val registered = runCatching {
+            IosV3HostGate.register(node.view, renderer, metrics.drawWidth, metrics.drawHeight)
+        }.getOrDefault(false)
+        // R31g: an uninstalled gate cannot intercept measure/layout/draw, so the host would paint with
+        // its children hidden. Refuse here, before any child/stock visibility is touched.
+        if (!registered) return refuseAttach(surface, "host_unavailable")
+        val childrenHeld = runCatching { hider().holdHostChildren(node.view) }.isSuccess
+        if (!childrenHeld) {
+            runCatching { IosV3HostGate.unregister(node.view) }
+            return refuseAttach(surface, "host_children_failed")
         }
-        val blockView = block as? IosBlockView
-        blockView?.setBlock(state, metrics, lowThreshold, percentInside)
-        // R31 fix 1: this attach now owns the tree. A teardown queued by an older attach (a hold
+        // R31 fix 1: this attach now owns the surface. A teardown queued by an older attach (a hold
         // failure inside the previous layout pass) sees a stale generation and does not remove it.
         attachGeneration++
-        view = blockView
+        view = renderer
         attached = true
         attachedSurface = surface
         attachedRoot = parent
         attachedNode = node
+        attachedHost = node.view
+        attachedStockEnd = stockEnd
         reason = "attached"
-
-        placementApplier().apply(
-            block,
-            node.row,
-            placement,
-            endAligned(node.row),
-            node.row.height
-        )
+        applyHostPlacement(node.view, placement)
         lastPlacement = placement
         lastConfig = config
         lastSizeKey = sizeKey(size)
+        runCatching { node.view.invalidate() }
 
-        bindWatchers(surface, node, block)
-
-        // R31f: record the stock cluster end BEFORE the hold makes the battery 0x0. On a first attach
-        // the battery still has its stock frame; on a Same attach it may already be held, so keep the
-        // captured value instead of overwriting it with a zero-width edge.
-        val stockEnd = IosV3RowProof.endInWindow(node.view)
-        if (stockEnd != null || adoption is IosV3Adoption.Attached) {
-            attachedStockEnd = stockEnd
-            attachedStockRowEnd = IosV3RowProof.endInWindow(node.row)
-        }
+        bindWatchers(surface, node, node.view)
 
         val pass = hidePass(surface, parent, node)
         hideRoutesSnapshot = pass.routes
         hideReasonsSnapshot = pass.reasons
         hideFailuresSnapshot = pass.failures
         // R31c fix 2: a pass that produced no hold failure proves this shape can be attached, so the
-        // shape latch no longer applies. (A later async hold failure re-latches it.)
+        // shape latch no longer applies. (A later async host failure re-latches it.)
         if (pass.failures.none { it.endsWith(":hold_unproven") }) clearHoldLatches()
         lastProof = buildProof(
-            baseProof,
+            baseProof(surface, node, parent),
             node,
             pass.routes,
             pass.reasons,
@@ -902,20 +907,16 @@ internal class IosV3Engine(
             tintSourceSnapshot
         )
         lastProof?.let { emitProof(it) }
-        // R31f: one read-only row proof per attach/re-placement, on the device path.
-        scheduleRowProof(
-            surface,
-            node.row,
-            block,
-            rowWidthBefore,
-            rowProofKey(block, placement, config)
-        )
+        // R31g: one read-only host proof per attach/re-placement, on the device path (post + layout
+        // listener, measured guard). It never mutates the row.
+        scheduleHostProof(surface, node.view, metrics, attachGeneration)
         return AttachResult.Attached
     }
 
     /**
-     * Test-only attach: creates the one block view, sizes it once from the current metrics, adds it to
-     * [parent] and applies [placement] once. A second call replaces the previous block without leaking.
+     * Test-only attach: builds/reuses the offscreen renderer from the current metrics. R31g has no
+     * inserted view, so this seam never adds a child to [parent]; tests read the renderer through
+     * [rendererForTest].
      */
     internal fun attachForTest(
         parent: ViewGroup,
@@ -935,27 +936,32 @@ internal class IosV3Engine(
         } else {
             null
         }
-        lastSizeKey = sizeKey(size)
-        val block = IosBlockView(appContext)
-        val width = metrics?.drawWidth ?: 0
-        val height = metrics?.drawHeight ?: 0
-        block.layoutParams = ViewGroup.MarginLayoutParams(width, height)
+        val renderer = newBlock()
         if (metrics != null) {
             lastMetrics = metrics
-            block.setBlock(state, metrics, lowThreshold, percentInside)
+            renderer.setBlock(state, metrics, lowThreshold, percentInside)
         }
-        parent.addView(block)
-        placementApplier().apply(
-            block,
-            parent,
-            placement,
-            endAligned(parent),
-            parent.height
-        )
-        view = block
+        view = renderer
         attached = true
+        attachedSurface = surface
+        attachedRoot = parent
+        lastPlacement = placement
+        lastConfig = config
+        lastSizeKey = sizeKey(size)
         return AttachResult.Attached
     }
+
+    /** Test seam: the offscreen renderer this engine draws through (never attached to a tree). */
+    internal fun rendererForTest(): IosBlockView? = view
+
+    /** Test seam: the adopted stock battery that is currently registered as the host. */
+    internal fun attachedHostForTest(): View? = attachedHost
+
+    /** Test seam: placement updates applied to the live host (one per settings change). */
+    internal fun hostPlacementAppliesForTest(): Int = hostPlacementApplies
+
+    /** Test seam: the metrics the renderer/host were last sized with. */
+    internal fun metricsForTest(): IosV3Metrics? = lastMetrics
 
     /** Test-only: the source owns exactly the listener [start] registered, and none after [stop]. */
     internal fun listenerCountForTest(): Int = source?.listenerCount ?: 0
@@ -1117,6 +1123,7 @@ internal class IosV3Engine(
             selectedSize = size
 
             if (size.source != IosV3SizeSource.NONE) {
+                val previous = lastMetrics
                 val metrics = IosBlockGeometry.measure(
                     state,
                     size.px,
@@ -1126,44 +1133,59 @@ internal class IosV3Engine(
                 )
                 lastMetrics = metrics
                 view?.setBlock(state, metrics, lowThreshold, percentInside)
+                val host = attachedHost
+                if (host != null) {
+                    if (previous == null ||
+                        previous.drawWidth != metrics.drawWidth ||
+                        previous.drawHeight != metrics.drawHeight
+                    ) {
+                        IosV3HostGate.update(host, metrics.drawWidth, metrics.drawHeight)
+                        runCatching { host.requestLayout() }
+                    }
+                    runCatching { host.invalidate() }
+                }
             }
 
             runCatching { hider?.reassertIfNeeded() }
             val verifySurface = attachedSurface
-            if (attached && verifySurface != null && lifecycle != null) {
+            if (attached && verifySurface != null) {
                 val root = attachedRoot
-                val verified = runCatching { lifecycle?.verify(verifySurface) }.getOrNull()
-                // A vendor row replacement returns a new block: rebind the node, watchers and hide pass
-                // to it and paint the current state before proving.
-                if (verified is IosV3Adoption.Attached) {
-                    rebindRow(verifySurface, verified.block)
-                }
-                val base = when (verified) {
-                    is IosV3Adoption.Attached -> verified.proof
-                    is IosV3Adoption.Same -> {
-                        // R30 fix 4.2: the lifecycle keeps the adopted node on the same row/root, so a
-                        // newly visible sibling must not steal the hide pass or replace the anchor.
-                        verified.proof
-                    }
-                    is IosV3Adoption.None -> {
-                        // A transient miss fails this proof; never rebuild an `ok` from the last one.
-                        addFailure("verify:${verified.reason}")
-                        lastProof
-                    }
-                    null -> lastProof
-                }
+                val host = attachedHost
                 val node = attachedNode
-                if (base != null && node != null) {
-                    val proof = buildProof(
-                        base,
-                        node,
-                        hideRoutesSnapshot,
-                        hideReasonsSnapshot,
-                        hideFailuresSnapshot,
-                        tintSourceSnapshot
-                    )
-                    lastProof = proof
-                    emitProof(proof)
+                if (root != null && host != null && node != null) {
+                    val hostLive = host.parent === node.row && isInRoot(host, root)
+                    if (!hostLive) {
+                        // A vendor replaced/detached the row. Drop the stale host and re-adopt the
+                        // current one; the renderer is reused, no inserted view is ever involved.
+                        val placement = lastPlacement ?: IosV3Placement.NONE
+                        runCatching { releaseHostOnly() }
+                        runCatching { attach(verifySurface, root, null, placement, layoutConfig) }
+                    } else {
+                        if (!IosV3HostGate.isHost(host)) {
+                            val metrics = lastMetrics
+                            val renderer = view
+                            if (metrics != null && renderer != null) {
+                                runCatching {
+                                    IosV3HostGate.register(
+                                        host,
+                                        renderer,
+                                        metrics.drawWidth,
+                                        metrics.drawHeight
+                                    )
+                                }
+                            }
+                        }
+                        val proof = buildProof(
+                            baseProof(verifySurface, node, root),
+                            node,
+                            hideRoutesSnapshot,
+                            hideReasonsSnapshot,
+                            hideFailuresSnapshot,
+                            tintSourceSnapshot
+                        )
+                        lastProof = proof
+                        emitProof(proof)
+                    }
                 }
             }
 
@@ -1246,6 +1268,12 @@ internal class IosV3Engine(
         val failures = ArrayList<String>()
         var blacklistNeeded = false
         for (piece in HIDE_PIECES) {
+            // R31g: the stock battery is the visible draw host; only its descendants are hidden.
+            if (piece == "battery" && attachedHost === node.view) {
+                routes[piece] = "host"
+                reasons[piece] = "battery_host"
+                continue
+            }
             val decision = IosV3HideRouter.route(surface, parent, piece, node, proven)
             val outcome = runCatching { hider().hide(decision) }.getOrElse {
                 failures += "$piece:hide_threw"
@@ -1400,7 +1428,7 @@ internal class IosV3Engine(
         rowWatcher = null
         runCatching { tintReceiver?.detach() }
         tintReceiver = null
-        runCatching { lifecycle?.releaseAll() }
+        // R31g: v3 never adopts an inserted block; the lifecycle stays unused here.
         lifecycle = null
         runCatching { hider?.restoreAll() }
         hider = null
@@ -1408,6 +1436,7 @@ internal class IosV3Engine(
         attachedSurface = null
         attachedRoot = null
         attachedNode = null
+        attachedHost = null
         lastPlacement = null
         lastConfig = null
         lastSizeKey = null
@@ -1420,8 +1449,9 @@ internal class IosV3Engine(
         measuredStockInk = null
         measuredBoxPx = null
         attachedStockEnd = null
-        attachedStockRowEnd = null
         rowProofKeys.clear()
+        hostProofKeys.clear()
+        hostPlacement = null
     }
 
     private fun refuse(reason: String): Boolean {
@@ -1448,11 +1478,12 @@ internal class IosV3Engine(
         failures: List<String>,
         tintSource: String
     ): IosV3ProofData {
-        val block = view
-        val attachedNow = block?.parent != null
-        val measured = (block?.width ?: 0) > 0 && (block?.height ?: 0) > 0
-        val reasserts =
-            (lifecycle?.reassertCountForTest(base.surface) ?: 0) + (hider?.reasserts() ?: 0)
+        val host = attachedHost
+        val attachedNow = attached && host != null
+        // R31g: a host only counts as measured when it is exactly the block size and its stock end
+        // edge is preserved. Unproven work stays `pending`, never `ok`.
+        val measured = host != null && hostProofNow(host)
+        val reasserts = hider?.reasserts() ?: 0
         return base.copy(
             header = IosV3Identity.of(attachedRoot),
             container = IosV3Identity.containerOf(node, attachedRoot),
@@ -1460,7 +1491,7 @@ internal class IosV3Engine(
             hideReasons = reasons,
             hideFailures = failures,
             tintSource = tintSource,
-            capsuleFollow = if (block?.parent === node.row) "parent" else "ancestor",
+            capsuleFollow = "host",
             reasserts = reasserts,
             beta = beta(),
             creations = creations,
@@ -1568,31 +1599,357 @@ internal class IosV3Engine(
     }
 
     private fun newBlock(): IosBlockView {
-        // A fresh block has no placement yet; never let the fast path skip applying it.
+        // A fresh renderer has no placement yet; never let the fast path skip applying it. It is
+        // offscreen: no LayoutParams, no parent and no tree insertion (R31g).
         lastPlacement = null
         lastConfig = null
         lastSizeKey = null
         creations++
-        val block = IosBlockView(appContext)
+        val renderer = IosBlockView(appContext)
         val state = lastState
         val metrics = lastMetrics
-        block.layoutParams = ViewGroup.MarginLayoutParams(
-            metrics?.drawWidth ?: 0,
-            metrics?.drawHeight ?: 0
-        )
         if (state != null && metrics != null) {
-            block.setBlock(state, metrics, lowThreshold, percentInside)
+            renderer.setBlock(state, metrics, lowThreshold, percentInside)
         }
-        return block
+        return renderer
+    }
+
+    /**
+     * R31g: release the host but keep the offscreen renderer for an immediate re-adopt after a vendor
+     * row replacement. The stock children/placement are restored exactly; no inserted view exists.
+     */
+    private fun releaseHostOnly() {
+        val host = attachedHost ?: return
+        runCatching { IosV3HostGate.unregister(host) }
+        runCatching { hider?.releaseHost(host) }
+        restoreHostPlacement()
+        attachedHost = null
+        attachedNode = null
+        attachedRoot = null
+        attachedSurface = null
+        attached = false
+        reason = "rebinding"
+        lastPlacement = null
+        lastConfig = null
+        lastSizeKey = null
     }
 
     private fun removeView() {
-        val block = view ?: return
-        runCatching { applier?.restore() }
-        runCatching { (block.parent as? ViewGroup)?.removeView(block) }
-        runCatching { block.teardown() }
+        val host = attachedHost
+        if (host != null) {
+            runCatching { IosV3HostGate.unregister(host) }
+            runCatching { hider?.releaseHost(host) }
+        }
+        restoreHostPlacement()
+        runCatching { view?.teardown() }
         view = null
         attached = false
+        attachedHost = null
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // R31g host placement and proof
+    // ---------------------------------------------------------------------------------------------
+
+    /** Snapshot of the host's own margins/translation, restored exactly on detach. */
+    private class HostPlacementState(
+        val host: View,
+        val params: ViewGroup.MarginLayoutParams?,
+        val startMargin: Int,
+        val endMargin: Int,
+        val leftMargin: Int,
+        val rightMargin: Int,
+        val translationX: Float,
+        val translationY: Float
+    ) {
+        companion object {
+            fun capture(host: View): HostPlacementState {
+                val lp = host.layoutParams as? ViewGroup.MarginLayoutParams
+                return HostPlacementState(
+                    host = host,
+                    params = lp,
+                    startMargin = lp?.marginStart ?: 0,
+                    endMargin = lp?.marginEnd ?: 0,
+                    leftMargin = lp?.leftMargin ?: 0,
+                    rightMargin = lp?.rightMargin ?: 0,
+                    translationX = host.translationX,
+                    translationY = host.translationY
+                )
+            }
+        }
+    }
+
+    private var hostPlacementApplies: Int = 0
+
+    /**
+     * Applies the v3 placement to the host only on a settings/attach pass (never per layout pass and
+     * never during a pull). X moves the host's own end margin when it has one, so the linked
+     * neighbours keep their gap; a host without margin params uses a one-shot translation. Y is the
+     * host's translation. Nothing here writes the row, inserts a view or requests a layout unless the
+     * margin actually changed.
+     */
+    private fun applyHostPlacement(host: View, placement: IosV3Placement) {
+        val state = hostPlacement?.takeIf { it.host === host }
+            ?: HostPlacementState.capture(host).also { hostPlacement = it }
+        val density = density()
+        val yDp = if (placement.yDp.isFinite()) placement.yDp else 0f
+        val xDp = if (placement.xDp.isFinite()) placement.xDp else 0f
+        host.translationY = IosV3PlacementModel.translationYPx(yDp, density)
+        val params = state.params
+        if (params != null) {
+            val base = if (state.endMargin != DEFAULT_MARGIN_RELATIVE) {
+                state.endMargin
+            } else {
+                state.rightMargin
+            }
+            val end = IosV3PlacementModel.endMarginPx(base, xDp, density)
+            var changed = false
+            if (state.endMargin != DEFAULT_MARGIN_RELATIVE && params.marginEnd != end) {
+                params.marginEnd = end
+                changed = true
+            }
+            if (params.rightMargin != end) {
+                params.rightMargin = end
+                changed = true
+            }
+            // X is owned by the margin on this route; never leave an older translation behind.
+            host.translationX = state.translationX
+            if (changed) runCatching { host.requestLayout() }
+        } else {
+            host.translationX = state.translationX + xDp * density
+        }
+        hostPlacementApplies++
+    }
+
+    private fun restoreHostPlacement() {
+        val state = hostPlacement ?: return
+        hostPlacement = null
+        val host = state.host
+        state.params?.let { lp ->
+            lp.marginStart = state.startMargin
+            lp.marginEnd = state.endMargin
+            lp.leftMargin = state.leftMargin
+            lp.rightMargin = state.rightMargin
+        }
+        runCatching {
+            host.translationX = state.translationX
+            host.translationY = state.translationY
+            host.requestLayout()
+        }
+    }
+
+    /** The immutable attach proof seed for a host attach (no inserted block lifecycle). */
+    private fun baseProof(
+        surface: IosV3Surface,
+        node: IosV3BatteryNode,
+        parent: ViewGroup
+    ): IosV3ProofData = IosV3ProofData(
+        surface = surface,
+        rowClass = IosV3NodeNames.typeName(node.row),
+        header = IosV3Identity.of(parent),
+        container = IosV3Identity.containerOf(node, parent),
+        batteryClass = IosV3NodeNames.typeName(node.view),
+        batteryId = node.idName,
+        index = node.row.indexOfChild(node.view),
+        attachRoute = "host",
+        attachReason = "host",
+        hideRoutes = emptyMap(),
+        hideReasons = emptyMap(),
+        hideFailures = emptyList(),
+        tintSource = "pending",
+        capsuleFollow = "host",
+        reasserts = 0,
+        beta = beta(),
+        creations = creations,
+        verdict = "pending"
+    )
+
+    /**
+     * The host proof: measured == block size, the stock end edge preserved (±2 px), no visible battery
+     * descendant and the identity still registered. It reads only; it never lays out or mutates.
+     */
+    private fun hostProofNow(host: View): Boolean {
+        val metrics = lastMetrics ?: return false
+        if (!IosV3HostGate.isHost(host)) return false
+        if (host.measuredWidth != metrics.drawWidth || host.measuredHeight != metrics.drawHeight) {
+            return false
+        }
+        // The gate rewrites the host so it keeps the parent's stock `r` on every layout pass. Read
+        // that local edge first: it stays valid while the row slides during a pull. The attach-time
+        // window edge is only a fallback when no layout rewrite has been recorded yet.
+        val gateStockEnd = IosV3HostGate.stockEnd(host)
+        val stockEnd: Int
+        val hostEnd: Int
+        if (gateStockEnd != null) {
+            stockEnd = gateStockEnd
+            hostEnd = host.right
+        } else {
+            stockEnd = attachedStockEnd ?: return false
+            hostEnd = IosV3RowProof.endInWindow(host) ?: return false
+        }
+        if (abs(hostEnd - stockEnd) > HOST_END_TOLERANCE_PX) return false
+        val node = attachedNode?.view
+        if (node != null && (hider?.heldVisibleDescendants(node) ?: 0) != 0) return false
+        return true
+    }
+
+    private fun scheduleHostProof(
+        surface: IosV3Surface,
+        host: View,
+        metrics: IosV3Metrics,
+        generation: Int
+    ) {
+        if (!attached || attachedHost !== host) return
+        val key = "host:$generation:${System.identityHashCode(host)}:" +
+            "${metrics.drawWidth}x${metrics.drawHeight}:" +
+            "${lastPlacement?.xDp}:${lastPlacement?.yDp}"
+        if (!hostProofKeys.add(key)) return
+        HostProofOnce(surface, host, metrics.drawWidth, metrics.drawHeight, generation, key).install()
+    }
+
+    /**
+     * R31g: one host proof per attach/update, emitted from a post and a layout listener with a measured
+     * guard. A failed proof rolls the surface back to the whole stock bar; it never inserts/reparents
+     * anything.
+     */
+    private inner class HostProofOnce(
+        private val surface: IosV3Surface,
+        private val host: View,
+        private val blockWidth: Int,
+        private val blockHeight: Int,
+        private val generation: Int,
+        private val key: String
+    ) : Runnable {
+
+        private val lock = Any()
+        private var emitted = false
+        private var postedProbes = 0
+        private val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (isMeasured()) emit()
+        }
+
+        fun install() {
+            runCatching { host.addOnLayoutChangeListener(listener) }
+            postSelf()
+        }
+
+        override fun run() {
+            if (isMeasured()) {
+                emit()
+                return
+            }
+            val probes = synchronized(lock) {
+                if (emitted) return
+                postedProbes += 1
+                postedProbes
+            }
+            if (probes >= 2) emit() else postSelf()
+        }
+
+        /**
+         * The measured guard: with the gate installed the host must reach exactly the block size
+         * before a proof line is emitted. Without a usable gate (unit seams) any real measurement is
+         * enough to report the honest `drawn=stock` result after the two posted probes.
+         */
+        private fun isMeasured(): Boolean {
+            if (IosV3HostGate.installedForTest() && IosV3HostGate.isHost(host)) {
+                return host.measuredWidth == blockWidth && host.measuredHeight == blockHeight
+            }
+            return host.measuredWidth > 0 && host.measuredHeight > 0
+        }
+
+        private fun postSelf() {
+            val post = proofPost
+            if (post != null) {
+                runCatching { post(host, this) }
+            } else {
+                runCatching { host.post(this) }
+            }
+        }
+
+        private fun emit() {
+            synchronized(lock) {
+                if (emitted) return
+                emitted = true
+            }
+            runCatching { host.removeOnLayoutChangeListener(listener) }
+            runCatching { host.removeCallbacks(this) }
+            emitHostProof(surface, host, blockWidth, blockHeight, generation, key)
+        }
+    }
+
+    @Synchronized
+    private fun emitHostProof(
+        surface: IosV3Surface,
+        host: View,
+        blockWidth: Int,
+        blockHeight: Int,
+        generation: Int,
+        key: String
+    ) {
+        if (generation != attachGeneration || attachedHost !== host) return
+        if (!hostProofKeys.contains(key)) return
+        runCatching { hider?.reassertIfNeeded() }
+        val measuredWidth = host.measuredWidth
+        val measuredHeight = host.measuredHeight
+        val drawn = if (IosV3HostGate.isHost(host) &&
+            measuredWidth == blockWidth && measuredHeight == blockHeight
+        ) {
+            "block"
+        } else {
+            "stock"
+        }
+        val node = attachedNode?.view
+        val hidden = node == null || (hider?.heldVisibleDescendants(node) ?: 0) == 0
+        val proven = hostProofNow(host)
+        val line = "v3 host: surface=${surface.name.lowercase()} " +
+            "class=${IosV3NodeNames.typeName(host)} " +
+            "measured=${measuredWidth}x${measuredHeight} " +
+            "blockSize=${blockWidth}x${blockHeight} " +
+            "rowWidth=${attachedNode?.row?.width ?: -1} " +
+            "drawn=$drawn children=${if (hidden) "hidden" else "visible"}"
+        L.i(line)
+        if (!proven && IosV3HostGate.installedForTest()) {
+            // A registered host that did not measure/lay out as the block cannot draw it without
+            // hiding the stock children. Fail silent: restore the whole stock bar.
+            runCatching { onHostUnproven(host) }
+        }
+    }
+
+    @Synchronized
+    private fun onHostUnproven(host: View) {
+        if (!active || attachedHost !== host) return
+        addFailure("battery:host_unproven")
+        reason = "host_unproven"
+        val failedRoot = attachedRoot
+        val failedShape = holdShape(attachedSurface ?: surface, attachedNode)
+        if (failedRoot != null) {
+            holdFailedRoot = failedRoot
+            holdFailedReason = "host_unproven"
+        }
+        if (failedShape != null) {
+            holdFailedShape = failedShape
+            holdLatchOnce.once("hold-latch:set:$failedShape") {
+                L.i("v3 hold latch: shape=$failedShape state=set")
+            }
+        }
+        runCatching { detachAttachment() }
+    }
+
+    /** A Compose or structural node that draws other icons cannot be a dedicated battery host. */
+    private fun isSharedHost(node: IosV3BatteryNode): Boolean {
+        if (node.kind == IosV3BatteryKind.COMPOSE) return true
+        val group = node.view as? ViewGroup ?: return false
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            if (child.visibility != View.VISIBLE) continue
+            val name = IosV3NodeNames.typeName(child).lowercase()
+            val id = IosV3NodeNames.idName(child).lowercase()
+            if (SHARED_HOST_TOKENS.any { token -> name.contains(token) || id.contains(token) }) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun ensureSource(): IosV3StateSource = source ?: IosV3StateSource(
@@ -1716,5 +2073,16 @@ internal class IosV3Engine(
 
         /** Re-evaluated after attach because these views can appear after the battery anchor. */
         val LATE_HIDE_PIECES = listOf("wifi", "mobile", "data")
+
+        /** The layout gate preserves the parent's stock end edge, so 2 px is measurement slack. */
+        const val HOST_END_TOLERANCE_PX = 2
+
+        /** `ViewGroup.MarginLayoutParams.DEFAULT_MARGIN_RELATIVE` is not public. */
+        const val DEFAULT_MARGIN_RELATIVE = Int.MIN_VALUE
+
+        /** A host child with one of these shapes means the node also draws non-battery icons. */
+        val SHARED_HOST_TOKENS = listOf(
+            "wifi", "mobile", "signal", "airplane", "bluetooth", "clock", "carrier", "alarm"
+        )
     }
 }

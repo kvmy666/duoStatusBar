@@ -19,6 +19,7 @@ import io.github.kvmy666.duostatusbar.hook.hookStatusText
 import io.github.kvmy666.duostatusbar.hook.v3.FixedResourcesContext
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3DrawGate
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Engine
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3HostGate
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3MeasureGate
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
@@ -26,6 +27,7 @@ import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
 import io.github.kvmy666.duostatusbar.hook.v3.NamedResources
 import io.github.kvmy666.duostatusbar.settings.IosV3SharedShade
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -62,6 +64,13 @@ class V3PostFixReplayTest {
     private var fixtures: List<Fixture> = emptyList()
     private val violations = mutableListOf<String>()
 
+    @Before
+    fun setUp() {
+        // The host gate is the in-process policy seam; its Xposed hook cannot install under Robolectric.
+        IosV3HostGate.clear()
+        IosV3HostGate.markInstalledForTest()
+    }
+
     @After
     fun tearDown() {
         IosV3Status.reset()
@@ -73,6 +82,7 @@ class V3PostFixReplayTest {
         // gate. Clear both between fixtures/tests so no captured view can stay gated.
         IosV3DrawGate.clear()
         IosV3MeasureGate.clear()
+        IosV3HostGate.clear()
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -231,16 +241,17 @@ class V3PostFixReplayTest {
 
         when (key) {
             "home" -> {
-                blocks = blocksUnder(roots[IosV3Surface.HOME])
                 val engine = runtime.engineForTest(IosV3Surface.HOME)
                 if (engine?.snapshot()?.attached == true) attachedEngines += engine
+                // R31g: a host is the block; no IosBlockView is inserted into the tree.
+                blocks = attachedEngines.count { it.snapshot().host }
                 reason = engine?.snapshot()?.reason ?: "no_engine"
                 attachedSurface = if (attachedEngines.isNotEmpty()) "home" else "-"
             }
             "keyguard" -> {
-                blocks = blocksUnder(roots[IosV3Surface.KEYGUARD])
                 val engine = runtime.engineForTest(IosV3Surface.KEYGUARD)
                 if (engine?.snapshot()?.attached == true) attachedEngines += engine
+                blocks = attachedEngines.count { it.snapshot().host }
                 reason = engine?.snapshot()?.reason ?: "no_engine"
                 attachedSurface = if (attachedEngines.isNotEmpty()) "keyguard" else "-"
             }
@@ -249,15 +260,9 @@ class V3PostFixReplayTest {
                 val shade = runtime.engineForTest(IosV3Surface.SHADE)
                 if (qs?.snapshot()?.attached == true) attachedEngines += qs
                 if (shade?.snapshot()?.attached == true) attachedEngines += shade
-                blocks = distinctBlockCount(
-                    listOfNotNull(roots[IosV3Surface.QS], roots[IosV3Surface.SHADE]),
-                    // A shade locator may return a panel that also contains the keyguard row; that
-                    // block belongs to the keyguard cell and must not be counted twice here.
-                    exclude = listOfNotNull(
-                        roots[IosV3Surface.KEYGUARD],
-                        roots[IosV3Surface.HOME]
-                    )
-                )
+                // R31g: count distinct registered hosts, never inserted block views. A host belongs
+                // to exactly one attached engine, so the engine count is the row count.
+                blocks = attachedEngines.count { it.snapshot().host }
                 attachedSurface = attachedEngines.firstOrNull()
                     ?.snapshot()?.surface?.name?.lowercase() ?: "-"
                 reason = when {

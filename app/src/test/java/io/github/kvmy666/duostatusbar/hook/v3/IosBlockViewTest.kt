@@ -159,6 +159,31 @@ class IosBlockViewTest {
     }
 
     /**
+     * R31g: the host gate draws the renderer offscreen, at the host canvas size, without inserting the
+     * view. The direct path must bypass the cache (the poisoned cache would otherwise blit magenta) and
+     * reproduce the renderer pixels exactly.
+     */
+    @Test
+    fun `renderDirect draws the block at the host size without using the cache`() {
+        val state = state()
+        val metrics = metrics(state)
+        val view = IosBlockView(context)
+        view.setBlock(state, metrics, lowThreshold = 20, percentInside = false)
+        val cache = cacheOf(view) ?: throw AssertionError("expected a cache")
+        cache.eraseColor(Color.MAGENTA)
+        val rendersBefore = renderCount(view)
+
+        val actual = Bitmap.createBitmap(metrics.drawWidth, metrics.drawHeight, Bitmap.Config.ARGB_8888)
+        view.renderDirect(Canvas(actual), metrics.drawWidth, metrics.drawHeight)
+
+        assertSame("the host direct path must not rebuild or replace the cache", cache, cacheOf(view))
+        assertEquals("the host direct path must not re-render the cache", rendersBefore, renderCount(view))
+        val expected = Bitmap.createBitmap(metrics.drawWidth, metrics.drawHeight, Bitmap.Config.ARGB_8888)
+        IosBlockRenderer.draw(Canvas(expected), state, metrics, lowThreshold = 20, percentInside = false)
+        assertSamePixels(expected, actual)
+    }
+
+    /**
      * R30 addendum 2: the second draw is a cache hit. Before the cache this failed because every
      * [View.onDraw] re-ran the renderer.
      */

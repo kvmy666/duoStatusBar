@@ -29,6 +29,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * `visibleDescendants` counts the held descendants that are VISIBLE with a positive on-screen area and
  * whose ancestors *below* the node are visible. The node itself is deliberately excluded: the node is
  * made INVISIBLE, and a vendor restoring a child must still fail the proof (R31 fix 1).
+ *
+ * R31g adds [hostChildren]: the adopted battery stays VISIBLE as the draw host ([IosV3HostGate] owns
+ * its measure/draw) and only its descendants are held INVISIBLE. The old [hold] API and its 0x0 proof
+ * are unchanged for callers that still need them.
  */
 internal class IosV3BatteryHold {
 
@@ -37,7 +41,9 @@ internal class IosV3BatteryHold {
     private class Entry(
         val node: View,
         val originals: MutableMap<View, Original>,
-        val listener: View.OnLayoutChangeListener
+        val listener: View.OnLayoutChangeListener,
+        /** R31g: hide only the children and keep the adopted battery as the draw host. */
+        val hostMode: Boolean
     ) {
         @Volatile
         var reapplied: Boolean = false
@@ -51,9 +57,22 @@ internal class IosV3BatteryHold {
      * measure and draw gates and re-applies once if the vendor restores visibility. Layout params are
      * never read for a size check and never written.
      */
-    fun hold(view: View) {
+    fun hold(view: View) = hold(view, hostMode = false)
+
+    /**
+     * R31g host mode: hide every **descendant** of the adopted battery INVISIBLE (never GONE) and keep
+     * the host itself at its stock visibility and out of the 0x0 measure/draw gates. [IosV3HostGate]
+     * measures and draws the host; this hold only removes the stock children from that draw.
+     *
+     * Descendants are still registered with the draw gate, so a vendor that restores one between the
+     * re-apply and the next layout cannot paint over the block. The exact original visibility is
+     * restored on [release]; a vendor restore is answered once (same "once" policy as [hold]).
+     */
+    fun hostChildren(view: View) = hold(view, hostMode = true)
+
+    private fun hold(view: View, hostMode: Boolean) {
         if (synchronized(held) { held.containsKey(view) }) return
-        val entry = Entry(view, LinkedHashMap(), reapplyListener(view))
+        val entry = Entry(view, LinkedHashMap(), reapplyListener(view), hostMode)
         synchronized(held) { held[view] = entry }
         applyHold(entry)
     }
@@ -120,8 +139,29 @@ internal class IosV3BatteryHold {
     }
 
     /** True only when the node measures 0x0 and nothing in its subtree is still visibly drawing. */
-    fun proven(view: View): Boolean =
-        view.width == 0 && view.height == 0 && visibleDescendants(view) == 0
+    fun proven(view: View): Boolean {
+        val entry = synchronized(held) { held[view] } ?: return false
+        if (!entry.hostMode) {
+            return view.width == 0 && view.height == 0 && visibleDescendants(view) == 0
+        }
+        val spec = IosV3HostGate.spec(view) ?: return false
+        return hostProven(view, spec.width, spec.height)
+    }
+
+    /**
+     * R31g host proof: the host measured/lays out at exactly the block size (the gate owns both
+     * phases), no descendant is visible, and the parent's stock end edge was preserved by the layout
+     * rewrite. Only meaningful for a view adopted with [hostChildren]; false for the old 0x0 hold.
+     */
+    fun hostProven(view: View, width: Int, height: Int): Boolean {
+        val entry = synchronized(held) { held[view] } ?: return false
+        if (!entry.hostMode) return false
+        if (view.measuredWidth != width || view.measuredHeight != height) return false
+        if (view.width != width || view.height != height) return false
+        if (visibleDescendants(view) != 0) return false
+        val stockEnd = IosV3HostGate.stockEnd(view) ?: return false
+        return view.right == stockEnd
+    }
 
     /**
      * Calls [callback] exactly once, with the node's zero state and the visible descendant count.
@@ -203,6 +243,9 @@ internal class IosV3BatteryHold {
     private fun refresh(entry: Entry): List<View> = synchronized(held) {
         val added = ArrayList<View>(4)
         walkLive(entry.node) { view ->
+            // R31g host mode keeps the adopted battery itself visible (the draw gate replaces it); only
+            // its descendants are hidden. The host is also deliberately absent from the 0x0 gates.
+            if (entry.hostMode && view === entry.node) return@walkLive
             if (!entry.originals.containsKey(view)) {
                 entry.originals[view] = Original(visibility = view.visibility)
                 added += view
@@ -214,7 +257,7 @@ internal class IosV3BatteryHold {
         }
         if (added.isNotEmpty()) {
             IosV3DrawGate.register(added)
-            IosV3MeasureGate.register(added)
+            if (!entry.hostMode) IosV3MeasureGate.register(added)
         }
         added
     }
@@ -263,6 +306,10 @@ internal class IosV3BatteryHold {
         }
 
     private fun needsReapply(entry: Entry): Boolean {
+        if (entry.hostMode) {
+            // The host keeps its stock (nonzero) frame by design; only a restored descendant matters.
+            return entry.originals.keys.any { it.visibility != View.INVISIBLE }
+        }
         if (entry.node.width != 0 || entry.node.height != 0) return true
         return entry.originals.keys.any { it.visibility != View.INVISIBLE }
     }

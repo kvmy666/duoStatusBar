@@ -18,6 +18,7 @@ import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import io.github.kvmy666.duostatusbar.hook.buildDiagnosticDump
 import io.github.kvmy666.duostatusbar.hook.v3.trace.PullTrace
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -41,6 +42,12 @@ class IosV3PullTraceWiringTest {
 
     private var runtime: IosV3Runtime? = null
     private var registry: ActiveRegistry? = null
+
+    @Before
+    fun setUp() {
+        IosV3HostGate.clear()
+        IosV3HostGate.markInstalledForTest()
+    }
 
     @After
     fun tearDown() {

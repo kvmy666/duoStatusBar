@@ -589,4 +589,148 @@ class IosV3BatteryHoldTest {
         assertEquals(0, hold.heldCount())
         IosV3MeasureGate.clear()
     }
+
+    // ---- R31g host mode ---------------------------------------------------------------------------
+
+    private fun exactly(size: Int): Int =
+        View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
+
+    /**
+     * R31g: the adopted battery is the host. Its own visibility and measured size stay the stock
+     * values (the host gate replaces measure/draw); only the descendants are hidden. The host is not in
+     * the 0x0 measure/draw gates, and every restored visibility is exact.
+     */
+    @Test
+    fun `host children mode hides only descendants and leaves the host stock`() {
+        val host = FrameLayout(context).apply {
+            layoutParams = ViewGroup.LayoutParams(500, 82)
+            layout(0, 0, 500, 82)
+        }
+        val child = BatterySpy(context).apply {
+            layoutParams = ViewGroup.LayoutParams(40, 40)
+        }
+        val goneChild = BatterySpy(context).apply {
+            layoutParams = ViewGroup.LayoutParams(10, 10)
+            visibility = View.GONE
+            // The intentional construction-time GONE is not a write made by the hold.
+            goneWrites = 0
+        }
+        host.addView(child)
+        host.addView(goneChild)
+        child.layout(3, 3, 43, 43)
+        goneChild.layout(0, 0, 10, 10)
+        val hold = IosV3BatteryHold()
+        IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
+
+        hold.hostChildren(host)
+
+        assertEquals("the host keeps its stock visibility", View.VISIBLE, host.visibility)
+        assertEquals("a visible descendant is hidden", View.INVISIBLE, child.visibility)
+        assertEquals("a GONE descendant is made INVISIBLE", View.INVISIBLE, goneChild.visibility)
+        assertEquals("host mode never writes GONE", 0, child.goneWrites)
+        assertEquals(0, goneChild.goneWrites)
+        assertFalse("the host is not in the 0x0 measure gate", IosV3MeasureGate.shouldZero(host))
+        assertFalse("the host is not in the 0x0 draw gate", IosV3DrawGate.shouldSkip(host))
+        assertFalse(
+            "host mode does not measure-gate descendants",
+            IosV3MeasureGate.shouldZero(child)
+        )
+        assertTrue("descendants are draw-gated", IosV3DrawGate.shouldSkip(child))
+        assertTrue(IosV3DrawGate.shouldSkip(goneChild))
+
+        hold.release(host)
+        assertEquals("the host visibility is untouched on release", View.VISIBLE, host.visibility)
+        assertEquals("the visible child is restored exactly", View.VISIBLE, child.visibility)
+        assertEquals("the GONE child is restored exactly", View.GONE, goneChild.visibility)
+        assertFalse(IosV3DrawGate.shouldSkip(child))
+        assertFalse(IosV3DrawGate.shouldSkip(goneChild))
+        assertEquals(0, hold.heldCount())
+    }
+
+    @Test
+    fun `host mode re-hides a restored child once`() {
+        val host = FrameLayout(context).apply {
+            layoutParams = ViewGroup.LayoutParams(230, 41)
+        }
+        val child = View(context).apply {
+            layoutParams = ViewGroup.LayoutParams(10, 10)
+        }
+        host.addView(child)
+        host.layout(0, 0, 230, 41)
+        child.layout(0, 0, 10, 10)
+        val hold = IosV3BatteryHold()
+        IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
+
+        hold.hostChildren(host)
+        assertEquals(View.INVISIBLE, child.visibility)
+
+        // The real re-apply fires inside a layout traversal; IosV3LayoutPass defers the mutation to the
+        // next main-loop turn, exactly as the production traversal hook does.
+        IosV3LayoutPass.resetForTest()
+        child.visibility = View.VISIBLE
+        IosV3LayoutPass.forceInPassForTest(true)
+        child.layout(0, 0, 11, 10)
+        IosV3LayoutPass.forceInPassForTest(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("a vendor restore is answered once", View.INVISIBLE, child.visibility)
+
+        IosV3LayoutPass.resetForTest()
+        child.visibility = View.VISIBLE
+        IosV3LayoutPass.forceInPassForTest(true)
+        child.layout(0, 0, 12, 10)
+        IosV3LayoutPass.forceInPassForTest(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("the once-guard stops a loop", View.VISIBLE, child.visibility)
+
+        hold.release(host)
+    }
+
+    /**
+     * R31g proof: the gate size, no visible descendant and the preserved stock end edge must all hold.
+     * The host is laid out through [IosV3HostGate.rewriteLayout] so the stock end edge is recorded.
+     */
+    @Test
+    fun `host proof requires the gate size no visible descendants and the stock end edge`() {
+        val host = FrameLayout(context).apply {
+            layoutParams = ViewGroup.LayoutParams(500, 82)
+        }
+        val child = View(context).apply {
+            layoutParams = ViewGroup.LayoutParams(10, 10)
+        }
+        host.addView(child)
+        child.layout(0, 0, 10, 10)
+        val renderer = IosBlockView(context)
+        IosV3HostGate.clear()
+        IosV3HostGate.markInstalledForTest()
+        IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
+        IosV3HostGate.register(host, renderer, width = 230, height = 41)
+        val hold = IosV3BatteryHold()
+        hold.hostChildren(host)
+
+        val edges = IosV3HostGate.rewriteLayout(host, 0, 0, 500, 82)
+            ?: throw AssertionError("expected host layout edges")
+        host.measure(exactly(230), exactly(41))
+        host.layout(edges[0], edges[1], edges[2], edges[3])
+
+        assertTrue("a gated, hidden, end-preserving host proves", hold.hostProven(host, 230, 41))
+        assertTrue(hold.proven(host))
+        assertEquals(500, host.right)
+
+        assertFalse("a different block size fails the proof", hold.hostProven(host, 231, 41))
+
+        // Same measured size, but the end edge is no longer the captured stock edge.
+        host.layout(260, 20, 490, 61)
+        assertFalse("a moved end edge fails the proof", hold.hostProven(host, 230, 41))
+
+        host.layout(edges[0], edges[1], edges[2], edges[3])
+        child.visibility = View.VISIBLE
+        assertFalse("a visible descendant fails the proof", hold.hostProven(host, 230, 41))
+        assertEquals("the proof adopts nothing back into visibility", View.VISIBLE, child.visibility)
+
+        hold.release(host)
+        IosV3HostGate.clear()
+    }
 }

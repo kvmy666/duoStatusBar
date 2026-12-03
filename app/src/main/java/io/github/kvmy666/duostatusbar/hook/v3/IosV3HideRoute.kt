@@ -850,6 +850,19 @@ internal class IosV3ViewHider(
     fun hiddenCount(): Int = synchronized(originals) { originals.size }
 
     /**
+     * R31g: hide only the adopted battery's descendants and keep the battery itself VISIBLE as the
+     * draw host. The host's own visibility, params and position are never touched; restore is exact.
+     */
+    fun holdHostChildren(node: View) {
+        runCatching { batteryHold.hostChildren(node) }
+    }
+
+    /** R31g: undo [holdHostChildren] for one host (exact visibility restore), idempotent. */
+    fun releaseHost(node: View) {
+        runCatching { batteryHold.release(node) }
+    }
+
+    /**
      * The battery-hold visible-descendant count for [node], or 0 when it is not held. This is the
      * trace path: it reads the hold without refreshing it (see [IosV3BatteryHold.visibleDescendantsForTrace]).
      */

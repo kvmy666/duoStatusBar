@@ -15,6 +15,7 @@ import io.github.kvmy666.duostatusbar.hook.ModeFactory
 import io.github.kvmy666.duostatusbar.hook.ModeKeyController
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -131,8 +132,9 @@ class IosV3RealShapeTest {
         return false
     }
 
+    /** R31g: a registered stock host is the logical block; no IosBlockView is inserted. */
     private fun countBlocks(view: View): Int {
-        var count = if (view is IosBlockView) 1 else 0
+        var count = if (IosV3HostGate.isHost(view)) 1 else 0
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) count += countBlocks(view.getChildAt(i))
         }
@@ -461,10 +463,17 @@ class IosV3RealShapeTest {
         assertEquals(icons.indexOfChild(battery) + 1, icons.indexOfChild(block))
     }
 
+    @Before
+    fun setUp() {
+        IosV3HostGate.clear()
+        IosV3HostGate.markInstalledForTest()
+    }
+
     @After
     fun tearDown() {
         IosV3DrawGate.clear()
         IosV3MeasureGate.clear()
+        IosV3HostGate.clear()
         IosV3Status.reset()
         IosV3Status.beta = false
         IosV3Status.publish(emptyMap())

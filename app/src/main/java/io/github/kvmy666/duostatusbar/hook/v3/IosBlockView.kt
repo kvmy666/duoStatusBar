@@ -108,6 +108,35 @@ internal class IosBlockView(context: Context) : View(context) {
         cache?.let { canvas.drawBitmap(it, 0f, 0f, null) }
     }
 
+    /**
+     * R31g host mode: draws the current block directly into [canvas] at exactly [width] x [height],
+     * bypassing both the cache and the attached-view draw path.
+     *
+     * The host battery view is never attached to this view, so it is measured/laid out offscreen by
+     * [IosV3HostGate] and this method is called from the host's `View.draw` intercept. The renderer
+     * draws through the vector path (no bitmap blit), so an ancestor scale/alpha on the host canvas is
+     * applied by the host itself and cannot blur a cached raster. The clip keeps the block inside the
+     * exact host box. It writes no layout params and inserts nothing into the tree (AGENTS C2).
+     */
+    fun renderDirect(canvas: Canvas, width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        val currentState = state ?: return
+        val currentMetrics = metrics ?: return
+        val saved = canvas.save()
+        try {
+            canvas.clipRect(0, 0, width, height)
+            IosBlockRenderer.draw(
+                canvas,
+                currentState,
+                currentMetrics,
+                lowThreshold,
+                percentInside
+            )
+        } finally {
+            canvas.restoreToCount(saved)
+        }
+    }
+
     /** True when this view or any ancestor is scaled away from 1:1, where a bitmap blit would blur. */
     private fun isScaledForDraw(): Boolean {
         var node: View? = this
