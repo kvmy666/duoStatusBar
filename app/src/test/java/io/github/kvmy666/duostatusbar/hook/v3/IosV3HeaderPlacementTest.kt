@@ -301,53 +301,6 @@ class IosV3HeaderPlacementTest {
         assertFalse("a cached node is not claimed laid out", node.laidOut)
     }
 
-    // Fix 4.3: the QS ConstraintLayout block copies the battery's constraints, not PARENT.
-    @Test
-    fun `constraint block is end aligned to the parent`() {
-        val parent = ConstraintLayout(context)
-        val battery = BatteryMeterView(context)
-        battery.layoutParams = ConstraintLayout.ConstraintLayoutParams(20, 20).apply {
-            topToTop = 0x7f0a0001
-            bottomToBottom = 0x7f0a0001
-            endToEnd = 0x7f0a0002
-        }
-        parent.addView(battery)
-        val block = View(context)
-
-        val result = IosV3Inserter.insert(parent, battery, block)
-
-        assertTrue(result.inserted)
-        assertTrue(result.constrained)
-        val lp = block.layoutParams as ConstraintLayout.ConstraintLayoutParams
-        assertEquals(0, lp.topToTop)
-        assertEquals(0, lp.bottomToBottom)
-        assertEquals(0, lp.endToEnd)
-    }
-
-    // R30 review fix 6: the copied constraints must not carry the battery box size over the size the
-    // engine measured for the block.
-    @Test
-    fun `constraint insert keeps the block size not the battery box`() {
-        val parent = ConstraintLayout(context)
-        val battery = BatteryMeterView(context)
-        battery.layoutParams = ConstraintLayout.ConstraintLayoutParams(20, 20).apply {
-            topToTop = 0x7f0a0001
-            bottomToBottom = 0x7f0a0001
-            endToEnd = 0x7f0a0002
-        }
-        parent.addView(battery)
-        val block = View(context).apply {
-            layoutParams = ViewGroup.MarginLayoutParams(88, 44)
-        }
-
-        val result = IosV3Inserter.insert(parent, battery, block)
-
-        assertTrue(result.inserted)
-        val lp = block.layoutParams
-        assertEquals("the block keeps its measured width", 88, lp.width)
-        assertEquals("the block keeps its measured height", 44, lp.height)
-    }
-
     // Fix 5: the vendor EndSideContentLayout ignores the margin; the block and its linked siblings must
     // still move by 16 dp = 42 px through the row translation, and every change is logged.
     @Test

@@ -19,6 +19,7 @@ import io.github.kvmy666.duostatusbar.hook.ModeRuntime
 import java.util.concurrent.Executor
 import kotlin.math.abs
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -214,7 +215,11 @@ class IosV3HostShapesTest {
         }
         assertTrue(
             "${shape.label}: the block 230x41 is registered",
-            IosV3HostGate.register(shape.host, renderer, BLOCK_WIDTH, BLOCK_HEIGHT)
+            IosV3HostGate.register(shape.host, renderer, BLOCK_WIDTH, BLOCK_HEIGHT, label = "home")
+        )
+        assertFalse(
+            "${shape.label}: the host is drawable while hosted",
+            shape.host.willNotDraw()
         )
         val params = shape.host.layoutParams as ViewGroup.MarginLayoutParams
         val paramsBefore = params.snapshot()
@@ -267,6 +272,16 @@ class IosV3HostShapesTest {
             assertEquals("${shape.label}: the stock battery was never drawn", 0, shape.host.stockDraws)
             assertTrue("${shape.label}: the renderer drew", shape.host.blockDraws > 0)
             assertEquals("${shape.label}: hidden children never draw", 0, shape.child.drawCount)
+            assertEquals(
+                "${shape.label}: every pass recorded a real host draw",
+                PASSES,
+                IosV3HostGate.drawCalls(shape.host)
+            )
+            assertArrayEquals(
+                "${shape.label}: the last real draw is the block size",
+                intArrayOf(BLOCK_WIDTH, BLOCK_HEIGHT),
+                IosV3HostGate.lastDrawSize(shape.host)
+            )
 
             val last = lastFacts ?: throw AssertionError("no pass ran")
             println(
@@ -511,7 +526,8 @@ class IosV3HostShapesTest {
         }
 
         override fun draw(canvas: Canvas) {
-            if (IosV3HostGate.drawHost(this, canvas)) {
+            // Real host draw through the recorder; the stock path never claims a draw.
+            if (IosV3HostGate.drawViaHook(this, canvas)) {
                 blockDraws++
                 return
             }

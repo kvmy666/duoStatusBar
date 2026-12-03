@@ -201,10 +201,10 @@ class IosV3RealShapeTest {
 
     /**
      * The strip the hook stores is `system_icons`; the v3 header is the row identity above it, and the
-     * block must still sit in `system_icons` after the battery.
+     * battery belongs to `system_icons`.
      */
     @Test
-    fun `keyguard header is keyguard_header and the block sits after the battery in system_icons`() {
+    fun `keyguard header is keyguard_header and the battery sits in system_icons`() {
         val window = FrameLayout(viewContext)
         val header = KeyguardStatusBarView(viewContext).apply { id = Ids.KEYGUARD_HEADER }
         val content = FrameLayout(viewContext).apply { id = Ids.STATUS_CONTENT }
@@ -237,13 +237,9 @@ class IosV3RealShapeTest {
 
         val computed = IosV3HeaderLocator.keyguardHeader(icons, window)
         assertSame("the keyguard row is keyguard_header, not system_icons", header, computed)
-
-        val lifecycle = IosV3SurfaceLifecycle({ IosBlockView(viewContext) })
-        val adoption = lifecycle.adopt(IosV3Surface.KEYGUARD, computed!!)
-        assertTrue(adoption is IosV3Adoption.Attached)
-        val block = (adoption as IosV3Adoption.Attached).block
-        assertSame("the block stays in the real icon row", icons, block.parent)
-        assertEquals(icons.indexOfChild(battery) + 1, icons.indexOfChild(block))
+        val found = IosV3BatteryFinder.find(IosV3Surface.KEYGUARD, window) as IosV3FindResult.Found
+        assertSame("the battery stays in the real icon row", icons, found.node.row)
+        assertSame(battery, found.node.view)
     }
 
     /** Wave 1 hold on the same battery: the child at `3,-25-85,26` must not stay visibly drawn. */
@@ -455,12 +451,9 @@ class IosV3RealShapeTest {
         layout(icons, 240, 74)
         layout(battery, 86, 56)
 
-        val lifecycle = IosV3SurfaceLifecycle({ IosBlockView(viewContext) })
-        val adoption = lifecycle.adopt(IosV3Surface.HOME, window)
-        assertTrue(adoption is IosV3Adoption.Attached)
-        val block = (adoption as IosV3Adoption.Attached).block
-        assertEquals("the for_fake home row is system_icons", icons, block.parent)
-        assertEquals(icons.indexOfChild(battery) + 1, icons.indexOfChild(block))
+        val found = IosV3BatteryFinder.find(IosV3Surface.HOME, window) as IosV3FindResult.Found
+        assertEquals("the for_fake home row is system_icons", icons, found.node.row)
+        assertSame(battery, found.node.view)
     }
 
     @Before

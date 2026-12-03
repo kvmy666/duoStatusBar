@@ -11,7 +11,6 @@ import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,7 +55,7 @@ internal class StatusIconContainer(context: Context) : ViewGroup(context) {
 
 internal class ComposeView(context: Context) : View(context)
 
-/** A real layout subclass: the inserter must treat it as a standard row by type, not by name suffix. */
+/** A real layout subclass with the vendor end-side-content shape. */
 internal class EndSideContentLayout(context: Context) : FrameLayout(context)
 
 /**
@@ -75,8 +74,8 @@ internal class FixedResourcesContext(base: Context, private val fixed: Resources
 }
 
 /**
- * The ConstraintLayout name path; its params carry the real androidx field names the inserter binds by
- * reflection (`endToEnd`, `topToTop`, `bottomToBottom`), never the invented `endToEndOf`.
+ * A ConstraintLayout-shaped row whose params carry the real androidx field names
+ * (`endToEnd`, `topToTop`, `bottomToBottom`), never the invented `endToEndOf`.
  */
 internal class ConstraintLayout(context: Context) : ViewGroup(context) {
     protected override fun generateDefaultLayoutParams(): LayoutParams =
@@ -117,55 +116,8 @@ internal class ConstraintLayout(context: Context) : ViewGroup(context) {
     }
 }
 
-/** Same name shape but only the older `endToEndOf` field, to prove the reflected fallback path. */
-internal class LegacyConstraintLayout(context: Context) : ViewGroup(context) {
-    protected override fun generateDefaultLayoutParams(): LayoutParams =
-        LegacyParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-
-    override fun generateLayoutParams(p: LayoutParams?): LayoutParams {
-        val copy = LegacyParams(
-            p?.width ?: ViewGroup.LayoutParams.WRAP_CONTENT,
-            p?.height ?: ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        if (p is LegacyParams) {
-            copy.endToEndOf = p.endToEndOf
-            copy.topToTop = p.topToTop
-            copy.bottomToBottom = p.bottomToBottom
-        }
-        val margins = p as? ViewGroup.MarginLayoutParams
-        if (margins != null) {
-            copy.setMargins(
-                margins.leftMargin,
-                margins.topMargin,
-                margins.rightMargin,
-                margins.bottomMargin
-            )
-        }
-        return copy
-    }
-
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        for (i in 0 until childCount) getChildAt(i).layout(l, t, r, b)
-    }
-
-    internal class LegacyParams(width: Int, height: Int) :
-        ViewGroup.MarginLayoutParams(width, height) {
-        @JvmField var endToEndOf: Int = -1
-        @JvmField var topToTop: Int = -1
-        @JvmField var bottomToBottom: Int = -1
-    }
-}
-
-/** Same name shape, no constraint fields: the reflection path must fail soft and still insert. */
-internal class PlainConstraintLayout(context: Context) : ViewGroup(context) {
-    protected override fun generateDefaultLayoutParams(): LayoutParams =
-        LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = Unit
-}
-
 /**
- * Battery-node finding and insert primitives (`.pm/out-r28/attach-points.md` §2, §8, §10; `.pm/R28-report.md`
+ * Battery-node finding (`.pm/out-r28/attach-points.md` §2, §8, §10; `.pm/R28-report.md`
  * "What the v3 engine must implement"). The dump rows come from
  * `.pm/evidence/u1202/duo-report-20261201-110250-1701323795022845091/diagnostics-dump.txt:92` (Samsung
  * `LinearLayout id=system_icons 105x53`), `:120` (classic `BatteryMeterView id=battery 64x53 vis=4`),
@@ -312,182 +264,5 @@ class IosV3AttachTest {
 
         val none = result as IosV3FindResult.None
         assertEquals("no_battery_row", none.reason)
-    }
-
-    // attach-points §2: `row = battery.getParent()` and `addView(block, indexOf(battery)+1)`.
-    @Test
-    fun `insert places the block directly after the battery`() {
-        val row = LinearLayout(context)
-        val before = View(context)
-        val battery = BatteryMeterView(context)
-        val after = View(context)
-        row.addView(before)
-        row.addView(battery)
-        row.addView(after)
-        val block = View(context)
-
-        val result = IosV3Inserter.insert(row, battery, block)
-
-        assertTrue(result.inserted)
-        assertEquals(IosV3AttachRoute.ROW, result.route)
-        assertEquals(row.indexOfChild(battery) + 1, row.indexOfChild(block))
-        assertEquals(row, result.parent)
-    }
-
-    // R31f: the block is pinned to the row's END edge, not the battery's copied anchor; a copied
-    // start anchor or a centered bias is what put it past the stock end on phone 126.
-    @Test
-    fun `ConstraintLayout row is end aligned to the parent`() {
-        val row = ConstraintLayout(context)
-        val battery = BatteryMeterView(context)
-        battery.layoutParams = ConstraintLayout.ConstraintLayoutParams(64, 53).apply {
-            endToEnd = 0x7f0a0002
-            topToTop = 0x7f0a0001
-            bottomToBottom = 0x7f0a0001
-        }
-        row.addView(battery)
-        val block = View(context)
-
-        val result = IosV3Inserter.insert(row, battery, block)
-
-        assertTrue(result.inserted)
-        assertEquals(IosV3AttachRoute.ROW, result.route)
-        assertTrue(result.constrained)
-        val lp = block.layoutParams as ConstraintLayout.ConstraintLayoutParams
-        assertEquals(0, lp.endToEnd)
-        assertEquals(0, lp.topToTop)
-        assertEquals(0, lp.bottomToBottom)
-    }
-
-    @Test
-    fun `ConstraintLayout copies the legacy endToEndOf field when endToEnd is absent`() {
-        val row = LegacyConstraintLayout(context)
-        val battery = BatteryMeterView(context)
-        battery.layoutParams = LegacyConstraintLayout.LegacyParams(64, 53).apply {
-            endToEndOf = 0x7f0a0003
-            topToTop = 0x7f0a0001
-            bottomToBottom = 0x7f0a0001
-        }
-        row.addView(battery)
-        val block = View(context)
-
-        val result = IosV3Inserter.insert(row, battery, block)
-
-        assertTrue(result.constrained)
-        val lp = block.layoutParams as LegacyConstraintLayout.LegacyParams
-        assertEquals(0, lp.endToEndOf)
-        assertEquals(0, lp.topToTop)
-        assertEquals(0, lp.bottomToBottom)
-    }
-
-    @Test
-    fun `ConstraintLayout name without constraint fields fails soft`() {
-        val row = PlainConstraintLayout(context)
-        val battery = BatteryMeterView(context)
-        row.addView(battery)
-        val block = View(context)
-
-        val result = IosV3Inserter.insert(row, battery, block)
-
-        assertTrue(result.inserted)
-        assertEquals(row.indexOfChild(battery) + 1, row.indexOfChild(block))
-        assertFalse(result.constrained)
-    }
-
-    // R28 risk 1; attach-points §12.1: a foreign child is never measured, so fall back to the nearest
-    // standard ancestor and keep the battery width.
-    @Test
-    fun `custom container falls back to the nearest standard ancestor with battery width`() {
-        val root = FrameLayout(context)
-        val ancestor = FrameLayout(context)
-        val container = MiuiStatusBatteryContainer(context)
-        val battery = BatteryMeterView(context)
-        container.addView(battery)
-        ancestor.addView(container)
-        root.addView(ancestor)
-        laidOut(root, 240, 80)
-        laidOut(ancestor, 200, 80)
-        laidOut(container, 200, 60)
-        laidOut(battery, 64, 20)
-        val block = View(context)
-
-        val inserted = IosV3Inserter.insert(container, battery, block)
-        assertEquals(IosV3AttachRoute.ROW, inserted.route)
-        container.layout(0, 0, 200, 60) // lays out child 0 only; the block stays 0x0
-        assertEquals(0, block.width)
-
-        val result = IosV3Inserter.verifyAfterLayout(block, container, battery)
-
-        assertEquals(IosV3AttachRoute.ANCESTOR, result.route)
-        assertEquals("foreign_unmeasured", result.reason)
-        assertEquals(ancestor, block.parent)
-        assertEquals(64, (block.layoutParams as ViewGroup.LayoutParams).width)
-    }
-
-    // A top-level standard row has no View above it; it must still be chosen before the root guard.
-    @Test
-    fun `top level standard row is chosen as the ancestor`() {
-        val topLevel = FrameLayout(context) // no parent: parent.parent is not a View
-        val container = MiuiStatusBatteryContainer(context)
-        val battery = BatteryMeterView(context)
-        container.addView(battery)
-        topLevel.addView(container)
-        laidOut(topLevel, 200, 80)
-        laidOut(container, 200, 60)
-        laidOut(battery, 64, 20)
-        val block = View(context)
-
-        IosV3Inserter.insert(container, battery, block)
-        container.layout(0, 0, 200, 60) // lays out child 0 only; the block stays 0x0
-        val result = IosV3Inserter.verifyAfterLayout(block, container, battery)
-
-        assertEquals(IosV3AttachRoute.ANCESTOR, result.route)
-        assertEquals(topLevel, block.parent)
-    }
-
-    // `EndSideContentLayout` extends a real layout; it must be standard by type even though the name does
-    // not end in a standard suffix.
-    @Test
-    fun `standard row recognises a layout subclass by type`() {
-        assertTrue(IosV3Inserter.isStandardRow(EndSideContentLayout(context)))
-        assertTrue(IosV3Inserter.isStandardRow(FrameLayout(context)))
-        assertFalse(IosV3Inserter.isStandardRow(MiuiStatusBatteryContainer(context)))
-
-        val root = FrameLayout(context)
-        val ancestor = EndSideContentLayout(context)
-        val container = MiuiStatusBatteryContainer(context)
-        val battery = BatteryMeterView(context)
-        container.addView(battery)
-        ancestor.addView(container)
-        root.addView(ancestor)
-        laidOut(root, 240, 80)
-        laidOut(ancestor, 200, 80)
-        laidOut(container, 200, 60)
-        laidOut(battery, 64, 20)
-        val block = View(context)
-
-        IosV3Inserter.insert(container, battery, block)
-        container.layout(0, 0, 200, 60)
-        val result = IosV3Inserter.verifyAfterLayout(block, container, battery)
-
-        assertEquals(IosV3AttachRoute.ANCESTOR, result.route)
-        assertEquals(ancestor, block.parent)
-    }
-
-    // attach-points §8 Samsung One UI 9 / R28 "SurfaceLifecycle": re-append after the visible Compose node.
-    @Test
-    fun `reappend follows the visible compose node`() {
-        val row = LinearLayout(context)
-        val classic = BatteryMeterView(context)
-        val compose = ComposeView(context)
-        row.addView(classic)
-        row.addView(compose)
-        val block = View(context)
-        IosV3Inserter.insert(row, classic, block)
-
-        val result = IosV3Inserter.reappend(row, compose, block)
-
-        assertTrue(result.inserted)
-        assertEquals(row.indexOfChild(compose) + 1, row.indexOfChild(block))
     }
 }

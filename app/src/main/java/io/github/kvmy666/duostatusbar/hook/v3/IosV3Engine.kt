@@ -275,7 +275,6 @@ internal class IosV3Engine(
     private var applier: IosV3PlacementApplier? = null
     private var hide: IosV3HideController? = null
     private var view: IosBlockView? = null
-    private var lifecycle: IosV3SurfaceLifecycle? = null
     private var hider: IosV3ViewHider? = null
     private var rowWatcher: IosV3RowWatcher? = null
     private var tintReceiver: IosV3TintReceiver? = null
@@ -510,7 +509,7 @@ internal class IosV3Engine(
                     previous.drawWidth != metrics.drawWidth ||
                     previous.drawHeight != metrics.drawHeight
                 ) {
-                    IosV3HostGate.update(host, metrics.drawWidth, metrics.drawHeight)
+                    IosV3HostGate.update(host, metrics.drawWidth, metrics.drawHeight, surfaceKey())
                     runCatching { host.requestLayout() }
                 }
                 runCatching { host.invalidate() }
@@ -565,7 +564,7 @@ internal class IosV3Engine(
                 previous.drawWidth != metrics.drawWidth ||
                 previous.drawHeight != metrics.drawHeight
             ) {
-                IosV3HostGate.update(host, metrics.drawWidth, metrics.drawHeight)
+                IosV3HostGate.update(host, metrics.drawWidth, metrics.drawHeight, surfaceKey())
                 runCatching { host.requestLayout() }
             }
             applyHostPlacement(host, placement)
@@ -592,7 +591,10 @@ internal class IosV3Engine(
         attached = attached,
         host = attachedHost != null && IosV3HostGate.isHost(attachedHost!!),
         hostProven = runCatching {
-            attachedHost?.let { IosV3HostGate.isHost(it) && hostProofNow(it) } ?: false
+            // R31g: geometry alone is not proof; at least one real draw must have reached the host.
+            attachedHost?.let {
+                IosV3HostGate.isHost(it) && hostProofNow(it) && IosV3HostGate.drawCalls(it) > 0
+            } ?: false
         }.getOrDefault(false),
         reason = reason,
         creations = creations,
@@ -862,7 +864,13 @@ internal class IosV3Engine(
         val renderer = view ?: newBlock()
         renderer.setBlock(state, metrics, lowThreshold, percentInside)
         val registered = runCatching {
-            IosV3HostGate.register(node.view, renderer, metrics.drawWidth, metrics.drawHeight)
+            IosV3HostGate.register(
+                node.view,
+                renderer,
+                metrics.drawWidth,
+                metrics.drawHeight,
+                surface.name.lowercase()
+            )
         }.getOrDefault(false)
         // R31g: an uninstalled gate cannot intercept measure/layout/draw, so the host would paint with
         // its children hidden. Refuse here, before any child/stock visibility is touched.
@@ -1139,7 +1147,12 @@ internal class IosV3Engine(
                         previous.drawWidth != metrics.drawWidth ||
                         previous.drawHeight != metrics.drawHeight
                     ) {
-                        IosV3HostGate.update(host, metrics.drawWidth, metrics.drawHeight)
+                        IosV3HostGate.update(
+                            host,
+                            metrics.drawWidth,
+                            metrics.drawHeight,
+                            surfaceKey()
+                        )
                         runCatching { host.requestLayout() }
                     }
                     runCatching { host.invalidate() }
@@ -1170,7 +1183,8 @@ internal class IosV3Engine(
                                         host,
                                         renderer,
                                         metrics.drawWidth,
-                                        metrics.drawHeight
+                                        metrics.drawHeight,
+                                        verifySurface.name.lowercase()
                                     )
                                 }
                             }
@@ -1428,8 +1442,6 @@ internal class IosV3Engine(
         rowWatcher = null
         runCatching { tintReceiver?.detach() }
         tintReceiver = null
-        // R31g: v3 never adopts an inserted block; the lifecycle stays unused here.
-        lifecycle = null
         runCatching { hider?.restoreAll() }
         hider = null
         runCatching { removeView() }
@@ -1529,14 +1541,6 @@ internal class IosV3Engine(
         append(p.creations).append('|')
         append(p.verdict)
     }
-
-    private fun lifecycle(): IosV3SurfaceLifecycle =
-        lifecycle ?: IosV3SurfaceLifecycle(
-            createBlock = { newBlock() },
-            // The lifecycle proof is pending/false; the engine logs only the enriched proof after the
-            // measured hide/tint values are folded in.
-            onProof = { }
-        ).also { lifecycle = it }
 
     private fun hider(): IosV3ViewHider = hider ?: IosV3ViewHider(
         onProofFailure = ::onHiderProofFailure,
@@ -1847,13 +1851,15 @@ internal class IosV3Engine(
         }
 
         /**
-         * The measured guard: with the gate installed the host must reach exactly the block size
-         * before a proof line is emitted. Without a usable gate (unit seams) any real measurement is
-         * enough to report the honest `drawn=stock` result after the two posted probes.
+         * The proof guard: with the gate installed the host must reach exactly the block size **and**
+         * have performed at least one real draw (the WILL_NOT_DRAW ViewGroup may not have drawn yet).
+         * The post retry gives the draw pass a turn; without a usable gate (unit seams) any real
+         * measurement is enough to report the honest `drawn=stock` result after the two posted probes.
          */
         private fun isMeasured(): Boolean {
             if (IosV3HostGate.installedForTest() && IosV3HostGate.isHost(host)) {
-                return host.measuredWidth == blockWidth && host.measuredHeight == blockHeight
+                return host.measuredWidth == blockWidth && host.measuredHeight == blockHeight &&
+                    IosV3HostGate.drawCalls(host) > 0
             }
             return host.measuredWidth > 0 && host.measuredHeight > 0
         }
@@ -1892,13 +1898,10 @@ internal class IosV3Engine(
         runCatching { hider?.reassertIfNeeded() }
         val measuredWidth = host.measuredWidth
         val measuredHeight = host.measuredHeight
-        val drawn = if (IosV3HostGate.isHost(host) &&
-            measuredWidth == blockWidth && measuredHeight == blockHeight
-        ) {
-            "block"
-        } else {
-            "stock"
-        }
+        // R31g: registration is not a draw. Only a real hook draw proves the block reached the host;
+        // otherwise the stock result must be reported, never a claimed block that never painted.
+        val calls = IosV3HostGate.drawCalls(host)
+        val drawn = if (IosV3HostGate.isHost(host) && calls > 0) "block" else "stock"
         val node = attachedNode?.view
         val hidden = node == null || (hider?.heldVisibleDescendants(node) ?: 0) == 0
         val proven = hostProofNow(host)
@@ -1907,7 +1910,7 @@ internal class IosV3Engine(
             "measured=${measuredWidth}x${measuredHeight} " +
             "blockSize=${blockWidth}x${blockHeight} " +
             "rowWidth=${attachedNode?.row?.width ?: -1} " +
-            "drawn=$drawn children=${if (hidden) "hidden" else "visible"}"
+            "drawn=$drawn children=${if (hidden) "hidden" else "visible"} calls=$calls"
         L.i(line)
         if (!proven && IosV3HostGate.installedForTest()) {
             // A registered host that did not measure/lay out as the block cannot draw it without

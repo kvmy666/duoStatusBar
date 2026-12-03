@@ -106,7 +106,8 @@ private class HostBatteryMeterView(context: Context) : View(context) {
     }
 
     override fun draw(canvas: Canvas) {
-        if (IosV3HostGate.drawHost(this, canvas)) return
+        // Mirror the production draw hook: the renderer draw is recorded, the stock draw is not.
+        if (IosV3HostGate.drawViaHook(this, canvas)) return
         stockDraws++
         super.draw(canvas)
     }
@@ -342,6 +343,16 @@ class IosV3EngineTest {
         host.layout(0, 0, stockWidth, stockHeight)
     }
 
+    /** Drives one real host draw through the same recorder the production hook uses. */
+    private fun drawHost(host: View, blockW: Int, blockH: Int) {
+        val bitmap = Bitmap.createBitmap(blockW, blockH, Bitmap.Config.ARGB_8888)
+        try {
+            host.draw(Canvas(bitmap))
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     @Test
     fun `start refuses off and duo, and starts only in ios`() {
         val gateway = FakeGateway(raw())
@@ -482,6 +493,7 @@ class IosV3EngineTest {
         assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, host))
         val block = engine.metricsForTest()!!
         applyHostLayout(host, stockWidth = 64, stockHeight = 53, blockW = block.drawWidth, blockH = block.drawHeight)
+        drawHost(host, block.drawWidth, block.drawHeight)
         runPending(pending)
 
         val log = L.recentText()
@@ -492,6 +504,8 @@ class IosV3EngineTest {
         assertTrue(log, log.contains("drawn=block children=hidden"))
         assertEquals("one host line per attach", 1, count(log, "v3 host:"))
         assertEquals("the host end edge is the stock end", 64, host.right)
+        assertEquals("one real host draw recorded", 1, IosV3HostGate.drawCalls(host))
+        println("R31g engine host proof: " + log.lineSequence().firstOrNull { it.contains("v3 host:") })
 
         engine.setTint(Color.WHITE)
         (runCatching { null } ?: Unit)

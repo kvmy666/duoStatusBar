@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.L
 import org.junit.After
 import org.junit.Before
 import org.junit.Assert.assertArrayEquals
@@ -79,7 +80,8 @@ class IosV3HostGateTest {
         }
 
         override fun draw(canvas: Canvas) {
-            if (IosV3HostGate.drawHost(this, canvas)) return
+            // Mirror the production draw hook so the gate records a real draw.
+            if (IosV3HostGate.drawViaHook(this, canvas)) return
             stockDraws++
             canvas.drawColor(STOCK_COLOR)
             super.draw(canvas)
@@ -194,7 +196,13 @@ class IosV3HostGateTest {
             setBlock(state, metrics, lowThreshold = 20, percentInside = false)
         }
         val host = HostSpyView(context)
-        IosV3HostGate.register(host, renderer, metrics.drawWidth, metrics.drawHeight)
+        IosV3HostGate.register(
+            host,
+            renderer,
+            metrics.drawWidth,
+            metrics.drawHeight,
+            label = "home"
+        )
 
         measure(host, metrics.drawWidth, metrics.drawHeight)
         host.layout(0, 0, metrics.drawWidth, metrics.drawHeight)
@@ -204,11 +212,27 @@ class IosV3HostGateTest {
             metrics.drawHeight,
             Bitmap.Config.ARGB_8888
         )
+        L.clearRecentForTest()
         host.draw(Canvas(actual))
 
         assertEquals("the stock battery draw must never run for a host", 0, host.stockDraws)
         assertEquals("the renderer is measured offscreen at the block width", metrics.drawWidth, renderer.width)
         assertEquals("the renderer is laid out offscreen at the block height", metrics.drawHeight, renderer.height)
+        assertEquals("one real host draw is recorded", 1, IosV3HostGate.drawCalls(host))
+        assertArrayEquals(
+            intArrayOf(metrics.drawWidth, metrics.drawHeight),
+            IosV3HostGate.lastDrawSize(host)
+        )
+        assertEquals(
+            "one draw proof line names the surface and pixels",
+            1,
+            count(L.recentText(), "v3 host draw: surface=home calls=1 " +
+                "lastPx=${metrics.drawWidth}x${metrics.drawHeight}")
+        )
+        println(
+            "R31g host gate draw log: " +
+                L.recentText().lineSequence().firstOrNull { it.contains("v3 host draw:") }
+        )
 
         val expected = Bitmap.createBitmap(
             metrics.drawWidth,
@@ -273,6 +297,44 @@ class IosV3HostGateTest {
     }
 
     @Test
+    fun `willNotDraw is cleared while hosted and restored exactly on unregister and clear`() {
+        val host = HostSpyView(context).apply { setWillNotDraw(true) }
+        val renderer = IosBlockView(context)
+        IosV3HostGate.register(host, renderer, 230, 41, label = "home")
+        assertFalse("the host must be drawable while hosted", host.willNotDraw())
+
+        IosV3HostGate.unregister(host)
+        assertTrue("unregister restores the vendor flag", host.willNotDraw())
+
+        IosV3HostGate.register(host, renderer, 230, 41, label = "home")
+        assertFalse(host.willNotDraw())
+        IosV3HostGate.clear()
+        assertTrue("clear restores the vendor flag", host.willNotDraw())
+    }
+
+    @Test
+    fun `draw counters start at zero and only a hook draw increments them`() {
+        val host = HostSpyView(context)
+        val renderer = IosBlockView(context)
+        IosV3HostGate.register(host, renderer, 230, 41, label = "home")
+        assertEquals("registration is not a draw", 0, IosV3HostGate.drawCalls(host))
+        assertNull(IosV3HostGate.lastDrawSize(host))
+
+        // The pure policy seam is not evidence of a draw.
+        val canvas = Canvas(Bitmap.createBitmap(230, 41, Bitmap.Config.ARGB_8888))
+        assertTrue(IosV3HostGate.drawHost(host, canvas))
+        assertEquals(0, IosV3HostGate.drawCalls(host))
+
+        assertTrue(IosV3HostGate.drawViaHook(host, canvas))
+        assertEquals(1, IosV3HostGate.drawCalls(host))
+        assertArrayEquals(intArrayOf(230, 41), IosV3HostGate.lastDrawSize(host))
+
+        IosV3HostGate.clear()
+        assertEquals("clear resets the draw counter", 0, IosV3HostGate.drawCalls(host))
+        assertNull(IosV3HostGate.lastDrawSize(host))
+    }
+
+    @Test
     fun `registered sizes are never zero`() {
         val host = HostSpyView(context)
         IosV3HostGate.register(host, IosBlockView(context), width = 0, height = 0)
@@ -290,6 +352,16 @@ class IosV3HostGateTest {
         assertTrue(IosV3HostGate.installedForTest())
         IosV3HostGate.clear()
         assertFalse(IosV3HostGate.installedForTest())
+    }
+
+    private fun count(text: String, needle: String): Int {
+        var n = 0
+        var i = text.indexOf(needle)
+        while (i >= 0) {
+            n++
+            i = text.indexOf(needle, i + needle.length)
+        }
+        return n
     }
 
     private fun assertSamePixels(expected: Bitmap, actual: Bitmap) {

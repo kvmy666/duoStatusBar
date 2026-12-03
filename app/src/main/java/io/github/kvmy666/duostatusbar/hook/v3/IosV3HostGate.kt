@@ -2,6 +2,7 @@ package io.github.kvmy666.duostatusbar.hook.v3
 
 import android.graphics.Canvas
 import android.view.View
+import android.view.ViewGroup
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedHelpers
 import io.github.kvmy666.duostatusbar.L
@@ -22,6 +23,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   host's own transforms/animations still apply.
  * - `draw(Canvas)` before: skip the stock battery (and its children) and draw [Spec.renderer] directly
  *   into the host canvas at the block size. The parent's transform/alpha applies to that canvas.
+ * - `ViewGroup.dispatchDraw(Canvas)` before: the same draw for a WILL_NOT_DRAW host. A vendor battery
+ *   is a `ViewGroup`; when the hardware renderer skips `View.draw` (the `PFLAG_SKIP_DRAW` path) the
+ *   children are dispatched through `ViewGroup.dispatchDraw` and the `View.draw` hook never runs. This
+ *   hook is what turns the historically blank host into the block. Register also clears WILL_NOT_DRAW
+ *   for the hosted lifetime so the normal `View.draw` chain runs; `unregister`/`clear` restore the
+ *   exact saved flag, because it is the vendor's own drawing property.
  *
  * The identity set is weak; the per-frame predicate reads a volatile snapshot. [install] is
  * idempotent and fail-silent: one `L.w` line names a failed install and the module keeps working with
@@ -30,10 +37,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The [Spec.renderer] must already carry its current block (the engine calls
  * [IosBlockView.setBlock] before the draw pass). [drawHost] measures/lays the renderer out offscreen
  * on every size change; it never inserts the renderer into a view tree and never writes LayoutParams.
+ * It stays pure (no counters); the hooks call [drawViaHook], which records the real draw.
  */
 internal object IosV3HostGate {
 
     private const val VIEW_CLASS = "android.view.View"
+    private const val VIEW_GROUP_CLASS = "android.view.ViewGroup"
+
+    /** The label used when a caller (a test seam) does not name the surface. */
+    private const val DEFAULT_LABEL = "-"
 
     data class Spec(
         val view: View,
@@ -50,7 +62,14 @@ internal object IosV3HostGate {
         val renderer: IosBlockView,
         @Volatile var width: Int,
         @Volatile var height: Int,
-        @Volatile var stockEnd: Int? = null
+        @Volatile var label: String,
+        /** The vendor's own WILL_NOT_DRAW value, restored exactly on unregister/clear. */
+        val savedWillNotDraw: Boolean,
+        @Volatile var stockEnd: Int? = null,
+        @Volatile var drawCalls: Int = 0,
+        @Volatile var lastDrawWidth: Int = 0,
+        @Volatile var lastDrawHeight: Int = 0,
+        @Volatile var drawLogged: Boolean = false
     )
 
     private val entries: MutableMap<View, Entry> =
@@ -76,7 +95,13 @@ internal object IosV3HostGate {
      * caller must then leave the stock bar whole instead of hiding children under an un-hooked view.
      * The warning is emitted once (`v3 host: unavailable`), never per frame.
      */
-    fun register(view: View, renderer: IosBlockView, width: Int, height: Int): Boolean {
+    fun register(
+        view: View,
+        renderer: IosBlockView,
+        width: Int,
+        height: Int,
+        label: String = DEFAULT_LABEL
+    ): Boolean {
         if (!installed) {
             if (unavailableLogged.compareAndSet(false, true)) {
                 runCatching { L.w("v3 host: unavailable") }
@@ -84,37 +109,66 @@ internal object IosV3HostGate {
             return false
         }
         synchronized(entries) {
-            entries[view] = Entry(renderer, width.coerceAtLeast(1), height.coerceAtLeast(1))
+            // A re-register of the same host keeps the original vendor flag; replacing an entry that
+            // already cleared WILL_NOT_DRAW must not save `false` as the value to restore.
+            val savedWillNotDraw = entries[view]?.savedWillNotDraw ?: view.willNotDraw()
+            entries[view] = Entry(
+                renderer,
+                width.coerceAtLeast(1),
+                height.coerceAtLeast(1),
+                label,
+                savedWillNotDraw
+            )
             snapshot = entries.keys.toSet()
+            runCatching { view.setWillNotDraw(false) }
         }
         return true
     }
 
-    /** Updates the block size without replacing the renderer or the captured stock end edge. */
-    fun update(view: View, width: Int, height: Int) {
+    /**
+     * Updates the block size and (when given) the surface label without replacing the renderer or the
+     * captured stock end edge.
+     */
+    fun update(view: View, width: Int, height: Int, label: String? = null) {
         synchronized(entries) {
             val entry = entries[view] ?: return
             entry.width = width.coerceAtLeast(1)
             entry.height = height.coerceAtLeast(1)
+            if (label != null) entry.label = label
         }
     }
 
     fun unregister(view: View) {
-        synchronized(entries) {
-            entries.remove(view)
+        val removed = synchronized(entries) {
+            val previous = entries.remove(view)
             snapshot = entries.keys.toSet()
+            previous
         }
+        // Restore the vendor's drawing property exactly; this is never our state to keep.
+        if (removed != null) runCatching { view.setWillNotDraw(removed.savedWillNotDraw) }
     }
 
-    /** Test isolation: forget every host, its stock end edge and the recorded install state. */
+    /** Test isolation: forget every host, restore its WILL_NOT_DRAW and reset the install state. */
     fun clear() {
-        synchronized(entries) {
+        val restore = synchronized(entries) {
+            val values = entries.map { it.key to it.value.savedWillNotDraw }
             entries.clear()
             snapshot = emptySet()
+            values
         }
+        restore.forEach { (view, flag) -> runCatching { view.setWillNotDraw(flag) } }
         attempted = false
         installed = false
         unavailableLogged.set(false)
+    }
+
+    /** The number of real host draws recorded through a hook for [view] (0 for a non-host). */
+    fun drawCalls(view: View): Int = synchronized(entries) { entries[view]?.drawCalls ?: 0 }
+
+    /** The last real host draw size `[width, height]`, or null before the first draw. */
+    fun lastDrawSize(view: View): IntArray? = synchronized(entries) {
+        val entry = entries[view] ?: return null
+        if (entry.drawCalls <= 0) null else intArrayOf(entry.lastDrawWidth, entry.lastDrawHeight)
     }
 
     fun spec(view: View): Spec? = synchronized(entries) {
@@ -152,7 +206,8 @@ internal object IosV3HostGate {
 
     /**
      * Pure draw policy: skips the stock view and draws the renderer into [canvas]. Returns false for a
-     * non-host (stock draw stays) or when the offscreen measure/layout fails.
+     * non-host (stock draw stays) or when the offscreen measure/layout fails. It intentionally does not
+     * touch the draw counter, so policy tests remain pure; the hooks use [drawViaHook].
      */
     fun drawHost(view: View, canvas: Canvas): Boolean {
         val spec = spec(view) ?: return false
@@ -170,7 +225,36 @@ internal object IosV3HostGate {
         return true
     }
 
-    /** True when all three hooks installed in this process. */
+    /**
+     * Draws the host and records that a real draw happened. The `View.draw` and
+     * `ViewGroup.dispatchDraw` hooks and the in-process test doubles that mirror them call this, so
+     * `drawCalls` is evidence of an actual draw, never of registration. The first successful draw per
+     * registration emits exactly one `v3 host draw:` line.
+     */
+    fun drawViaHook(view: View, canvas: Canvas): Boolean {
+        val handled = runCatching { drawHost(view, canvas) }.getOrDefault(false)
+        if (handled) recordDraw(view)
+        return handled
+    }
+
+    private fun recordDraw(view: View) {
+        val line = synchronized(entries) {
+            val entry = entries[view] ?: return
+            entry.drawCalls += 1
+            entry.lastDrawWidth = entry.width
+            entry.lastDrawHeight = entry.height
+            if (entry.drawCalls == 1 && !entry.drawLogged) {
+                entry.drawLogged = true
+                "v3 host draw: surface=${entry.label} calls=1 " +
+                    "lastPx=${entry.lastDrawWidth}x${entry.lastDrawHeight}"
+            } else {
+                null
+            }
+        }
+        if (line != null) runCatching { L.i(line) }
+    }
+
+    /** True when all four hooks installed in this process. */
     fun installedForTest(): Boolean = installed
 
     /**
@@ -184,14 +268,15 @@ internal object IosV3HostGate {
     }
 
     /**
-     * Installs the measure, layout and draw hooks once. They are one unit: a failure removes whatever
-     * installed and leaves the stock bar, with exactly one warning naming the failure class.
+     * Installs the measure, layout, draw and ViewGroup.dispatchDraw hooks once. They are one unit: a
+     * failure removes whatever installed and leaves the stock bar, with exactly one warning naming the
+     * failure class. The dispatchDraw hook is the path a WILL_NOT_DRAW ViewGroup host actually uses.
      */
     @Synchronized
     fun install(classLoader: ClassLoader) {
         if (attempted) return
         attempted = true
-        val unhooks = ArrayList<XC_MethodHook.Unhook>(3)
+        val unhooks = ArrayList<XC_MethodHook.Unhook>(4)
         try {
             unhooks += XposedHelpers.findAndHookMethod(
                 VIEW_CLASS,
@@ -217,6 +302,13 @@ internal object IosV3HostGate {
                 "draw",
                 Canvas::class.java,
                 drawHook()
+            )
+            unhooks += XposedHelpers.findAndHookMethod(
+                VIEW_GROUP_CLASS,
+                classLoader,
+                "dispatchDraw",
+                Canvas::class.java,
+                dispatchHook()
             )
             installed = true
         } catch (t: Throwable) {
@@ -272,7 +364,21 @@ internal object IosV3HostGate {
         override fun beforeHookedMethod(param: MethodHookParam) {
             val view = param.thisObject as? View ?: return
             val canvas = param.args.getOrNull(0) as? Canvas ?: return
-            val handled = runCatching { drawHost(view, canvas) }.getOrDefault(false)
+            val handled = drawViaHook(view, canvas)
+            if (handled) param.result = null
+        }
+    }
+
+    /**
+     * The WILL_NOT_DRAW ViewGroup path: the renderer would otherwise never run because the hardware
+     * renderer jumps straight to `ViewGroup.dispatchDraw`. Skipping the original with `result = null`
+     * also skips the stock children, exactly like the `View.draw` hook.
+     */
+    private fun dispatchHook(): XC_MethodHook = object : XC_MethodHook() {
+        override fun beforeHookedMethod(param: MethodHookParam) {
+            val view = param.thisObject as? ViewGroup ?: return
+            val canvas = param.args.getOrNull(0) as? Canvas ?: return
+            val handled = drawViaHook(view, canvas)
             if (handled) param.result = null
         }
     }
