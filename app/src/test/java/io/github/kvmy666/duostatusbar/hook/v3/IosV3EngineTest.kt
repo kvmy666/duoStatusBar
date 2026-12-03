@@ -1977,6 +1977,122 @@ class IosV3EngineTest {
         assertFalse("stop releases the measure gate", IosV3MeasureGate.shouldZero(battery))
     }
 
+    // R31c fix 2: a QS row re-inflates under a new parent with the same class/id shape. The old
+    // instance latch (`holdFailedRoot`) missed every new instance and re-held it 21 times in 10 minutes
+    // (`phone-r31b/m.txt:5876,5901,5922`). The shape latch must refuse the new instance before any
+    // hold, detach or block creation.
+    @Test
+    fun `a re-inflated row of the same shape is refused after a failed hold`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val row1 = LinearLayout(context)
+        val wifi1 = fakeWifi(inkPx = 38, boxPx = 63)
+        val battery1 = BatteryMeterView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
+        row1.addView(wifi1)
+        row1.addView(battery1)
+        row1.layout(0, 0, 125, 53)
+        wifi1.layout(0, 0, 20, 63)
+        battery1.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row1, battery1))
+        val creations = engine.snapshot().creations
+        L.clearRecentForTest()
+        // The vendor keeps the stock box: the hold fails and the instance + shape latch are set.
+        battery1.layout(0, 0, 86, 63)
+        assertFalse(engine.snapshot().attached)
+        assertEquals("hold_unproven", engine.snapshot().reason)
+
+        // A different instance, a different parent, the same shape.
+        val row2 = LinearLayout(context)
+        val wifi2 = fakeWifi(inkPx = 38, boxPx = 63)
+        val battery2 = BatteryMeterView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
+        row2.addView(wifi2)
+        row2.addView(battery2)
+        row2.layout(0, 0, 125, 53)
+        wifi2.layout(0, 0, 20, 63)
+        battery2.layout(0, 0, 64, 53)
+
+        assertEquals(
+            "the same shape must be refused without a new attach",
+            AttachResult.Refused("hold_unproven"),
+            engine.attach(IosV3Surface.HOME, row2, battery2)
+        )
+        assertEquals("no block is created for the refused shape", creations, engine.snapshot().creations)
+        assertEquals("the refused row is never held", View.VISIBLE, battery2.visibility)
+        val blocks = mutableListOf<IosBlockView>()
+        collectBlocks(row2, blocks)
+        assertTrue("the refused row has no block", blocks.isEmpty())
+        assertTrue(
+            "the shape latch is visible in the report: ${L.recentText()}",
+            L.recentText().contains("v3 hold latch: shape=HOME|LinearLayout#-|BatteryMeterView#- state=set")
+        )
+    }
+
+    // R31c fix 2: a genuinely different shape clears the latch and is tried; its successful pass then
+    // clears the shape latch, so the original shape is attachable again.
+    @Test
+    fun `a different shape is tried and a successful hold clears the shape latch`() {
+        val engine = build(prover = { true })
+        enterIos()
+        val rejectedRow = LinearLayout(context)
+        val rejectedWifi = fakeWifi(inkPx = 38, boxPx = 63)
+        val rejectedBattery = BatteryMeterView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
+        rejectedRow.addView(rejectedWifi)
+        rejectedRow.addView(rejectedBattery)
+        rejectedRow.layout(0, 0, 125, 53)
+        rejectedWifi.layout(0, 0, 20, 63)
+        rejectedBattery.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        assertEquals(
+            AttachResult.Attached,
+            engine.attach(IosV3Surface.HOME, rejectedRow, rejectedBattery)
+        )
+        rejectedBattery.layout(0, 0, 86, 63)
+        assertFalse(engine.snapshot().attached)
+        assertEquals("hold_unproven", engine.snapshot().reason)
+
+        // A different row class is a different shape: it must clear the latch and attach.
+        val otherRow = ConstraintLayout(context)
+        val otherBattery = BatteryMeterView(context).apply {
+            layoutParams = android.view.ViewGroup.MarginLayoutParams(64, 53)
+        }
+        otherRow.addView(otherBattery)
+        otherRow.layout(0, 0, 125, 53)
+        otherBattery.layout(0, 0, 64, 53)
+        assertEquals(
+            "a different shape is still tried",
+            AttachResult.Attached,
+            engine.attach(IosV3Surface.HOME, otherRow, otherBattery)
+        )
+        assertTrue(engine.snapshot().attached)
+
+        // The successful hold cleared the latch: the original shape can now be tried again.
+        val retriedRow = LinearLayout(context)
+        val retriedWifi = fakeWifi(inkPx = 38, boxPx = 63)
+        val retriedBattery = BatteryMeterView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
+        retriedRow.addView(retriedWifi)
+        retriedRow.addView(retriedBattery)
+        retriedRow.layout(0, 0, 125, 53)
+        retriedWifi.layout(0, 0, 20, 63)
+        retriedBattery.layout(0, 0, 64, 53)
+        assertEquals(
+            "the successful hold cleared the shape latch",
+            AttachResult.Attached,
+            engine.attach(IosV3Surface.HOME, retriedRow, retriedBattery)
+        )
+        assertTrue(engine.snapshot().attached)
+    }
+
     private fun count(text: String, needle: String): Int {
         var n = 0
         var i = text.indexOf(needle)

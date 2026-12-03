@@ -29,6 +29,7 @@ import io.github.kvmy666.duostatusbar.hook.v3.NamedResources
 import io.github.kvmy666.duostatusbar.settings.IosV3SharedShade
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -168,10 +169,12 @@ class V3PostFixReplayTest {
                 // A second pass settles cached roots/idempotent attach, as the pull hook does.
                 runtime.attachPass()
                 if (fixture.name == "v3c-shade.txt") {
-                    // R31 OOS v3c end to end: the real fixture makes the shade and QS one header, and
-                    // the compact status the hook reports must lock the app's shade tab.
-                    assertTrue(
-                        "the OOS v3c fixture must share the shade/QS header",
+                    // R31c item 3 (corrected): the v3c extract is the QS-open shape (simple header
+                    // INVISIBLE, its quick QS alpha 0), matching phone-r31b/open2-dump.txt:10486,10504.
+                    // The shade surface is stock and only QS attaches, so the app's shade tab stays
+                    // enabled (`v3SharedShadeQs=false`) instead of being locked as shared.
+                    assertFalse(
+                        "the OOS v3c fixture is not a shared shade/QS row",
                         IosV3Status.sharedShadeQs
                     )
                     val status = hookStatusText(
@@ -183,12 +186,20 @@ class V3PostFixReplayTest {
                         riveAttempts = 0,
                         v3SharedShadeQs = compactSharedShadeFlag()
                     )
-                    assertEquals(true, compactSharedShadeFlag())
-                    assertTrue(
-                        "the app parser must read the locked shade from: $status",
+                    assertEquals(false, compactSharedShadeFlag())
+                    assertFalse(
+                        "the app parser must keep the shade tab enabled from: $status",
                         IosV3SharedShade.parse(status)
                     )
-                    println("R31-OOS-V3C-SHADE-LOCKED status=$status")
+                    println("R31-OOS-V3C-SHADE-ENABLED status=$status")
+                }
+                if (fixture.name.startsWith("oox-")) {
+                    // R31c item 3: the shade and QS rows are different instances on OOS16, so the
+                    // runtime identity comparison must not report one shared header.
+                    assertFalse(
+                        "${fixture.name} must not report a shared shade/QS row",
+                        IosV3Status.sharedShadeQs
+                    )
                 }
                 for (surface in fixture.surfaces) {
                     val cell = readCell(fixture, surface, roots, runtime)
@@ -303,7 +314,11 @@ class V3PostFixReplayTest {
     private fun hardRuleMessages(cell: Cell): List<String> {
         val out = mutableListOf<String>()
         val where = "${cell.fixture}/${cell.surface}"
-        if (cell.blocks > 1) {
+        val family = familyOf(cell.fixture)
+        // R31c item 3: the corrected oox-shade-open tree has two genuinely different rows (the shown
+        // simple-QS shade copy and the QS row), so the cell legitimately carries one block per row.
+        val twoDistinctRows = family == "oox" && cell.surface == "shade+qs"
+        if (cell.blocks > 1 && !twoDistinctRows) {
             out += "$where: blocks=${cell.blocks} (>1)"
         }
         if (cell.expectedBlocks == 0 && cell.blocks != 0) {
@@ -314,7 +329,37 @@ class V3PostFixReplayTest {
                 "${cell.batteryVisibleDescendants} (hold not proven)"
         }
 
-        val family = familyOf(cell.fixture)
+        if (family == "oox") {
+            when (cell.fixture) {
+                "oox-shade-open.txt" -> if (cell.surface == "shade+qs") {
+                    // Shade open: the shown simple copy owns one block and the QS row may be
+                    // birth-attached (alpha 0) with its own block; both batteries must be held.
+                    if (cell.blocks != 2) {
+                        out += "$where: oox shade open must have 2 rows (simple + QS), got " +
+                            "${cell.blocks} (reason=${cell.reason})"
+                    }
+                    if (cell.batteryVisibleDescendants != 0) {
+                        out += "$where: oox shade open battery descendants=" +
+                            "${cell.batteryVisibleDescendants} (hold not proven)"
+                    }
+                }
+                "oox-qs-open.txt" -> if (cell.surface == "shade+qs") {
+                    // QS open: the simple header is INVISIBLE/alpha 0, so only QS attaches.
+                    if (cell.blocks != 1) {
+                        out += "$where: oox qs open must have 1 QS block, got ${cell.blocks} " +
+                            "(reason=${cell.reason})"
+                    }
+                    if (cell.blocks == 1 && cell.attachedSurface != "qs") {
+                        out += "$where: oox qs open block must attach qs, attached=" +
+                            "${cell.attachedSurface} (reason=${cell.reason})"
+                    }
+                    if (cell.batteryVisibleDescendants != 0) {
+                        out += "$where: oox qs open battery descendants=" +
+                            "${cell.batteryVisibleDescendants} (hold not proven)"
+                    }
+                }
+            }
+        }
         if (family == "v3c") {
             when (cell.surface) {
                 "keyguard" -> {
@@ -824,6 +869,7 @@ class V3PostFixReplayTest {
             className.substringAfterLast('.').substringBefore('$')
 
         fun familyOf(name: String): String = when {
+            name.startsWith("oox-", ignoreCase = true) -> "oox"
             name.contains("v3c", ignoreCase = true) -> "v3c"
             name.contains("v3b", ignoreCase = true) -> "v3b"
             else -> "corpus"
@@ -831,7 +877,8 @@ class V3PostFixReplayTest {
 
         /** The ROM family the runtime must be told it is on, so it picks the real profiles. */
         fun familyForFixture(name: String): String = when {
-            name.contains("v3c", ignoreCase = true) ||
+            name.startsWith("oox-", ignoreCase = true) ||
+                name.contains("v3c", ignoreCase = true) ||
                 name.contains("v3b", ignoreCase = true) -> "oxygenos"
             else -> U1202B.find(name)?.groupValues?.get(1) ?: "aosp"
         }

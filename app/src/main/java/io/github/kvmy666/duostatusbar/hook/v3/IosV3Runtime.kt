@@ -57,6 +57,12 @@ internal class IosV3Runtime(
         runCatching { settings() }.getOrNull() ?: ModuleSettings.DEFAULT
 
     private var engines: Map<IosV3Surface, IosV3Engine> = emptyMap()
+    /**
+     * R31c fix A test seam: how many placement/config applies the *settings diff* made per surface.
+     * Attach passes are not counted, so a test can prove a HOME-only change touched HOME exactly once
+     * and no other surface at all.
+     */
+    private val settingsApplies: MutableMap<IosV3Surface, Int> = HashMap()
     /** R30 fix 4.2: the battery node adopted per surface, re-used after our hide makes it 0x0/GONE. */
     private val anchors: MutableMap<IosV3Surface, View> = HashMap()
     /** R31 fix 4: the first resolved root per surface, reused until it detaches (no rebuild per pull). */
@@ -97,8 +103,11 @@ internal class IosV3Runtime(
         started = true
         IosV3Status.active = true
         IosV3Status.beta = runCatching { beta() }.getOrDefault(false)
+        val previous = current
         current = runCatching { settings() }.getOrNull() ?: current
-        applySettingsInternal(current)
+        // Engines are built from the constructor read; apply only the delta to a fresh settings read.
+        // The one attach is the explicit attachPass below, never the settings diff.
+        applySettingsDiff(previous, current)
         attachPass()
         refreshTints()
     }
@@ -111,6 +120,7 @@ internal class IosV3Runtime(
         engines = emptyMap()
         anchors.clear()
         cachedRoots.clear()
+        settingsApplies.clear()
         sizeOwner = null
         sharedLog = LogOnce()
         removal?.invoke()
@@ -272,19 +282,47 @@ internal class IosV3Runtime(
     /** R29 live settings: update the percent-inside choice and re-place every attached block. */
     @Synchronized
     fun applySettings(settings: ModuleSettings) {
+        if (!started) {
+            current = settings
+            return
+        }
+        val previous = current
         current = settings
-        if (!started) return
-        applySettingsInternal(settings)
+        // R31c fix A: a settings change re-applies only what changed on the surface it targets. It must
+        // never run an attach pass (the owner saw the QS surface re-attach while dragging HOME) and must
+        // never rearm a latched hold on an unrelated surface.
+        applySettingsDiff(previous, settings)
     }
 
-    private fun applySettingsInternal(settings: ModuleSettings) {
-        for (engine in engines.values) {
-            runCatching { engine.setPercentInside(settings.iosPercentInside) }
-            // R31 review R4: an explicit settings change re-enters every surface, so a latched
-            // `hold_unproven` root may be tried again.
-            runCatching { engine.rearmHold() }
+    /**
+     * Re-applies the per-surface placement/config delta to already attached engines only.
+     *
+     * A surface whose placement/config did not change is not touched; an unattached surface is left for
+     * its next attach pass. The percent-inside option is render-only and is forwarded only when it
+     * changed. Nothing here creates, removes, re-holds or re-attaches a block.
+     */
+    private fun applySettingsDiff(previous: ModuleSettings, next: ModuleSettings) {
+        if (previous.iosPercentInside != next.iosPercentInside) {
+            for (engine in engines.values) {
+                runCatching { engine.setPercentInside(next.iosPercentInside) }
+            }
         }
-        attachPass()
+        for (surface in SURFACES) {
+            val engine = engines[surface] ?: continue
+            val oldPlacement = runCatching { previous.iosV3Placement(surface) }
+                .getOrDefault(IosV3Placement.NONE)
+            val newPlacement = runCatching { next.iosV3Placement(surface) }
+                .getOrDefault(IosV3Placement.NONE)
+            val oldConfig = runCatching { previous.iosV3LayoutConfig(surface) }
+                .getOrDefault(IosV3LayoutConfig())
+            val newConfig = runCatching { next.iosV3LayoutConfig(surface) }
+                .getOrDefault(IosV3LayoutConfig())
+            if (oldPlacement == newPlacement && oldConfig == newConfig) continue
+            if (runCatching { engine.snapshot().attached }.getOrDefault(false) != true) continue
+            val root = resolveRoot(surface) ?: continue
+            settingsApplies[surface] = (settingsApplies[surface] ?: 0) + 1
+            runCatching { engine.applyLayout(root, newPlacement, newConfig) }
+        }
     }
 
     /** Re-reads each surface's stock tint and forwards it to its engine; guarded and non-creating. */
@@ -371,6 +409,9 @@ internal class IosV3Runtime(
 
     /** Test seam: the engine that owns [surface] while the runtime is started. */
     internal fun engineForTest(surface: IosV3Surface): IosV3Engine? = engines[surface]
+
+    /** Test seam: settings-diff placement applies for [surface] (attach passes excluded). */
+    internal fun settingsAppliesForTest(surface: IosV3Surface): Int = settingsApplies[surface] ?: 0
 
     /** Publishes the last per-surface status so the diagnostics verdict can report the real v3 states. */
     private fun publishSurfaces() {

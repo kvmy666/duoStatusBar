@@ -167,6 +167,7 @@ internal class IosV3Engine(
     private val refusalOnce = LogOnce()
     private val attachOnce = LogOnce()
     private val proofOnce = LogOnce()
+    private val holdLatchOnce = LogOnce()
 
     /**
      * Test seam: a direct executor makes the source dispatch synchronously. Production leaves this
@@ -230,6 +231,14 @@ internal class IosV3Engine(
      */
     private var holdFailedRoot: ViewGroup? = null
     private var holdFailedReason: String? = null
+
+    /**
+     * R31c fix 2: the same failure keyed by shape (surface + row class/id + battery class/id), not by
+     * the header instance. QS re-inflates `quick_qs_status_icons` under a new parent every pull; the
+     * instance latch missed every one of them, so the failed hold was re-held 21 times in 10 minutes
+     * (`phone-r31b/m.txt:5876,5901,5922`). A different shape clears the latch and is tried.
+     */
+    private var holdFailedShape: String? = null
 
     /** R29: how many blocks this engine ever created, carried on every proof line. */
     private var creations: Int = 0
@@ -333,6 +342,7 @@ internal class IosV3Engine(
         selectedSize = IosV3Size(IosV3SizeSource.NONE, 0f, "none")
         holdFailedRoot = null
         holdFailedReason = null
+        holdFailedShape = null
         active = false
         attached = false
         measuredStockInk = null
@@ -542,6 +552,41 @@ internal class IosV3Engine(
     internal fun rearmHold() {
         holdFailedRoot = null
         holdFailedReason = null
+        holdFailedShape = null
+    }
+
+    /**
+     * R31c fix 2: the stable shape key of the row this attach would hold. It names the surface, the row
+     * class/id and the battery class/id, never the ancestor instance chain, so a re-inflated
+     * `quick_qs_status_icons` under a new parent produces the same key (`phone-r31b/m.txt:5876-5922`).
+     * An unresolved id reads `-`, so two id-less rows of the same classes still match.
+     */
+    private fun holdShape(surface: IosV3Surface, node: IosV3BatteryNode?): String? {
+        val row = node?.row ?: return null
+        return buildString {
+            append(surface.name)
+            append('|')
+            append(IosV3NodeNames.typeName(row))
+            append('#')
+            append(IosV3NodeNames.idName(row))
+            append('|')
+            append(IosV3NodeNames.typeName(node.view))
+            append('#')
+            append(IosV3NodeNames.idName(node.view))
+        }
+    }
+
+    /** Clears the instance + shape latches and logs the shape clear once, so a report sees the retry. */
+    private fun clearHoldLatches() {
+        val shape = holdFailedShape
+        holdFailedRoot = null
+        holdFailedReason = null
+        holdFailedShape = null
+        if (shape != null) {
+            holdLatchOnce.once("hold-latch:cleared:$shape") {
+                L.i("v3 hold latch: shape=$shape state=cleared")
+            }
+        }
     }
 
     /** R30: the adopted battery view, cached by the runtime and re-used after we hide it. */
@@ -567,11 +612,12 @@ internal class IosV3Engine(
     ): AttachResult {
         if (!active) return AttachResult.Refused("not_active")
         // R31 review R4: never re-hold a root whose subtree proof already failed. A different root
-        // clears the latch; the stock row is not touched on the refused pass.
+        // clears the instance latch; the stock row is not touched on the refused pass.
         val failedRoot = holdFailedRoot
         if (failedRoot != null && failedRoot !== parent) {
             holdFailedRoot = null
-            holdFailedReason = null
+            // R31c fix 2: keep the reason while a shape latch still covers the new instance.
+            if (holdFailedShape == null) holdFailedReason = null
         }
         if (failedRoot === parent) {
             return refuseAttach(surface, holdFailedReason ?: "hold_unproven")
@@ -610,6 +656,15 @@ internal class IosV3Engine(
             is IosV3FindResult.Found -> result.node
             is IosV3FindResult.None -> return refuseAttach(surface, result.reason)
         }
+        // R31c fix 2: refuse a re-inflated row of the same shape before holding/detaching/creating.
+        // The instance chain is deliberately not part of the key: every new `quick_qs_status_icons`
+        // under a new parent is the same wire shape and must not be re-held. A different shape clears
+        // the latch and is tried normally.
+        val shape = holdShape(surface, node)
+        if (shape != null && shape == holdFailedShape) {
+            return refuseAttach(surface, holdFailedReason ?: "hold_unproven")
+        }
+        if (shape != null && holdFailedShape != null) clearHoldLatches()
         // R30 fix 4.4: one stable header line per real attach so a report can quote the identity.
         L.i(
             "v3 header: surface=${surfaceKey()} header=${IosV3Identity.of(parent)} " +
@@ -682,6 +737,9 @@ internal class IosV3Engine(
         hideRoutesSnapshot = pass.routes
         hideReasonsSnapshot = pass.reasons
         hideFailuresSnapshot = pass.failures
+        // R31c fix 2: a pass that produced no hold failure proves this shape can be attached, so the
+        // shape latch no longer applies. (A later async hold failure re-latches it.)
+        if (pass.failures.none { it.endsWith(":hold_unproven") }) clearHoldLatches()
         lastProof = buildProof(
             baseProof,
             node,
@@ -1150,13 +1208,21 @@ internal class IosV3Engine(
     private fun onBatteryHoldFailed(failure: String) {
         if (!active) return
         // R31 review R4: remember the failed root so the next attach pass on the same root is refused
-        // without re-holding/re-detaching the stock row.
+        // without re-holding/re-detaching the stock row. R31c fix 2 also records the stable shape, so a
+        // re-inflated row (a new `quick_qs_status_icons` instance under a new parent) is refused too.
         val failedRoot = attachedRoot
+        val failedShape = holdShape(attachedSurface ?: surface, attachedNode)
         addFailure(failure)
         reason = "hold_unproven"
         if (failedRoot != null) {
             holdFailedRoot = failedRoot
             holdFailedReason = "hold_unproven"
+        }
+        if (failedShape != null) {
+            holdFailedShape = failedShape
+            holdLatchOnce.once("hold-latch:set:$failedShape") {
+                L.i("v3 hold latch: shape=$failedShape state=set")
+            }
         }
         runCatching { detachAttachment() }
     }

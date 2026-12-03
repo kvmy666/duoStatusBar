@@ -23,8 +23,11 @@ import kotlin.math.abs
 /** The OOS16 `OplusQSRootView` shape: a battery inside must never be taken as the shade battery. */
 internal class OplusQSRootView(context: Context) : FrameLayout(context)
 
+/** The OOS16 simple-QS shade copy (`simple_qs_footer`), the shade's own header on the phone. */
+internal class OplusQSSimpleHeader(context: Context) : AttachedFrameLayout(context)
+
 /** A fixture node that reports itself attached so the header/QS locators see a live window node. */
-internal class AttachedFrameLayout(context: Context) : FrameLayout(context) {
+internal open class AttachedFrameLayout(context: Context) : FrameLayout(context) {
     override fun isAttachedToWindow(): Boolean = true
 }
 
@@ -160,6 +163,58 @@ class IosV3HeaderPlacementTest {
         return row
     }
 
+    private class HeaderPath(val root: View, val quick: ViewGroup)
+
+    /**
+     * The QS path from `phone-r31b/open1-dump.txt:10448-10456`:
+     * `panel_view_pager > OplusQSRootView > qs_container_area_layout > qs_status_bar_container_layout`
+     * with a `quick_qs_status_icons` row inside.
+     */
+    private fun qsPath(window: ViewGroup, alpha: Float, rootVisibility: Int): HeaderPath {
+        val root = OplusQSRootView(context).apply { visibility = rootVisibility }
+        val area = AttachedFrameLayout(context)
+        val status = AttachedFrameLayout(context)
+        val header = AttachedFrameLayout(context)
+        val quick = AttachedFrameLayout(quickQsContext).apply {
+            id = QUICK_QS_FIXTURE_ID
+            this.alpha = alpha
+        }
+        quick.addView(BatteryMeterView(quickQsContext))
+        header.addView(quick)
+        status.addView(header)
+        area.addView(status)
+        root.addView(area)
+        window.addView(root)
+        layout(quick, 294, 56)
+        return HeaderPath(root, quick)
+    }
+
+    /**
+     * The simple-QS shade copy from `phone-r31b/open1-dump.txt:11327-11345`:
+     * `OplusQSSimpleHeader#simple_qs_footer > simple_qs_container > header_container >
+     * OplusQuickStatusBarHeader#header > quick_qs_status_icons`, with its own battery.
+     */
+    private fun simplePath(window: ViewGroup, visible: Boolean, quickAlpha: Float): HeaderPath {
+        val simple = OplusQSSimpleHeader(context).apply {
+            visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        }
+        val container = AttachedFrameLayout(context)
+        val headerContainer = AttachedFrameLayout(context)
+        val header = AttachedFrameLayout(context)
+        val quick = AttachedFrameLayout(quickQsContext).apply {
+            id = QUICK_QS_FIXTURE_ID
+            this.alpha = quickAlpha
+        }
+        quick.addView(BatteryMeterView(quickQsContext))
+        header.addView(quick)
+        headerContainer.addView(header)
+        container.addView(headerContainer)
+        simple.addView(container)
+        window.addView(simple)
+        layout(quick, 294, 101)
+        return HeaderPath(simple, quick)
+    }
+
     // OOS16: the shade header has its own batteryRemainingIcon; the QS battery is a different subtree
     // and must not be picked as the shade anchor.
     @Test
@@ -222,6 +277,130 @@ class IosV3HeaderPlacementTest {
         window.addView(qsRoot)
 
         assertNull(IosV3HeaderLocator.shadeRoot(null, window))
+    }
+
+    // R31c fix 3 (corrected, phone-r31b/open2-dump.txt:13392): with no captured header the window's QS
+    // row is not the shade row. The QS root is never a shade fallback; only a same-instance row is
+    // shared, so the shade surface stays stock rather than stealing the QS node.
+    @Test
+    fun `a null preferred with only a qs row does not steal the qs root`() {
+        val window = FrameLayout(context)
+        val qsRoot = OplusQSRootView(context)
+        val quick = AttachedFrameLayout(quickQsContext).apply { id = QUICK_QS_FIXTURE_ID }
+        quick.addView(BatteryMeterView(quickQsContext))
+        qsRoot.addView(quick)
+        window.addView(qsRoot)
+        layout(quick, 95, 56)
+
+        val qs = IosV3QuickQsLocator.find(window, QUICK_QS_FIXTURE_ID)
+        val shade = IosV3HeaderLocator.shadeRoot(
+            preferred = null,
+            window = window,
+            quickQsId = QUICK_QS_FIXTURE_ID
+        )
+
+        assertNotNull("the QS surface still resolves its own row", qs)
+        assertNull("the shade surface is stock, not the QS row", shade)
+    }
+
+    // R31c fix 3: a distinct shade battery outside QS still wins; the fallback never returns the QS
+    // header when the window has its own shade battery.
+    @Test
+    fun `a distinct shade battery outside qs is not shared with qs`() {
+        val window = FrameLayout(context)
+        val shadeHeader = FrameLayout(context)
+        shadeHeader.addView(rowWith(BatteryMeterView(context)))
+        val qsRoot = OplusQSRootView(context)
+        val quick = AttachedFrameLayout(quickQsContext).apply { id = QUICK_QS_FIXTURE_ID }
+        quick.addView(BatteryMeterView(quickQsContext))
+        qsRoot.addView(quick)
+        window.addView(shadeHeader)
+        window.addView(qsRoot)
+        layout(quick, 95, 56)
+
+        val qs = IosV3QuickQsLocator.find(window, QUICK_QS_FIXTURE_ID)
+        val shade = IosV3HeaderLocator.shadeRoot(
+            preferred = null,
+            window = window,
+            quickQsId = QUICK_QS_FIXTURE_ID
+        )
+
+        assertSame("the distinct shade header wins", shadeHeader, shade)
+        assertFalse(
+            "the shade root is not the QS header",
+            IosV3QuickQsLocator.identity(shade) == IosV3QuickQsLocator.identity(qs)
+        )
+    }
+
+    // R31c item 3: shade open on OOS16 has two live rows. The QS path is INVISIBLE/alpha 0
+    // (open1-dump.txt:10448-10456) while the simple-QS copy is shown (open1-dump.txt:11327-11345).
+    // The shade surface must take the shown simple copy, and the runtime identity comparison must see
+    // two different instances (sharedShadeQs=false).
+    @Test
+    fun `shade open picks the shown simple copy instead of the qs row`() {
+        val window = FrameLayout(context)
+        val qs = qsPath(window, alpha = 0f, rootVisibility = View.INVISIBLE)
+        val shadePath = simplePath(window, visible = true, quickAlpha = 1f)
+
+        val qsRoot = IosV3QuickQsLocator.find(window, QUICK_QS_FIXTURE_ID)
+        val shade = IosV3HeaderLocator.shadeRoot(
+            preferred = null,
+            window = window,
+            quickQsId = QUICK_QS_FIXTURE_ID
+        )
+
+        assertSame("the QS surface keeps the QS row", qs.quick, qsRoot)
+        assertSame("the shade surface takes the shown simple copy", shadePath.quick, shade)
+        assertFalse(
+            "two distinct rows are not shared",
+            IosV3QuickQsLocator.identity(qsRoot) == IosV3QuickQsLocator.identity(shade)
+        )
+    }
+
+    // R31c item 3: QS open. The simple header is INVISIBLE and its quick QS alpha 0.0
+    // (open2-dump.txt:10486,10504), so the shade surface is stock while QS keeps its own row.
+    @Test
+    fun `qs open hides the simple copy so the shade surface stays stock`() {
+        val window = FrameLayout(context)
+        val qs = qsPath(window, alpha = 1f, rootVisibility = View.VISIBLE)
+        val simple = simplePath(window, visible = false, quickAlpha = 0f)
+
+        val qsRoot = IosV3QuickQsLocator.find(window, QUICK_QS_FIXTURE_ID)
+        val shade = IosV3HeaderLocator.shadeRoot(
+            preferred = qs.quick.parent as ViewGroup,
+            window = window,
+            quickQsId = QUICK_QS_FIXTURE_ID
+        )
+        val capturedHidden = IosV3HeaderLocator.shadeRoot(
+            preferred = simple.root,
+            window = window,
+            quickQsId = QUICK_QS_FIXTURE_ID
+        )
+
+        assertSame("QS keeps its own row", qs.quick, qsRoot)
+        assertNull("the hidden simple copy is not a shade row", shade)
+        assertNull("a captured hidden simple header is not a shade row", capturedHidden)
+    }
+
+    // R31c item 3: the captured header is the simple-QS shade copy. It keeps its own quick QS row
+    // even when the QS root exists (open1-dump.txt:11327,11345 vs :10448-10456).
+    @Test
+    fun `a captured simple header keeps its own quick qs row`() {
+        val window = FrameLayout(context)
+        val qs = qsPath(window, alpha = 0f, rootVisibility = View.INVISIBLE)
+        val simple = simplePath(window, visible = true, quickAlpha = 1f)
+
+        val shade = IosV3HeaderLocator.shadeRoot(
+            preferred = simple.root,
+            window = window,
+            quickQsId = QUICK_QS_FIXTURE_ID
+        )
+
+        assertSame("the captured simple header owns the shade row", simple.quick, shade)
+        assertFalse(
+            "the shade row is not the QS row",
+            IosV3QuickQsLocator.identity(shade) == IosV3QuickQsLocator.identity(qs.quick)
+        )
     }
 
     // A captured "header" that is really the whole shade window must not be used when a distinct child
@@ -297,10 +476,37 @@ class IosV3HeaderPlacementTest {
         assertNull(IosV3HeaderLocator.keyguardHeader(strip, window))
     }
 
-    // R31 review fix 3 (a): the captured header itself contains a QS container, so it proves the QS
-    // header is the shade header and the real QS cluster is returned as the shared root.
+    // R31c fix 3: the shared rule is a real same-instance row. The captured instance that the QS
+    // locator also returns is the one shared header, so the runtime's identity comparison is true.
     @Test
-    fun `a captured header containing quick qs returns the shared qs root`() {
+    fun `a captured qs instance is the shared shade row`() {
+        val window = FrameLayout(context)
+        val header = FrameLayout(context)
+        val quick = AttachedFrameLayout(quickQsContext).apply { id = QUICK_QS_FIXTURE_ID }
+        quick.addView(BatteryMeterView(quickQsContext))
+        header.addView(quick)
+        window.addView(header)
+        layout(quick, 95, 56)
+
+        val qs = IosV3QuickQsLocator.find(window, QUICK_QS_FIXTURE_ID)
+        val found = IosV3HeaderLocator.shadeRoot(
+            preferred = qs,
+            window = window,
+            quickQsId = QUICK_QS_FIXTURE_ID
+        )
+
+        assertSame("the captured QS instance is the shared row", quick, found)
+        assertEquals(
+            "shade and QS then compare as one header",
+            IosV3QuickQsLocator.identity(qs),
+            IosV3QuickQsLocator.identity(found)
+        )
+    }
+
+    // R31c fix 3: a header that merely contains the QS row is not the same instance; it is not a
+    // proven shared row and, with no shown simple copy or distinct shade battery, the shade is stock.
+    @Test
+    fun `a captured header above quick qs is not the shared instance`() {
         val window = FrameLayout(context)
         val header = FrameLayout(context)
         val quick = AttachedFrameLayout(quickQsContext).apply { id = QUICK_QS_FIXTURE_ID }
@@ -315,14 +521,13 @@ class IosV3HeaderPlacementTest {
             quickQsId = QUICK_QS_FIXTURE_ID
         )
 
-        assertSame("the captured header proves the QS header is the shade row", quick, found)
+        assertNull("containing the QS row is not a shared instance", found)
     }
 
-    // R31 review fix 3 (b): a captured header with no QS container and no distinct shade battery is
-    // undeterminable even when a QS cluster exists elsewhere in the window; the shade surface must
-    // refuse instead of comparing its own locator output to itself and calling it "shared".
+    // R31c fix 3 (corrected): a captured header with no battery and no simple copy does not make the
+    // QS row the shade row. Shade stays stock; only a same-instance row is shared.
     @Test
-    fun `a captured header with no qs and no battery is undeterminable`() {
+    fun `a captured header with no battery does not fall back to the qs row`() {
         val window = FrameLayout(context)
         val header = FrameLayout(context)
         header.addView(View(context))
@@ -334,20 +539,19 @@ class IosV3HeaderPlacementTest {
         window.addView(qsRoot)
         layout(quick, 95, 56)
 
-        assertNull(
-            "a QS cluster outside the captured header is not proof of a shared shade",
-            IosV3HeaderLocator.shadeRoot(
-                preferred = header,
-                window = window,
-                quickQsId = QUICK_QS_FIXTURE_ID
-            )
+        val shade = IosV3HeaderLocator.shadeRoot(
+            preferred = header,
+            window = window,
+            quickQsId = QUICK_QS_FIXTURE_ID
         )
+
+        assertNull("the QS row is never the shade fallback", shade)
     }
 
-    // R31 review fix 3: the captured keyguard row is excluded from the distinct-shade search and does
-    // not contain QS, so it is undeterminable; the QS node elsewhere in the window is never stolen.
+    // R31c fix 3 (corrected): the captured keyguard row is excluded and the QS row is not a fallback,
+    // so the shade surface stays stock instead of attaching to the keyguard or the QS node.
     @Test
-    fun `a captured keyguard header with no qs is undeterminable`() {
+    fun `a captured keyguard header does not become the shade row`() {
         val window = FrameLayout(context)
         val keyguard = AttachedFrameLayout(context).apply { id = KEYGUARD_HEADER_FIXTURE_ID }
         val keyguardIcons = LinearLayout(context)
@@ -355,8 +559,8 @@ class IosV3HeaderPlacementTest {
         keyguard.addView(keyguardIcons)
         window.addView(keyguard)
         val qsRoot = OplusQSRootView(context)
-        val quick = AttachedFrameLayout(context).apply { id = QUICK_QS_FIXTURE_ID }
-        quick.addView(BatteryMeterView(context))
+        val quick = AttachedFrameLayout(quickQsContext).apply { id = QUICK_QS_FIXTURE_ID }
+        quick.addView(BatteryMeterView(quickQsContext))
         qsRoot.addView(quick)
         window.addView(qsRoot)
         layout(quick, 95, 56)
@@ -368,7 +572,7 @@ class IosV3HeaderPlacementTest {
             quickQsId = QUICK_QS_FIXTURE_ID
         )
 
-        assertNull("the keyguard row is never the shade row", found)
+        assertNull("the keyguard and QS rows are never the shade row", found)
     }
 
     // Fix 4.2: an attached but GONE/0x0 anchor still describes the node we adopted.

@@ -24,3 +24,5 @@ u1202b-oxygenos.txt	.pm/evidence/u1202b/oxygenos/view-tree-status-bar-window	45u
 u1202b-samsung.txt	.pm/evidence/u1202b/samsung/view-tree-status-bar-window	ta32yy74ol	0	home	1	0	0	battery
 u1202b-samsung-shade.txt	.pm/evidence/u1202b/samsung/view-tree-shade-window	k2uat4nxed	1	keyguard	1	0	0	battery
 u1202b-samsung-shade.txt	.pm/evidence/u1202b/samsung/view-tree-shade-window	k2uat4nxed	1	shade+qs	1	0	0	batteryRemainingIcon
+oox-shade-open.txt	.pm/evidence/phone-r31b/open1-dump.txt	ooxshadeopen	0	shade+qs	2	0	1	batteryRemainingIcon
+oox-qs-open.txt	.pm/evidence/phone-r31b/open2-dump.txt	ooxqsopen	0	shade+qs	1	0	1	batteryRemainingIcon

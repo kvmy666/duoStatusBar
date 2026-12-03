@@ -12,6 +12,7 @@ import io.github.kvmy666.duostatusbar.L
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -417,6 +418,257 @@ class IosPlacementTest {
         )
     }
 
+    // R31c fix 4: a row that proved the margin is ignored must never probe the margin again. Before
+    // this, every X change re-applied the margin, undid it and deferred the row translation, so the
+    // stock position showed for a frame and the block pulsed.
+    @Test
+    fun `30 rapid X changes apply one row_translation per change with zero route switches`() {
+        val row = MarginIgnoringEndSideContentLayout(context)
+        // Keep the block mid-root so the fix-B visible-bounds clamp never engages in this test.
+        val spacer = View(context).apply { layoutParams = ViewGroup.MarginLayoutParams(500, 20) }
+        val block = block()
+        row.addView(spacer)
+        row.addView(block)
+        layout(row, 1080, 30)
+        val applier = applier()
+
+        // Prove the row_translation route once (the margin is ignored, so the fallback runs).
+        applier.apply(block, row, IosV3Placement(-8f, 0f), endAligned = true, barHeightPx = 30)
+        layout(row, 1080, 30)
+        assertEquals("row_translation", applier.routeForTest(block))
+        assertTrue(applier.isProven(block, IosV3Placement(-8f, 0f)))
+        L.clearRecentForTest()
+
+        for (step in 1..30) {
+            val xDp = -(8f + step)
+            val applied = applier.apply(
+                block,
+                row,
+                IosV3Placement(xDp, 0f),
+                endAligned = true,
+                barHeightPx = 30
+            )
+
+            assertEquals("every change must take the direct route", "row_translation", applied.reason)
+            assertEquals("no route switch at step $step", "row_translation", applier.routeForTest(block))
+            assertEquals(
+                "the row follows the request exactly at step $step",
+                xDp * density,
+                row.translationX,
+                0.01f
+            )
+        }
+
+        val state = storedState(applier, block)
+        assertNull("a direct apply must leave no pending listener", field(state, "listener"))
+        assertNull("a direct apply must leave no queued probe", field(state, "pending"))
+
+        val log = L.recentText()
+        assertFalse("no margin_delta after the route was proven: $log", log.contains("margin_delta"))
+        assertFalse("no failed placement after the route was proven: $log", log.contains("route=failed"))
+        assertEquals(
+            "one placement line per change",
+            30,
+            Regex("v3 placement: surface=home").findAll(log).count()
+        )
+    }
+
+    @Test
+    fun `a new block on the same row uses row_translation directly`() {
+        val row = MarginIgnoringEndSideContentLayout(context)
+        val first = block()
+        row.addView(first)
+        layout(row, 300, 30)
+        val applier = applier()
+        applier.apply(first, row, IosV3Placement(-8f, 0f), endAligned = true, barHeightPx = 30)
+        layout(row, 300, 30)
+        assertEquals("row_translation", applier.routeForTest(first))
+
+        val second = block()
+        row.addView(second)
+        layout(row, 300, 30)
+        L.clearRecentForTest()
+        val applied = applier.apply(second, row, IosV3Placement(-8f, 0f), endAligned = true, barHeightPx = 30)
+
+        assertEquals("row_translation", applied.reason)
+        assertEquals("row_translation", applier.routeForTest(second))
+        assertEquals("the sibling shift is not counted twice", -16f, row.translationX, 0.01f)
+        assertTrue(L.recentText(), L.recentText().contains("route=row_translation"))
+        assertTrue(L.recentText(), L.recentText().contains("reason=direct"))
+        assertFalse(L.recentText(), L.recentText().contains("margin_delta"))
+    }
+
+    @Test
+    fun `a different row with working margins still uses margin`() {
+        val row = horizontal(Gravity.END)
+        val block = block()
+        row.addView(block)
+        layout(row, 300, 30)
+        val applier = applier()
+        val placement = IosV3Placement(-8f, 0f)
+
+        applier.apply(block, row, placement, endAligned = true, barHeightPx = 30)
+        layout(row, 300, 30)
+
+        assertTrue(applier.isProven(block, placement))
+        assertEquals("a margin row stays on the margin route", "margin", applier.routeForTest(block))
+        val next = applier.apply(block, row, IosV3Placement(-12f, 0f), endAligned = true, barHeightPx = 30)
+        assertEquals("margin", next.reason)
+        assertEquals("margin", applier.routeForTest(block))
+    }
+
+    @Test
+    fun `restore returns exact original margins and translations after a direct row translation`() {
+        val row = MarginIgnoringEndSideContentLayout(context)
+        val block = block()
+        row.addView(block)
+        val lp = params(block)
+        lp.leftMargin = 3
+        lp.rightMargin = 7
+        lp.topMargin = 1
+        lp.bottomMargin = 2
+        block.translationY = 4f
+        row.translationX = 5f
+        layout(row, 300, 30)
+        val applier = applier()
+
+        applier.apply(block, row, IosV3Placement(-8f, 5f), endAligned = true, barHeightPx = 30)
+        layout(row, 300, 30)
+
+        assertEquals("row_translation", applier.routeForTest(block))
+        assertEquals(5f - 16f, row.translationX, 0.01f)
+        assertEquals(10f, block.translationY, 0f)
+
+        applier.restore()
+
+        assertEquals(3, lp.leftMargin)
+        assertEquals(7, lp.rightMargin)
+        assertEquals(1, lp.topMargin)
+        assertEquals(2, lp.bottomMargin)
+        assertEquals(4f, block.translationY, 0f)
+        assertEquals("the row returns to its exact original translation", 5f, row.translationX, 0f)
+    }
+
+    // R31c fix B: a row-translated block past the root is clipped by the parent (owner's ~90 % gone
+    // fragment at a large X). The direct route clamps to the visible root in the same single frame.
+    @Test
+    fun `a large X clamps the direct row translation inside the 1080 root`() {
+        L.clearRecentForTest()
+        val row = MarginIgnoringEndSideContentLayout(context)
+        val spacer = View(context).apply { layoutParams = ViewGroup.MarginLayoutParams(900, 20) }
+        val block = block()
+        row.addView(spacer)
+        row.addView(block)
+        layout(row, 1080, 30)
+        val applier = applier()
+
+        // Prove the row_translation route once; the block sits at x=900.
+        applier.apply(block, row, IosV3Placement(-8f, 0f), endAligned = true, barHeightPx = 30)
+        layout(row, 1080, 30)
+        assertEquals("row_translation", applier.routeForTest(block))
+        L.clearRecentForTest()
+
+        // +200 dp = +400 px would put the right edge at 1320; clamp to 1080 - 20 - 900 = 160 px.
+        val applied = applier.apply(
+            block,
+            row,
+            IosV3Placement(200f, 0f),
+            endAligned = true,
+            barHeightPx = 30
+        )
+
+        assertEquals("row_translation", applied.reason)
+        assertEquals("the row translation is clamped to the root", 160f, row.translationX, 0.01f)
+        val rightEdge = block.left + row.translationX + block.width
+        assertTrue("the block's right edge ($rightEdge) must stay inside the 1080 root", rightEdge <= 1080f)
+        val log = L.recentText()
+        assertTrue(log, log.contains("reason=clamped"))
+        assertTrue(log, log.contains("applied=160"))
+        val state = storedState(applier, block)
+        assertNull("a clamped apply must not install a probe", field(state, "listener"))
+        assertNull("a clamped apply must not leave a pending request", field(state, "pending"))
+
+        // A normal X still applies exactly and stays on the direct route.
+        val normal = applier.apply(
+            block,
+            row,
+            IosV3Placement(-8f, 0f),
+            endAligned = true,
+            barHeightPx = 30
+        )
+        assertEquals("row_translation", normal.reason)
+        assertEquals("a normal X is not clamped", -16f, row.translationX, 0.01f)
+        assertTrue(L.recentText(), L.recentText().contains("reason=direct"))
+    }
+
+    // R31c fix B frame-level assertion: once the route is proven, a direct change writes the row's
+    // translationX exactly once, to the final target. A baseline write would be the stock frame the
+    // owner saw before ours.
+    @Test
+    fun `the proven row translation writes only the final target never the baseline`() {
+        val row = TrackingMarginIgnoringRow(context)
+        val spacer = View(context).apply { layoutParams = ViewGroup.MarginLayoutParams(500, 20) }
+        val block = block()
+        row.addView(spacer)
+        row.addView(block)
+        layout(row, 1080, 30)
+        val applier = applier()
+
+        applier.apply(block, row, IosV3Placement(-8f, 0f), endAligned = true, barHeightPx = 30)
+        layout(row, 1080, 30)
+        assertEquals("row_translation", applier.routeForTest(block))
+        row.writes.clear()
+
+        applier.apply(block, row, IosV3Placement(-12f, 0f), endAligned = true, barHeightPx = 30)
+
+        assertEquals(
+            "the direct path must write the final target exactly once",
+            listOf(-24f),
+            row.writes
+        )
+        assertFalse("the baseline translation must never be written", row.writes.contains(0f))
+    }
+
+    /** A margin-ignoring row that records every `translationX` write (frame-level baseline check). */
+    private class TrackingMarginIgnoringRow(context: Context) : ViewGroup(context) {
+        val writes = ArrayList<Float>()
+
+        override fun setTranslationX(value: Float) {
+            writes.add(value)
+            super.setTranslationX(value)
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            var width = 0
+            var height = 0
+            for (index in 0 until childCount) {
+                val child = getChildAt(index)
+                val params = child.layoutParams
+                val childWidth = params?.width?.takeIf { it > 0 } ?: 20
+                val childHeight = params?.height?.takeIf { it > 0 } ?: 20
+                child.measure(
+                    MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(childHeight, MeasureSpec.EXACTLY)
+                )
+                width += child.measuredWidth
+                height = maxOf(height, child.measuredHeight)
+            }
+            setMeasuredDimension(
+                resolveSize(width, widthMeasureSpec),
+                resolveSize(height, heightMeasureSpec)
+            )
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            var x = 0
+            for (index in 0 until childCount) {
+                val child = getChildAt(index)
+                child.layout(x, 0, x + child.measuredWidth, child.measuredHeight)
+                x += child.measuredWidth
+            }
+        }
+    }
+
     /** A block whose on-screen x is fixed, so neither margin nor row translation can ever reach it. */
     private class FixedLocationBlock(context: Context, private val fixedX: Int) : View(context) {
         override fun isAttachedToWindow(): Boolean = true
@@ -449,6 +701,20 @@ class IosPlacementTest {
     }
 
     private fun applier() = IosV3PlacementApplier("home")
+
+    /** The applier's private per-block state, used to assert no listener/probe is left pending. */
+    private fun storedState(applier: IosV3PlacementApplier, block: View): Any {
+        val storedField = IosV3PlacementApplier::class.java.getDeclaredField("stored")
+        storedField.isAccessible = true
+        val storedMap = storedField.get(applier) as Map<*, *>
+        return storedMap[block] ?: throw AssertionError("no stored state for the block")
+    }
+
+    private fun field(state: Any, name: String): Any? {
+        val field = state.javaClass.getDeclaredField(name)
+        field.isAccessible = true
+        return field.get(state)
+    }
 
     private fun block() = View(context).apply {
         layoutParams = ViewGroup.MarginLayoutParams(20, 20)

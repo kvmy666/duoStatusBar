@@ -129,6 +129,7 @@ internal class IosV3PlacementApplier(
         var requested: IosV3Placement = IosV3Placement.NONE
         var appliedTargetPx: Int = 0
         var appliedRoute: Route = Route.NONE
+        var workingRoute: Route = Route.NONE
         var lastScreenX: Int? = null
         var proven: Boolean = false
         var pending: Pending? = null
@@ -146,6 +147,14 @@ internal class IosV3PlacementApplier(
     )
 
     private val stored = WeakHashMap<View, Stored>()
+
+    /**
+     * R31c fix 4: the route a *row* has already proven. A row whose `onLayout` ignores margins proved
+     * `ROW_TRANSLATION`; every later block on that row applies the translation directly instead of
+     * re-running the margin probe on each settings change (the visible stock-then-ours pulse). Weak, so
+     * a discarded row is not retained.
+     */
+    private val rowRoutes = WeakHashMap<ViewGroup, Route>()
 
     /**
      * Per-thread screen-location buffer; `onScreenX()` is called once per layout check, never per
@@ -171,16 +180,19 @@ internal class IosV3PlacementApplier(
 
         var original = stored[block]
         if (original == null || original.row !== row) {
+            val inherited = rowRoutes[row] ?: Route.NONE
             original = Stored(
                 startMargin = lp.marginStart,
                 endMargin = lp.marginEnd,
                 leftMargin = lp.leftMargin,
                 rightMargin = lp.rightMargin,
                 translationY = block.translationY,
-                rowTranslationX = row.translationX,
+                rowTranslationX = rowTranslationBaseline(row),
                 row = row,
                 endAligned = endAligned
             )
+            // R31c fix 4: a new block on the same row inherits the proven route; a new row starts NONE.
+            original.workingRoute = inherited
             stored[block] = original
         }
         original.endAligned = endAligned
@@ -188,6 +200,13 @@ internal class IosV3PlacementApplier(
         val xDp = if (placement.xDp.isFinite()) placement.xDp else 0f
         val yDp = if (placement.yDp.isFinite()) placement.yDp else 0f
         val targetPx = (xDp * density).roundToInt()
+
+        // R31c fix 4: once this row proved the translation route, never run the margin probe again.
+        // One direct mutation: original margins, the block's Y, the row's X. No requestLayout, no
+        // listener, no intermediate margin frame, so the stock position cannot flash before ours.
+        if (rowRoutes[row] == Route.ROW_TRANSLATION) {
+            return applyRowTranslation(block, row, original, lp, placement, xDp, yDp, targetPx, density)
+        }
 
         // A same-request apply that is still waiting for its layout must not restart the probe.
         val waiting = original.pending
@@ -276,6 +295,93 @@ internal class IosV3PlacementApplier(
 
     /** The placement currently requested for [block] (tests/app). */
     fun current(block: View): IosV3Placement = stored[block]?.requested ?: IosV3Placement.NONE
+
+    /**
+     * Test seam: the route this block's row has proven without parsing the placement log. `none` before
+     * a proof, `margin` for a margin row, `row_translation` for a row that ignored margins.
+     */
+    internal fun routeForTest(block: View): String {
+        val state = stored[block] ?: return Route.NONE.token
+        return (rowRoutes[state.row] ?: state.workingRoute).token
+    }
+
+    /**
+     * The row's untranslated X for a block created after this row already carries a proven row
+     * translation. Reusing the current `row.translationX` would count a sibling's shift twice.
+     */
+    private fun rowTranslationBaseline(row: ViewGroup): Float {
+        val known = stored.values.firstOrNull { it.row === row }
+        return known?.rowTranslationX ?: row.translationX
+    }
+
+    /**
+     * R31c fix 4: applies a proven row-translation row in one direct mutation. The trial margin is
+     * never written, no layout pass is requested, and any listener/queued fallback from an older
+     * request is cancelled first.
+     *
+     * R31c fix B: the one row translation is clamped so the block stays inside the visible root. A row
+     * translated past its parent is clipped, which matches the owner's ~90 % gone fragment at a large
+     * X; the applied px may then be smaller than requested, still in one direct write, never a probe.
+     */
+    private fun applyRowTranslation(
+        block: View,
+        row: ViewGroup,
+        original: Stored,
+        lp: ViewGroup.MarginLayoutParams,
+        placement: IosV3Placement,
+        xDp: Float,
+        yDp: Float,
+        targetPx: Int,
+        density: Float
+    ): Applied {
+        clearListener(block, original)
+        original.pending = null
+        original.workingRoute = Route.ROW_TRANSLATION
+        restoreMargins(lp, original)
+        block.translationY = IosV3PlacementModel.translationYPx(yDp, density)
+        val appliedPx = clampRowTranslation(block, row, original, targetPx)
+        runCatching { row.translationX = original.rowTranslationX + appliedPx }
+        // A repeated identical placement is already where the last direct apply put it: no log noise.
+        val unchanged = original.proven && original.requested == placement &&
+            original.appliedRoute == Route.ROW_TRANSLATION
+        original.requested = placement
+        original.appliedTargetPx = appliedPx
+        original.appliedRoute = Route.ROW_TRANSLATION
+        original.proven = true
+        original.lastScreenX = block.onScreenX()
+        if (!unchanged) {
+            if (appliedPx == targetPx) {
+                logDirect(xDp, yDp, appliedPx)
+            } else {
+                logClamped(xDp, yDp, appliedPx)
+            }
+        }
+        return Applied(true, "row_translation")
+    }
+
+    /**
+     * R31c fix B: keeps `baseline + target` inside `[0, rootWidth - blockWidth]`. The baseline is the
+     * block's untranslated screen X (the last proven screen X minus the applied translation). When the
+     * block is wider than the root, the left edge wins: the block stays reachable instead of vanishing.
+     */
+    private fun clampRowTranslation(
+        block: View,
+        row: ViewGroup,
+        original: Stored,
+        targetPx: Int
+    ): Int {
+        val rowDelta = (row.translationX - original.rowTranslationX).roundToInt()
+        val baselineX = (original.lastScreenX ?: (block.onScreenX() - rowDelta)) -
+            original.appliedTargetPx
+        val rootWidth = block.rootView?.width?.takeIf { it > 0 }
+            ?: block.resources?.displayMetrics?.widthPixels ?: 0
+        val blockWidth = block.width.takeIf { it > 0 } ?: block.measuredWidth
+        if (rootWidth <= 0 || blockWidth <= 0) return targetPx
+        val minDelta = -baselineX
+        val maxDelta = rootWidth - blockWidth - baselineX
+        if (maxDelta < minDelta) return minDelta
+        return targetPx.coerceIn(minDelta, maxDelta)
+    }
 
     private fun verify(block: View, original: Stored) {
         val pending = original.pending ?: return
@@ -377,6 +483,12 @@ internal class IosV3PlacementApplier(
         original.pending = null
         original.appliedTargetPx = 0
         original.appliedRoute = Route.MARGIN
+        original.workingRoute = Route.MARGIN
+        // Never downgrade a row that already proved the row translation (a stale zero-X baseline can
+        // finish after a sibling block proved it).
+        if (rowRoutes[original.row] != Route.ROW_TRANSLATION) {
+            rowRoutes[original.row] = Route.MARGIN
+        }
         original.proven = true
         original.lastScreenX = current
         log(pending, 0, Route.MARGIN.token, "baseline")
@@ -411,6 +523,14 @@ internal class IosV3PlacementApplier(
         }
         original.appliedTargetPx = if (failed) 0 else pending.targetPx
         original.appliedRoute = route
+        if (route == Route.ROW_TRANSLATION) {
+            // R31c fix 4: the proof is a property of the row, so later blocks/changes reuse it.
+            original.workingRoute = route
+            rowRoutes[original.row] = Route.ROW_TRANSLATION
+        } else if (route == Route.MARGIN && rowRoutes[original.row] != Route.ROW_TRANSLATION) {
+            original.workingRoute = route
+            rowRoutes[original.row] = Route.MARGIN
+        }
         original.proven = route == Route.MARGIN || route == Route.ROW_TRANSLATION
         if (original.proven || failed) original.lastScreenX = block.onScreenX()
         if (failed) {
@@ -438,6 +558,24 @@ internal class IosV3PlacementApplier(
             "v3 placement: surface=$surfaceKey requested=${pending.requestedXDp} " +
                 "measured=$measured route=$route reason=$reason " +
                 "x=${pending.requestedXDp} y=${pending.requestedYDp}"
+        )
+    }
+
+    /** A direct row-translation change: the applied px is exactly the requested target. */
+    private fun logDirect(requestedXDp: Float, requestedYDp: Float, appliedPx: Int) {
+        L.i(
+            "v3 placement: surface=$surfaceKey requested=$requestedXDp " +
+                "measured=$appliedPx route=row_translation reason=direct " +
+                "x=$requestedXDp y=$requestedYDp"
+        )
+    }
+
+    /** A direct change clamped to the visible root: requested dp, applied px, still one frame. */
+    private fun logClamped(requestedXDp: Float, requestedYDp: Float, appliedPx: Int) {
+        L.i(
+            "v3 placement: surface=$surfaceKey requested=$requestedXDp " +
+                "measured=$appliedPx route=row_translation reason=clamped applied=$appliedPx " +
+                "x=$requestedXDp y=$requestedYDp"
         )
     }
 

@@ -521,4 +521,72 @@ class IosV3BatteryHoldTest {
         IosV3MeasureGate.clear()
         assertFalse(IosV3MeasureGate.installedForTest())
     }
+
+    /**
+     * R31c fix 1: the measure and layout hooks share one identity set on [IosV3MeasureGate]. A release
+     * must remove the identity from both gates, otherwise a later layout pass could still be zeroed.
+     */
+    @Test
+    fun `release unregisters the shared identity from both gates`() {
+        val view = View(context).apply {
+            layoutParams = ViewGroup.LayoutParams(86, 56)
+            layout(0, 0, 86, 56)
+        }
+        val hold = IosV3BatteryHold()
+        IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
+
+        hold.hold(view)
+        assertTrue("the hold registers the draw gate", IosV3DrawGate.shouldSkip(view))
+        // The production measure and layout hooks both call this one shouldZero predicate; there is no
+        // separate layout set, so this single identity is what both hooks consult.
+        assertTrue(
+            "the hold registers the shared measure+layout identity",
+            IosV3MeasureGate.shouldZero(view)
+        )
+
+        hold.release(view)
+        assertFalse("release unregisters the draw gate", IosV3DrawGate.shouldSkip(view))
+        assertFalse(
+            "release unregisters the shared measure+layout identity",
+            IosV3MeasureGate.shouldZero(view)
+        )
+        assertEquals(0, hold.heldCount())
+        IosV3MeasureGate.clear()
+    }
+
+    /**
+     * R31c fix 1: the gate policy is identity-only, so a view with a fixed dp size (the phone's measured
+     * 86x56 QS battery) is covered exactly like a `MATCH_CONSTRAINT` node. The layout hook also reads
+     * this same predicate, and the hold still never touches the fixed params.
+     */
+    @Test
+    fun `the gate policy covers a fixed-size view`() {
+        val fixed = battery(80, 56)
+        val hold = IosV3BatteryHold()
+        IosV3DrawGate.clear()
+        IosV3MeasureGate.clear()
+        IosV3MeasureGate.markInstalledForTest()
+
+        hold.hold(fixed)
+        assertTrue("a held fixed-size view is on the measure+layout set", IosV3MeasureGate.shouldZero(fixed))
+        assertTrue("a held fixed-size view is on the draw set", IosV3DrawGate.shouldSkip(fixed))
+        assertEquals("the hold keeps the fixed width", 80, fixed.layoutParams.width)
+        assertEquals("the hold keeps the fixed height", 56, fixed.layoutParams.height)
+        assertTrue("the installed policy is visible to the test", IosV3MeasureGate.installedForTest())
+
+        // Mirrors the production measure hook: for a held identity it writes 0x0 and skips the original
+        // measure, so the predicted size is 0x0 even though the fixed params still say 80x56. The layout
+        // hook reads this same predicate and lays the view out at (l, t, l, t).
+        val predictedWidth = if (IosV3MeasureGate.shouldZero(fixed)) 0 else fixed.layoutParams.width
+        val predictedHeight = if (IosV3MeasureGate.shouldZero(fixed)) 0 else fixed.layoutParams.height
+        assertEquals("a held fixed-size view is predicted 0x0 wide", 0, predictedWidth)
+        assertEquals("a held fixed-size view is predicted 0x0 tall", 0, predictedHeight)
+
+        hold.release(fixed)
+        assertFalse(IosV3MeasureGate.shouldZero(fixed))
+        assertFalse(IosV3DrawGate.shouldSkip(fixed))
+        assertEquals(0, hold.heldCount())
+        IosV3MeasureGate.clear()
+    }
 }

@@ -34,11 +34,12 @@ import kotlin.jvm.functions.Function2
  * re-attach and teardown, 50 cycles per parent. Views are built and passed on the main thread; the
  * deferred rollback is drained with `waitForIdleSync`.
  *
- * Honesty boundary: the production Xposed `View.measure` hook is not installed by this test. The local
- * [ZeroAwareView] consults the exact same identity predicate through [V3.shouldZero], so the real parent
- * forces the held node to 0x0. The hook's install and its effect must additionally be confirmed in the
- * emulator module log (`v3 attach: verdict=ok`); this test proves the parent layout behaviour and the
- * identity policy that the hook delegates to.
+ * Honesty boundary: the production Xposed `View.measure` and `View.layout` hooks are not installed by
+ * this test. The local [ZeroAwareView] consults the exact same identity predicate through
+ * [V3.shouldZero] in **both** `onMeasure` and `layout`, so the real parent forces the held node to 0x0
+ * at both phases. The hooks' install and effect must additionally be confirmed in the emulator module
+ * log (`v3 attach: verdict=ok`); this test proves the parent layout behaviour and the identity policy
+ * that the hooks delegate to.
  */
 @RunWith(AndroidJUnit4::class)
 class IosV3RealLayoutPassInstrumentedTest {
@@ -53,13 +54,22 @@ class IosV3RealLayoutPassInstrumentedTest {
         val sibling: View
     )
 
+    /** The three real QS battery sizing modes the OOS `batteryRemainingIcon` node can carry. */
+    private enum class BatterySizing(val label: String) {
+        FIXED("fixed"),
+        MATCH_CONSTRAINT("match-constraint"),
+        WRAP_CONTENT("wrap-content")
+    }
+
     /**
-     * Production-identical identity rule: a view registered on the measure gate measures 0x0. It is a
-     * [FrameLayout] so the forced-failure cycle can attach a VISIBLE positive-area child.
+     * Production-identical identity rule: a view registered on the measure and layout gates measures
+     * 0x0 and lays out `(l, t, l, t)`. It is a [FrameLayout] so the forced-failure cycle can attach a
+     * VISIBLE positive-area child.
      *
-     * [zeroWhenHeld] is the honesty switch used by `constraintHoldFailureUsesNonZeroNode`: the battery
-     * stays registered in the measure gate while deliberately ignoring it, which is the phone's
-     * `reason=not_zero` failure (the node frame restored nonzero, no injected descendant required).
+     * [zeroWhenHeld] is the honesty switch used by `constraintHoldFailureUsesNonZeroNode` and the
+     * forced-failure cycle: the battery stays registered in the measure gate while deliberately
+     * ignoring it, which is the phone's `reason=not_zero` failure (the node frame restored nonzero, no
+     * injected descendant required).
      */
     private class ZeroAwareView(context: Context) : FrameLayout(context) {
         var zeroWhenHeld: Boolean = true
@@ -70,6 +80,22 @@ class IosV3RealLayoutPassInstrumentedTest {
                 return
             }
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+
+        /**
+         * `ViewGroup.layout` is final (production hooks the framework method itself), so the stand-in
+         * applies the same `(l, t, l, t)` frame rule at its own `onLayout`. Listeners still receive the
+         * requested bounds, but the final width/height — what `proven` and the proof callback read —
+         * stay 0x0, mirroring the layout hook.
+         */
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            super.onLayout(changed, l, t, r, b)
+            if (zeroWhenHeld && V3.shouldZero(this)) {
+                setLeft(l)
+                setTop(t)
+                setRight(l)
+                setBottom(t)
+            }
         }
     }
 
@@ -103,6 +129,19 @@ class IosV3RealLayoutPassInstrumentedTest {
         runParent(NAME_HOME_RELATIVE, CYCLES) { homeRelativeShape() }
     }
 
+    /**
+     * R31c fix 1: the real QS `batteryRemainingIcon` node is measured in a [ConstraintLayout] that lays
+     * its children out from the solver size, so the layout mirror (not only the measure mirror) is what
+     * keeps it 0x0. Each of the three real sizing modes is held for [CYCLES] full attach/hold/teardown
+     * cycles: fixed dp, `MATCH_CONSTRAINT` (0x0 + four parent constraints) and `WRAP_CONTENT`.
+     */
+    @Test
+    fun qsBatterySizingVariantsSurviveFiftyCycles() {
+        for (sizing in BatterySizing.values()) {
+            runVariantParent(sizing, CYCLES)
+        }
+    }
+
     /** The honest pre-fix guard: without the measure identity, a held ConstraintLayout battery stays big. */
     @Test
     fun withoutMeasureGateHeldConstraintBatteryStaysNonZero() {
@@ -131,6 +170,49 @@ class IosV3RealLayoutPassInstrumentedTest {
         if (error != null) {
             throw AssertionError(
                 "pre-fix guard threw ${error!!.javaClass.name}: ${error!!.message}",
+                error!!
+            )
+        }
+    }
+
+    /**
+     * R31c fix 1 honest pre-fix guard: a "fixed" and a "match-constraint" node lay out nonzero as soon
+     * as the identity predicate is gone. Both the measure and layout mirrors consult
+     * `V3.shouldZero`, so clearing the gate restores the old `ConstraintLayout` solver behaviour.
+     */
+    @Test
+    fun withoutIdentityGateFixedAndMatchConstraintBatteriesStayNonZero() {
+        var error: Throwable? = null
+        instrumentation.runOnMainSync {
+            try {
+                V3.resetForTest()
+                for (sizing in listOf(BatterySizing.FIXED, BatterySizing.MATCH_CONSTRAINT)) {
+                    val shape = qsConstraintShape(sizing)
+                    val hold = V3.newHold()
+                    layoutPass(shape.parent)
+                    assertTrue(
+                        "${sizing.label}: baseline battery must measure positive",
+                        shape.battery.width > 0
+                    )
+
+                    V3.hold(hold, shape.battery)
+                    V3.clearMeasureGate()
+                    layoutPass(shape.parent)
+
+                    assertTrue(
+                        "${sizing.label}: without the identity predicate the held battery keeps a " +
+                            "nonzero width",
+                        shape.battery.width > 0
+                    )
+                    V3.releaseAll(hold)
+                }
+            } catch (t: Throwable) {
+                error = t
+            }
+        }
+        if (error != null) {
+            throw AssertionError(
+                "fixed/match pre-fix guard threw ${error!!.javaClass.name}: ${error!!.message}",
                 error!!
             )
         }
@@ -297,6 +379,55 @@ class IosV3RealLayoutPassInstrumentedTest {
 
     // ---- cycle ------------------------------------------------------------------------------------
 
+    private fun runVariantParent(sizing: BatterySizing, cycles: Int) {
+        for (cycle in 1..cycles) {
+            val label = "qs-${sizing.label} cycle $cycle"
+            var error: Throwable? = null
+            var originalWidth = 0
+            var originalHeight = 0
+            instrumentation.runOnMainSync {
+                try {
+                    V3.resetForTest()
+                    val shape = qsConstraintShape(sizing)
+                    val parent = shape.parent
+                    val battery = shape.battery
+                    val hold = V3.newHold()
+                    val block = addBlock(parent, battery)
+
+                    layoutPass(parent)
+                    originalWidth = battery.width
+                    originalHeight = battery.height
+                    assertTrue("$label: baseline width positive", originalWidth > 0)
+                    assertTrue("$label: baseline height positive", originalHeight > 0)
+
+                    V3.hold(hold, battery)
+                    layoutPass(parent)
+                    assertTrue(
+                        "$label: held node measures 0x0",
+                        battery.width == 0 && battery.height == 0
+                    )
+                    assertTrue("$label: hold proven", V3.proven(hold, battery))
+
+                    V3.releaseAll(hold)
+                    parent.removeView(block)
+                    layoutPass(parent)
+                    assertEquals("$label: teardown restores original width", originalWidth, battery.width)
+                    assertEquals("$label: teardown restores original height", originalHeight, battery.height)
+                    assertEquals("$label: teardown restores visibility", View.VISIBLE, battery.visibility)
+                    assertEquals("$label: hold empty after teardown", 0, V3.heldCount(hold))
+                } catch (t: Throwable) {
+                    error = t
+                }
+            }
+            if (error != null) {
+                throw AssertionError(
+                    "$label threw ${error!!.javaClass.name}: ${error!!.message}",
+                    error!!
+                )
+            }
+        }
+    }
+
     private fun runParent(name: String, cycles: Int, build: () -> Shape) {
         for (cycle in 1..cycles) {
             lateinit var shape: Shape
@@ -350,8 +481,11 @@ class IosV3RealLayoutPassInstrumentedTest {
                     )
 
                     // forced hold failure: a vendor restored the node frame, no LayoutParams write.
-                    // The nonzero frame also keeps awaitProof's early proven probe from adopting the
-                    // late child before the real layout, so the failure lands inside the pass.
+                    // The identity stays registered, but `zeroWhenHeld = false` makes both mirrors
+                    // ignore it (the phone's `reason=not_zero`). The nonzero frame also keeps
+                    // awaitProof's early proven probe from adopting the late child before the real
+                    // layout, so the failure lands inside the pass.
+                    battery.zeroWhenHeld = false
                     battery.layout(0, 0, originalWidth, originalHeight)
                     assertEquals(
                         "$name cycle $cycle: forced restore makes the node nonzero",
@@ -425,7 +559,8 @@ class IosV3RealLayoutPassInstrumentedTest {
                         V3.shouldZero(battery)
                     )
 
-                    // re-attach
+                    // re-attach: restore the gate-honouring switch the forced failure turned off.
+                    battery.zeroWhenHeld = true
                     val freshBlock = addBlock(parent, battery)
                     V3.hold(hold, battery)
                     layoutPass(parent)
@@ -478,7 +613,7 @@ class IosV3RealLayoutPassInstrumentedTest {
 
     // ---- real parent shapes -----------------------------------------------------------------------
 
-    private fun qsConstraintShape(): Shape {
+    private fun qsConstraintShape(sizing: BatterySizing = BatterySizing.FIXED): Shape {
         val parent = ConstraintLayout(context).apply { id = Ids.QS_ROW }
         // The QS battery node keeps the real `batteryRemainingIcon` id. It is a ZeroAwareView (a
         // ViewGroup stand-in, not literally a TextView) so the forced-failure child can live in the
@@ -488,11 +623,7 @@ class IosV3RealLayoutPassInstrumentedTest {
             id = Ids.STATUS_ICONS
             text = "icons"
         }
-        val batteryLp = ConstraintLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT).apply {
-            endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
-            topToTop = ConstraintLayout.LayoutParams.PARENT_ID
-            bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
-        }
+        val batteryLp = qsBatteryLayoutParams(sizing)
         val iconsLp = ConstraintLayout.LayoutParams(SIBLING_WIDTH, BATTERY_HEIGHT).apply {
             endToStart = battery.id
             topToTop = ConstraintLayout.LayoutParams.PARENT_ID
@@ -502,6 +633,34 @@ class IosV3RealLayoutPassInstrumentedTest {
         parent.addView(statusIcons, iconsLp)
         return Shape(NAME_QS, parent, battery, statusIcons)
     }
+
+    /**
+     * The three real OOS `batteryRemainingIcon` sizing modes:
+     * - fixed dp (the phone's measured 86x56 box),
+     * - `MATCH_CONSTRAINT` (width/height 0 + start/end/top/bottom to the parent: the mode that made the
+     *   measure hook look zero while `ConstraintLayout.onLayout` restored the solver size),
+     * - `WRAP_CONTENT`.
+     */
+    private fun qsBatteryLayoutParams(sizing: BatterySizing): ConstraintLayout.LayoutParams =
+        when (sizing) {
+            BatterySizing.FIXED -> ConstraintLayout.LayoutParams(BATTERY_WIDTH, BATTERY_HEIGHT)
+            BatterySizing.MATCH_CONSTRAINT -> ConstraintLayout.LayoutParams(0, 0).apply {
+                startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+                endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+                topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+                bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+            }
+            BatterySizing.WRAP_CONTENT -> ConstraintLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }.apply {
+            if (sizing != BatterySizing.MATCH_CONSTRAINT) {
+                endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+                topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+                bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+            }
+        }
 
     private fun keyguardLinearShape(): Shape {
         val parent = LinearLayout(context).apply {

@@ -295,7 +295,8 @@ class IosV3RealShapeTest {
         return quick
     }
 
-    private fun simpleAndSplitCopies(window: ViewGroup) {
+    /** Returns the simple-QS copy row (the shade's own row on the phone). */
+    private fun simpleAndSplitCopies(window: ViewGroup): QuickQsStatusIcons {
         val simple = OplusQSSimpleHeader(viewContext).apply { id = Ids.SIMPLE_QS }
         val headerContainer = LinearLayout(viewContext).apply { id = Ids.HEADER_CONTAINER }
         val fakeHeader = OplusQuickStatusBarHeader(viewContext).apply { id = Ids.HEADER }
@@ -318,6 +319,7 @@ class IosV3RealShapeTest {
         window.addView(split)
         layout(split, 0, 0)
         layout(splitQuick, 0, 0)
+        return fakeQuick
     }
 
     @Test
@@ -332,13 +334,15 @@ class IosV3RealShapeTest {
         assertTrue(IosV3QuickQsLocator.identity(real).contains("quick_qs_status_icons"))
     }
 
-    // R31 review fix 3 (d): the captured real header (OplusQuickStatusBarHeader) contains the real QS
-    // cluster, so a shared shade=QS row is proven; this is the phone-v3c shape (`:22309-22435`).
+    // R31c item 3 (corrected): the real QS header is not the shade row on OOS16. The shown simple
+    // copy under `OplusQSSimpleHeader` is its own instance (open1-dump.txt:11327,11345) while the QS
+    // row lives under `panel_view_pager`/`OplusQSRootView` (:10448-10456). A captured QS container
+    // therefore resolves the shade surface to the shown simple copy, not to the QS row.
     @Test
-    fun `a captured header containing the real qs cluster resolves to the shared qs root`() {
+    fun `a captured qs container resolves to the shown simple shade copy`() {
         val window = FrameLayout(viewContext)
         val real = realQsHeader(window)
-        simpleAndSplitCopies(window)
+        val simple = simpleAndSplitCopies(window)
         val capturedHeader = real.parent as ViewGroup
 
         val shade = IosV3HeaderLocator.shadeRoot(
@@ -347,20 +351,20 @@ class IosV3RealShapeTest {
             quickQsId = Ids.QUICK_QS
         )
 
-        assertSame("the captured header proves the shared QS root", real, shade)
-        assertEquals(
-            "shade and QS then compare as one header",
-            IosV3QuickQsLocator.identity(real),
-            IosV3QuickQsLocator.identity(shade)
+        assertSame("the supported simple copy is the shade row", simple, shade)
+        assertFalse(
+            "the shade row is not the QS row",
+            IosV3QuickQsLocator.identity(real) == IosV3QuickQsLocator.identity(shade)
         )
     }
 
+    // R31c item 3: only a real same-instance row is shared. The captured QS instance is the row the
+    // QS surface resolves, so the runtime skips the shade engine and QS owns the one block.
     @Test
     fun `shared shade and qs attach exactly one block driven by qs settings`() {
         val window = FrameLayout(viewContext)
         val real = realQsHeader(window)
         simpleAndSplitCopies(window)
-        val capturedHeader = real.parent as ViewGroup
         val home = homeRow()
         val runtime = IosV3Runtime(
             context = appContext,
@@ -373,7 +377,7 @@ class IosV3RealShapeTest {
                     IosV3Surface.HOME -> home
                     IosV3Surface.KEYGUARD -> null
                     IosV3Surface.SHADE -> IosV3HeaderLocator.shadeRoot(
-                        capturedHeader,
+                        real,
                         window,
                         excludeKeyguard = null,
                         quickQsId = Ids.QUICK_QS

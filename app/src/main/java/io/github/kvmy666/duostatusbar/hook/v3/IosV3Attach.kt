@@ -333,6 +333,47 @@ internal object IosV3NodeNames {
 }
 
 /**
+ * The measured structural shapes of the shade/QS header family, and the only place these tokens live.
+ *
+ * These are the shapes read off the R31b dumps, not brand gates: a different UI that exposes the same
+ * ancestor shape follows the same rule, and nothing here checks a vendor name.
+ *
+ * Evidence (phone-r31b dumps):
+ * - shade copy: class `OplusQSSimpleHeader`; ancestor ids `simple_qs_footer`, `simple_qs_container` and
+ *   the `simple_qs` id prefix (`open1-dump.txt:11327,11345`, `open2-dump.txt:10486,10504`).
+ * - QS root: class `OplusQSRootView`; ancestor ids `panel_view_pager`, `qs_container_area_layout` and
+ *   `qs_status_bar_container_layout` (`open1-dump.txt:10448-10456`, `open2-dump.txt:13392`).
+ * - split: id `split_shade_status_bar` (`open1-dump.txt:11470`, `open2-dump.txt:10629`).
+ *
+ * The QS container ids (`quick_qs_status_icons`, `quick_settings_container`) are the QS instances the
+ * same dumps show; they are shape evidence for a QS container, not a brand gate.
+ */
+internal object IosV3HeaderShape {
+
+    const val SHADE_COPY_CLASS = "OplusQSSimpleHeader"
+    const val SHADE_COPY_ID_PREFIX = "simple_qs"
+    val SHADE_COPY_IDS = setOf("simple_qs_footer", "simple_qs_container")
+
+    const val QS_ROOT_CLASS = "OplusQSRootView"
+    const val PANEL_VIEW_PAGER_ID = "panel_view_pager"
+    const val QS_CONTAINER_AREA_ID = "qs_container_area_layout"
+    const val QS_STATUS_BAR_CONTAINER_ID = "qs_status_bar_container_layout"
+    val QS_ROOT_IDS = setOf(PANEL_VIEW_PAGER_ID, QS_CONTAINER_AREA_ID, QS_STATUS_BAR_CONTAINER_ID)
+
+    const val SPLIT_SHADE_ID = "split_shade_status_bar"
+
+    const val QUICK_QS_STATUS_ICONS_ID = "quick_qs_status_icons"
+    val QS_CONTAINER_IDS = setOf(QUICK_QS_STATUS_ICONS_ID, "quick_settings_container")
+
+    /** A shade-copy id: the two measured entries or the wider `simple_qs` prefix. */
+    fun isShadeCopyId(id: String): Boolean =
+        id in SHADE_COPY_IDS || id.startsWith(SHADE_COPY_ID_PREFIX)
+
+    /** A QS root-path id, without the wider QS container instances. */
+    fun isQsRootId(id: String): Boolean = id in QS_ROOT_IDS
+}
+
+/**
  * R30 fix 4: shade vs QS header identity by structure, never by the generic "shared" guess.
  *
  * OOS16 has a distinct shade header (`OplusQSSimpleHeader`) with its own `batteryRemainingIcon`
@@ -340,13 +381,17 @@ internal object IosV3NodeNames {
  * has one `split_shade_status_bar` header with `shade_header_system_icons` and an anonymous Compose
  * battery (last_dump.txt:142-148,211-263,272-330). The shade root is therefore the captured header when
  * it holds a battery outside the QS containers, otherwise the header subtree around the shade battery.
- * A window-wide root is refused while a distinct header child exists, and no shade battery means the
- * surface refuses instead of stealing the QS node.
+ * A window-wide root is refused while a distinct header child exists.
+ *
+ * R31c fix 3 (corrected): on OOS16 shade and QS are **two different rows/instances**. open1-dump.txt
+ * shows the shade copy under `OplusQSSimpleHeader#simple_qs_footer` (`:11327`) with its own
+ * `quick_qs_status_icons` (`:11345`) and `batteryRemainingIcon` (`:11456`), while the QS copy lives under
+ * `panel_view_pager > OplusQSRootView > qs_container_area_layout > qs_status_bar_container_layout`
+ * (`:10448-10456`). open2-dump.txt (QS open) shows the simple header `I` (`:10486`) and its quick QS alpha
+ * 0.0 (`:10504,:10615`). So the shared rule applies only to the **same instance** the QS surface
+ * resolves; the simple-QS copy is a separate shade row.
  */
 internal object IosV3HeaderLocator {
-
-    private val QS_IDS = setOf("quick_qs_status_icons", "quick_settings_container")
-    private val QS_CLASSES = listOf("OplusQSRootView")
 
     /**
      * R31 fix 2: the row decides (brainstorm Q13). The keyguard strip the hook stored is
@@ -375,15 +420,16 @@ internal object IosV3HeaderLocator {
     private const val HEADER_WALK_LIMIT = 24
 
     /**
-     * R31 fix 2/3 / review fix 3: the shade row. [preferred] (the captured shade header) is used only
-     * when it holds a battery outside QS and is not the keyguard row; otherwise the window is searched
-     * for a distinct shade battery.
+     * R31 fix 2/3 / review fix 3, corrected by R31c item 3: the shade row. [preferred] (the captured
+     * shade header) is used only when it holds a battery outside QS and is not the keyguard row;
+     * otherwise the window is searched for a distinct shade battery.
      *
-     * When there is no distinct shade battery, shade and QS are one header **only if the captured
-     * [preferred] header itself contains a QS container**. The runtime compares the shade and QS roots;
-     * returning a QS cluster found elsewhere in the window would compare two outputs of the same
-     * locator and call an undeterminable shade "shared". A null preferred, or a preferred header with no
-     * QS container, is undeterminable: null, no shade block, stock whole.
+     * R31c fix 3: the shared rule is a real **same-instance** row only. If [preferred] is exactly the
+     * instance [IosV3QuickQsLocator.find] resolves for the QS surface, that one row is shared. A
+     * captured header on the simple-QS path keeps its own `quick_qs_status_icons`
+     * (`phone-r31b/open1-dump.txt:11327,11345`). Otherwise the window is searched for the shown simple-QS
+     * copy; when QS is open that copy is INVISIBLE/alpha 0 (`open2-dump.txt:10486,10504`) and no shade
+     * block is created. The QS root is never used as a shade fallback.
      */
     fun shadeRoot(
         preferred: View?,
@@ -392,28 +438,47 @@ internal object IosV3HeaderLocator {
         quickQsId: Int = 0
     ): ViewGroup? {
         val preferredGroup = preferred as? ViewGroup
+        val root = window ?: preferred ?: return null
+        // A real shared row: the captured header is the very instance the QS surface resolves.
+        val qs = IosV3QuickQsLocator.find(root, quickQsId)
+        if (preferredGroup != null && preferredGroup === qs) return preferredGroup
+
+        // The captured header is the simple-QS shade copy (open1-dump.txt:11327): return its own
+        // quick QS row, never the QS root under panel_view_pager/OplusQSRootView (:10448-10456).
         if (preferredGroup != null && preferredGroup !== window &&
             !sameOrInside(preferredGroup, excludeKeyguard) &&
+            IosV3QuickQsLocator.isShadeCopy(preferredGroup) &&
+            findBattery(preferredGroup) != null
+        ) {
+            val own = IosV3QuickQsLocator.find(preferredGroup, quickQsId, excludeKeyguard)
+            // The captured copy is only a live shade row while it is actually shown; with QS open the
+            // simple header is INVISIBLE and its quick QS alpha 0 (open2-dump.txt:10486,10504), so the
+            // search falls through to the window (and then to null) instead of attaching a hidden row.
+            if (own != null && IosV3QuickQsLocator.isShown(own)) return own
+            if (own == null && IosV3QuickQsLocator.isShown(preferredGroup)) return preferredGroup
+        }
+
+        // A captured header with its own battery that is neither the simple-QS copy nor part of the QS
+        // root is the AOSP split-shade row; it still wins.
+        if (preferredGroup != null && preferredGroup !== window &&
+            !sameOrInside(preferredGroup, excludeKeyguard) &&
+            !IosV3QuickQsLocator.isQsPath(preferredGroup) &&
             containsBatteryOutsideQs(preferredGroup, excludeKeyguard)
         ) {
             return preferredGroup
         }
-        val root = window ?: preferred ?: return null
+
+        // The shown simple-QS copy in the window is the shade's own row when the shade is open.
+        IosV3QuickQsLocator.findShownShadeCopy(root, quickQsId, excludeKeyguard)?.let { return it }
+
+        // A distinct shade battery outside QS (AOSP split_shade_status_bar) is the last structural row.
         val battery = findBatteryOutsideQs(root, excludeKeyguard)
         if (battery != null) {
             // A captured "header" that is really the whole window must not be returned as-is; climb to
             // the highest ancestor below the window that does not also contain a QS container.
-            val header = headerFor(battery, root, excludeKeyguard)
-            if (header != null) return header
+            return headerFor(battery, root, excludeKeyguard)
         }
-        // No distinct shade battery: only the captured header can prove that the QS header is the shade
-        // header. Anything else is undeterminable, not shared.
-        if (preferredGroup == null || preferredGroup === window ||
-            !containsQuickQs(preferredGroup)
-        ) {
-            return null
-        }
-        return IosV3QuickQsLocator.find(preferredGroup, quickQsId, excludeKeyguard)
+        return null
     }
 
     fun hasBatteryShape(root: View): Boolean = findBattery(root) != null
@@ -473,9 +538,9 @@ internal object IosV3HeaderLocator {
 
     private fun isQuickQsContainer(v: View): Boolean {
         val id = IosV3NodeNames.idName(v)
-        if (id in QS_IDS) return true
+        if (id in IosV3HeaderShape.QS_CONTAINER_IDS) return true
         val name = IosV3NodeNames.typeName(v)
-        return QS_CLASSES.any { name.contains(it) }
+        return name.contains(IosV3HeaderShape.QS_ROOT_CLASS)
     }
 
     private fun isKeyguardHeader(v: View): Boolean {
@@ -513,6 +578,59 @@ internal object IosV3QuickQsLocator {
         return candidates.maxWithOrNull(compareBy<ViewGroup>({ score(it) }, { area(it) }))
     }
 
+    /**
+     * R31c fix 3: the shade copy is the `quick_qs_status_icons` under the simple-QS header. Structural
+     * tokens only, taken from the measured dumps: class `OplusQSSimpleHeader` and ids starting
+     * `simple_qs` (`simple_qs_footer`, `simple_qs_container`; open1-dump.txt:11327,11340).
+     */
+    internal fun isShadeCopy(view: View): Boolean = chainMatches(view) { name, id ->
+        name.contains(IosV3HeaderShape.SHADE_COPY_CLASS) || IosV3HeaderShape.isShadeCopyId(id)
+    }
+
+    /**
+     * R31c fix 3: the QS root path from the same dumps: `panel_view_pager > OplusQSRootView >
+     * qs_container_area_layout > qs_status_bar_container_layout` (open1-dump.txt:10448-10456).
+     */
+    internal fun isQsPath(view: View): Boolean = chainMatches(view) { name, id ->
+        name.contains(IosV3HeaderShape.QS_ROOT_CLASS) || IosV3HeaderShape.isQsRootId(id)
+    }
+
+    /**
+     * R31c fix 3: the shade surface may take the simple copy only while it is actually shown. open2
+     * (QS open) has the simple header `I` (`:10486`) and its quick QS alpha 0.0 (`:10504`), so this is
+     * false then and the shade surface stays stock.
+     */
+    internal fun isShown(view: View): Boolean {
+        var node: View? = view
+        var depth = 0
+        while (node != null && depth < CHAIN_LIMIT) {
+            if (node.visibility != View.VISIBLE || node.alpha <= 0f) return false
+            node = node.parent as? View
+            depth++
+        }
+        return true
+    }
+
+    /** The shown simple-QS copy under [root], or null while QS is open and that copy is hidden. */
+    fun findShownShadeCopy(root: View, quickQsId: Int, exclude: View? = null): ViewGroup? {
+        val candidates = ArrayList<ViewGroup>(4)
+        collect(root, quickQsId, exclude, candidates)
+        return candidates
+            .filter { isShadeCopy(it) && isShown(it) }
+            .maxWithOrNull(compareBy<ViewGroup>({ score(it) }, { area(it) }))
+    }
+
+    private inline fun chainMatches(view: View, match: (String, String) -> Boolean): Boolean {
+        var node: View? = view
+        var depth = 0
+        while (node != null && depth < CHAIN_LIMIT) {
+            if (match(IosV3NodeNames.typeName(node), IosV3NodeNames.idName(node))) return true
+            node = node.parent as? View
+            depth++
+        }
+        return false
+    }
+
     /** A bounded `Class#id>Class#id…` chain to the root, for dedupe and the header log line. */
     fun identity(view: View?): String {
         if (view == null) return "-"
@@ -526,6 +644,8 @@ internal object IosV3QuickQsLocator {
         }
         return parts.joinToString(">").take(180)
     }
+
+    private const val CHAIN_LIMIT = 24
 
     private fun collect(
         view: View,
@@ -546,7 +666,7 @@ internal object IosV3QuickQsLocator {
         if (quickQsId != 0) {
             view.id == quickQsId
         } else {
-            IosV3NodeNames.idName(view) == "quick_qs_status_icons"
+            IosV3NodeNames.idName(view) == IosV3HeaderShape.QUICK_QS_STATUS_ICONS_ID
         }
 
     /** Attached and laid out; alpha 0 is allowed so the block is created at the header's birth. */
@@ -573,12 +693,15 @@ internal object IosV3QuickQsLocator {
             val name = IosV3NodeNames.typeName(node)
             val id = IosV3NodeNames.idName(node)
             if (name.contains("QuickStatusBarHeader")) hasQsHeader = true
-            if (id == "qs_container_area_layout" || id == "qs_status_bar_container_layout") {
+            if (id == IosV3HeaderShape.QS_CONTAINER_AREA_ID ||
+                id == IosV3HeaderShape.QS_STATUS_BAR_CONTAINER_ID
+            ) {
                 hasQsArea = true
             }
             if (id == "header_container") hasHeaderContainer = true
-            if (id.startsWith("simple_qs") || name.contains("OplusQSSimpleHeader") ||
-                id == "split_shade_status_bar"
+            if (IosV3HeaderShape.isShadeCopyId(id) ||
+                name.contains(IosV3HeaderShape.SHADE_COPY_CLASS) ||
+                id == IosV3HeaderShape.SPLIT_SHADE_ID
             ) {
                 hasSimple = true
             }

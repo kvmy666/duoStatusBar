@@ -18,11 +18,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * R31b: this class never writes `LayoutParams` width/height. Writing `0` is not a 0x0 hold — in a
  * `ConstraintLayout` it means `MATCH_CONSTRAINT`, so the QS battery measured 86x56 and the hold logged
  * `reason=not_zero` (`phone-r31/m.txt:8175`). The node's measured size is pinned to 0x0 by
- * [IosV3MeasureGate] (a generic `View.measure` hook), while the saved layout params stay untouched and
- * are never structurally swapped back on release (`crash.txt:277-330`).
+ * [IosV3MeasureGate] (generic `View.measure` + `View.layout` hooks, because `ConstraintLayout.onLayout`
+ * otherwise lays the child out at its solver size: `phone-r31b/m.txt:4148,:5878`), while the saved
+ * layout params stay untouched and are never structurally swapped back on release (`crash.txt:277-330`).
  *
  * Only exact instances are held (identity set), never a class of views. The original visibility is
- * restored on release; the measure and draw gates are unregistered. A vendor visibility restore is
+ * restored on release; the measure/layout and draw gates are unregistered. A vendor visibility restore is
  * re-hidden once by an `OnLayoutChangeListener`; a guard prevents a re-entrant loop.
  *
  * `visibleDescendants` counts the held descendants that are VISIBLE with a positive on-screen area and

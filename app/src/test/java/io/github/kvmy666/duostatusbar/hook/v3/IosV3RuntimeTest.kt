@@ -20,7 +20,9 @@ import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -322,6 +324,43 @@ class IosV3RuntimeTest {
             L.recentText().contains("v3 header: surface=shade shared=shade+qs")
         )
         assertTrue(L.recentText(), L.recentText().contains("settings=qs"))
+    }
+
+    // R31c fix 3 (corrected): a window that only holds the QS row is not a shared shade row. The
+    // shade surface must stay stock (`no_shade_battery`), the QS engine owns its own block, and the
+    // identity comparison reports `sharedShadeQs=false`.
+    @Test
+    fun `a shade window with only the qs row is not shared`() {
+        val fixtureId = 0x7f0a0b64
+        val quickContext = FixedResourcesContext(
+            context,
+            NamedResources(context.resources, mapOf(fixtureId to "quick_qs_status_icons"))
+        )
+        val window = FrameLayout(context)
+        val quick = AttachedFrameLayout(quickContext).apply { id = fixtureId }
+        val battery = BatteryMeterView(quickContext)
+        quick.addView(battery)
+        window.addView(quick)
+        quick.layout(0, 0, 95, 56)
+        battery.layout(0, 0, 86, 56)
+
+        val qs = IosV3QuickQsLocator.find(window, fixtureId)
+        val shade = IosV3HeaderLocator.shadeRoot(null, window, quickQsId = fixtureId)
+        assertNull("the QS row is never a shade fallback", shade)
+
+        enterIos(
+            mapOf(
+                IosV3Surface.HOME to null,
+                IosV3Surface.KEYGUARD to null,
+                IosV3Surface.SHADE to shade,
+                IosV3Surface.QS to qs
+            )
+        )
+
+        assertFalse("a QS-only window is not shared", IosV3Status.sharedShadeQs)
+        val shadeEngine = runtime!!.engineForTest(IosV3Surface.SHADE)!!
+        assertFalse("the shade engine must not own a block", shadeEngine.snapshot().attached)
+        assertEquals("no_shade_battery", shadeEngine.snapshot().reason)
     }
 
     // R31 fix 7 / D1: an unchanged row must not rebuild or reassert on repeated pulls.
@@ -754,6 +793,57 @@ class IosV3RuntimeTest {
         assertEquals("only one block after the cached re-attach", 1, countBlocks(home))
         assertSame("the adopted battery node is reused", battery, engine.attachedBatteryView())
         assertTrue(IosV3Status.surfaces["home"]?.attached == true)
+    }
+
+    // R31c fix A: a HOME-only settings change must apply HOME exactly once and must not run an attach
+    // pass, so the already attached QS block is neither re-created nor attached again.
+    @Test
+    fun `a home only settings change applies home once and never reattaches qs`() {
+        val home = row()
+        val qsRoot = QsRoot(context)
+        val qsRow = row()
+        qsRoot.addView(qsRow)
+        L.clearRecentForTest()
+        enterIos(
+            mapOf(
+                IosV3Surface.HOME to home,
+                IosV3Surface.KEYGUARD to null,
+                IosV3Surface.SHADE to null,
+                IosV3Surface.QS to qsRoot
+            )
+        )
+        val runtime = runtime!!
+        val homeEngine = runtime.engineForTest(IosV3Surface.HOME)!!
+        val qsEngine = runtime.engineForTest(IosV3Surface.QS)!!
+        assertTrue("HOME must be attached", homeEngine.snapshot().attached)
+        assertTrue("QS must be attached", qsEngine.snapshot().attached)
+        val qsCreations = qsEngine.snapshot().creations
+        val qsAttachBefore = count(L.recentText(), "v3 attach: surface=qs")
+        assertTrue("the QS attach line must exist before the change", qsAttachBefore > 0)
+        val homeBlock = findBlock(home) ?: throw AssertionError("the home block is missing")
+        val marginBefore = (homeBlock.layoutParams as ViewGroup.MarginLayoutParams).marginEnd
+
+        runtime.applySettings(settings().copy(iosV3HomeX = -10))
+
+        assertEquals(
+            "the changed surface is applied exactly once",
+            1,
+            runtime.settingsAppliesForTest(IosV3Surface.HOME)
+        )
+        assertEquals(
+            "an unchanged surface must not be applied",
+            0,
+            runtime.settingsAppliesForTest(IosV3Surface.QS)
+        )
+        assertEquals("QS must not be recreated", qsCreations, qsEngine.snapshot().creations)
+        assertEquals(
+            "a settings change must not re-attach QS",
+            qsAttachBefore,
+            count(L.recentText(), "v3 attach: surface=qs")
+        )
+        assertEquals("the HOME block must not be recreated", homeBlock, findBlock(home))
+        val marginAfter = (homeBlock.layoutParams as ViewGroup.MarginLayoutParams).marginEnd
+        assertNotEquals("the HOME placement must move", marginBefore, marginAfter)
     }
 
     @Test
