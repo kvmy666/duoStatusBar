@@ -110,6 +110,37 @@ class IosV3RuntimeTest {
         return row
     }
 
+    /**
+     * Two classic batteries in one row. With two roots over this row, the first surface hides the first
+     * battery; the second surface still finds the visible second battery in the same row, so the row
+     * identity (not the node identity) is what dedupes the block.
+     */
+    private fun twoBatteryRow(): LinearLayout {
+        val row = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+        val first = BatteryMeterView(context)
+        val second = BatteryMeterView(context)
+        row.addView(StatusIconContainer(context))
+        row.addView(first)
+        row.addView(second)
+        row.addView(stockWifi())
+        row.layout(0, 0, 160, 53)
+        row.getChildAt(0).layout(0, 0, 53, 53)
+        first.layout(0, 0, 64, 53)
+        second.layout(0, 0, 64, 53)
+        row.getChildAt(3).layout(0, 0, 20, 63)
+        return row
+    }
+
+    private fun count(text: String, needle: String): Int {
+        var n = 0
+        var i = text.indexOf(needle)
+        while (i >= 0) {
+            n++
+            i = text.indexOf(needle, i + needle.length)
+        }
+        return n
+    }
+
     private fun build(
         registry: ActiveRegistry,
         roots: Map<IosV3Surface, ViewGroup?>,
@@ -431,6 +462,191 @@ class IosV3RuntimeTest {
         assertEquals(20f * density, qsRow.translationX, 0.5f)
         assertEquals("each distinct header owns one block", 1, countBlocks(shadeRow))
         assertEquals(1, countBlocks(qsRow))
+    }
+
+    // R31 fix 2: a shade block attached on an earlier pass must be released when a later pass finds the
+    // shade and QS are one header; otherwise two blocks survive on the shared row.
+    @Test
+    fun `a later shared shade and qs pass removes the earlier shade block`() {
+        val shadeRoot = ShadeRoot(context)
+        val shadeRow = row()
+        shadeRoot.addView(shadeRow)
+        val qsRoot = QsRoot(context)
+        val qsRow = row()
+        qsRoot.addView(qsRow)
+        var shadeCurrent: ViewGroup? = shadeRoot
+        var qsCurrent: ViewGroup? = qsRoot
+        val freshRegistry = ActiveRegistry()
+        val runtime = IosV3Runtime(
+            context = context,
+            registry = freshRegistry,
+            classLoader = context.classLoader,
+            systemUiPackage = "com.android.systemui",
+            family = { "oxygenos" },
+            rootFor = { surface ->
+                when (surface) {
+                    IosV3Surface.SHADE -> shadeCurrent
+                    IosV3Surface.QS -> qsCurrent
+                    else -> null
+                }
+            },
+            settings = { settings() },
+            beta = { true },
+            clockId = 0,
+            rootAlive = { false }
+        )
+        this.runtime = runtime
+        registry = freshRegistry
+        enterIosKey()
+        runtime.start()
+        assertEquals("both distinct rows attach first", 1, countBlocks(shadeRow))
+        assertEquals(1, countBlocks(qsRow))
+
+        // Both surfaces now resolve to the very same header: one row, QS settings.
+        shadeCurrent = qsRoot
+        qsCurrent = qsRoot
+        runtime.attachPass()
+
+        assertEquals("the stale shade block must be removed", 0, countBlocks(shadeRow))
+        assertEquals("QS owns the one shared block", 1, countBlocks(qsRow))
+        val shade = runtime.engineForTest(IosV3Surface.SHADE)!!
+        val qs = runtime.engineForTest(IosV3Surface.QS)!!
+        assertFalse("the shade engine is detached", shade.snapshot().attached)
+        assertEquals("shared_with_qs", shade.snapshot().reason)
+        assertTrue("QS drives the shared row", qs.snapshot().attached)
+    }
+
+    // R31 fix 3: two structurally different header roots can still contain one battery row. The row,
+    // not the root, owns the block: the second surface releases its just-created attachment.
+    @Test
+    fun `two distinct header roots over the same row keep one block`() {
+        val outer = ShadeRoot(context)
+        val inner = QsRoot(context)
+        val sharedRow = twoBatteryRow()
+        inner.addView(sharedRow)
+        outer.addView(inner)
+        val freshRegistry = ActiveRegistry()
+        val runtime = IosV3Runtime(
+            context = context,
+            registry = freshRegistry,
+            classLoader = context.classLoader,
+            systemUiPackage = "com.android.systemui",
+            family = { "oxygenos" },
+            rootFor = { surface ->
+                when (surface) {
+                    IosV3Surface.SHADE -> inner
+                    IosV3Surface.QS -> outer
+                    else -> null
+                }
+            },
+            settings = { settings() },
+            beta = { true },
+            clockId = 0,
+            rootAlive = { false }
+        )
+        this.runtime = runtime
+        registry = freshRegistry
+        enterIosKey()
+        runtime.start()
+
+        assertEquals("the shared row owns exactly one block", 1, countBlocks(sharedRow))
+        val shade = runtime.engineForTest(IosV3Surface.SHADE)!!
+        val qs = runtime.engineForTest(IosV3Surface.QS)!!
+        assertTrue("the first surface keeps its block", shade.snapshot().attached)
+        assertFalse("the second surface releases its block", qs.snapshot().attached)
+        assertEquals("shared_with_shade", qs.snapshot().reason)
+    }
+
+    // R31 fix 4: a hold that cannot prove the subtree must not re-hold/re-detach on every attach pass.
+    @Test
+    fun `an unproven hold refuses the same root once and leaves the stock battery whole`() {
+        val home = row()
+        val battery = home.getChildAt(1) as BatteryMeterView
+        // Captured before the hold; a failed hold must restore exactly this.
+        val widthBefore = battery.layoutParams.width
+        val heightBefore = battery.layoutParams.height
+        L.clearRecentForTest()
+        enterIos(
+            mapOf(
+                IosV3Surface.HOME to home,
+                IosV3Surface.KEYGUARD to null,
+                IosV3Surface.SHADE to null,
+                IosV3Surface.QS to null
+            )
+        )
+        val runtime = runtime!!
+        // The vendor keeps the stock box despite the 0x0 params: the proof fails and rolls back.
+        battery.layout(0, 0, 86, 63)
+
+        assertFalse(runtime.engineForTest(IosV3Surface.HOME)!!.snapshot().attached)
+        assertEquals(
+            "hold_unproven",
+            runtime.engineForTest(IosV3Surface.HOME)!!.snapshot().reason
+        )
+
+        repeat(5) { runtime.attachPass() }
+
+        val engine = runtime.engineForTest(IosV3Surface.HOME)!!
+        assertFalse("the latch must keep the surface refused", engine.snapshot().attached)
+        assertEquals("hold_unproven", engine.snapshot().reason)
+        val log = L.recentText()
+        assertEquals(
+            "only one hold_unproven refusal: $log",
+            1,
+            count(log, "v3 attach: none surface=home reason=hold_unproven")
+        )
+        assertEquals(
+            "no further hold attempt: $log",
+            1,
+            count(log, "v3 hide: surface=home piece=battery route=hold state=failed")
+        )
+        assertEquals("the stock battery is visible", View.VISIBLE, battery.visibility)
+        assertEquals("the stock battery size is restored", widthBefore, battery.layoutParams.width)
+        assertEquals(heightBefore, battery.layoutParams.height)
+    }
+
+    // R31 fix 5: a tint refresh must use the cached root, never resolve a duplicate header again.
+    @Test
+    fun `refresh tints reuses the cached root instead of resolving a duplicate header`() {
+        val home = row()
+        var homeLookups = 0
+        val freshRegistry = ActiveRegistry()
+        val runtime = IosV3Runtime(
+            context = context,
+            registry = freshRegistry,
+            classLoader = context.classLoader,
+            systemUiPackage = "com.android.systemui",
+            family = { "oxygenos" },
+            rootFor = { surface ->
+                if (surface == IosV3Surface.HOME) {
+                    homeLookups++
+                    home
+                } else {
+                    null
+                }
+            },
+            settings = { settings() },
+            beta = { true },
+            clockId = 0,
+            rootAlive = { true }
+        )
+        this.runtime = runtime
+        registry = freshRegistry
+        enterIosKey()
+        runtime.start()
+        val afterStart = homeLookups
+        assertTrue("the home root was resolved", afterStart >= 1)
+        val blocks = countBlocks(home)
+        assertEquals(1, blocks)
+
+        runtime.refreshTints()
+
+        assertEquals(
+            "refreshTints must reuse the cached root, not call rootFor again",
+            afterStart,
+            homeLookups
+        )
+        assertEquals("a tint refresh creates no block", blocks, countBlocks(home))
     }
 
     // Fix 4.2: once the battery is GONE/0x0, a later attach reuses the cached anchor instead of

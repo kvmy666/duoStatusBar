@@ -208,6 +208,14 @@ internal class IosV3Engine(
     /** R30: the stock battery box measured at attach; the size log's `boxPx`, never the size. */
     private var measuredBoxPx: Int? = null
 
+    /**
+     * R31 review R4: a root whose battery hold could not prove its subtree. Attaching again on the
+     * same root is refused with `hold_unproven` without touching the stock row; a different root, a
+     * settings change or a stop clears the latch.
+     */
+    private var holdFailedRoot: ViewGroup? = null
+    private var holdFailedReason: String? = null
+
     /** R29: how many blocks this engine ever created, carried on every proof line. */
     private var creations: Int = 0
 
@@ -288,6 +296,8 @@ internal class IosV3Engine(
         lastFollow = null
         lastProof = null
         selectedSize = IosV3Size(IosV3SizeSource.NONE, 0f, "none")
+        holdFailedRoot = null
+        holdFailedReason = null
         active = false
         attached = false
         measuredStockInk = null
@@ -433,6 +443,40 @@ internal class IosV3Engine(
     @Synchronized
     internal fun attachedRow(): ViewGroup? = if (attached) attachedNode?.row else null
 
+    /**
+     * R31 review R3: the bounded `Class#id` chain of the attached row, or null. The runtime claims
+     * this identity so two different header roots that contain the same battery row cannot both keep
+     * a block.
+     */
+    @Synchronized
+    internal fun attachedRowIdentity(): String? {
+        if (!attached) return null
+        val row = attachedNode?.row ?: return null
+        return IosV3QuickQsLocator.identity(row)
+    }
+
+    /**
+     * R31 review R2: drop a block this engine attached on an earlier pass (the surface became shared
+     * or was claimed by another surface). Safe when nothing is attached; [reason] is published.
+     */
+    @Synchronized
+    internal fun releaseAttachment(reason: String) {
+        if (!attached && view == null) return
+        runCatching { detachAttachment() }
+        attached = false
+        this.reason = reason
+    }
+
+    /**
+     * R31 review R4: an explicit settings change re-enters the surface, so a latched
+     * `hold_unproven` root may be tried again.
+     */
+    @Synchronized
+    internal fun rearmHold() {
+        holdFailedRoot = null
+        holdFailedReason = null
+    }
+
     /** R30: the adopted battery view, cached by the runtime and re-used after we hide it. */
     @Synchronized
     internal fun attachedBatteryView(): View? = if (attached) attachedNode?.view else null
@@ -455,6 +499,16 @@ internal class IosV3Engine(
         config: IosV3LayoutConfig = IosV3LayoutConfig()
     ): AttachResult {
         if (!active) return AttachResult.Refused("not_active")
+        // R31 review R4: never re-hold a root whose subtree proof already failed. A different root
+        // clears the latch; the stock row is not touched on the refused pass.
+        val failedRoot = holdFailedRoot
+        if (failedRoot != null && failedRoot !== parent) {
+            holdFailedRoot = null
+            holdFailedReason = null
+        }
+        if (failedRoot === parent) {
+            return refuseAttach(surface, holdFailedReason ?: "hold_unproven")
+        }
         // Idempotent only while the block is genuinely in the hierarchy on the same surface/root. A
         // detached block must not report Attached while the stock battery stays hidden; tear down and
         // attach for real. Any other target drops the old block first so a refused re-attach can never
@@ -1009,8 +1063,15 @@ internal class IosV3Engine(
     @Synchronized
     private fun onBatteryHoldFailed(failure: String) {
         if (!active) return
+        // R31 review R4: remember the failed root so the next attach pass on the same root is refused
+        // without re-holding/re-detaching the stock row.
+        val failedRoot = attachedRoot
         addFailure(failure)
         reason = "hold_unproven"
+        if (failedRoot != null) {
+            holdFailedRoot = failedRoot
+            holdFailedReason = "hold_unproven"
+        }
         runCatching { detachAttachment() }
     }
 

@@ -126,6 +126,17 @@ class IosV3HeaderPlacementTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val density: Float get() = context.resources.displayMetrics.density
 
+    /** The fixture id answers with the production entry name so the id rule is exercised. */
+    private val keyguardContext: Context by lazy {
+        FixedResourcesContext(
+            context,
+            NamedResources(
+                context.resources,
+                mapOf(KEYGUARD_HEADER_FIXTURE_ID to "keyguard_header")
+            )
+        )
+    }
+
     @Test
     fun `density is 2_625 for the 42 px X assertions`() {
         assertEquals(2.625f, density, 0f)
@@ -224,7 +235,7 @@ class IosV3HeaderPlacementTest {
     @Test
     fun `keyguard header is the keyguard row above the strip`() {
         val window = FrameLayout(context)
-        val keyguard = AttachedFrameLayout(context).apply { id = KEYGUARD_HEADER_FIXTURE_ID }
+        val keyguard = AttachedFrameLayout(keyguardContext).apply { id = KEYGUARD_HEADER_FIXTURE_ID }
         val content = FrameLayout(context)
         val iconArea = LinearLayout(context)
         val container = FrameLayout(context)
@@ -240,6 +251,39 @@ class IosV3HeaderPlacementTest {
         val found = IosV3HeaderLocator.keyguardHeader(icons, window)
 
         assertSame(keyguard, found)
+    }
+
+    // R31 fix 1: no window means the row cannot be determined; the strip must never be returned.
+    @Test
+    fun `keyguard header is null without a window`() {
+        val strip = LinearLayout(context)
+        strip.addView(BatteryMeterView(context))
+
+        assertNull(IosV3HeaderLocator.keyguardHeader(strip, null))
+    }
+
+    // R31 fix 1: a window that does not contain the strip cannot decide the row; never the strip.
+    @Test
+    fun `keyguard header is null when the window is not an ancestor`() {
+        val strip = LinearLayout(context)
+        strip.addView(BatteryMeterView(context))
+        val otherWindow = FrameLayout(context)
+        otherWindow.addView(LinearLayout(context))
+
+        assertNull(IosV3HeaderLocator.keyguardHeader(strip, otherWindow))
+    }
+
+    // R31 fix 1: a real ancestor window with no keyguard-header token is undeterminable, not the strip.
+    @Test
+    fun `an ancestor window without a header token refuses instead of returning the strip`() {
+        val window = FrameLayout(context)
+        val middle = FrameLayout(context)
+        val strip = LinearLayout(context)
+        strip.addView(BatteryMeterView(context))
+        middle.addView(strip)
+        window.addView(middle)
+
+        assertNull(IosV3HeaderLocator.keyguardHeader(strip, window))
     }
 
     // R31 fix 2/3: the captured shade header that is really the keyguard row is excluded; with no

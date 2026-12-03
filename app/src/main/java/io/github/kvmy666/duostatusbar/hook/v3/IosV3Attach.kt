@@ -349,24 +349,29 @@ internal object IosV3HeaderLocator {
 
     /**
      * R31 fix 2: the row decides (brainstorm Q13). The keyguard strip the hook stored is
-     * `system_icons`; walk up to the highest ancestor below [window] that does not contain a QS
-     * container (and stop at the keyguard row shape). On the owner phone that is
+     * `system_icons`; climb until a real keyguard-header token is found. On the owner phone that is
      * `KeyguardStatusBarView#keyguard_header` (`sysui-dump.txt:22175`), never the strip itself
      * (`m.txt:10673`). The stored `keyguardRoot` used by Duo V2 is deliberately not changed.
+     *
+     * R31 review R1: an undeterminable row is `null`, never the strip. A null window (or a window
+     * that does not contain the strip) may still resolve through the strip's own chain, but only a
+     * header token decides; with no token the surface is refused and the stock row stays whole.
      */
     fun keyguardHeader(strip: View, window: View?): ViewGroup? {
-        if (window == null) return strip as? ViewGroup
         if (strip === window) return null
-        var candidate: View = strip
-        var parent = strip.parent as? ViewGroup
-        while (parent != null && parent !== window) {
-            if (containsQuickQs(parent)) break
-            candidate = parent
-            if (isKeyguardHeader(parent)) break
-            parent = parent.parent as? ViewGroup
+        var node: View? = strip
+        var depth = 0
+        while (node != null && depth < HEADER_WALK_LIMIT) {
+            if (isKeyguardHeader(node)) return node as? ViewGroup
+            if (node === window) break
+            node = node.parent as? View
+            depth++
         }
-        return candidate as? ViewGroup
+        return null
     }
+
+    /** A bounded walk; a deeper tree is undeterminable rather than guessed. */
+    private const val HEADER_WALK_LIMIT = 24
 
     /**
      * R31 fix 2/3: the shade row. [preferred] (the captured shade header) is used only when it holds

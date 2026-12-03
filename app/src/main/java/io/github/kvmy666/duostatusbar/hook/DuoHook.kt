@@ -1026,15 +1026,18 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      * on failure; the engine then refuses that surface and keeps the stock bar.
      */
     private fun v3Root(surface: IosV3Surface): ViewGroup? = try {
-        // R31 fix 2: the keyguard row is the header above the stored strip; Duo V2 keeps its own root.
-        // Only the surfaces that need the row identity pay for the walk; the runtime caches the result.
-        val keyguardHeader = if (surface == IosV3Surface.KEYGUARD ||
+        // R31 fix 2 / review R1: the keyguard row is the header above the stored strip; Duo V2 keeps
+        // its own root. Only the surfaces that need the row identity pay for the walk; the runtime
+        // caches the result. An undeterminable row (null) refuses KEYGUARD instead of using the strip.
+        val keyguardStrip = if (surface == IosV3Surface.KEYGUARD ||
             surface == IosV3Surface.SHADE
         ) {
-            val strip = keyguardRoot ?: shadeRoot?.let { resolveKeyguardRoot(it) }
-            strip?.let { IosV3HeaderLocator.keyguardHeader(it, shadeRoot) } ?: strip
+            keyguardRoot ?: shadeRoot?.let { resolveKeyguardRoot(it) }
         } else {
             null
+        }
+        val keyguardHeader = keyguardStrip?.let {
+            IosV3HeaderLocator.keyguardHeader(it, shadeRoot)
         }
         // R31 fix 2: the real QS cluster id is measured by the ROM adapter, never guessed.
         val quickQsId = if (surface == IosV3Surface.SHADE || surface == IosV3Surface.QS) {
@@ -1051,7 +1054,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             IosV3Surface.SHADE -> IosV3HeaderLocator.shadeRoot(
                 shadeHeader,
                 shadeRoot,
-                excludeKeyguard = keyguardHeader,
+                // Review R1: when the header cannot be computed, still exclude the stored keyguard
+                // battery strip so it cannot become the shade row.
+                excludeKeyguard = keyguardHeader ?: keyguardRoot,
                 quickQsId = quickQsId
             )
             IosV3Surface.QS -> shadeRoot?.let {

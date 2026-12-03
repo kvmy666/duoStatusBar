@@ -131,8 +131,11 @@ internal class IosV3Runtime(
                     )
                 }
             }
-            // R31 fix 2: one block per row identity, ever. HOME -> KEYGUARD -> SHADE -> QS order.
+            // R31 fix 2/3: one block per row, ever. HOME -> KEYGUARD -> SHADE -> QS order. A root
+            // identity and the real battery row identity are both claimed; a surface that loses either
+            // claim releases a block an earlier pass left behind.
             val claimed = HashMap<String, IosV3Surface>(SURFACES.size)
+            val claimedRows = HashMap<String, IosV3Surface>(SURFACES.size)
             for (surface in SURFACES) {
                 val engine = engines[surface] ?: continue
                 val root = roots[surface]
@@ -145,22 +148,38 @@ internal class IosV3Runtime(
                     continue
                 }
                 if (surface == IosV3Surface.SHADE && sharedShadeQs) {
-                    // The QS engine owns the shared row with QS settings; the shade block is skipped.
+                    // The QS engine owns the shared row with QS settings; a shade block from an earlier
+                    // pass must be removed, not merely skipped.
+                    releaseIfAttached(engine, "shared_with_qs")
                     runCatching { engine.noteUnavailable("shared_with_qs") }
                     continue
                 }
                 if (surface == IosV3Surface.SHADE && shadeSharedWithKeyguard) {
+                    releaseIfAttached(engine, "shared_with_keyguard")
                     runCatching { engine.noteUnavailable("shared_with_keyguard") }
                     continue
                 }
                 val identity = IosV3QuickQsLocator.identity(root)
                 val claimedBy = claimed[identity]
                 if (claimedBy != null && claimedBy != surface) {
-                    runCatching { engine.noteUnavailable("shared_with_${claimedBy.name.lowercase()}") }
+                    val reason = "shared_with_${claimedBy.name.lowercase()}"
+                    releaseIfAttached(engine, reason)
+                    runCatching { engine.noteUnavailable(reason) }
                     continue
                 }
                 claimed[identity] = surface
                 attachSurface(surface, engine, root)
+                // R31 review R3: two different header roots can still hold the same battery row. The
+                // first surface keeps the block; the second releases the one it just created.
+                val rowIdentity = runCatching { engine.attachedRowIdentity() }.getOrNull() ?: continue
+                val rowOwner = claimedRows[rowIdentity]
+                if (rowOwner != null && rowOwner != surface) {
+                    val reason = "shared_with_${rowOwner.name.lowercase()}"
+                    runCatching { engine.releaseAttachment(reason) }
+                    runCatching { engine.noteUnavailable(reason) }
+                } else {
+                    claimedRows[rowIdentity] = surface
+                }
             }
         } catch (_: Throwable) {
         } finally {
@@ -216,6 +235,9 @@ internal class IosV3Runtime(
     private fun applySettingsInternal(settings: ModuleSettings) {
         for (engine in engines.values) {
             runCatching { engine.setPercentInside(settings.iosPercentInside) }
+            // R31 review R4: an explicit settings change re-enters every surface, so a latched
+            // `hold_unproven` root may be tried again.
+            runCatching { engine.rearmHold() }
         }
         attachPass()
     }
@@ -226,8 +248,17 @@ internal class IosV3Runtime(
         if (!started) return
         for (surface in SURFACES) {
             val engine = engines[surface] ?: continue
-            val root = runCatching { rootFor(surface) }.getOrNull() ?: continue
+            // R31 review R5: read the cached root. Asking rootFor again can resolve a duplicate
+            // header and seed the wrong tint; this never creates a block.
+            val root = resolveRoot(surface) ?: continue
             seedTint(engine, root)
+        }
+    }
+
+    /** R31 review R2: release a block an earlier pass attached before the surface is skipped. */
+    private fun releaseIfAttached(engine: IosV3Engine, reason: String) {
+        if (runCatching { engine.snapshot().attached }.getOrDefault(false)) {
+            runCatching { engine.releaseAttachment(reason) }
         }
     }
 
