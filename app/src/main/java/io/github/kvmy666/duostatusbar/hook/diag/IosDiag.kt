@@ -16,7 +16,7 @@ package io.github.kvmy666.duostatusbar.hook.diag
 internal object IosDiag {
 
     const val MAX_LINE = 240
-    /** The verdict line has its own documented bound ([IosDiagFormat] keeps it ≤ 360). */
+    /** The verdict line has its own documented bound ([IosDiagFormat] keeps it ≤ 400). */
     const val MAX_VERDICT = 400
     const val MAX_SLOTS_PER_SURFACE = 16
     const val MAX_TOTAL_SLOTS = 40

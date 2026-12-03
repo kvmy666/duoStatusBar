@@ -6,9 +6,9 @@ import java.util.Locale
 /**
  * Bounded, off-by-default pull trace for the iOS v3 engine.
  *
- * The merge job wires [frame] at lane A's `TODO(merge)` point. Nothing calls it from this lane: the
- * trace is only useful with the iOS v3 beta on, and it stays off unless the app publishes
- * `v3PullTrace` (see `DuoHook.settingsApply`).
+ * The merge wired `IosV3Runtime.tracePull(...)` at `DuoHook.onPanelExpansionChanged`, and that call
+ * reaches [frame]. The trace is only useful with the iOS v3 beta on, and it stays off unless the app
+ * publishes `v3PullTrace` (see `DuoHook.settingsApply`).
  *
  * When off, [frame] returns before formatting or allocating anything. When on, each frame is
  * formatted once into a fixed ring of [MAX_FRAMES] lines; the lines are handed to a report by
