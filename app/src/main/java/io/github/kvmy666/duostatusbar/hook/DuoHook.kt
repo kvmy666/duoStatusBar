@@ -2275,6 +2275,11 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         // after the panel settles; the pass is idempotent (an attached surface keeps
                         // its one block, so creations stays 1).
                         if (changed && features.iosRuntime) {
+                            // R31: the per-frame panel hook is absent here (AOSP 17 has no
+                            // PanelType), so record the edge synchronously, before the settle
+                            // delay, to capture the state at the transition. On ROMs with the
+                            // panel hook the per-frame trace already records and this is skipped.
+                            if (!panelHookInstalled) v3?.tracePullEdge(expanded)
                             handler.postDelayed({ v3Attach() }, SHADE_SETTLE_MS)
                         }
                         // A6: the Duo part of this shared registration must not touch the torn-down

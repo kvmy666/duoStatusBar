@@ -315,6 +315,29 @@ internal class IosV3Runtime(
         )
     }
 
+    /**
+     * R31: records one pull-trace frame at a panel edge for the surface whose block is visible.
+     *
+     * AOSP 17 has no `PanelType`, so the per-frame [tracePull] caller never installs and the coverage
+     * edge is the only trace source. Off stays a single volatile read, before any engine lookup.
+     */
+    fun tracePullEdge(expanded: Boolean) {
+        if (!PullTrace.enabled) return
+        val surface = synchronized(this) {
+            when {
+                // Shared header: the QS engine owns the one block, so the "shade" label is mapped by tracePull.
+                IosV3Status.sharedShadeQs -> "shade"
+                attachedForTrace(IosV3Surface.SHADE) -> "shade"
+                attachedForTrace(IosV3Surface.QS) -> "qs"
+                else -> return
+            }
+        }
+        tracePull(surface, if (expanded) 1f else 0f)
+    }
+
+    private fun attachedForTrace(surface: IosV3Surface): Boolean =
+        runCatching { engines[surface]?.snapshot()?.attached == true }.getOrDefault(false)
+
     /** Test seam: the engine that owns [surface] while the runtime is started. */
     internal fun engineForTest(surface: IosV3Surface): IosV3Engine? = engines[surface]
 

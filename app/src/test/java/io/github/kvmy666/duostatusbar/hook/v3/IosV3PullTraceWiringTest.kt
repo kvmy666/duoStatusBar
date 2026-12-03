@@ -155,6 +155,39 @@ class IosV3PullTraceWiringTest {
     }
 
     @Test
+    fun `edge records one frame per transition from the visible block`() {
+        PullTrace.resetForTest()
+        val rt = startQs()
+
+        assertTrue(
+            "the QS block must be attached before tracing",
+            rt.engineForTest(IosV3Surface.QS)!!.snapshot().attached
+        )
+
+        // Off is the common case: the edge path must add nothing.
+        rt.tracePullEdge(true)
+        rt.tracePullEdge(false)
+        assertEquals(0, PullTrace.sizeForTest())
+        assertTrue(PullTrace.dumpLines().isEmpty())
+
+        PullTrace.enabled = true
+        rt.tracePullEdge(true)
+
+        val expanded = PullTrace.dumpLines().single()
+        assertTrue(expanded, expanded.contains("surface=qs"))
+        assertTrue(expanded, expanded.contains("fraction=1.000"))
+        assertTrue(expanded, expanded.contains("block=visible"))
+        assertTrue(expanded, expanded.contains("creations=1"))
+
+        rt.tracePullEdge(false)
+
+        val lines = PullTrace.dumpLines()
+        assertEquals(2, lines.size)
+        assertTrue(lines[1], lines[1].contains("surface=qs"))
+        assertTrue(lines[1], lines[1].contains("fraction=0.000"))
+    }
+
+    @Test
     fun `on records exactly one frame from the attached engine`() {
         PullTrace.resetForTest()
         PullTrace.enabled = true
