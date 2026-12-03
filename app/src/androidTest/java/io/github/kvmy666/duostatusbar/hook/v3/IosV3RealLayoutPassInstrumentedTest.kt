@@ -19,7 +19,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -130,7 +129,7 @@ class IosV3RealLayoutPassInstrumentedTest {
             }
         }
         if (error != null) {
-            fail(
+            throw AssertionError(
                 "pre-fix guard threw ${error!!.javaClass.name}: ${error!!.message}",
                 error!!
             )
@@ -252,7 +251,7 @@ class IosV3RealLayoutPassInstrumentedTest {
             }
         }
         if (preError != null) {
-            fail(
+            throw AssertionError(
                 "nonzero-node phase=hold/failure threw ${preError!!.javaClass.name}: ${preError!!.message}",
                 preError!!
             )
@@ -289,7 +288,7 @@ class IosV3RealLayoutPassInstrumentedTest {
             }
         }
         if (postError != null) {
-            fail(
+            throw AssertionError(
                 "nonzero-node phase=rollback/teardown threw ${postError!!.javaClass.name}: ${postError!!.message}",
                 postError!!
             )
@@ -401,7 +400,7 @@ class IosV3RealLayoutPassInstrumentedTest {
                 }
             }
             if (preError != null) {
-                fail(
+                throw AssertionError(
                     "$name cycle $cycle phase=attach/hold/failure threw " +
                         "${preError!!.javaClass.name}: ${preError!!.message}",
                     preError!!
@@ -468,7 +467,7 @@ class IosV3RealLayoutPassInstrumentedTest {
                 }
             }
             if (postError != null) {
-                fail(
+                throw AssertionError(
                     "$name cycle $cycle phase=rollback/reattach/teardown threw " +
                         "${postError!!.javaClass.name}: ${postError!!.message}",
                     postError!!
@@ -591,8 +590,9 @@ class IosV3RealLayoutPassInstrumentedTest {
         val index = parent.indexOfChild(battery)
         // A fixed 1x1 (never 0) block: `0` means MATCH_CONSTRAINT in a ConstraintLayout and would make
         // the block a second layout participant instead of a passive row marker.
-        val lp = parent.generateLayoutParams(ViewGroup.LayoutParams(1, 1))
-        parent.addView(block, index + 1, lp)
+        // Pass the plain params; ViewGroup.addView converts them through the parent's
+        // generateLayoutParams (protected, so it cannot be called from here).
+        parent.addView(block, index + 1, ViewGroup.LayoutParams(1, 1))
         return block
     }
 
