@@ -202,9 +202,27 @@ class IosV3GeometryTest {
     fun `surface keys parse and unknown falls back to home`() {
         assertEquals(IosV3PreviewSurface.HOME, IosV3PreviewSurface.fromKey("home"))
         assertEquals(IosV3PreviewSurface.KEYGUARD, IosV3PreviewSurface.fromKey("keyguard"))
-        assertEquals(IosV3PreviewSurface.SHADE, IosV3PreviewSurface.fromKey("shade"))
+        // R35 item 2: the retired shade key resolves to the surface that owns the property.
+        assertEquals(IosV3PreviewSurface.QS, IosV3PreviewSurface.fromKey("shade"))
+        assertEquals(IosV3PreviewSurface.QS, IosV3PreviewSurface.fromKey("SHADE"))
         assertEquals(IosV3PreviewSurface.QS, IosV3PreviewSurface.fromKey("qs"))
         assertEquals(IosV3PreviewSurface.HOME, IosV3PreviewSurface.fromKey("unknown"))
         assertEquals(IosV3PreviewSurface.HOME, IosV3PreviewSurface.fromKey(null))
+    }
+
+    @Test
+    fun `the shade enum still parses the shade dump line`() {
+        // Back-compat only: dumps keep a shade line, but the editor never shows a shade tab.
+        val shade = parseIosSlotGeometry(shadeLine, IosV3PreviewSurface.SHADE)
+        assertEquals(IosV3SlotGeometry(124, 50), shade[IosV3PreviewPiece.CELL])
+        assertTrue(IosV3PreviewSurface.SHADE !in IosV3PreviewSurface.uiSurfaces)
+        assertEquals(
+            listOf(
+                IosV3PreviewSurface.HOME,
+                IosV3PreviewSurface.KEYGUARD,
+                IosV3PreviewSurface.QS
+            ),
+            IosV3PreviewSurface.uiSurfaces
+        )
     }
 }

@@ -9,6 +9,10 @@ import io.github.kvmy666.duostatusbar.settings.DuoPrefs
  * The provider values are already clamped by [DuoPrefs], but a mapping is a public seam for tests and
  * for any future carrier, so it clamps again to the same ranges and falls back to the identity
  * (0 dp / 100 %) on a value it cannot use. No new range is invented here.
+ *
+ * One owner per property: the shade surface follows Quick Settings. The stored `ios_v3_shade_*` keys
+ * stay readable for back-compat, but only the QS values drive drawing, so moving the QS controls moves
+ * the icons in both the shade and QS slots. Home and keyguard stay independent.
  */
 
 /** Per-surface X/Y in dp, measured from the recommended seat. */
@@ -16,7 +20,8 @@ internal fun ModuleSettings.iosV3Placement(surface: IosV3Surface): IosV3Placemen
     when (surface) {
         IosV3Surface.HOME -> placement(iosV3HomeX, iosV3HomeY)
         IosV3Surface.KEYGUARD -> placement(iosV3KeyguardX, iosV3KeyguardY)
-        IosV3Surface.SHADE -> placement(iosV3ShadeX, iosV3ShadeY)
+        // R35 item 2: the shade surface has no placement of its own; QS is the owner.
+        IosV3Surface.SHADE -> placement(iosV3QsX, iosV3QsY)
         IosV3Surface.QS -> placement(iosV3QsX, iosV3QsY)
     }
 
@@ -49,7 +54,8 @@ internal fun ModuleSettings.iosV3LayoutConfig(surface: IosV3Surface): IosV3Layou
 private fun ModuleSettings.surfaceScale(surface: IosV3Surface): Int = when (surface) {
     IosV3Surface.HOME -> iosV3HomeScale
     IosV3Surface.KEYGUARD -> iosV3KeyguardScale
-    IosV3Surface.SHADE -> iosV3ShadeScale
+    // The shade surface follows Quick Settings; the retired shade scale is not read here.
+    IosV3Surface.SHADE -> iosV3QsScale
     IosV3Surface.QS -> iosV3QsScale
 }
 

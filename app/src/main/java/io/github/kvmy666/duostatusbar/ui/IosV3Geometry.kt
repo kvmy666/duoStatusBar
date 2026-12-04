@@ -16,9 +16,16 @@ enum class IosV3PreviewSurface(val key: String) {
     QS("qs");
 
     companion object {
-        /** Lowercase key match; anything unknown or null falls back to [HOME]. */
+        /**
+         * The surfaces the editor shows as tabs, in order. [SHADE] is deliberately absent: it stays in
+         * the enum only so dumps and saved slot keys still parse.
+         */
+        val uiSurfaces: List<IosV3PreviewSurface> = listOf(HOME, KEYGUARD, QS)
+
+        /** Lowercase key match; the retired "shade" key resolves to [QS]; unknown falls back to [HOME]. */
         fun fromKey(raw: String?): IosV3PreviewSurface {
             val key = raw?.lowercase() ?: return HOME
+            if (key == SHADE.key) return QS
             return entries.firstOrNull { it.key == key } ?: HOME
         }
     }

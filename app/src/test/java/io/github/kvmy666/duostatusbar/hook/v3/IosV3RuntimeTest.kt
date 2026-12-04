@@ -353,7 +353,9 @@ class IosV3RuntimeTest {
             }
         })
         ModeKeyController.enter(Mode.IOS)
-        val persistent = settings().copy(iosV3ShadeScale = 150, iosV3QsScale = 100)
+        // R35 item 2: one owner per property. The retired shade keys are deliberately non-default so
+        // this fails if either row still draws from them; both shade and QS roles read the QS config.
+        val persistent = settings().copy(iosV3ShadeScale = 50, iosV3QsScale = 150)
         val freshRegistry = ActiveRegistry()
         registry = freshRegistry
         val runtime = IosV3Runtime(
@@ -394,10 +396,15 @@ class IosV3RuntimeTest {
         idle()
 
         val qsWidth = hostSpecWidth(qsRow)
-        assertTrue(
-            "the shade row must use the shade scale (${shadeWidth}px) over the qs scale (${qsWidth}px)",
-            shadeWidth > qsWidth
+        assertEquals(
+            // The old rule drew the shade row at iosV3ShadeScale (50) and QS at 150, so this equality
+            // is exactly what proves the retired shade key no longer owns the shade role.
+            "the shade role and the QS role must both use the QS config " +
+                "(shadeWidth=${shadeWidth}px qsWidth=${qsWidth}px)",
+            qsWidth,
+            shadeWidth
         )
+        assertTrue("the QS config must be drawn", shadeWidth > 0)
         assertFalse("two distinct rows are not shared", IosV3Status.sharedShadeQs)
 
         val log = L.recentText()

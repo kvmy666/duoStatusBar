@@ -30,11 +30,14 @@ class IosV3LivePreviewSettingsTest {
         iosV3Mode = DuoPrefs.IOS_V3_ADVANCED
     )
 
+    private val qsValues = IosV3SurfacePlacement(xDp = -31, yDp = -32, scalePercent = 66)
+
     private val surfaceValues = mapOf(
         IosV3PreviewSurface.HOME to IosV3SurfacePlacement(xDp = 11, yDp = 12, scalePercent = 111),
         IosV3PreviewSurface.KEYGUARD to IosV3SurfacePlacement(xDp = -13, yDp = -14, scalePercent = 88),
-        IosV3PreviewSurface.SHADE to IosV3SurfacePlacement(xDp = 21, yDp = 22, scalePercent = 133),
-        IosV3PreviewSurface.QS to IosV3SurfacePlacement(xDp = -31, yDp = -32, scalePercent = 66)
+        // R35 item 2: the shade surface has no keys of its own; it reads the QS placement.
+        IosV3PreviewSurface.SHADE to qsValues,
+        IosV3PreviewSurface.QS to qsValues
     )
 
     private val pieceValues = mapOf(
@@ -44,7 +47,31 @@ class IosV3LivePreviewSettingsTest {
     )
 
     @Test
-    fun `all four surface mappings round trip and stay independent`() {
+    fun `shade placement reads the qs keys and ignores the retired shade keys`() {
+        // A store that still carries the old shade values must not move the shade surface: QS is the
+        // single owner after R35 item 2.
+        val settings = base.copy(
+            iosV3ShadeX = 21, iosV3ShadeY = 22, iosV3ShadeScale = 133,
+            iosV3QsX = -31, iosV3QsY = -32, iosV3QsScale = 66
+        )
+        assertEquals(qsValues, surfacePlacement(settings, IosV3PreviewSurface.SHADE))
+        assertEquals(qsValues, surfacePlacement(settings, IosV3PreviewSurface.QS))
+
+        val written = withSurfacePlacement(
+            settings,
+            IosV3PreviewSurface.SHADE,
+            IosV3SurfacePlacement(xDp = 5, yDp = 6, scalePercent = 77)
+        )
+        assertEquals("a shade edit writes the QS owner", 5, written.iosV3QsX)
+        assertEquals(6, written.iosV3QsY)
+        assertEquals(77, written.iosV3QsScale)
+        assertEquals("the retired shade keys stay untouched", 21, written.iosV3ShadeX)
+        assertEquals(22, written.iosV3ShadeY)
+        assertEquals(133, written.iosV3ShadeScale)
+    }
+
+    @Test
+    fun `all surfaces round trip, shade aliases quick settings and pieces stay independent`() {
         var settings = base
         for ((surface, placement) in surfaceValues) {
             settings = withSurfacePlacement(settings, surface, placement)
@@ -53,6 +80,11 @@ class IosV3LivePreviewSettingsTest {
         for ((surface, placement) in surfaceValues) {
             assertEquals(placement, surfacePlacement(settings, surface))
         }
+        assertEquals(
+            "the shade surface must follow Quick Settings",
+            surfacePlacement(settings, IosV3PreviewSurface.QS),
+            surfacePlacement(settings, IosV3PreviewSurface.SHADE)
+        )
         assertEquals("mode must not be changed by a surface write", base.iosV3Mode, settings.iosV3Mode)
         assertEquals("non-v3 fields must be preserved", base.enabled, settings.enabled)
         assertEquals("non-v3 fields must be preserved", base.showPercent, settings.showPercent)

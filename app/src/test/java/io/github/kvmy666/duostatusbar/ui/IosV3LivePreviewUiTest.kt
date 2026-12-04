@@ -10,7 +10,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -56,8 +55,8 @@ class IosV3LivePreviewUiTest {
         compose.onNodeWithText("iOS layout preview").assertIsDisplayed()
         compose.onNodeWithText("Home").assertExists()
         compose.onNodeWithText("Lock screen").assertExists()
-        compose.onNodeWithText("Shade").assertExists()
         compose.onNodeWithText("Quick Settings").assertExists()
+        compose.onNodeWithText("Shade").assertDoesNotExist()
         compose.onNodeWithText("Recommended here").assertExists()
         compose.onNodeWithText("Bar placement").assertExists()
         compose.onNodeWithText("X: +0").assertExists()
@@ -136,40 +135,22 @@ class IosV3LivePreviewUiTest {
     }
 
     @Test
-    fun `a shared shade header disables only shade and explains why`() {
+    fun `the editor lists only home lock screen and quick settings`() {
         compose.setContent {
             IosV3LivePreviewScreen(
                 settings = DuoSettings(),
                 onUpdate = {},
                 onBack = {},
-                moduleDump = "",
-                sharedShadeQs = true
+                moduleDump = ""
             )
         }
 
-        compose.onNodeWithText("Shade").assertExists().assertIsNotEnabled()
-        compose.onNodeWithText("Quick Settings").assertIsEnabled()
-        compose.onNodeWithText(
-            "Shade uses the Quick Settings header here."
-        ).assertIsDisplayed()
-    }
-
-    @Test
-    fun `shade stays enabled when the header is not shared`() {
-        compose.setContent {
-            IosV3LivePreviewScreen(
-                settings = DuoSettings(),
-                onUpdate = {},
-                onBack = {},
-                moduleDump = "",
-                sharedShadeQs = false
-            )
-        }
-
-        compose.onNodeWithText("Shade").assertIsEnabled()
-        compose.onNodeWithText("Quick Settings").assertIsEnabled()
+        compose.onNodeWithText("Home").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Lock screen").assertExists().assertIsEnabled()
+        compose.onNodeWithText("Quick Settings").assertExists().assertIsEnabled()
+        compose.onNodeWithText("Shade").assertDoesNotExist()
         assertTrue(
-            "the shared-header explanation must only appear when the header is shared",
+            "the retired shade explanation must not be shown",
             compose.onAllNodesWithText("Quick Settings header", substring = true)
                 .fetchSemanticsNodes()
                 .isEmpty()

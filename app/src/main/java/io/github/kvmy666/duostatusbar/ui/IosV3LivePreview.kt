@@ -111,8 +111,9 @@ internal fun surfacePlacement(settings: DuoSettings, surface: IosV3PreviewSurfac
             IosV3SurfacePlacement(settings.iosV3HomeX, settings.iosV3HomeY, settings.iosV3HomeScale)
         IosV3PreviewSurface.KEYGUARD ->
             IosV3SurfacePlacement(settings.iosV3KeyguardX, settings.iosV3KeyguardY, settings.iosV3KeyguardScale)
+        // R35 item 2: the shade surface follows Quick Settings; the retired shade keys are not read.
         IosV3PreviewSurface.SHADE ->
-            IosV3SurfacePlacement(settings.iosV3ShadeX, settings.iosV3ShadeY, settings.iosV3ShadeScale)
+            IosV3SurfacePlacement(settings.iosV3QsX, settings.iosV3QsY, settings.iosV3QsScale)
         IosV3PreviewSurface.QS ->
             IosV3SurfacePlacement(settings.iosV3QsX, settings.iosV3QsY, settings.iosV3QsScale)
     }
@@ -137,8 +138,9 @@ internal fun withSurfacePlacement(
             settings.copy(iosV3HomeX = x, iosV3HomeY = y, iosV3HomeScale = scale)
         IosV3PreviewSurface.KEYGUARD ->
             settings.copy(iosV3KeyguardX = x, iosV3KeyguardY = y, iosV3KeyguardScale = scale)
+        // R35 item 2: a shade edit is a QS edit; the retired shade keys stay untouched.
         IosV3PreviewSurface.SHADE ->
-            settings.copy(iosV3ShadeX = x, iosV3ShadeY = y, iosV3ShadeScale = scale)
+            settings.copy(iosV3QsX = x, iosV3QsY = y, iosV3QsScale = scale)
         IosV3PreviewSurface.QS ->
             settings.copy(iosV3QsX = x, iosV3QsY = y, iosV3QsScale = scale)
     }
@@ -225,19 +227,23 @@ internal fun withPieceEdit(
 }
 
 /**
- * "Back to recommended": every surface and every piece returns to 0 / 0 / 100.
+ * "Back to recommended": every editable surface and every piece returns to 0 / 0 / 100.
  *
- * The mode is a choice, not a placement, and every non-v3 setting is preserved.
+ * The surface list is [IosV3PreviewSurface.uiSurfaces], so reset follows the same owner as the tabs
+ * and the retired shade keys are never written. The mode is a choice, not a placement, and every
+ * non-v3 setting is preserved.
  */
-internal fun resetIosV3Placement(settings: DuoSettings): DuoSettings = settings.copy(
-    iosV3HomeX = 0, iosV3HomeY = 0, iosV3HomeScale = 100,
-    iosV3KeyguardX = 0, iosV3KeyguardY = 0, iosV3KeyguardScale = 100,
-    iosV3ShadeX = 0, iosV3ShadeY = 0, iosV3ShadeScale = 100,
-    iosV3QsX = 0, iosV3QsY = 0, iosV3QsScale = 100,
-    iosV3CellX = 0, iosV3CellY = 0, iosV3CellScale = 100,
-    iosV3WifiX = 0, iosV3WifiY = 0, iosV3WifiScale = 100,
-    iosV3BatteryX = 0, iosV3BatteryY = 0, iosV3BatteryScale = 100
-)
+internal fun resetIosV3Placement(settings: DuoSettings): DuoSettings {
+    val piecesReset = settings.copy(
+        iosV3CellX = 0, iosV3CellY = 0, iosV3CellScale = 100,
+        iosV3WifiX = 0, iosV3WifiY = 0, iosV3WifiScale = 100,
+        iosV3BatteryX = 0, iosV3BatteryY = 0, iosV3BatteryScale = 100
+    )
+    val recommended = IosV3SurfacePlacement(0, 0, 100)
+    return IosV3PreviewSurface.uiSurfaces.fold(piecesReset) { acc, surface ->
+        withSurfacePlacement(acc, surface, recommended)
+    }
+}
 
 /**
  * The bundled background for [surface], or 0 while no screenshot ships.
@@ -299,7 +305,6 @@ internal fun IosV3LivePreviewScreen(
     onUpdate: (DuoSettings) -> Unit,
     onBack: () -> Unit,
     moduleDump: String = "",
-    sharedShadeQs: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -309,13 +314,6 @@ internal fun IosV3LivePreviewScreen(
     var surfaceKey by rememberSaveable { mutableStateOf(IosV3PreviewSurface.HOME.key) }
     var pieceKey by rememberSaveable { mutableStateOf(IosV3PreviewPiece.CELL.name) }
     val surface = IosV3PreviewSurface.fromKey(surfaceKey)
-    // On a ROM that merges the shade and Quick Settings headers there is no separate Shade surface to
-    // position; turn a selected Shade into Quick Settings instead of leaving it on a disabled tab.
-    LaunchedEffect(sharedShadeQs, surface) {
-        if (sharedShadeQs && surface == IosV3PreviewSurface.SHADE) {
-            surfaceKey = IosV3PreviewSurface.QS.key
-        }
-    }
     val selectedPiece = IosV3PreviewPiece.entries.firstOrNull { it.name == pieceKey }
         ?: IosV3PreviewPiece.CELL
     // R30 fix 4: the composition's `settings` parameter can be a frame behind when two edits land
@@ -379,16 +377,8 @@ internal fun IosV3LivePreviewScreen(
 
         SurfaceTabs(
             selected = surface,
-            shadeEnabled = !sharedShadeQs,
             onSelect = { surfaceKey = it.key }
         )
-        if (sharedShadeQs) {
-            Text(
-                text = stringResource(R.string.ios_v3_shade_locked),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -476,17 +466,15 @@ internal fun IosV3LivePreviewScreen(
 @Composable
 private fun SurfaceTabs(
     selected: IosV3PreviewSurface,
-    shadeEnabled: Boolean,
     onSelect: (IosV3PreviewSurface) -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        for (surface in IosV3PreviewSurface.entries) {
+        for (surface in IosV3PreviewSurface.uiSurfaces) {
             OutlinedButton(
                 onClick = { onSelect(surface) },
-                enabled = surface != IosV3PreviewSurface.SHADE || shadeEnabled,
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                 colors = ButtonDefaults.outlinedButtonColors(

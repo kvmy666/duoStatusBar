@@ -42,7 +42,7 @@ class IosV3SettingsMappingTest {
     }
 
     @Test
-    fun `the four surfaces map independently`() {
+    fun `the shade surface follows quick settings and the other surfaces stay independent`() {
         val settings = ModuleSettings.DEFAULT.copy(
             iosV3HomeX = 1, iosV3HomeY = 2, iosV3HomeScale = 110,
             iosV3KeyguardX = 3, iosV3KeyguardY = 4, iosV3KeyguardScale = 120,
@@ -51,12 +51,26 @@ class IosV3SettingsMappingTest {
         )
         assertEquals(IosV3Placement(1f, 2f), settings.iosV3Placement(IosV3Surface.HOME))
         assertEquals(IosV3Placement(3f, 4f), settings.iosV3Placement(IosV3Surface.KEYGUARD))
-        assertEquals(IosV3Placement(5f, 6f), settings.iosV3Placement(IosV3Surface.SHADE))
+        // R35 item 2: the retired shade keys never drive drawing; QS owns the shade surface.
+        assertEquals(IosV3Placement(7f, 8f), settings.iosV3Placement(IosV3Surface.SHADE))
         assertEquals(IosV3Placement(7f, 8f), settings.iosV3Placement(IosV3Surface.QS))
         assertEquals(1.1f, settings.iosV3LayoutConfig(IosV3Surface.HOME).blockScale, 0f)
         assertEquals(1.2f, settings.iosV3LayoutConfig(IosV3Surface.KEYGUARD).blockScale, 0f)
-        assertEquals(1.3f, settings.iosV3LayoutConfig(IosV3Surface.SHADE).blockScale, 0f)
+        assertEquals(1.4f, settings.iosV3LayoutConfig(IosV3Surface.SHADE).blockScale, 0f)
         assertEquals(1.4f, settings.iosV3LayoutConfig(IosV3Surface.QS).blockScale, 0f)
+        assertFalse(
+            "HOME must stay independent of the QS/shade owner",
+            settings.iosV3Placement(IosV3Surface.HOME) == settings.iosV3Placement(IosV3Surface.QS)
+        )
+    }
+
+    @Test
+    fun `defaults are unchanged for a user who never touched shade`() {
+        val defaults = ModuleSettings.DEFAULT
+        // The old default was 0 dp / 100 %; a user who never touched the shade controls must keep the
+        // exact same drawing on OxygenOS after the shade surface starts following QS.
+        assertEquals(IosV3Placement(0f, 0f), defaults.iosV3Placement(IosV3Surface.SHADE))
+        assertEquals(1f, defaults.iosV3LayoutConfig(IosV3Surface.SHADE).blockScale, 0f)
     }
 
     @Test
