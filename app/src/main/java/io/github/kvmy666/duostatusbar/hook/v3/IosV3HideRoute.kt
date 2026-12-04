@@ -716,6 +716,23 @@ internal class IosV3ViewHider(
     }
 
     /**
+     * R32b: true when the remembered row is already in the hidden state, so a reassert can return
+     * without [IosV3IgnoredSlots.findRowContainer] (BFS), reflection mutation, a leaf hide or a
+     * `requestLayout`. The cached container is consulted first; only its own ignore list and the row's
+     * currently visible leaves are read.
+     */
+    fun rowHideIsCurrent(surface: IosV3Surface, row: ViewGroup): Boolean {
+        val state = synchronized(rowStates) { rowStates[row] } ?: return false
+        if (state.surface != surface || state.lastApplied != true) return false
+        val container = state.container.takeIf {
+            isUnder(it, row) && IosV3IgnoredSlots.supports(it)
+        } ?: return false
+        val ignored = IosV3IgnoredSlots.readIgnored(container) ?: return false
+        if (!ROW_SLOTS.all { it in ignored }) return false
+        return !hasVisibleRowLeaves(row)
+    }
+
+    /**
      * R31i: hide Wi-Fi/mobile **from the row itself**, independent of visibility. The stock row is
      * discovered from its own subtree (hidden/INVISIBLE/alpha 0 included), the row container's ignore
      * list gets exactly `wifi,mobile`, and any currently visible leaves are also GONE as the immediate
@@ -804,6 +821,33 @@ internal class IosV3ViewHider(
             log
         }
         if (shouldLog) L.i(proof.line(surface, row))
+    }
+
+    /** True when a `wifi`/`mobile` leaf under [row] is still visible (a vendor reset to answer). */
+    private fun hasVisibleRowLeaves(row: ViewGroup): Boolean {
+        val pending = ArrayDeque<View>()
+        val seen = Collections.newSetFromMap(IdentityHashMap<View, Boolean>())
+        pending.add(row)
+        var inspected = 0
+        while (pending.isNotEmpty() && inspected < ROW_SCAN_LIMIT) {
+            val view = pending.removeLast()
+            if (!seen.add(view)) continue
+            inspected++
+            if (view !== row) {
+                val slot = IosV3IgnoredSlots.readSlot(view)
+                if ((slot == "wifi" || slot == "mobile") &&
+                    !IosV3HideRouter.isAirplaneNode(view) &&
+                    view.width > 0 && view.height > 0 &&
+                    visibleInRow(view, row)
+                ) {
+                    return true
+                }
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) pending.add(view.getChildAt(index))
+            }
+        }
+        return false
     }
 
     /** Makes every currently visible `wifi`/`mobile` leaf under [row] GONE, tracking its original state. */
