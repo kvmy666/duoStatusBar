@@ -187,14 +187,14 @@ green. The route tokens are `view`, `compose`, `ignored_slots`, `hold`, `blackli
 
 | ID | Environment | Setup | Expected |
 |---|---|---|---|
-| K-1 | OxygenOS 16 (oos16, beta on) | Wi-Fi + mobile + battery visible on home | `v3 hide:` wifi/mobile `route=ignored_slots state=proven reason=ignored_slots`, home `StatusIconContainer#statusIcons` `widthBefore=190 widthAfter=108`; battery `route=hold state=proven reason=0x0`; airplane untouched (`stock`) |
-| K-2 | OxygenOS 16 (beta on) | airplane on | airplane stays the system icon; no `ignored_slots`/`hold`/`view` decision for it |
+| K-1 | OxygenOS 16 (oos16, v3) | Wi-Fi + mobile + battery visible on home | `v3 hide:` wifi/mobile `route=ignored_slots state=proven reason=ignored_slots`, home `StatusIconContainer#statusIcons` `widthBefore=190 widthAfter=108`; battery `route=hold state=proven reason=0x0`; airplane untouched (`stock`) |
+| K-2 | OxygenOS 16 (v3) | airplane on | airplane stays the system icon; no `ignored_slots`/`hold`/`view` decision for it |
 | K-3 | vivo OriginOS 6 | the AOSP-FQCN container extends `BlockableLinearLayout` and has the list; a bare `BlockableLinearLayout` does not | Wi-Fi/mobile `route=ignored_slots` with `fallback=view`; the bare container logs `state=narrowed reason=container_without_ignored_slots` then takes `route=view reason=visible_leaf` |
 | K-4 | AOSP 17 / Pixel | `Set mIgnoredSlots` field only, `removeIgnoredSlot(String)`, no add | home Wi-Fi/mobile use `ignored_slots` through the field; a container that cannot be mutated takes the view route, never a silent miss |
 | K-5 | Samsung One UI 9 | no decoded tree | **UNVERIFIED**: keep the view/compose route; no `device=works` and no matrix promotion |
 | K-6 | Samsung One UI 7/8.5 | `ArrayList mIgnoredSlots` + add/remove | Wi-Fi/mobile `ignored_slots`, battery `hold`, data `view` |
-| K-7 | Any family, beta off (or Duo active) | `ios_mode=1` with the v3 beta off | no `v3 attach:`/`v3 hide:` line; legacy `ios hide:` parses exactly as before; `ios verdict: … route=v2`; OxygenOS stays entirely `stock` (v2 freeze) |
-| K-8 | Replay corpus | `DUO_EVIDENCE_DIR=.pm/evidence`, run `IosHideReplayTest` | 217 dumps replay; legacy and beta-on `route=view`/`compose` dumps are accepted, never failed |
+| K-7 | Any family, iOS off or Duo active | `ios_mode=0`, or `ios_mode=1` while Duo owns the bar | no `v3 attach:`/`v3 hide:` line; the stock bar stays; v3 is the only iOS engine, so there is no v2 fallback and no beta toggle |
+| K-8 | Replay corpus | `DUO_EVIDENCE_DIR=.pm/evidence`, run `IosHideReplayTest` | 217 dumps replay; legacy corpus lines and v3 `route=view`/`compose` dumps are accepted, never failed |
 | K-9 | Any family, restore | hide then `restoreAll()` | every GONE leaf returns to its exact visibility, every added ignored slot is removed (pre-existing slots stay), every held battery returns to its original size |
 | K-10 | Failure paths | `ignored_slots_unavailable`/`width_unchanged`/`apply_threw`; `not_zero`/`hold_no_params`/`airplane_refused` | the named failure is logged and the verdict is **never** `works` |
 

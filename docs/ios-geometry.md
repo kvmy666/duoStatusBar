@@ -673,15 +673,18 @@ fallback (unchanged numbers).
 | Label-mode mobile | outer **120-121** | cell ink + gap + label ink + gap |
 | Row | 63 px | `system_icons` / keyguard / QS rows |
 
-The pure rule lives in `IosSlotLayout.metricsAtInk` / `mobileMetricsAtInk`:
+The pure rule below was the v2 `IosSlotLayout.metricsAtInk` / `mobileMetricsAtInk` (both removed in
+R33); it is kept as measurement evidence:
 `leaf = artboard x base x userScale`, `inkW = ink.width x base x userScale`,
 `outerW = inkW + gap`, and one centre line for every kind (the 5G label included):
 `leaf.top = round(outerH / 2 - (ink.top + ink.height / 2) x base x userScale)`, coerced to >= 0.
-The user scale multiplies the glyph and the ink width; **the gap is not scaled**. The user offset stays
-clamped to `+/-gap / 2`. `DuoHook.activateIosV2` calls
-`IosSlotLayout.configure(RomResources.id(ctx, rom, rom.clockId), rom.systemUiPackage)` before `reapply`; the cap is
-`TextView.paint.getTextBounds("0")` (fallback "H"), re-read when the clock detaches or its text size
-changes, and `1.08 x` that is the target ink. An unreadable clock logs once and uses the legacy metrics.
+The user scale multiplies the glyph and the ink width; **the gap is not scaled**. The user offset stayed
+clamped to `+/-gap / 2`. The live v3 block uses `hook/v3/IosBlockGeometry.kt` and `IosV3Ink.kt`, with a
+per-piece dp offset and scale relative to the piece's own ink height; the v2 owner
+(`DuoHook.activateIosV2`, `IosSlotLayout.configure`) no longer exists. The v2 cap was
+`TextView.paint.getTextBounds("0")` (fallback "H"), re-read when the clock detached or its text size
+changed, and `1.08 x` that was the target ink; an unreadable clock logged once and used the legacy
+metrics.
 
 **Measured evidence.** `now.png` (2.0.8, CPH2747): clock cap 31 px, centre y 82; battery 45 px, cell 47,
 Wi-Fi 51 -> **+34 / +40 / +52 %** over 33.5. The iPhone dark reference

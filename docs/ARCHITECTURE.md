@@ -91,32 +91,34 @@ than inside it. The two paths are mutually exclusive: while iOS mode is active, 
 resolves `OFF`, `DuoHook` stops and tears down the Duo host, and no Duo element is created. An explicit
 `duo_statusbar_stage` override still wins (override `2` draws Duo and suppresses iOS; `0` kills both).
 When `ios_mode` is `0` (the default) no iOS host exists and the Duo path is unchanged. The iOS bar is
-delivered by the v2 system-resource engine: `IosResourceEngine` replaces the measured stock drawables
-with `IosDrawables`/`IosGlyphRenderer` (Canvas), `IosBatteryV2` owns the battery, and `IosSlotLayout`
-sizes the leaves. There is no Rive runtime for iOS and `ios.riv` is not shipped; `IosCanvasView` is the
-settings preview only.
+delivered only by the v3 engine (`hook/v3/`): when the master key enters `Mode.IOS`, `IosV3Runtime`
+attaches one Canvas block per surface and hides each stock piece through a measured route. There is no
+Rive runtime for iOS and `ios.riv` is not shipped; `IosCanvasView` is the settings preview only. The v2
+system-resource engine, its battery owner and its placement/order owners were removed in R33.
 
 | File | Responsibility |
 |---|---|
+| `hook/ModeKey.kt` | R29 master key: exactly one of `OFF`/`DUO`/`IOS` owns the bar; switching stops the old runtime and proves its registry empty before building the next |
 | `hook/IosGuard.kt` | Gate (`active(iosMode, adbOverride)`); no breaker or attempt key (the Rive breaker was removed) |
-| `hook/IosResourceEngine.kt`, `hook/IosResourceNames.kt` | Resolve and replace the measured stock drawables per family; OxygenOS and Samsung are the only live families (the rest are dormant R13 data) |
-| `hook/IosDrawables.kt`, `hook/IosGlyphRenderer.kt` | Canvas glyphs and their draw order |
-| `hook/IosBatteryV2.kt` | Battery owner: hooks the measured view/binder and draws the glyph |
-| `hook/IosSlotLayout.kt` | One size owner per attach; sizes the leaves for every surface |
-| `hook/IosStackedSim.kt`, `hook/IosExtras.kt`, `hook/IosMobileTypePlacement.kt` | OxygenOS stacked-SIM, hide-extras and data-type placement |
-| `hook/IosIconOrder.kt` | The measured OxygenOS `mobile -> wifi` slot permutation |
+| `hook/v3/IosV3Runtime.kt` | R33 production runtime: one `IosV3Engine` per surface (home/keyguard/shade/QS), started only when the key enters `Mode.IOS` |
+| `hook/v3/IosV3Engine.kt`, `IosV3Attach.kt`, `IosV3RowDiscovery.kt` | Find and adopt the measured battery row, then attach one block per surface |
+| `hook/v3/IosV3HideRoute.kt`, `IosV3Hide.kt`, `IosV3IgnoredSlots.kt`, `IosV3BatteryHold.kt` | The five hide routes: `ignored_slots`, `view`/`compose`, `hold`, `blacklist`, `none`; restore is exact |
+| `hook/v3/IosHideMatrix.kt`, `IosV3Proof.kt`, `IosV3Status.kt` | Planned route/fallback/tier, the attach proof line and the published per-surface state |
+| `hook/v3/IosBlockView.kt`, `IosBlockRenderer.kt`, `IosBlockGeometry.kt` | The Canvas block: one view per surface, drawn only on state change |
+| `hook/v3/IosV3StateSource.kt`, `IosV3Gateway.kt`, `IosV3SharedState.kt`, `IosV3Tint.kt` | Deduped state fan-out from the platform reads, shared across surfaces; stock tint source |
 | `hook/IosMapping.kt`, `hook/IosVisual.kt` | Pure state mapping (battery/Wi-Fi/cellular, tint, battery state) into one immutable `IosVisual`; no view or resource access |
+| `hook/IosGlyphRenderer.kt`, `IosDigits.kt`, `IosLabelGlyphs.kt`, `IosGeometry.kt` | Canvas glyphs, the percentage digits and the data-label glyphs from the measured R10 trace |
 | `hook/IosCanvasView.kt` | Settings preview only |
 | `ui/IosPreview.kt` | Live 12-frame preview (light/dark, 1/2 SIM, six battery states) using `IosCanvasView` and `IosGeometry` |
-| `hook/DuoHook.kt` | Lifecycle integration: activates the v2 engine and its owners, keeps the two modes exclusive, and never routes iOS through the Duo attach path |
+| `hook/DuoHook.kt` | Lifecycle integration: registers the IOS factory with `ModeKey`, keeps Duo and iOS exclusive, and never routes iOS through the Duo attach path |
 | `hook/Diag.kt` | Additive `module:` line `iosMode=... iosAttempts=...`; `iosAttempts` is a frozen compatibility field and is always `0` |
 
-### 2.2 iOS v3 hide routes (R30, beta)
+### 2.2 iOS v3 hide routes (R30)
 
-The v3 engine is the beta path beside v2. It attaches a block per surface and routes each piece through
+The v3 engine is the only iOS path. It attaches a block per surface and routes each piece through
 one of five tokens; every decision carries a stable reason and a named failure, and the dump carries
-`v3 hide:` / `v3 attach:` lines. With the beta off, on OxygenOS (v2 freeze) and whenever Duo draws, the
-v2 path and the frozen dump are unchanged.
+`v3 hide:` / `v3 attach:` lines. Whenever Duo draws, the Duo path owns the bar and no v3 block exists,
+so the Duo dump is unchanged.
 
 | Piece | Route | Fallback | Notes |
 |---|---|---|---|

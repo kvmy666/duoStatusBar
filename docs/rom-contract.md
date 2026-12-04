@@ -65,10 +65,11 @@ better and add tests, but they must not change any of the following.
 10. **iOS mode (IOS-B1).** The iOS mode is additive and leaves the Duo surface untouched:
     `DuoBinder`, `PROPERTY_COUNT` (59), `rive/duo/scene.rml`, `rive/duo/scene_old.rml`,
     `app/src/main/res/raw/duo.riv`, the `Duo` artboard/state machine and Duo's attach/hide paths are
-    unchanged. The iOS bar is delivered by the v2 system-resource engine: `IosResourceEngine` replaces
-    the measured stock drawables with `IosDrawables`/`IosGlyphRenderer` (Canvas), `IosBatteryV2` owns
-    the battery, and `IosSlotLayout` sizes the leaves. `ios.riv` is not packaged and there is no
-    `IosBinder`/`IosRiveView`; the retired property table is kept as historical design in
+    unchanged. The iOS bar is delivered only by the v3 engine (`hook/v3/`): one Canvas block per surface
+    is attached by `IosV3Runtime` when the master key enters `Mode.IOS`, and each stock piece is hidden
+    through a measured route. The v2 system-resource engine (`IosResourceEngine`, `IosBatteryV2`,
+    `IosSlotLayout`) was removed in R33 and its contract is historical. `ios.riv` is not packaged and
+    there is no `IosBinder`/`IosRiveView`; the retired property table is kept as historical design in
     `docs/ios-rive-contract.md`.
     One settings column is appended after `design_style`, in portrait and landscape: `ios_mode`
     (bool, default `0`). An older app omits it and the module falls back to that default; an older
@@ -78,8 +79,8 @@ better and add tests, but they must not change any of the following.
     override `2` means Duo draws and iOS stays suppressed; `duo_statusbar_stage 0` kills both. There is
     no iOS Rive breaker and no iOS attempt/stage key; `iosAttempts=0` and `guardAttempts=0` stay as
     frozen dump tokens for compatibility.
-    The bar draws through `IosDrawables`/`IosGlyphRenderer` (Canvas); `ios.riv` is not packaged and the
-    shipped gate verifies only the two Duo scenes. Suppression
+    The bar draws through the v3 Canvas renderer (`IosBlockRenderer`/`IosGlyphRenderer`); `ios.riv` is
+    not packaged and the shipped gate verifies only the two Duo scenes. Suppression
     families and strategies are frozen by the measured device dumps (see docs/ios-geometry.md) §2.5;
     unknown or opaque families are skipped and the stock icon stays (fail silent). `Diag` adds one line to
     the `module:` section, `iosMode=... iosAttempts=...`; `iosAttempts` is a frozen compatibility field
@@ -87,8 +88,8 @@ better and add tests, but they must not change any of the following.
 
 ### iOS v3 hide routes (R30)
 
-The v3 beta path is additive beside v2. With the beta off, on OxygenOS (v2 freeze) and on any Duo run,
-the v2/frozen behaviour is unchanged. The hide route tokens are fixed:
+The v3 engine is the only iOS path. On any Duo run no v3 block exists, so the Duo dump is unchanged.
+The hide route tokens are fixed:
 
 | Route | Meaning | Restore |
 |---|---|---|
@@ -108,8 +109,9 @@ The v3 log is additive and uses stable keys:
 `v3 hide: surface=… piece=… route=view|compose|ignored_slots|hold|blacklist|none state=proven|narrowed|unmeasured|failed reason=…`
 (with `slots=`, `widthBefore=`, `widthAfter=`, `heightBefore=`, `childState=`, `container=` where measured) and
 `v3 attach: … hide=battery:hold,wifi:ignored_slots,mobile:ignored_slots,data:view … verdict=ok|failed:…`.
-`state=narrowed` is the view fallback that did not use the ignore list; it is never a proven route. With
-the beta off there is no `v3 attach:`/`v3 hide:` line and the legacy `ios hide:` path is unchanged.
+`state=narrowed` is the view fallback that did not use the ignore list; it is never a proven route. When
+Duo owns the bar there is no `v3 attach:`/`v3 hide:` line; the historic `ios hide:` lines are read only
+by the replay corpus.
 
 ## Safety procedure for every refactor phase
 
