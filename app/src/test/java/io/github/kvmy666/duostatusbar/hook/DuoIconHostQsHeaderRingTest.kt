@@ -8,6 +8,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +62,8 @@ class DuoIconHostQsHeaderRingTest {
         val header = FrameLayout(context)
         val qsHost = LinearLayout(context)
         val cluster = FrameLayout(context)
+        val headerContainer = FrameLayout(context)
+        val shadeCluster = FrameLayout(context)
         val statusIcons = FakeStatusIconContainer(context)
         val stockIcon = FakeWifiSignal(context)
         val battery = FakeBatteryMeterView(context)
@@ -80,6 +84,45 @@ class DuoIconHostQsHeaderRingTest {
             cluster.addView(statusIcons, FrameLayout.LayoutParams(100, 80))
             statusIcons.addView(stockIcon, FrameLayout.LayoutParams(20, 20))
             cluster.addView(battery, FrameLayout.LayoutParams(60, 80))
+            root.addView(mainStrip, FrameLayout.LayoutParams(100, 60))
+            mainView.alpha = 0f
+            mainStrip.addView(mainView, FrameLayout.LayoutParams(40, 40))
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+            )
+            root.layout(0, 0, width, height)
+            host.idResolver = { name -> ids.id(name) }
+            setField(host, "root", root)
+            setField(host, "host", mainStrip)
+            setField(host, "flowHost", mainStrip)
+            setField(host, "hideStrip", mainStrip)
+            setField(host, "settings", settings)
+            setField(host, "element", FakeRiveElement(mainView))
+            setField(host, "appliedStage", 1)
+            (field(host, "geometry") as SlotGeometry).capture(100, 120)
+        }
+
+        /**
+         * The measured 2.0.2 b102 shade tree:
+         * `qs_frame > OplusQSSimpleHeader > simple_qs_container > header_container`, with the status
+         * cluster under the header row. `headerContainer` (300x160) is the standard-layout, wider
+         * ancestor [ContainerFinder.usableShadeHost] must choose, and `shadeCluster` (280x101) is the
+         * wide shade surface (width > height), so the slot name is "shade header".
+         */
+        fun buildShade(host: DuoIconHost, settings: ModuleSettings) {
+            root.addView(window, FrameLayout.LayoutParams(width, height))
+            window.addView(header, FrameLayout.LayoutParams(width, 300))
+            header.addView(qsHost, FrameLayout.LayoutParams(300, 250))
+            qsHost.addView(headerContainer, LinearLayout.LayoutParams(300, 160))
+            ids.set("header_container", View.generateViewId())
+            ids.set("quick_qs_status_icons", View.generateViewId())
+            headerContainer.id = ids.id("header_container")
+            headerContainer.addView(shadeCluster, FrameLayout.LayoutParams(280, 101))
+            shadeCluster.id = ids.id("quick_qs_status_icons")
+            shadeCluster.addView(statusIcons, FrameLayout.LayoutParams(100, 101))
+            statusIcons.addView(stockIcon, FrameLayout.LayoutParams(20, 20))
+            shadeCluster.addView(battery, FrameLayout.LayoutParams(60, 101))
             root.addView(mainStrip, FrameLayout.LayoutParams(100, 60))
             mainView.alpha = 0f
             mainStrip.addView(mainView, FrameLayout.LayoutParams(40, 40))
@@ -258,5 +301,36 @@ class DuoIconHostQsHeaderRingTest {
         host.onPanelCollapsed()
         assertEquals(1f, main.alpha, 0f)
         assertEquals(0f, qs.alpha, 0f)
+    }
+
+    @Test
+    fun `the shade ring is a child of the shade header row`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val fixture = Fixture(activity)
+        activity.setContentView(fixture.root)
+        val host = DuoIconHost(activity)
+        fixture.buildShade(host, baseSettings())
+
+        assertTrue(
+            "the shade header attach must succeed",
+            host.attachShadeCluster(fixture.shadeCluster, fixture.battery, "window")
+        )
+
+        val slots = extras(host)
+        assertEquals("exactly one ring on the shade surface", 1, slots.size)
+        assertEquals("shade header", slotName(slots.single()))
+
+        val ring = slotView(slots.single())!!
+        // R34: the ring is a direct child of the header row, not of the qs-frame/header root.
+        assertSame(
+            "the ring must be injected into header_container itself",
+            fixture.headerContainer,
+            ring.parent
+        )
+        assertNotSame(
+            "the b137 direct-qs_frame placement must stay fixed",
+            fixture.header,
+            ring.parent
+        )
     }
 }
