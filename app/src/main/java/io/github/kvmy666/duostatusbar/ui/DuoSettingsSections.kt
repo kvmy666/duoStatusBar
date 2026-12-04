@@ -390,7 +390,7 @@ private fun RingDesignCard(
 ) {
     GlassCard(
         shape = RoundedCornerShape(DuoRadius.surface),
-        colors = CardDefaults.cardColors(containerColor = DuoColors.Surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -404,7 +404,7 @@ private fun RingDesignCard(
             Text(
                 text = stringResource(R.string.home_ring_design_detail),
                 style = MaterialTheme.typography.bodySmall,
-                color = DuoColors.TextSecondary
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Row(
                 modifier = Modifier.fillMaxWidth().selectableGroup(),
@@ -428,7 +428,7 @@ private fun RingDesignCard(
             Text(
                 text = stringResource(R.string.home_ring_design_live),
                 style = MaterialTheme.typography.bodySmall,
-                color = DuoColors.TextSecondary
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -447,7 +447,10 @@ private fun RingDesignOption(
     Column(
         modifier = modifier
             .clip(shape)
-            .background(if (selected) DuoColors.Wine.copy(alpha = 0.20f) else DuoColors.Surface)
+            .background(
+                if (selected) DuoColors.Wine.copy(alpha = 0.20f)
+                else MaterialTheme.colorScheme.surfaceVariant
+            )
             .border(
                 width = 1.dp,
                 color = if (selected) DuoColors.WineBright.copy(alpha = 0.72f) else DuoColors.Hairline,
@@ -472,7 +475,8 @@ private fun RingDesignOption(
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) DuoColors.WineMist else DuoColors.TextSecondary,
+            color = if (selected) MaterialTheme.colorScheme.secondary
+            else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

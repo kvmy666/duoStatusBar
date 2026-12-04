@@ -49,15 +49,8 @@ internal data class CapabilityPiece(
     val owner: CapabilityOwner,
     val tier: CapabilityTier,
     val evidence: String,
-    val legacyGate: Boolean,
     val classes: List<String> = emptyList(),
-    val methods: List<String> = emptyList(),
-    val ids: List<String> = emptyList(),
-    val resources: List<String> = emptyList(),
-    val surfaces: List<String> = emptyList(),
-    val minResolved: Int = 0,
-    val required: Boolean = false,
-    val fallback: String = ""
+    val ids: List<String> = emptyList()
 ) {
     init {
         require(evidence.isNotBlank()) { "capability piece $id must name its evidence" }
@@ -75,8 +68,4 @@ internal data class RomCapability(
     val marker: String,
     val duo: Map<String, CapabilityPiece>,
     val ios: Map<String, CapabilityPiece>
-) {
-    fun iosPiece(id: String): CapabilityPiece? = ios[id]
-
-    fun duoPiece(id: String): CapabilityPiece? = duo[id]
-}
+)

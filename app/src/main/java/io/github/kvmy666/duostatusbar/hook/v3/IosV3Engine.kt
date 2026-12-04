@@ -93,55 +93,8 @@ internal data class IosV3TraceSnapshot(
     val ancestorAlpha: Float
 )
 
-/**
- * The observable row geometry of one real attach: the row width before the block was adopted/held,
- * the width after the layout, and whether the block stayed inside the row. Pure and read-only so both
- * the engine log and the real-layout harness assert the same numbers.
- */
-internal data class IosV3RowCheck(
-    val rowWidthBefore: Int,
-    val rowWidthAfter: Int,
-    val blockWidth: Int,
-    val inside: Boolean,
-    /** `|block end - stock battery end|` in px, or `-1` when either edge is unknown. */
-    val endEdgeDelta: Int = -1,
-    /** False when the probe ran before the block had a real measured box. */
-    val measured: Boolean = true
-) {
-    fun line(surface: IosV3Surface): String =
-        "v3 row: surface=${surface.name.lowercase()} rowWidthBefore=$rowWidthBefore " +
-            "rowWidthAfter=$rowWidthAfter blockWidth=$blockWidth " +
-            "inside=${if (inside) "yes" else "no"} endEdgeDelta=${endEdgeDelta}px" +
-            if (measured) "" else " measured=false"
-}
-
 /** Reads the real laid-out bounds without mutating the tree (called once per attach). */
 internal object IosV3RowProof {
-    fun check(
-        row: ViewGroup,
-        block: View,
-        rowWidthBefore: Int,
-        stockEnd: Int? = null
-    ): IosV3RowCheck {
-        val rowWidthAfter = row.width
-        val blockWidth = block.width
-        // R31f fix 2: a zero-size block is not "inside"; the probe says measured=false instead.
-        val measured = block.width > 0 && block.height > 0
-        // R31f fix 2: the end translation is part of the visual box the owner measures.
-        val visualLeft = block.left + block.translationX
-        val visualRight = block.right + block.translationX
-        val inside = measured && visualLeft >= 0f && visualRight <= rowWidthAfter &&
-            block.top >= 0 && block.bottom <= row.height
-        return IosV3RowCheck(
-            rowWidthBefore,
-            rowWidthAfter,
-            blockWidth,
-            inside,
-            if (measured) endEdgeDelta(block, stockEnd) else -1,
-            measured
-        )
-    }
-
     /**
      * The view's end edge in window coordinates, or null when it has no measured width. A live view is
      * read with `getLocationInWindow` (so the row's real placement and the block's end translation
@@ -164,13 +117,6 @@ internal object IosV3RowProof {
                 (x + view.width).toInt()
             }
         }.getOrNull()
-    }
-
-    /** `|block end - stock end|`, or `-1` when the stock end was not captured. */
-    fun endEdgeDelta(block: View, stockEnd: Int?): Int {
-        if (stockEnd == null || stockEnd < 0) return -1
-        val blockEnd = endInWindow(block) ?: return -1
-        return abs(blockEnd - stockEnd)
     }
 }
 
@@ -207,8 +153,8 @@ internal class IosV3ModeRuntime(
 }
 
 /**
- * Assembles the iOS v3 runtime: one [IosV3StateSource], one [IosV3SizeResolver], one
- * [IosV3PlacementApplier], the hide controller and (lazily) one [IosBlockView] per surface.
+ * Assembles the iOS v3 runtime: one [IosV3StateSource], one [IosV3SizeResolver], the hide
+ * controller and (lazily) one [IosBlockView] per surface.
  *
  * `start()` assembles only while [ModeKeyController] is in [Mode.IOS]; in any other mode it records a
  * single refusal line and returns false without throwing into System UI. The runtime is not registered
@@ -272,7 +218,6 @@ internal class IosV3Engine(
     private var source: IosV3StateSource? = null
     private var sourceHandle: IosV3StateSource.Handle? = null
     private var resolver: IosV3SizeResolver? = null
-    private var applier: IosV3PlacementApplier? = null
     private var hide: IosV3HideController? = null
     private var view: IosBlockView? = null
     private var hider: IosV3ViewHider? = null
@@ -323,8 +268,6 @@ internal class IosV3Engine(
      */
     private var attachedStockEnd: Int? = null
 
-    /** One row proof per attach/re-placement: the same block/placement never logs twice. */
-    private val rowProofKeys = HashSet<String>()
     private var hideRoutesSnapshot: Map<String, String> = emptyMap()
     private var hideReasonsSnapshot: Map<String, String> = emptyMap()
     private var hideFailuresSnapshot: List<String> = emptyList()
@@ -450,7 +393,6 @@ internal class IosV3Engine(
         hideActive = false
         hideAvailable = false
         runCatching { hideController?.deactivate() }
-        applier = null
         layoutConfig = IosV3LayoutConfig()
         lastPlacement = null
         lastConfig = null
@@ -998,154 +940,6 @@ internal class IosV3Engine(
     /** Test-only: the source owns exactly the listener [start] registered, and none after [stop]. */
     internal fun listenerCountForTest(): Int = source?.listenerCount ?: 0
 
-    /**
-     * R31f: one-shot row observer on the device path. A real row layout change *or* the posted probe
-     * emits the geometry once and removes itself; it mutates nothing except the horizontal-LinearLayout
-     * end translation. The post is deliberate: the QS/shade row can skip a layout pass entirely, and the
-     * probe must still leave a line. The same block/placement is deduped by [rowProofKey], so attach +
-     * applyLayout never double-log.
-     *
-     * The emission waits for a measured block: a first post that lands before layout keeps the
-     * listener and retries once; only the second post may report an unmeasured block, and that line
-     * says `measured=false` with `inside=no endEdgeDelta=-1`, never `inside=yes` for a 0x0 block.
-     */
-    private inner class RowProofOnce(
-        private val surface: IosV3Surface,
-        private val row: ViewGroup,
-        private val block: View,
-        private val rowWidthBefore: Int,
-        private val generation: Int,
-        private val stockEnd: Int?,
-        private val key: String
-    ) : Runnable {
-
-        private val lock = Any()
-        private var emitted = false
-        private var postedProbes = 0
-        private val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            // A layout pass is the honest measurement point; only emit when the block really measured.
-            if (isMeasured()) emit()
-        }
-
-        fun install() {
-            runCatching { row.addOnLayoutChangeListener(listener) }
-            postSelf()
-        }
-
-        override fun run() {
-            if (isMeasured()) {
-                emit()
-                return
-            }
-            // R31f fix 2: the first post can run before layout. Keep the listener/key and retry once;
-            // only the second posted probe may report an unmeasured block, and it says so honestly.
-            val probes = synchronized(lock) {
-                if (emitted) return
-                postedProbes += 1
-                postedProbes
-            }
-            if (probes >= 2) emit() else postSelf()
-        }
-
-        private fun isMeasured(): Boolean = block.width > 0 && block.height > 0
-
-        private fun postSelf() {
-            val post = proofPost
-            if (post != null) {
-                runCatching { post(row, this) }
-            } else {
-                runCatching { row.post(this) }
-            }
-        }
-
-        private fun emit() {
-            synchronized(lock) {
-                if (emitted) return
-                emitted = true
-            }
-            runCatching { row.removeOnLayoutChangeListener(listener) }
-            runCatching { row.removeCallbacks(this) }
-            emitRowProof(surface, row, block, rowWidthBefore, generation, stockEnd, key)
-        }
-    }
-
-    /** Schedules one row proof for [block]'s current attachment. */
-    private fun scheduleRowProof(
-        surface: IosV3Surface,
-        row: ViewGroup,
-        block: View,
-        rowWidthBefore: Int,
-        key: String
-    ) {
-        if (!attached) return
-        RowProofOnce(surface, row, block, rowWidthBefore, attachGeneration, attachedStockEnd, key)
-            .install()
-    }
-
-    /** The stable identity of one attach/re-placement, so the row proof logs exactly once for it. */
-    private fun rowProofKey(
-        block: View,
-        placement: IosV3Placement,
-        config: IosV3LayoutConfig
-    ): String = buildString {
-        append("row:")
-        append(attachGeneration)
-        append(':')
-        append(System.identityHashCode(block))
-        append(':')
-        append(placement.xDp)
-        append(',')
-        append(placement.yDp)
-        append(':')
-        append(config.simple)
-        append(',')
-        append(config.blockScale)
-        append(',')
-        append(config.pieces.hashCode())
-    }
-
-    /**
-     * Reads the final row/block bounds once and logs the `v3 row:` proof. The only mutation is the
-     * horizontal-LinearLayout end translation; a block that still ends up outside the row or off the
-     * stock end is reported with one warning and the existing fail-safe path is left alone.
-     */
-    @Synchronized
-    private fun emitRowProof(
-        surface: IosV3Surface,
-        row: ViewGroup,
-        block: View,
-        rowWidthBefore: Int,
-        generation: Int,
-        stockEnd: Int?,
-        key: String
-    ) {
-        if (generation != attachGeneration || !attached) return
-        if (!rowProofKeys.add(key)) return
-        val target = if (block.parent === row) block else view ?: return
-        // R31f fix 2: a horizontal LinearLayout ignores the child's horizontal Gravity.END, so the
-        // block is translated to the row end after layout. This writes only block.translationX; the
-        // placement applier owns row.translationX, so the user X slider is never fought.
-        IosV3RowEndAlignment.apply(row, target)
-        val check = IosV3RowProof.check(row, target, rowWidthBefore, stockEnd)
-        val line = check.line(surface)
-        L.i(line)
-        val endMargin = IosV3RowEndAlignment.blockEndMargin(target)
-        val rowWidthDelta = check.rowWidthAfter - (check.blockWidth + endMargin)
-        val shared = hasOtherVisibleChild(row, target)
-        // R31f fix 2: a valid end-margin row is `blockWidth + endMargin` wide, and a shared row is not
-        // sized by this block alone, so neither may produce a warning.
-        if (!check.inside || (!shared && (check.endEdgeDelta > 2 || abs(rowWidthDelta) > 5))) L.w(line)
-    }
-
-    /** True when the row holds a visible child other than the block (a shared icon row). */
-    private fun hasOtherVisibleChild(row: ViewGroup, block: View): Boolean {
-        for (index in 0 until row.childCount) {
-            val child = row.getChildAt(index)
-            if (child !== block && child.visibility == View.VISIBLE) return true
-        }
-        return false
-    }
-
     @Synchronized
     private fun onState(state: IosV3BlockState) {
         // This runs on a SystemUI callback thread: nothing may escape from here.
@@ -1517,7 +1311,6 @@ internal class IosV3Engine(
         measuredStockInk = null
         measuredBoxPx = null
         attachedStockEnd = null
-        rowProofKeys.clear()
         hostProofKeys.clear()
         hostPlacement = null
     }
@@ -2136,9 +1929,6 @@ internal class IosV3Engine(
     private fun sizeKey(size: IosV3Size): String =
         "${size.source}:${size.inkPx ?: 0}:${size.boxPx ?: 0}:" +
             "${size.ownerSurface}:${size.reusedBy}"
-
-    private fun placementApplier(): IosV3PlacementApplier =
-        applier ?: IosV3PlacementApplier(surfaceKey()).also { applier = it }
 
     private fun density(): Float =
         appContext.resources?.displayMetrics?.density?.takeIf { it.isFinite() && it > 0f } ?: 1f

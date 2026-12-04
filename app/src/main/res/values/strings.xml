@@ -253,7 +253,6 @@
     <string name="nav_engine">Custom</string>
     <string name="nav_report">Report</string>
     <string name="nav_settings">Settings</string>
-    <string name="settings_back">Back</string>
     <string name="menu_title">Menu</string>
     <string name="menu_restart_system_ui">Restart System UI</string>
     <string name="menu_restart_title">Restart System UI?</string>
@@ -354,8 +353,6 @@
     <string name="settings_ios_piece_clock">Clock</string>
     <!-- iOS v3 block layout and per-surface live preview -->
     <string name="settings_ios_v3_layout">Layout</string>
-    <string name="settings_ios_v3_mode">Mode</string>
-    <string name="settings_ios_v3_mode_detail">Simple keeps one row. Advanced moves each icon.</string>
     <string name="settings_ios_v3_simple">Simple</string>
     <string name="settings_ios_v3_advanced">Advanced</string>
     <string name="settings_ios_v3_open_preview">Open live preview</string>

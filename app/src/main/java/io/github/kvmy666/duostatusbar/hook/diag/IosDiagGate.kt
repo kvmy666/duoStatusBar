@@ -1,5 +1,7 @@
 package io.github.kvmy666.duostatusbar.hook.diag
 
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
+
 /**
  * The R26 contract gate (logging-upgrade.md §2.2).
  *
@@ -10,14 +12,11 @@ package io.github.kvmy666.duostatusbar.hook.diag
 internal object IosDiagGate {
 
     /**
-     * The measured OxygenOS family aliases. `oxygenos` is the canonical id used by RomResolver; the
-     * other two are accepted aliases so a report never bypasses the frozen-dump gate on a spelling
-     * difference.
+     * True when [family] resolves to the canonical OxygenOS object or one of its aliases. The aliases
+     * (`oneplus`/`oxygen`) come from the capability table so a report never bypasses the frozen-dump
+     * gate on a spelling difference.
      */
-    fun isOxygenos(family: String): Boolean {
-        val id = family.trim().lowercase()
-        return id == "oxygenos" || id == "oneplus" || id == "oxygen"
-    }
+    fun isOxygenos(family: String): Boolean = CapabilityTable.isFastPath(family)
 
     fun enabled(
         family: String,

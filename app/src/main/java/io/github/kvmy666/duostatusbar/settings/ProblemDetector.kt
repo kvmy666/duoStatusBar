@@ -51,14 +51,11 @@ internal object ProblemDetector {
     /** Stable location codes used in fingerprints. */
     const val LOCATION_HOOK = "hook"
     const val LOCATION_PANEL = "panel"
-    const val LOCATION_BATTERY = "battery"
     const val LOCATION_RIVE = "rive"
     const val LOCATION_ATTACH = "attach"
     const val LOCATION_MODULE_LOAD = "module-load"
     const val LOCATION_REPORT = "report"
     const val LOCATION_CAPTURE = "capture"
-    const val LOCATION_UPLOAD = "upload"
-    const val LOCATION_ZIP = "zip"
     const val LOCATION_SAFE_MODE = "safe-mode"
     const val LOCATION_SYSTEMUI = "systemui"
 

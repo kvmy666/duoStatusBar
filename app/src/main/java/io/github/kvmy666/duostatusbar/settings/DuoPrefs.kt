@@ -550,7 +550,6 @@ object DuoPrefs {
     /** Scale range for the iOS icons: 50 % smaller, 200 % larger, 100 % is today's drawing. */
     const val MIN_ICON_SCALE = 50
     const val MAX_ICON_SCALE = 200
-    const val DEFAULT_ICON_SCALE = 100
 
     /** The classic drawing, kept on old installs unless the user picks the new ring. */
     const val DESIGN_OLD = DuoSettings.DESIGN_OLD

@@ -147,25 +147,6 @@ object SignalMapping {
         cellDots(rawLevel, stockLevels, true)
 
     /**
-     * The iOS-only cellular level: the stock bar count mapped onto the artboard's **four** dots.
-     *
-     * The Duo path's [cellDotsForBars] merges the two weakest bars of a five-bar source, so the
-     * second-from-top bar (raw 3 of 5) drew 3/4 while the stock icon showed a full bar. The iOS
-     * artboard has only four dots, so the platform's bar count is scaled with a ceiling:
-     * `ceil(bars * 4 / count)`. That keeps the top stock bar on four dots, and on a five-level source
-     * raw 0..4 -> 1,2,3,4,4; on a four-level source raw 0..3 -> 1,2,3,4.
-     *
-     * The conversion to a bar count is exactly [cellDots]'s (`raw + 1`, capped at the count); only the
-     * bars -> dots table differs. [cellDots]/[cellDotsForBars] are unchanged for the Duo path.
-     */
-    fun iosDots(rawLevel: Int, stockLevels: Int, hasService: Boolean = true): Int {
-        if (!hasService || rawLevel < 0) return 0
-        val count = stockLevels.coerceAtLeast(1)
-        val bars = if (rawLevel >= count) count else rawLevel + 1
-        return ((bars * 4 + count - 1) / count).coerceIn(1, 4)
-    }
-
-    /**
      * Pure mapping from a bar count (0..[levels]) onto Duo's four dots.
      *
      * Owner's 5-bar table: bars 0..5 -> [0, 1, 1, 2, 3, 4] (bar 1 and bar 2 share dot 1; there is
@@ -202,19 +183,6 @@ object SignalMapping {
      */
     fun cellSampleDotsProven(sample: CellSample, hasService: Boolean = true): Boolean =
         !sample.available || sample.dots == cellDots(sample.raw, sample.count, hasService)
-
-    /**
-     * Round-to-nearest mapping from a raw index onto Duo's four dots.
-     *
-     * The top of the scale always lands on 4 (`(4 * maxIndex + maxIndex / 2) / maxIndex`), so a full
-     * stock bar can never read as 1 or 3. Zero means no signal; every non-zero level lights at least
-     * one dot. `maxIndex` is clamped to 1 so a broken profile cannot divide by zero.
-     */
-    fun cellDotsIndexed(rawLevel: Int, maxIndex: Int): Int {
-        if (rawLevel <= 0) return 0
-        val top = maxIndex.coerceAtLeast(1)
-        return ((4 * rawLevel + top / 2) / top).coerceIn(1, 4)
-    }
 
     /**
      * Chooses the dots for the user's SIM setting. `sim1`/`sim2` are *slot* selections, not list

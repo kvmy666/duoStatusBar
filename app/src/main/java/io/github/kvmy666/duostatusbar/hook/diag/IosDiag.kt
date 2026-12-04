@@ -20,7 +20,6 @@ internal object IosDiag {
     const val MAX_VERDICT = 400
     const val MAX_SLOTS_PER_SURFACE = 16
     const val MAX_TOTAL_SLOTS = 40
-    const val MAX_SURFACES = 5
 
     /** Insertion order matters: the dump emits the lines in the order they were first observed. */
     private val lines = LinkedHashMap<String, String>()

@@ -145,7 +145,7 @@ class BarTintViewSurfaceTest {
 
     @Test
     fun `a bar root accepts the surface below it`() {
-        // `IosResourceEngine.primeTint` passes the status-bar window root; the recorded surface is a
+        // The v3 engine passes the status-bar window root; the recorded surface is a
         // descendant of that probe, not a sibling bar, so the seed must still resolve.
         val barRoot = root()
         val recorded = View(activity).also { barRoot.addView(it) }

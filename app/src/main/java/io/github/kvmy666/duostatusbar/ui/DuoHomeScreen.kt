@@ -94,12 +94,7 @@ fun DuoHomeScreen() {
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(DuoSpace.md)
         ) {
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.headlineLarge,
-                color = DuoColors.TextPrimary,
-                modifier = Modifier.weight(1f)
-            )
+            HomeTitleText(Modifier.weight(1f))
             StatusPill(health.state)
         }
 
@@ -107,7 +102,7 @@ fun DuoHomeScreen() {
         Text(
             text = stringResource(R.string.home_tagline),
             style = MaterialTheme.typography.bodyLarge,
-            color = DuoColors.TextSecondary
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         // Switched off is a choice, not a fault: one line points at Settings, and no setup steps are
@@ -117,7 +112,7 @@ fun DuoHomeScreen() {
             Text(
                 text = stringResource(R.string.home_disabled_hint),
                 style = MaterialTheme.typography.bodySmall,
-                color = DuoColors.TextSecondary
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(DuoSpace.sm))
         }
@@ -129,7 +124,7 @@ fun DuoHomeScreen() {
             Text(
                 text = stringResource(R.string.home_update_hint, BuildConfig.VERSION_NAME),
                 style = MaterialTheme.typography.bodySmall,
-                color = DuoColors.TextSecondary
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -156,6 +151,22 @@ fun DuoHomeScreen() {
 
         Spacer(Modifier.height(120.dp))
     }
+}
+
+/**
+ * The home heading. Kept as its own composable so the light/dark contrast test renders the exact
+ * production text instead of a copy. The theme token is what changes the ink: the dark scheme maps
+ * `onBackground` to [DuoColors.TextPrimary], so dark pixels are unchanged, while the light scheme
+ * supplies its own dark ink.
+ */
+@Composable
+internal fun HomeTitleText(modifier: Modifier = Modifier) {
+    Text(
+        text = stringResource(R.string.app_name),
+        style = MaterialTheme.typography.headlineLarge,
+        color = MaterialTheme.colorScheme.onBackground,
+        modifier = modifier
+    )
 }
 
 /**
@@ -260,7 +271,7 @@ private fun SetupStepsCard() {
     val context = LocalContext.current
     GlassCard(
         shape = RoundedCornerShape(DuoRadius.surface),
-        colors = CardDefaults.cardColors(containerColor = DuoColors.Surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -275,7 +286,7 @@ private fun SetupStepsCard() {
                 Text(
                     text = stringResource(step),
                     style = MaterialTheme.typography.bodySmall,
-                    color = DuoColors.TextSecondary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             OutlinedButton(
@@ -301,7 +312,7 @@ private fun LivePreviewLabCard(
 ) {
     GlassCard(
         shape = RoundedCornerShape(DuoRadius.surface),
-        colors = CardDefaults.cardColors(containerColor = DuoColors.Surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -317,7 +328,7 @@ private fun LivePreviewLabCard(
             Text(
                 text = stringResource(R.string.home_live_preview_detail),
                 style = MaterialTheme.typography.bodySmall,
-                color = DuoColors.TextSecondary
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             DuoPreview(
                 pixelSize = 180,
@@ -343,7 +354,7 @@ private fun CameraCard(
 ) {
     GlassCard(
         shape = RoundedCornerShape(DuoRadius.surface),
-        colors = CardDefaults.cardColors(containerColor = DuoColors.Surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(DuoSpace.xl)) {
@@ -373,7 +384,7 @@ private fun StatusPill(state: ModuleState) {
     Row(
         modifier = Modifier
             .clip(shape)
-            .background(DuoColors.Surface)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(1.dp, DuoColors.Hairline, shape)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -383,7 +394,7 @@ private fun StatusPill(state: ModuleState) {
         Text(
             text = stringResource(label),
             style = MaterialTheme.typography.labelSmall,
-            color = DuoColors.TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1
         )
     }

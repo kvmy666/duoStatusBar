@@ -13,7 +13,7 @@ import androidx.compose.ui.graphics.Color
  * would change what the glass refracts. The light scheme stays complete so a caller can still opt in,
  * but it follows the same wine brand rather than a second palette.
  */
-private val ObsidianWine = darkColorScheme(
+internal val ObsidianWine = darkColorScheme(
     primary = DuoColors.Wine,
     onPrimary = Color.White,
     primaryContainer = DuoColors.WineDeep,
@@ -41,7 +41,7 @@ private val ObsidianWine = darkColorScheme(
     scrim = Color.Black
 )
 
-private val PorcelainWine = lightColorScheme(
+internal val PorcelainWine = lightColorScheme(
     primary = DuoColors.Wine,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFF6DDE5),

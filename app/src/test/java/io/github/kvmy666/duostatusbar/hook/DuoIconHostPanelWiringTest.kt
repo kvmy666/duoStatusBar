@@ -43,7 +43,6 @@ class DuoIconHostPanelWiringTest {
     @Test
     fun `the Duo panel path no longer uses the cross-fade hand-off machine`() {
         val code = host()
-        assertFalse("PanelHandoff must not be reachable from DuoIconHost", code.contains("PanelHandoff."))
         assertFalse(code.contains("horizontalHandoff"))
         assertFalse(code.contains("OutgoingLatch"))
         assertFalse(code.contains("coverOrder"))

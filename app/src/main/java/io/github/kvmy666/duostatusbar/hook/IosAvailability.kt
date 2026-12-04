@@ -3,7 +3,7 @@ package io.github.kvmy666.duostatusbar.hook
 /**
  * Whether iOS mode can actually own the bar on this device right now (R6/D13/D14).
  *
- * The saved `iosMode` setting only says what the user asked for. On a family without the v2 engine or
+ * The saved `iosMode` setting only says what the user asked for. On a family without the v3 engine or
  * battery owner, or after an activation that refused, selecting [BarOwner.IOS] would suppress Duo and
  * draw nothing. This process-wide seam lets the owner decision fall back to Duo instead of leaving the
  * bar ownerless.

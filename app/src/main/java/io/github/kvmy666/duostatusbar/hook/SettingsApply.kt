@@ -33,7 +33,7 @@ internal object StageRetry {
  *
  * The two liveness inputs are deliberately separate: [hasElement] means a real Duo element exists and
  * alone feeds the D1 REFRESH/ENABLE branch (a live iOS owner must not make a reachable Duo read look
- * like REFRESH); [iosLive] means a live iOS v2 owner exists and is consulted only for the unreachable
+ * like REFRESH); [iosLive] means a live iOS v3 owner exists and is consulted only for the unreachable
  * keep decision, so an unreachable read cannot release a live iOS bar (C11).
  */
 internal enum class SettingsApplyAction {

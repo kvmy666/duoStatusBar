@@ -104,9 +104,6 @@ internal object RomResolver {
         selectionCache = null
     }
 
-    /** Clears the per-process selection cache; test seam only. */
-    internal fun resetSelectionForTest() = resetSelection()
-
     /**
      * R17D: merges the context read with the install-time markers.
      *

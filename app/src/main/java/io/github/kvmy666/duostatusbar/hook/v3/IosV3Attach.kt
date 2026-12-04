@@ -4,7 +4,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
 
@@ -389,8 +388,6 @@ internal object IosV3QuickQsLocator {
         return parts.joinToString(">").take(180)
     }
 
-    private const val CHAIN_LIMIT = 24
-
     private fun collect(
         view: View,
         quickQsId: Int,
@@ -468,35 +465,5 @@ internal object IosV3Identity {
             current = current.parent as? View
         }
         return if (node.row !== root) of(node.row) else "-"
-    }
-}
-
-/**
- * R31f fix 2: a horizontal [LinearLayout] ignores a child's horizontal `Gravity.END`, so a full-width
- * row can leave the block at its left edge. After layout, the block is translated so its visual end is
- * the row end minus the copied end margin. Only `block.translationX` is written: the placement applier
- * owns `row.translationX` (the user X slider), so the two never fight. ConstraintLayout/MotionLayout/
- * FrameLayout/RelativeLayout already end-pin and are left untouched.
- */
-internal object IosV3RowEndAlignment {
-
-    /** Applies the end translation and returns it, or null when this row is not a horizontal LinearLayout. */
-    fun apply(row: ViewGroup, block: View): Float? {
-        if (row !is LinearLayout || row.orientation != LinearLayout.HORIZONTAL) return null
-        if (block.parent !== row || block.width <= 0 || row.width <= 0) return null
-        val endMargin = blockEndMargin(block)
-        val translation = (row.width - endMargin - block.left - block.width)
-            .coerceAtLeast(0)
-            .toFloat()
-        if (block.translationX != translation) block.translationX = translation
-        return translation
-    }
-
-    /** The block's copied end margin, relative first and absolute `rightMargin` as the fallback. */
-    fun blockEndMargin(block: View): Int {
-        val lp = block.layoutParams as? ViewGroup.MarginLayoutParams ?: return 0
-        val relative = lp.marginEnd
-        if (relative >= 0) return relative
-        return lp.rightMargin.coerceAtLeast(0)
     }
 }

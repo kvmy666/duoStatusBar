@@ -131,8 +131,8 @@ internal fun IosPreviewPane(settings: DuoSettings = DuoSettings(), modifier: Mod
             .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center
     ) {
-        // The per-icon offset/scale sliders were removed with the V2 engine, so every glyph uses the
-        // canonical neutral values (0 % offset, 100 % scale).
+        // The per-icon offset/scale sliders were removed with the historical V2 engine, so every glyph
+        // uses the canonical neutral values (0 % offset, 100 % scale).
         Row(verticalAlignment = Alignment.CenterVertically) {
             // One CELL view at the reference scale: the single four-bar row.
             Box(

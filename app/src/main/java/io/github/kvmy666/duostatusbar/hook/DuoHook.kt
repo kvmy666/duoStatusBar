@@ -26,6 +26,7 @@ import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.Breadcrumb
 import io.github.kvmy666.duostatusbar.hook.events.flashlightStateFromDispatch
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
+import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.OplusMarker
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.rom.RomDetection
@@ -442,9 +443,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     L.w("settings apply: iOS v3 disabled by guard - stock bar kept ($line)")
                 }
                 if (ModeKeyController.current() == Mode.IOS) leaveV3()
+                // A live Duo owner from the previous apply must stop before the stopped() commit,
+                // otherwise the bar keeps drawing Duo while the reported owner becomes NONE. The key
+                // already holds DUO here, so leaveV3() alone would skip the Duo teardown.
+                val refused = next.stopped()
+                stopDuoRuntime(refused)
                 v3 = null
                 IosV3Status.active = false
-                commitFeatures(stage, snapshot, override, next.stopped(), snap.revision)
+                commitFeatures(stage, snapshot, override, refused, snap.revision)
                 reportIosCapability(ctx, iosSettings.revision)
                 reporter.report(ctx, stage, iosSettings, features.owner)
                 return@guard
@@ -1425,7 +1431,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // not visible) must not downgrade the family the one-shot iOS hooks were installed for; the
         // resolver merges that install record, so every context caller sees the same family.
         rom = RomResolver.resolve(ctx)
-        if (rom.id != "oxygenos") L.guard("capability shadow") { CapabilityLog.record(ctx, rom) }
+        if (!CapabilityTable.isFastPath(rom.id)) L.guard("capability shadow") { CapabilityLog.record(ctx, rom) }
         // R6/D13/D14: the family is known now, so the iOS owner decision can stop trusting a saved ON.
         // A new process has not attempted a route yet, so it starts from "not failed".
         IosAvailability.routeFailed = false
@@ -1586,10 +1592,13 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     L.w("boot: iOS v3 disabled by guard - stock bar kept ($line)")
                 }
                 if (ModeKeyController.current() == Mode.IOS) leaveV3()
-                v3 = null
-                IosV3Status.active = false
+                // Same as the live guard refusal: stop a live Duo owner before the stopped() commit
+                // so a boot retry cannot leave Duo drawing while the reported owner is NONE.
                 val refused =
                     featureSetFor(settings, override, iosReady(iosSettings), false).stopped()
+                stopDuoRuntime(refused)
+                v3 = null
+                IosV3Status.active = false
                 commitFeatures(stage, settings, override, refused, snap.revision)
                 reportIosCapability(ctx, iosSettings.revision)
                 reporter.report(ctx, stage, iosSettings, features.owner)
@@ -2566,7 +2575,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         what,
                         param.args.getOrNull(1) as? Boolean ?: false
                     ) ?: return
-                    monitor?.onFlashlightChanged(state)
+                    onMain { monitor?.onFlashlightChanged(state) }
                 }
             }
         )

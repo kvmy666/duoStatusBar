@@ -59,7 +59,6 @@ internal object GlassTokens {
     val NavigationBlur = 12.dp
     val CardBlur = 24.dp
     val ControlBlur = 12.dp
-    val ThinBlur = 8.dp
 
     val NavigationLensHeight = 24.dp
     val NavigationLensAmount = 24.dp

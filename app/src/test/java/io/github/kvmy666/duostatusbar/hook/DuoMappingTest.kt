@@ -302,34 +302,8 @@ class DuoMappingTest {
     }
 
     @Test
-    fun `indexed mapping rounds to nearest and always keeps a full bar full`() {
-        assertEquals(0, SignalMapping.cellDotsIndexed(0, 4))
-        assertEquals(1, SignalMapping.cellDotsIndexed(1, 4))
-        assertEquals(2, SignalMapping.cellDotsIndexed(2, 4))
-        assertEquals(3, SignalMapping.cellDotsIndexed(3, 4))
-        assertEquals(4, SignalMapping.cellDotsIndexed(4, 4))
-
-        // The four-level index table: 0,1,3,4. The binding rule is full -> 4.
-        assertEquals(3, SignalMapping.cellDotsIndexed(2, 3))
-        assertEquals(4, SignalMapping.cellDotsIndexed(3, 3))
-
-        // Count is not maxIndex: the same raw maps differently depending on which one is named.
-        assertEquals(4, SignalMapping.cellDotsIndexed(4, 4))
-        assertEquals(3, SignalMapping.cellDotsIndexed(4, 5))
-    }
-
-    @Test
-    fun `a full bar is never one or three dots on any tested scale`() {
-        for (maxIndex in 1..8) {
-            val dots = SignalMapping.cellDotsIndexed(maxIndex, maxIndex)
-            assertEquals("maxIndex=$maxIndex", 4, dots)
-        }
-        // A broken/zero scale must not divide by zero or lose a non-zero signal entirely.
-        assertEquals(4, SignalMapping.cellDotsIndexed(1, 0))
-        // Clamp malformed/extra levels instead of drawing a fifth sphere.
-        assertEquals(0, SignalMapping.cellDotsIndexed(-1, 4))
+    fun `malformed cell levels are clamped instead of drawing a fifth sphere`() {
         assertEquals(0, SignalMapping.cellDots(-1, 5))
-        assertEquals(4, SignalMapping.cellDotsIndexed(99, 4))
         assertEquals(4, SignalMapping.cellDots(99, 5))
         assertEquals(4, SignalMapping.cellDots(5, 6))
     }

@@ -590,7 +590,7 @@ fun CustomizationPage() {
         Text(
             text = stringResource(R.string.customization_title),
             style = MaterialTheme.typography.headlineLarge,
-            color = DuoColors.TextPrimary
+            color = MaterialTheme.colorScheme.onBackground
         )
 
         CUSTOM_CARD_ORDER.forEach { card ->
@@ -611,7 +611,9 @@ fun CustomizationPage() {
                         .fillMaxWidth()
                         .alpha(if (customCardEnabled(CustomCard.ENGINE, settings, iosAvailable)) 1f else 0.45f),
                     shape = RoundedCornerShape(DuoRadius.surface),
-                    colors = CardDefaults.cardColors(containerColor = DuoColors.Surface.copy(alpha = 0.94f))
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f)
+                    )
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(text = stringResource(R.string.engine_title), style = MaterialTheme.typography.headlineSmall)

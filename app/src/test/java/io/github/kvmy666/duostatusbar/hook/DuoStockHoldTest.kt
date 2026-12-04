@@ -10,10 +10,12 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.test.core.app.ApplicationProvider
+import java.lang.ref.WeakReference
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -351,6 +353,74 @@ class DuoStockHoldTest {
         battery.layout(0, 0, 0, 0)
         assertEquals("the laid-out width is pinned to stock", 86, battery.width)
         assertEquals("the laid-out height is pinned to stock", 63, battery.height)
+    }
+
+    @Test
+    fun `a dropped root is not retained by the hold`() {
+        // The hold map is weak-keyed. Everything the value reaches (the root field it used to carry,
+        // the recorded originals and the layout listener) must not turn that weak key into a strong
+        // one. The locals that created the surface live only inside this helper, so the only possible
+        // remaining path to the root is DuoStockHold itself.
+        val (rootRef, childRef) = holdThenDropSurface()
+        assertEquals("the freshly held surface is registered", 1, DuoStockHold.heldCount())
+
+        awaitCollected(rootRef, "the hold must not retain a dropped root")
+        awaitCollected(childRef, "the hold must not retain a dropped subtree view")
+        assertEquals("a collected root leaves no hold entry", 0, DuoStockHold.heldCount())
+    }
+
+    @Test
+    fun `releaseOwner clears the draw and size snapshots and a re-hold works`() {
+        val (battery, child) = batteryWithOutsideChild()
+        val owner = Any()
+
+        DuoStockHold.hold(battery, owner)
+        assertTrue(DuoStockHold.shouldSuppressDraw(battery))
+        assertEquals(listOf(86, 63), DuoStockHold.pinnedSize(battery)?.toList())
+
+        DuoStockHold.releaseOwner(owner)
+
+        assertEquals("the release drops the only entry", 0, DuoStockHold.heldCount())
+        assertFalse("the root is no longer draw-gated", DuoStockHold.shouldSuppressDraw(battery))
+        assertFalse("the child is no longer draw-gated", DuoStockHold.shouldSuppressDraw(child))
+        assertNull("the pinned size is gone", DuoStockHold.pinnedSize(battery))
+
+        DuoStockHold.hold(battery, owner)
+        assertEquals("a re-hold re-registers the same surface", 1, DuoStockHold.heldCount())
+        assertTrue(DuoStockHold.shouldSuppressDraw(battery))
+        assertTrue(DuoStockHold.shouldSuppressDraw(child))
+        assertEquals(listOf(86, 63), DuoStockHold.pinnedSize(battery)?.toList())
+    }
+
+    /**
+     * Builds a held root and returns only weakly-referenced handles, so the caller cannot keep the
+     * surface alive by accident. The owner is a plain [Any] that references nothing.
+     */
+    private fun holdThenDropSurface(): Pair<WeakReference<FrameLayout>, WeakReference<View>> {
+        val root = FrameLayout(context)
+        val child = View(context)
+        root.addView(child, FrameLayout.LayoutParams(40, 20))
+        root.layoutParams = ViewGroup.LayoutParams(86, 63)
+        root.measure(exactly(86), exactly(63))
+        root.layout(0, 0, 86, 63)
+        DuoStockHold.hold(root, Any())
+        assertEquals("the helper surface starts held", 1, DuoStockHold.heldCount())
+        assertTrue(DuoStockHold.shouldSuppressDraw(root))
+        return WeakReference(root) to WeakReference(child)
+    }
+
+    /** Bounded GC loop: no flaky "sleep a bit and hope"; it fails loudly if retention remains. */
+    private fun awaitCollected(ref: WeakReference<*>, message: String) {
+        var attempts = 0
+        while (ref.get() != null && attempts < 100) {
+            attempts++
+            System.gc()
+            System.runFinalization()
+            // A small allocation makes a no-op/cached System.gc less likely to be skipped.
+            repeat(64) { Any().hashCode() }
+            Thread.sleep(2)
+        }
+        assertNull("$message (attempts=$attempts)", ref.get())
     }
 
     private companion object {

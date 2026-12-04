@@ -1,7 +1,7 @@
 # Duo Status Bar — Architecture
 
-**Current as of 2.0.2 (versionCode 102).** Generated 2026-11-19; citations checked against the current worktree at HEAD `4275ebf` (2.0.2) plus the pending index/worktree edits shown by `git status` (`app/build.gradle.kts:47-48`). Line citations into the 24 files touched by the staged dead-code pass are re-synced to the index (post-pass).
-**Audience:** a developer new to the code. Read `AGENTS.md` and `agent/AGENTS-V2.md` first; this document explains *how the code is put together*, not the release process.
+**Current as of 2.2.0 (release target versionCode 137), branch `r33/merge`, merge `616dbfd`.** Updated 2026-12-04. The merged tree reports versionCode 136 at `app/build.gradle.kts:114-115` until the release bump. Line citations from the 2.0.2 edition were not re-synced in this pass; use the named symbol/file and treat any unmarked line number as a hint.
+**Audience:** a developer new to the code. Read the root `AGENTS.md` *Current state* first; this document explains how the code is put together, not the release process. `agent/AGENTS-V2.md` is the historical 2026-11-06 snapshot.
 **Path convention:** every `path:line` below is repo-relative (for example `app/src/main/java/...`). Quotes are exact excerpts from the cited line unless marked otherwise. Claims that could not be checked are marked **UNVERIFIED**.
 
 **Contents:** [1. What this is](#1-what-this-project-is) · [2. Component map](#2-component-map) · [3. Attach sequence](#3-attach-sequence-lsposed-load--first-pixel) · [4. ROM adapters](#4-rom-adapter-and-measured-profiles) · [5. Rendering](#5-rendering) · [6. State and data](#6-state-and-data-flow) · [7. Companion app](#7-companion-app) · [8. Failure matrix](#8-failure-and-fallback-matrix) · [9. Threading](#9-threading-model) · [10. Build and CI](#10-build-ci-tools-and-the-rive-pipeline) · [11. Where to change X](#11-where-to-change-x) · [12. Invariants](#12-invariants-a-new-developer-must-not-break) · [13. Known gaps](#13-known-gaps-and-open-questions)
@@ -62,7 +62,7 @@ All source is under `app/src/main/java/io/github/kvmy666/duostatusbar/` unless s
 |---|---|---|
 | Entry | `MainHook.kt`, `SystemUiProcess.kt`, `assets/xposed_init` | LSPosed entry, process gate, one top-level try/catch |
 | Hook install | `hook/DuoHook.kt`, `hook/ProcessState.kt`, `hook/AppContextResolver.kt` | Install window/application/vendor hooks, adopt an existing window, schedule attach, receive settings/restart/diagnostics actions |
-| Host | `hook/DuoIconHost.kt`, `hook/ContainerFinder.kt`, `hook/StockIconHider.kt`, `hook/PanelHandoff.kt`, `hook/SlotGeometry.kt` | Resolve the strip, add the view, hide replaced stock icons, place/seat it, hand off between panels and bars |
+| Host | `hook/DuoIconHost.kt`, `hook/ContainerFinder.kt`, `hook/StockIconHider.kt`, `hook/DuoStockHold.kt`, `hook/SlotGeometry.kt` | Resolve the strip, add the view, hide replaced stock icons, hold the stock battery from birth, place/seat it, enforce the one-ring panel policy |
 | Render abstraction | `hook/DuoElement.kt`, `hook/DuoPart.kt` | Interface implemented by Rive and Canvas; ring/indicators/all parts |
 | Rive | `RiveInit.kt`, `hook/DuoRiveView.kt`, `hook/DuoBinder.kt`, `hook/DuoGuard.kt` | Native bootstrap, view/state-machine lifecycle, 59-property contract, crash breaker |
 | Canvas | `hook/DuoCanvasView.kt` | Fallback drawing of the same element |
@@ -74,7 +74,7 @@ All source is under `app/src/main/java/io/github/kvmy666/duostatusbar/` unless s
 | Events/integration | `hook/events/LiveEvent.kt`, `hook/events/EventArbiter.kt`, `hook/integration/AutoExpand.kt`, `hook/OnePlusShadeHooks.kt`, `hook/ScreenshotWatcher.kt`, `hook/DownloadProgress.kt`, `hook/DownloadWash.kt` | Live event arbitration, vendor shade hooks, screenshot/download sources |
 | Motion | `hook/ChargeMotion.kt`, `hook/DotMoonMotion.kt`, `hook/BurnIn.kt`, `hook/ElementGestures.kt` | Renderer-neutral motion numbers |
 | Diagnostics | `hook/Diag.kt`, `hook/HookReporter.kt`, `hook/DuoLog.kt`, `hook/LogOnce.kt`, `L.kt` | Diagnostic dump, status/DUMP/FALLBACK pushes, structured logs |
-| App UI | `MainActivity.kt`, `DuoApp.kt`, `DuoPreview.kt`, `ui/DuoShell.kt`, `ui/DuoHomeScreen.kt`, `ui/DuoSettingsScreen.kt`, `ui/DuoSettingsSections.kt`, `ui/DuoReportScreen.kt`, `ui/GlassSurface.kt`, `ui/GlassControls.kt` | Four-tab shell, preview, settings, report form |
+| App UI | `MainActivity.kt`, `DuoApp.kt`, `DuoPreview.kt`, `ui/DuoShell.kt`, `ui/DuoHomeScreen.kt`, `ui/DuoSettingsScreen.kt`, `ui/DuoSettingsSections.kt`, `ui/DuoReportScreen.kt`, `ui/IosPreview.kt`, `ui/IosV3LivePreview.kt`, `ui/DuoTopLeftMenu.kt`, `ui/GlassSurface.kt`, `ui/GlassControls.kt` | Four-tab shell, one-row iOS preview, v3 editor, top-left menu, settings and report form |
 | App settings | `settings/DuoPrefs.kt`, `settings/DuoSettingsProvider.kt`, `settings/SettingsBridge.kt`, `settings/BackupCodec.kt`, `settings/StageOverride.kt`, `settings/DuoActions.kt` | Schema/defaults, provider row, bridge, backup, stage override, Auto Expand vocabulary |
 | App support | `settings/ModuleHealth.kt`, `settings/StockIconInventory.kt`, `settings/StockIconHider.kt`, `settings/IconBlacklist.kt`, `settings/UpdateChecker.kt`, `settings/UpdateWorker.kt`, `settings/UpdateDownloadWorker.kt`, `settings/UpdateDownloadReceiver.kt`, `settings/UpdateNotifications.kt`, `settings/ShellService.kt` | Health, stock-icon inventory/hiding, updates, Shizuku shell |
 | App report | `ui/DuoReport.kt`, `ui/LogReporter.kt`, `settings/TelegramLog.kt`, `RootLogs.kt`, `RootProbe.kt`, `DeviceFacts.kt` | ZIP schema, root capture, upload |
@@ -90,46 +90,65 @@ iOS mode is an opt-in replacement for the stock battery/Wi-Fi/cellular icons, bu
 than inside it. The two paths are mutually exclusive: while iOS mode is active, `DuoGuard.stage()`
 resolves `OFF`, `DuoHook` stops and tears down the Duo host, and no Duo element is created. An explicit
 `duo_statusbar_stage` override still wins (override `2` draws Duo and suppresses iOS; `0` kills both).
-When `ios_mode` is `0` (the default) no iOS host exists and the Duo path is unchanged. The iOS bar is
-delivered only by the v3 engine (`hook/v3/`): when the master key enters `Mode.IOS`, `IosV3Runtime`
-attaches one Canvas block per surface and hides each stock piece through a measured route. There is no
-Rive runtime for iOS and `ios.riv` is not shipped; `IosCanvasView` is the settings preview only. The v2
-system-resource engine, its battery owner and its placement/order owners were removed in R33.
+When `ios_mode` is `0` (the default) no iOS block exists; Duo owns the bar and its shade/QS rows use
+the same ignored-slot hider directly, with no block. The iOS bar is delivered only by the v3 engine
+(`hook/v3/`): when the master key enters `Mode.IOS`, `IosV3Runtime` attaches one Canvas block per
+row/surface and hides each stock piece through a measured route. On a live Duo→iOS switch the runtime
+start is posted one main-loop turn after the Duo host is stopped, so the released stock battery can lay
+out first (R32b). There is no Rive runtime for iOS and `ios.riv` is not shipped; `IosCanvasView` is the
+settings preview only. The v2 system-resource engine was removed in R33.
 
 | File | Responsibility |
 |---|---|
 | `hook/ModeKey.kt` | R29 master key: exactly one of `OFF`/`DUO`/`IOS` owns the bar; switching stops the old runtime and proves its registry empty before building the next |
 | `hook/IosGuard.kt` | Gate (`active(iosMode, adbOverride)`); no breaker or attempt key (the Rive breaker was removed) |
-| `hook/v3/IosV3Runtime.kt` | R33 production runtime: one `IosV3Engine` per surface (home/keyguard/shade/QS), started only when the key enters `Mode.IOS` |
-| `hook/v3/IosV3Engine.kt`, `IosV3Attach.kt`, `IosV3RowDiscovery.kt` | Find and adopt the measured battery row, then attach one block per surface |
+| `hook/v3/IosV3Runtime.kt` | R33 production runtime: one `IosV3Engine` per row (home, keyguard, each shade/QS row), started only when the key enters `Mode.IOS` |
+| `hook/v3/IosV3Engine.kt`, `IosV3Attach.kt`, `IosV3RowDiscovery.kt` | Find and adopt the measured battery row, then attach one block per discovered row |
 | `hook/v3/IosV3HideRoute.kt`, `IosV3Hide.kt`, `IosV3IgnoredSlots.kt`, `IosV3BatteryHold.kt` | The five hide routes: `ignored_slots`, `view`/`compose`, `hold`, `blacklist`, `none`; restore is exact |
-| `hook/v3/IosHideMatrix.kt`, `IosV3Proof.kt`, `IosV3Status.kt` | Planned route/fallback/tier, the attach proof line and the published per-surface state |
+| `hook/v3/IosV3Proof.kt`, `IosV3Status.kt`; test-side `IosHideMatrix` | The attach proof line and the published per-surface state; the hide matrix is test-only evidence now |
 | `hook/v3/IosBlockView.kt`, `IosBlockRenderer.kt`, `IosBlockGeometry.kt` | The Canvas block: one view per surface, drawn only on state change |
 | `hook/v3/IosV3StateSource.kt`, `IosV3Gateway.kt`, `IosV3SharedState.kt`, `IosV3Tint.kt` | Deduped state fan-out from the platform reads, shared across surfaces; stock tint source |
 | `hook/IosMapping.kt`, `hook/IosVisual.kt` | Pure state mapping (battery/Wi-Fi/cellular, tint, battery state) into one immutable `IosVisual`; no view or resource access |
 | `hook/IosGlyphRenderer.kt`, `IosDigits.kt`, `IosLabelGlyphs.kt`, `IosGeometry.kt` | Canvas glyphs, the percentage digits and the data-label glyphs from the measured R10 trace |
 | `hook/IosCanvasView.kt` | Settings preview only |
-| `ui/IosPreview.kt` | Live 12-frame preview (light/dark, 1/2 SIM, six battery states) using `IosCanvasView` and `IosGeometry` |
+| `ui/IosPreview.kt` | One-row live preview (signal, Wi-Fi, battery) in the iOS card, using `IosCanvasView` and `IosGeometry` |
+| `ui/IosV3LivePreview.kt` | The v3 editor: per-surface placement, live drag, and the Simple/Advanced layout chips inside the editor |
 | `hook/DuoHook.kt` | Lifecycle integration: registers the IOS factory with `ModeKey`, keeps Duo and iOS exclusive, and never routes iOS through the Duo attach path |
 | `hook/Diag.kt` | Additive `module:` line `iosMode=... iosAttempts=...`; `iosAttempts` is a frozen compatibility field and is always `0` |
 
-### 2.2 iOS v3 hide routes (R30)
+### 2.2 v3 hide routes (R30; reused by Duo shade/QS rows in R33)
 
-The v3 engine is the only iOS path. It attaches a block per surface and routes each piece through
-one of five tokens; every decision carries a stable reason and a named failure, and the dump carries
-`v3 hide:` / `v3 attach:` lines. Whenever Duo draws, the Duo path owns the bar and no v3 block exists,
-so the Duo dump is unchanged.
+The v3 engine is the only iOS path. It attaches a block per surface and routes each piece through one
+of five tokens; every decision carries a stable reason and a named failure, and the dump carries
+`v3 hide:` / `v3 attach:` lines. The same `hideRowSlots` hider is used directly by Duo's shade/QS rows
+from birth (R33): a Duo run may therefore log `v3 hide row:` lines, but it never creates a v3 block and
+the home Duo dump is unchanged.
 
 | Piece | Route | Fallback | Notes |
 |---|---|---|---|
 | wifi / mobile | `ignored_slots` | `view` | container ignore list (`mIgnoredSlots`/`ignoredSlots` + add/remove/set); GONE leaf as the safety net; the container reclaims width (OOS16 190 → 108) |
 | wifi / mobile | `view` / `compose` | `none` | families without the list, a bare `BlockableLinearLayout`, or One UI 9 |
 | data | `view` | `none` | separate leaf; an absent label is not a failure |
-| battery | `hold` | `none` | VISIBLE 0×0, never GONE |
+| battery | `hold` | `none` | v3 iOS only: VISIBLE 0×0, never GONE; Duo uses the separate subtree hold in §2.3 |
 | airplane | `stock` | `none` | always the system icon |
 
-The matrix (`IosHideMatrix`) owns the planned route/fallback/tier; the runtime owns the measured result.
-`state=narrowed` marks a view fallback that did not use the ignore list and is never counted as proven.
+The test-side `IosHideMatrix` records the planned route/fallback/tier; the runtime owns the measured
+result. `state=narrowed` marks a view fallback that did not use the ignore list and is never counted as
+proven.
+
+### 2.3 Duo row ownership (R32/R32b/R32c)
+
+Duo is no longer one main element plus extras. Each bar row owns its own persistent element: the home
+bar, keyguard row, shade header and Quick Settings row attach and own an element, and the per-row
+elements are only alpha/visibility switched, never re-parented.
+
+`DuoStockHold` holds the stock battery subtree from birth (`INVISIBLE`, captured size pinned through
+`measure`/`layout`, draw skipped), not after the element is ready or has a box. `PanelSingleOwner`
+keeps `main`/`qs`/`shade`/`keyguard` to at most one drawing surface; the target extra stays hidden until
+the panel settles and a ready target can draw. Each shade/QS row applies the v3 `hideRowSlots`
+ignored-slot hide when the row is born, independent of visibility; the row logs `v3 hide row:` and is
+reasserted only when the vendor resets it. A live Duo→iOS switch stops the Duo host, releases its hold,
+then posts the v3 start one main-loop turn later; a boot/OFF start is synchronous.
 
 ---
 
@@ -151,8 +170,8 @@ The matrix (`IosHideMatrix`) owns the planned route/fallback/tier; the runtime o
 6. **`start(ctx)`.** CAS `ProcessState.started`, store `app`, then **register the settings receiver before the enable gate** (registry **M11**) and call `enable(ctx, 0)` (`DuoHook.kt:275-288`).
 7. **`enable(ctx, attempt)`.** Resolve `stage` (`DuoGuard.stage()`). If stage is `0` but the provider was unreachable, retry up to 5 × 1.5 s (registry **C11**). If off in both orientations, stop. Otherwise: create the single `DuoIconHost`, install the once-only hook set, and call `scheduleAttach(0)` (`DuoHook.kt:296-356`; constants `:1161-1162`).
 8. **Attach retry.** `scheduleAttach` waits `FIRST_DELAY_MS = 2500 ms`, then retries every `RETRY_MS = 2000 ms` up to `MAX_ATTEMPTS = 6` (`DuoHook.kt:608,1139,1153-1154`). On exhaustion it sends a diagnostic dump and leaves the stock bar untouched (`:561-573`).
-9. **`DuoIconHost.attach(root)`.** Resolve the strip via `ContainerFinder`, choose a parent (plain `FrameLayout` overlay when the vendor container would not lay out injected children — **C7**), create the element (Rive if allowed, else Canvas), `container.addView`, then `onReady` hides the replaced stock icons, hides the overlay anchor, applies layout and reveals (`DuoIconHost.kt:2903-3012,3015-3043`). Before any stock icon is hidden, 2.0.2 validates the attach: `onElementReady` rejects a 0×0 or wrongly-parented candidate, `verifyAttachedBox`/`ensureCanvasBox` retry for 6 frames, and the visibility/hiding paths restore stock rather than hide under a non-drawing Duo (`DuoIconHost.kt:3015-3021,3094-3131,999-1004,3231-3244`).
-10. **Start the state monitor.** Only after a successful attach: `monitor = DuoStateMonitor(ctx, host!!).also { it.start() }`; install the layout listener, extra bars (keyguard/shade header), the touch hook, and report status (`DuoHook.kt:583-603`).
+9. **`DuoIconHost.attach(root)`.** Resolve the strip via `ContainerFinder`, choose a parent (plain `FrameLayout` overlay when the vendor container would not lay out injected children — **C7**), create the element (Rive if allowed, else Canvas), `container.addView`, then `onReady` hides the replaced stock icons, hides the overlay anchor, applies layout and reveals. The stock battery hold is separate and starts at birth: `DuoStockHold` makes the battery subtree `INVISIBLE` and pins its size before `onReady`/box proof (R32). A failed element still releases the hold and restores stock; the 0×0/wrong-parent checks, 6-frame retries and restore-on-failure paths are unchanged (`DuoIconHost`, `DuoStockHold`).
+10. **Start the state monitor.** Only after a successful attach: `monitor = DuoStateMonitor(ctx, host!!).also { it.start() }`; install the layout listener, the persistent keyguard/shade/QS rows, the touch hook, and report status (`DuoHook.kt:583-603`).
 
 ### 3.2 Sequence diagram
 
@@ -327,7 +346,7 @@ It deliberately does not own Rive's arrival/depart, bolt flight, middle-slot mor
 |---|---|---|
 | Slot size | Base captured once at attach, before hiding stock; extras reuse the main bar's final side (**C2**, **M15**) | `SlotGeometry.kt:29-33,82-94,102-116` |
 | Seat | Main ring is right-seated by default (`rightSeat = true`); `0` = physical right edge; the Camera/lock ring is a separate centered mode | `DuoIconHost.kt:2245`; lock/Camera `:2338-2341`; `SlotGeometry.kt:176-220` |
-| QS seat | `anchorOnBattery(..., alignEnd = true)`; battery stays INVISIBLE with a real frame | `DuoIconHost.kt:1909-1912` |
+| QS seat | `anchorOnBattery(..., alignEnd = true)`; the stock battery subtree is held `INVISIBLE` at birth with its size pinned, so the ring keeps the pre-hold frame | `DuoIconHost.anchorOnBattery`; `DuoStockHold` |
 | Shade header | The shade header uses `place(...)` with the `rightSeat = true` branch so it sits on the physical right like the main bar, with no shade-only clamp ("v89 seat" is the registry label, **M19**) | `DuoIconHost.kt:1913-1919`; `agent/AGENTS-V2.md:327` |
 | Ring | Artboard 120 wide, height 136 (`ARTBOARD_SIZE + PERCENT_LIFT`), radius 51.5, stroke 8; dots at 115.5°/91.15°/67.4°/44.2° (documented on `CELL_DOT_POSITIONS`; the duplicate `CELL_DOT_ANGLES` constant was removed in the dead-code pass) | `RingGeometry.kt:95,174,98-133` |
 | Battery line | `start = 0.6193 - (0.6193 - 0.3798) * level/100`; empty at 0 %, full at 100 % (**M21**) | `RingGeometry.kt:140-157` |
@@ -453,14 +472,14 @@ Resolution order: `Settings.Global duo_statusbar_stage` (if present) → app set
 
 `DuoApp.onCreate` calls `RiveInit.ensure`, schedules the update worker, and pushes settings to the module (`DuoApp.kt:13-18`). `MainActivity` is a `ComponentActivity` with edge-to-edge Compose (`MainActivity.kt:27-34`). `DuoShell` defines four pages: **Home, Customization, Report, Settings** (`ui/DuoShell.kt:146,159-164`).
 
-- **Home:** live preview card, design/camera/invert selectors, SystemUI restart (`ui/DuoHomeScreen.kt:116-176`).
-- **Customization:** grouped settings from `DuoSettingsSections` (Customize, Animations, Appearance, Surfaces, Icons, Actions, About, Live Events, Download, Backup) (`ui/DuoSettingsSections.kt`).
+- **Home:** live preview card, design/camera/invert selectors, and the top-left app menu. Restart System UI is in the top-left menu on all four screens (`ui/DuoTopLeftMenu.kt`).
+- **Customization:** grouped settings from `DuoSettingsSections` (Customize, Animations, Appearance, Surfaces, Icons, Actions, About, Live Events, Download, Backup); the iOS card opens the v3 editor with the Simple/Advanced chips inside it (`ui/DuoSettingsSections.kt`, `ui/IosV3LivePreview.kt`).
 - **Report:** category + description + handle → collect + ZIP + upload (`ui/DuoReportScreen.kt:42-154`).
-- **Settings:** About/health/diagnostics, stage-override alert, restart button (`ui/DuoSettingsScreen.kt:93-95,214-251,506-541,683-698`).
+- **Settings:** About/health/diagnostics, stage-override alert, and health-card recovery actions; Restart System UI is in the top-left menu (`ui/DuoSettingsScreen.kt`).
 
 ### 7.2 Live preview
 
-Two **persistent** Rive panes (one per design), the second created lazily; no per-card live Rive view (**C12**, **C13**) (`DuoPreview.kt:143-171`; `ui/DesignDemo.kt`). The still renderer stops after `STILL_IDLE_MS = 2000` and is woken on a real change (`DuoPreview.kt:551-552,651`). Design cards are static assets on `#101014`.
+Two **persistent** Rive panes (one per design), the second created lazily; no per-card live Rive view (**C12**, **C13**) (`DuoPreview.kt`; `ui/DesignDemo.kt`). The still renderer stops after `STILL_IDLE_MS = 2000` and is woken on a real change (`DuoPreview.kt`). Design cards are static assets on `#101014`. The iOS section has a one-row live preview (`ui/IosPreview.kt`: signal, Wi-Fi, battery) and the iOS editor has the v3 live preview (`ui/IosV3LivePreview.kt`) with the Simple/Advanced chips inside the editor.
 
 ### 7.3 Diagnostics and reports
 

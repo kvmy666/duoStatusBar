@@ -368,13 +368,13 @@ internal fun IosV3LivePreviewScreen(
             Text(
                 text = stringResource(R.string.ios_v3_preview_title),
                 style = MaterialTheme.typography.headlineSmall,
-                color = DuoColors.TextPrimary
+                color = MaterialTheme.colorScheme.onBackground
             )
         }
         Text(
             text = stringResource(R.string.ios_v3_preview_detail),
             style = MaterialTheme.typography.bodySmall,
-            color = DuoColors.TextSecondary
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         SurfaceTabs(
@@ -386,7 +386,7 @@ internal fun IosV3LivePreviewScreen(
             Text(
                 text = stringResource(R.string.ios_v3_shade_locked),
                 style = MaterialTheme.typography.bodySmall,
-                color = DuoColors.TextSecondary
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Row(
@@ -424,7 +424,7 @@ internal fun IosV3LivePreviewScreen(
         Text(
             text = stringResource(R.string.ios_v3_drag_hint),
             style = MaterialTheme.typography.bodySmall,
-            color = DuoColors.TextSecondary
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         PlacementControls(
@@ -458,7 +458,7 @@ internal fun IosV3LivePreviewScreen(
                             stringResource(R.string.ios_v3_gap_measured, left, right)
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = DuoColors.TextSecondary
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

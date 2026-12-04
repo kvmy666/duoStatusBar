@@ -45,8 +45,6 @@ class IosStringsTest {
 
     private val v3Ids = listOf(
         R.string.settings_ios_v3_layout,
-        R.string.settings_ios_v3_mode,
-        R.string.settings_ios_v3_mode_detail,
         R.string.settings_ios_v3_simple,
         R.string.settings_ios_v3_advanced,
         R.string.settings_ios_v3_open_preview,

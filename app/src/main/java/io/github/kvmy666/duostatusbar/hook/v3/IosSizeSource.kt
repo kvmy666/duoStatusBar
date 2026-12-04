@@ -90,7 +90,7 @@ internal object IosV3SizeChain {
 
 /**
  * Reads the chain inputs from the live Android objects. The engine calls [resolve] only while iOS v3
- * is active, so a healthy OxygenOS v2 path never pays for it and never logs (Q5).
+ * is active, so a healthy OxygenOS v3 path never pays for it and never logs (Q5).
  *
  * @param systemUiPackage retained for call-site compatibility; R31 fix 5 no longer reads any dimen.
  * @param stockInkPx the cached drawn stock ink measured before hiding; the callback keeps this class
@@ -118,7 +118,7 @@ internal class IosV3SizeResolver(
 
     /**
      * Logs the chosen source once per source+surface+values. The engine calls this only when v3 draws,
-     * so a v2 run never sees a line here.
+     * so a v3 run never sees a line here.
      */
     fun logOnce(source: IosV3Size, surfaceKey: String) {
         once.once(IosV3SizeChain.logKey(source, surfaceKey)) {

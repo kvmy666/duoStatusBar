@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedHelpers
 import io.github.kvmy666.duostatusbar.L
+import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
@@ -41,12 +42,24 @@ internal object DuoStockHold {
 
     private class Original(val visibility: Int)
 
+    /**
+     * One held subtree. Nothing here may strongly reach the root - [held] is weak-keyed, so a value
+     * that reached its key would undo the weak key and keep a dropped/re-inflated surface alive for
+     * the process lifetime.
+     *
+     *  - [originals] is weak-keyed; while the subtree is attached the view tree itself keeps the
+     *    views alive, so the hold still sees and restores them.
+     *  - [listener] captures only a [WeakReference] to the root; if the root is collected the hold
+     *    simply ends instead of retaining it.
+     *  - [owners] are the caller's slot references; they add no view reference of their own.
+     */
     private class Entry(
-        val node: View,
-        val originals: MutableMap<View, Original>,
         val listener: View.OnLayoutChangeListener,
         val owners: MutableSet<Any> = Collections.newSetFromMap(IdentityHashMap())
     ) {
+        val originals: MutableMap<View, Original> =
+            Collections.synchronizedMap(WeakHashMap<View, Original>())
+
         @Volatile
         var width: Int = 0
 
@@ -91,13 +104,13 @@ internal object DuoStockHold {
         val existing = synchronized(held) { held[view] }
         if (existing != null) {
             existing.owners.add(owner)
-            refresh(existing)
+            refresh(existing, view)
             return
         }
-        val entry = Entry(view, LinkedHashMap(), reapplyListener(view))
+        val entry = Entry(reapplyListener(view))
         entry.owners.add(owner)
         synchronized(held) { held[view] = entry }
-        refresh(entry)
+        refresh(entry, view)
     }
 
     /** Releases [owner]'s claim; the stock subtree is restored only when no owner remains. */
@@ -107,23 +120,23 @@ internal object DuoStockHold {
             entry.owners.remove(owner)
             entry.owners.isEmpty()
         }
-        if (empty) restore(entry)
+        if (empty) restore(view, entry)
     }
 
     /** Releases every claim belonging to [owner]; used when a Duo slot is dropped or detached. */
     fun releaseOwner(owner: Any) {
-        for (entry in entries()) {
+        for ((view, entry) in entries()) {
             val empty = synchronized(held) {
                 entry.owners.remove(owner)
                 entry.owners.isEmpty()
             }
-            if (empty) restore(entry)
+            if (empty) restore(view, entry)
         }
     }
 
     /** Master-key / full-teardown release: restores every held subtree, whatever its owners. */
     fun releaseAll() {
-        for (entry in entries()) restore(entry)
+        for ((view, entry) in entries()) restore(view, entry)
     }
 
     fun heldCount(): Int = synchronized(held) { held.size }
@@ -164,79 +177,117 @@ internal object DuoStockHold {
 
     fun installedForTest(): Boolean = installed
 
-    private fun entries(): List<Entry> = synchronized(held) { held.values.toList() }
+    /**
+     * The live (view, entry) pairs. Reading the map under its lock keeps a strong root for the caller,
+     * so a release cannot race a collection of the key it is restoring; an already-collected key is
+     * simply absent from the weak map.
+     */
+    private fun entries(): List<Pair<View, Entry>> = synchronized(held) {
+        held.entries.mapNotNull { entry ->
+            val view = entry.key ?: return@mapNotNull null
+            view to entry.value
+        }
+    }
 
-    private fun refresh(entry: Entry) {
+    private fun refresh(entry: Entry, node: View) {
         val added = ArrayList<View>(4)
-        walkLive(entry.node) { view ->
-            if (!entry.originals.containsKey(view)) {
-                entry.originals[view] = Original(view.visibility)
-                added += view
-                runCatching { view.addOnLayoutChangeListener(entry.listener) }
+        synchronized(entry.originals) {
+            walkLive(node) { view ->
+                if (!entry.originals.containsKey(view)) {
+                    entry.originals[view] = Original(view.visibility)
+                    added += view
+                    runCatching { view.addOnLayoutChangeListener(entry.listener) }
+                }
             }
         }
         // Subtree first: a child that draws outside the parent must be invisible as well.
-        for (view in entry.originals.keys) {
+        for ((view, _) in originalsSnapshot(entry)) {
             if (view.visibility != View.INVISIBLE) {
                 runCatching { view.visibility = View.INVISIBLE }
             }
         }
         if (added.isNotEmpty()) registerDraw(added)
-        captureSize(entry)
+        captureSize(entry, node)
     }
 
-    private fun captureSize(entry: Entry) {
+    private fun captureSize(entry: Entry, node: View) {
         if (entry.width > 0 && entry.height > 0) return
         val width = when {
-            entry.node.width > 0 -> entry.node.width
-            entry.node.measuredWidth > 0 -> entry.node.measuredWidth
+            node.width > 0 -> node.width
+            node.measuredWidth > 0 -> node.measuredWidth
             else -> 0
         }
         val height = when {
-            entry.node.height > 0 -> entry.node.height
-            entry.node.measuredHeight > 0 -> entry.node.measuredHeight
+            node.height > 0 -> node.height
+            node.measuredHeight > 0 -> node.measuredHeight
             else -> 0
         }
         if (width <= 0 || height <= 0) return
         entry.width = width
         entry.height = height
         synchronized(sizes) {
-            sizes[entry.node] = intArrayOf(width, height)
-            sizeSnapshot = HashMap(sizes)
+            sizes[node] = intArrayOf(width, height)
+            sizeSnapshot = WeakHashMap(sizes)
         }
     }
 
-    private fun restore(entry: Entry) {
-        synchronized(held) { held.remove(entry.node) }
-        val views = entry.originals.keys.toList()
-        for (view in views) {
-            runCatching { view.removeOnLayoutChangeListener(entry.listener) }
-        }
-        for ((view, original) in entry.originals) {
-            if (view.visibility != original.visibility) {
-                runCatching { view.visibility = original.visibility }
+    private fun restore(view: View, entry: Entry) {
+        // Only restore while this is still the live entry: a concurrent release must not undo a newer
+        // hold that replaced it (the hold map itself is weak-keyed and may have dropped a dead root).
+        val current = synchronized(held) {
+            if (held[view] === entry) {
+                held.remove(view)
+                true
+            } else {
+                false
             }
         }
-        unregisterDraw(views)
-        synchronized(sizes) {
-            sizes.remove(entry.node)
-            sizeSnapshot = HashMap(sizes)
+        if (!current) return
+        val originalViews = originalsSnapshot(entry)
+        for ((originalView, _) in originalViews) {
+            runCatching { originalView.removeOnLayoutChangeListener(entry.listener) }
         }
-        runCatching { entry.node.requestLayout() }
+        for ((originalView, original) in originalViews) {
+            if (originalView.visibility != original.visibility) {
+                runCatching { originalView.visibility = original.visibility }
+            }
+        }
+        unregisterDraw(originalViews.map { it.first })
+        synchronized(sizes) {
+            sizes.remove(view)
+            sizeSnapshot = WeakHashMap(sizes)
+        }
+        runCatching { view.requestLayout() }
     }
+
+    /** A strong snapshot of [entry]'s weak keys, taken under the map lock; collected views vanish. */
+    private fun originalsSnapshot(entry: Entry): List<Pair<View, Original>> =
+        synchronized(entry.originals) {
+            entry.originals.entries.mapNotNull { original ->
+                val view = original.key ?: return@mapNotNull null
+                view to original.value
+            }
+        }
 
     private fun registerDraw(views: Collection<View>) {
         synchronized(drawIdentities) {
             drawIdentities.addAll(views)
-            drawSnapshot = drawIdentities.toSet()
+            drawSnapshot = weakSetCopy(drawIdentities)
         }
     }
 
     private fun unregisterDraw(views: Collection<View>) {
         synchronized(drawIdentities) {
             views.forEach { drawIdentities.remove(it) }
-            drawSnapshot = drawIdentities.toSet()
+            drawSnapshot = weakSetCopy(drawIdentities)
         }
+    }
+
+    /** A weak-keyed copy: the volatile snapshot read by the draw hooks never retains a key. */
+    private fun weakSetCopy(views: Collection<View>): Set<View> {
+        val copy: MutableSet<View> = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+        copy.addAll(views)
+        return copy
     }
 
     private fun walkLive(view: View, action: (View) -> Unit) {
@@ -250,21 +301,28 @@ internal object DuoStockHold {
      * A vendor re-show or a vendor-added child changes the subtree's layout; answer it on the next
      * main-loop turn. Mutating views from inside `onLayoutChange` re-enters the parent's layout (the
      * crash the v3 hold documents), so this is deliberately posted, once per subtree.
+     *
+     * The listener holds only a [WeakReference] to the root: registering it on every view must not
+     * turn [Entry] into a strong value -> key path that defeats the weak hold map.
      */
-    private fun reapplyListener(node: View): View.OnLayoutChangeListener =
-        View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val entry = synchronized(held) { held[node] } ?: return@OnLayoutChangeListener
+    private fun reapplyListener(node: View): View.OnLayoutChangeListener {
+        val root = WeakReference(node)
+        return View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val live = root.get() ?: return@OnLayoutChangeListener
+            val entry = synchronized(held) { held[live] } ?: return@OnLayoutChangeListener
             if (entry.reapplyQueued) return@OnLayoutChangeListener
             entry.reapplyQueued = true
             val posted = runCatching {
-                node.post {
+                live.post {
                     entry.reapplyQueued = false
-                    val current = synchronized(held) { held[node] }
-                    if (current === entry) refresh(entry)
+                    val stillLive = root.get() ?: return@post
+                    val current = synchronized(held) { held[stillLive] }
+                    if (current === entry) refresh(entry, stillLive)
                 }
             }.getOrDefault(false)
             if (!posted) entry.reapplyQueued = false
         }
+    }
 
     private fun ensureInstalled(view: View) {
         if (installed || attempted) return

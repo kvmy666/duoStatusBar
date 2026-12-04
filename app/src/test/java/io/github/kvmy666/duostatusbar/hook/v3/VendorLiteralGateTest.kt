@@ -70,6 +70,135 @@ class VendorLiteralGateTest {
         }
     }
 
+    /**
+     * R33: the whole `hook` package, not only `hook/v3`, must keep vendor tokens inside the measured
+     * evidence tables. Every Kotlin file under `hook` is scanned; `//` and `/* */` comments are
+     * skipped. A quoted literal is a finding when one of [vendorTokens] stands as its own word
+     * (case-insensitive). CamelCase is one word: `MiuiStatusBatteryContainer` matches `Miui`, while
+     * `honored` does not match `honor` and `oxygenos` does not match `oxygen`.
+     */
+    @Test
+    fun `whole hook package keeps vendor literals in evidence tables only`() {
+        val hook = productionDir("hook")
+        assertTrue("hook production directory must exist: ${hook.absolutePath}", hook.isDirectory)
+        val files = hook.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".kt") }
+            .sortedBy { it.path }
+            .toList()
+        assertTrue("hook production must contain Kotlin files", files.isNotEmpty())
+
+        val findings = mutableListOf<String>()
+        for (file in files) {
+            val relative = file.relativeTo(hook).path.replace('\\', '/')
+            if (isVendorAllowed(relative)) continue
+            for ((line, literal) in quotedStrings(file.readText())) {
+                val token = vendorTokenIn(literal) ?: continue
+                findings += "$relative:$line: $token -> \"$literal\""
+            }
+        }
+        if (findings.isNotEmpty()) {
+            fail(
+                "vendor classification literal(s) outside the measured evidence tables:\n  - " +
+                    findings.joinToString("\n  - ")
+            )
+        }
+    }
+
+    /**
+     * Path allowlist, relative to `hook/`. These files are measured evidence/profile data or carry
+     * real framework class names; every other hook file must keep vendor tokens out of its literals.
+     */
+    private fun isVendorAllowed(relative: String): Boolean =
+        relative.startsWith("rom/") || relative in allowedVendorFiles
+
+    private val allowedVendorFiles = setOf(
+        "OnePlusShadeHooks.kt",
+        "IconContainerHooks.kt",
+        "Diag.kt",
+        // Real SystemUI class names handed to the shade hooks (see the task's shade-source carve-out).
+        "DuoIconHost.kt",
+        // The Application.onCreate hook list names a real SystemUI application class. DuoHook is owned
+        // elsewhere; the existing v3Root/DuoStockHold tests still guard its classification decisions.
+        "DuoHook.kt",
+        // v3 measured evidence tables; the existing test already excludes their family tokens.
+        "v3/IosHideMatrix.kt",
+        "v3/IosV3Capability.kt"
+    )
+
+    private val vendorTokens = listOf(
+        "oxygenos", "oneplus", "oxygen", "oplus", "miui", "hyperos",
+        "coloros", "samsung", "vivo", "honor", "motorola", "nothing"
+    )
+
+    /** The first vendor token that stands as its own word in [literal], or null. */
+    private fun vendorTokenIn(literal: String): String? {
+        val lower = literal.lowercase()
+        for (token in vendorTokens) {
+            var index = lower.indexOf(token)
+            while (index >= 0) {
+                val before = if (index > 0) literal[index - 1] else null
+                val after = if (index + token.length < literal.length) literal[index + token.length] else null
+                val startOk = before == null || !before.isLetter()
+                val endOk = after == null || !after.isLowerCase()
+                if (startOk && endOk) return token
+                index = lower.indexOf(token, index + 1)
+            }
+        }
+        return null
+    }
+
+    /** Every double-quoted literal with its 1-based opening line; comments and chars are skipped. */
+    private fun quotedStrings(text: String): List<Pair<Int, String>> {
+        val result = mutableListOf<Pair<Int, String>>()
+        val buffer = StringBuilder()
+        var state = CODE
+        var line = 1
+        var startLine = 1
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            when (state) {
+                CODE -> when {
+                    text.startsWith("//", i) -> { state = LINE_COMMENT; i += 2 }
+                    text.startsWith("/*", i) -> { state = BLOCK_COMMENT; i += 2 }
+                    text.startsWith("\"\"\"", i) -> {
+                        state = RAW_STRING; startLine = line; buffer.setLength(0); i += 3
+                    }
+                    c == '"' -> { state = STRING; startLine = line; buffer.setLength(0); i += 1 }
+                    c == '\'' -> { state = CHAR; i += 1 }
+                    else -> { if (c == '\n') line += 1; i += 1 }
+                }
+                LINE_COMMENT -> {
+                    if (c == '\n') { line += 1; state = CODE }
+                    i += 1
+                }
+                BLOCK_COMMENT -> {
+                    if (text.startsWith("*/", i)) { state = CODE; i += 2 }
+                    else { if (c == '\n') line += 1; i += 1 }
+                }
+                STRING -> when {
+                    c == '\\' -> {
+                        if (i + 1 < text.length && text[i + 1] == '\n') line += 1
+                        i += 2
+                    }
+                    c == '"' -> { result += startLine to buffer.toString(); state = CODE; i += 1 }
+                    else -> { if (c == '\n') line += 1; buffer.append(c); i += 1 }
+                }
+                RAW_STRING -> {
+                    if (text.startsWith("\"\"\"", i)) {
+                        result += startLine to buffer.toString(); state = CODE; i += 3
+                    } else { if (c == '\n') line += 1; buffer.append(c); i += 1 }
+                }
+                CHAR -> when {
+                    c == '\\' -> i += 2
+                    c == '\'' -> { state = CODE; i += 1 }
+                    else -> { if (c == '\n') line += 1; i += 1 }
+                }
+            }
+        }
+        return result
+    }
+
     private fun scan(name: String, text: String, findings: MutableList<String>) {
         val lines = text.lineSequence().toList()
         for (literal in forbidden) {
@@ -91,5 +220,14 @@ class VendorLiteralGateTest {
             dir = dir.parentFile
         }
         return File(System.getProperty("user.dir") ?: ".", "app/$tail")
+    }
+
+    private companion object {
+        const val CODE = 0
+        const val LINE_COMMENT = 1
+        const val BLOCK_COMMENT = 2
+        const val STRING = 3
+        const val RAW_STRING = 4
+        const val CHAR = 5
     }
 }

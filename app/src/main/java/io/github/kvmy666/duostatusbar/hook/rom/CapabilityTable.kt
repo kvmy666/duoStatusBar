@@ -58,7 +58,7 @@ internal object CapabilityTable {
         ios = listOf(
             piece(
                 "engine", CapabilityStatus.MEASURED, CapabilityOwner.RESOURCE, CapabilityTier.MEASURED,
-                "$E29:2079 \"specs=113 resolved=111\"", gate = true,
+                "$E29:2079 \"specs=113 resolved=111\"",
                 classes = listOf(
                     "StatBatteryMeterView", "StatClock", "EndSideContentLayout",
                     "OplusQSSimpleHeader", "OplusSplitShadeHeaderControllerExImpl",
@@ -68,36 +68,36 @@ internal object CapabilityTable {
             ),
             piece(
                 "wifi", CapabilityStatus.MEASURED, CapabilityOwner.RESOURCE, CapabilityTier.MEASURED,
-                "$E29:2026 \"resolved=5/5\"", gate = true
+                "$E29:2026 \"resolved=5/5\""
             ),
             piece(
                 "cell", CapabilityStatus.MEASURED, CapabilityOwner.RESOURCE, CapabilityTier.MEASURED,
-                "$E29:2027 \"resolved=41/41\"", gate = true
+                "$E29:2027 \"resolved=41/41\""
             ),
             piece(
                 "label", CapabilityStatus.MEASURED, CapabilityOwner.RESOURCE, CapabilityTier.MEASURED,
-                "$E29:2028 \"resolved=48/48\"", gate = true
+                "$E29:2028 \"resolved=48/48\""
             ),
             piece(
                 "battery", CapabilityStatus.MEASURED, CapabilityOwner.IMAGE, CapabilityTier.MEASURED,
-                "$E29:2011 \"views=6 installs=5\"", gate = true,
+                "$E29:2011 \"views=6 installs=5\"",
                 classes = listOf("StatBatteryMeterView", "BatteryViewBinder"),
                 ids = listOf("battery_icon_view", "battery")
             ),
             piece(
                 "stacked", CapabilityStatus.PARTIAL, CapabilityOwner.BINDER, CapabilityTier.MEASURED,
-                "$E29:2088 \"classes=5 methods=5 missing=3\"", gate = true,
+                "$E29:2088 \"classes=5 methods=5 missing=3\"",
                 classes = listOf("OplusStatusBarMobileViewBinder"),
                 ids = listOf("mobile_combo", "mobile_group_slot1", "mobile_group_slot2")
             ),
             piece(
                 "order", CapabilityStatus.MEASURED, CapabilityOwner.NONE, CapabilityTier.MEASURED,
-                "$E29:2013 \"orderMoves=0\"; stock order kept (owner NONE)", gate = true,
+                "$E29:2013 \"orderMoves=0\"; stock order kept (owner NONE)",
                 ids = listOf("statusIcons")
             ),
             piece(
                 "extras", CapabilityStatus.MEASURED, CapabilityOwner.BINDER, CapabilityTier.MEASURED,
-                "$E29:2013 \"extrasHidden=17\"", gate = true,
+                "$E29:2013 \"extrasHidden=17\"",
                 classes = listOf("OplusStatusBarIconViewExImpl"),
                 ids = listOf(
                     "vpn", "airplane", "flashlight", "alarm", "headset", "volume", "bt", "hotspot",
@@ -107,41 +107,37 @@ internal object CapabilityTable {
             piece(
                 "clock", CapabilityStatus.UNVERIFIED, CapabilityOwner.NONE, CapabilityTier.MEASURED,
                 "$E29:2020 \"clock cap=32px\" (host clock; iOS clock not drawn, design b.3 U/NON)",
-                gate = false,
                 ids = listOf("keyguard_status_bar_clock", "clock")
             )
         ),
         duo = listOf(
             piece(
                 "container", CapabilityStatus.MEASURED, CapabilityOwner.VIEW, CapabilityTier.MEASURED,
-                "$E29:122 \"system_icons 229x63\"", gate = false
+                "$E29:122 \"system_icons 229x63\""
             ),
             piece(
                 "battery", CapabilityStatus.MEASURED, CapabilityOwner.VIEW, CapabilityTier.MEASURED,
-                "$E29:173 \"battery 89x63\"", gate = false
+                "$E29:173 \"battery 89x63\""
             ),
             piece(
                 "wifi", CapabilityStatus.MEASURED, CapabilityOwner.VIEW, CapabilityTier.MEASURED,
                 "$E29:2069 \"features: owner=ios ...\"; Duo wifi off while iOS owns the bar",
-                gate = false
             ),
             piece(
                 "cell", CapabilityStatus.MEASURED, CapabilityOwner.VIEW, CapabilityTier.MEASURED,
                 "$E29:2069 \"features: owner=ios ...\"; Duo cell off while iOS owns the bar",
-                gate = false
             ),
             piece(
                 "percent", CapabilityStatus.MEASURED, CapabilityOwner.VIEW, CapabilityTier.MEASURED,
                 "$E29:2069 \"features: owner=ios ...\"; Duo percent off while iOS owns the bar",
-                gate = false
             ),
             piece(
                 "renderer", CapabilityStatus.MEASURED, CapabilityOwner.VIEW, CapabilityTier.MEASURED,
-                "$E29:2069 \"features: owner=ios renderer=none\"", gate = false
+                "$E29:2069 \"features: owner=ios renderer=none\""
             ),
             piece(
                 "clock", CapabilityStatus.MEASURED, CapabilityOwner.TEXT, CapabilityTier.MEASURED,
-                "$E29:2020 \"clock cap=32px\"", gate = false
+                "$E29:2020 \"clock cap=32px\""
             )
         )
     )
@@ -159,68 +155,60 @@ internal object CapabilityTable {
             piece(
                 "engine", CapabilityStatus.UNVERIFIED, CapabilityOwner.RESOURCE, CapabilityTier.FIELD,
                 "$R21:980 \"family=none active=false\"; $A103421:1146 " +
-                    "\"family=none active=false ... map=0\"", gate = true
+                    "\"family=none active=false ... map=0\""
             ),
             piece(
                 "wifi", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/oppo/res/layout/oppo_signal_cluster_view.xml:12 \"wifi_signal\"",
-                gate = true
             ),
             piece(
                 "cell", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/oppo/res/layout/mobile_signal_group.xml:11 \"mobile_signal\"",
-                gate = true
             ),
             piece(
                 "label", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/oppo/res/layout/mobile_signal_group.xml:8 \"mobile_type\"",
-                gate = true
             ),
             piece(
                 "battery", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.IMAGE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/smali/oppo/smali/com/android/systemui/BatteryMeterView.smali:89 " +
                     "\"mOppoBatteryView:ProgressBar\"",
-                gate = true,
                 classes = listOf("BatteryMeterView"),
                 ids = listOf("mOppoBatteryView")
             ),
             piece(
                 "stacked", CapabilityStatus.UNVERIFIED, CapabilityOwner.BINDER,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:364 \"N [VT:66 \\\"stacked N\\\"]\"", gate = true
+                ".pm/out-r20/matrix.md:364 \"N [VT:66 \\\"stacked N\\\"]\""
             ),
             piece(
                 "order", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE,
                 CapabilityTier.VENDOR_STATIC,
                 ".pm/out-r20/matrix.md:364 \"A [VT:67 \\\"order A\\\"]\"; gate only oxygenos",
-                gate = false
             ),
             piece(
                 "extras", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.BINDER,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/oppo/res/layout/oppo_signal_cluster_view.xml:8 \"id/airplane\"",
-                gate = true
             ),
             piece(
                 "clock", CapabilityStatus.UNVERIFIED, CapabilityOwner.TEXT, CapabilityTier.VENDOR_STATIC,
                 ".pm/out-r20/matrix.md:364 \"N [VT:270 \\\"which bar is inflated is N\\\"]\"",
-                gate = false
             )
         ),
         duo = listOf(
             piece(
                 "container", CapabilityStatus.PARTIAL, CapabilityOwner.VIEW, CapabilityTier.FIELD,
-                "$A103421:28 \"system_icons ... 406x80 vis=0\"", gate = false
+                "$A103421:28 \"system_icons ... 406x80 vis=0\""
             ),
             piece(
                 "battery", CapabilityStatus.PARTIAL, CapabilityOwner.PROGRESS, CapabilityTier.FIELD,
                 "$A103421:40 \"battery -> ...StatBatteryMeterView 154x80 vis=0\"; " +
                     "$A103421:1276 \"stage=2 · renderer=Canvas · attached=true\"",
-                gate = false
             )
         )
     )
@@ -236,48 +224,46 @@ internal object CapabilityTable {
                 "$R44:1543 \"specs=178 resolved=148\"; " +
                     "$A182617:1640 \"specs=178 resolved=178\"; " +
                     "$A182617:1545 \"calls=64 hits=0 misses=64\"; " +
-                    "$A194635:2675 \"map=149 calls=460 hits=6 misses=454\"", gate = true
+                    "$A194635:2675 \"map=149 calls=460 hits=6 misses=454\""
             ),
             piece(
                 "wifi", CapabilityStatus.PARTIAL, CapabilityOwner.RESOURCE, CapabilityTier.FIELD,
                 "$R44:1464 \"resolved=25/30\"; $A182617:1562 \"piece=wifi resolved=30/30\"; " +
-                    "$A194635:2690 \"piece=wifi resolved=30/30\"", gate = true
+                    "$A194635:2690 \"piece=wifi resolved=30/30\""
             ),
             piece(
                 "cell", CapabilityStatus.PARTIAL, CapabilityOwner.RESOURCE, CapabilityTier.FIELD,
                 "$R44:1466 \"resolved=34/34\"; $A194635:2691 \"piece=cell resolved=18/34\"; " +
-                    "$A182617:1563 \"piece=cell resolved=34/34\"", gate = true
+                    "$A182617:1563 \"piece=cell resolved=34/34\""
             ),
             piece(
                 "label", CapabilityStatus.PARTIAL, CapabilityOwner.RESOURCE, CapabilityTier.FIELD,
                 "$R44:1467 \"resolved=89/114\"; $A194635:2693 \"piece=label resolved=101/114\"; " +
-                    "$A182617:1564 \"piece=label resolved=114/114\"", gate = true
+                    "$A182617:1564 \"piece=label resolved=114/114\""
             ),
             piece(
                 "battery", CapabilityStatus.PARTIAL, CapabilityOwner.IMAGE, CapabilityTier.FIELD,
                 "$R44:1452 \"views=3 installs=0\"; $R44:1456 \"battery(outer=80x53 leaf=64x31)\"; " +
                     "$A194635:2678 \"views=3 installs=3\"; " +
                     "$A182617:1548 \"views=5 installs=5\"",
-                gate = true,
                 classes = listOf("BatteryMeterView", "mBatteryIconView")
             ),
             piece(
                 "stacked", CapabilityStatus.UNSUPPORTED, CapabilityOwner.BINDER, CapabilityTier.FIELD,
-                "$R44:1515 \"gate.stacked: unsupported family=samsung\"", gate = false
+                "$R44:1515 \"gate.stacked: unsupported family=samsung\""
             ),
             piece(
                 "order", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
                 "$R44:1454 \"order=stock orderMoves=0\"; gate only oxygenos",
-                gate = false
             ),
             piece(
                 "extras", CapabilityStatus.UNSUPPORTED, CapabilityOwner.BINDER, CapabilityTier.FIELD,
-                "$R44:1516 \"gate.extras: unsupported family=samsung\"", gate = false
+                "$R44:1516 \"gate.extras: unsupported family=samsung\""
             ),
             piece(
                 "clock", CapabilityStatus.PARTIAL, CapabilityOwner.TEXT, CapabilityTier.FIELD,
                 "$R44:1458 \"clock cap=30px\"; $A194635:2684 \"clock cap=22px\" " +
-                    "(host clock; iOS clock not drawn)", gate = false
+                    "(host clock; iOS clock not drawn)"
             )
         ),
         duo = listOf(
@@ -285,13 +271,13 @@ internal object CapabilityTable {
                 "container", CapabilityStatus.PARTIAL, CapabilityOwner.VIEW, CapabilityTier.FIELD,
                 "$R44:27 \"system_icons ... 267x60 vis=0\"; " +
                     "$A194635:27 \"system_icons ... 122x45 vis=0\"; " +
-                    "$A182617:28 \"system_icons ... 189x55 vis=0\"", gate = false
+                    "$A182617:28 \"system_icons ... 189x55 vis=0\""
             ),
             piece(
                 "battery", CapabilityStatus.PARTIAL, CapabilityOwner.VIEW, CapabilityTier.FIELD,
                 "$R44:39 \"battery ... 80x53 vis=0\"; " +
                     "$A194635:39 \"battery ... 45x26 vis=8\"; " +
-                    "$A182617:40 \"battery ... 83x53 vis=0\"", gate = false
+                    "$A182617:40 \"battery ... 83x53 vis=0\""
             )
         )
     )
@@ -306,51 +292,48 @@ internal object CapabilityTable {
                 "engine", CapabilityStatus.UNVERIFIED, CapabilityOwner.RESOURCE, CapabilityTier.FIELD,
                 "$R02:1361 \"family=none active=false\"; $A082846:1077 " +
                     "\"family=none active=false ... map=0\"; $A102916:1082 " +
-                    "\"family=none active=false ... map=0\"", gate = false
+                    "\"family=none active=false ... map=0\""
             ),
             piece(
                 "wifi", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/xiaomi/res/layout/status_bar_wifi_group_inner.xml:5 \"wifi_signal\"",
-                gate = false
             ),
             piece(
                 "cell", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/xiaomi/res/values/ids.xml:2011 \"mobile_combo\"", gate = false
+                "reverse/decoded/xiaomi/res/values/ids.xml:2011 \"mobile_combo\""
             ),
             piece(
                 "label", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/xiaomi/res/values/ids.xml:2032 \"mobile_type\"", gate = false
+                "reverse/decoded/xiaomi/res/values/ids.xml:2032 \"mobile_type\""
             ),
             piece(
                 "battery", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.IMAGE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/smali/xiaomi/smali_classes3/com/android/systemui/statusbar/views/" +
                     "MiuiBatteryMeterView.smali:33 \"mBatteryIconView\"",
-                gate = false
             ),
             piece(
                 "stacked", CapabilityStatus.UNSUPPORTED, CapabilityOwner.BINDER,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:271 \"N [VT:66 \\\"stacked N\\\"]\"", gate = false
+                ".pm/out-r20/matrix.md:271 \"N [VT:66 \\\"stacked N\\\"]\""
             ),
             piece(
                 "order", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.VIEW,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/xiaomi/res/values/arrays.xml:1093 \"config_statusBarIcons\"",
-                gate = false
             ),
             piece(
                 "extras", CapabilityStatus.UNSUPPORTED, CapabilityOwner.BINDER,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:271 \"A [VT:68 \\\"extras A\\\"]\"", gate = false
+                ".pm/out-r20/matrix.md:271 \"A [VT:68 \\\"extras A\\\"]\""
             ),
             piece(
                 "clock", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.TEXT,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/xiaomi/res/layout/status_bar.xml:12 \"MiuiClock\"", gate = false
+                "reverse/decoded/xiaomi/res/layout/status_bar.xml:12 \"MiuiClock\""
             )
         ),
         duo = listOf(
@@ -358,13 +341,13 @@ internal object CapabilityTable {
                 "container", CapabilityStatus.PARTIAL, CapabilityOwner.VIEW, CapabilityTier.FIELD,
                 "$R02:27 \"MiuiStatusBatteryContainer 507x94\"; " +
                     "$A082846:28 \"MiuiStatusBatteryContainer 450x80 vis=0\"; " +
-                    "$A102916:28 \"MiuiStatusBatteryContainer 446x80 vis=0\"", gate = false
+                    "$A102916:28 \"MiuiStatusBatteryContainer 446x80 vis=0\""
             ),
             piece(
                 "battery", CapabilityStatus.PARTIAL, CapabilityOwner.VIEW, CapabilityTier.FIELD,
                 "$R02:39 \"MiuiBatteryMeterView 91x94\"; " +
                     "$A082846:40 \"MiuiBatteryMeterView 144x80 vis=4\"; " +
-                    "$A102916:40 \"MiuiBatteryMeterView 74x80 vis=0\"", gate = false
+                    "$A102916:40 \"MiuiBatteryMeterView 74x80 vis=0\""
             )
         )
     )
@@ -378,49 +361,48 @@ internal object CapabilityTable {
             piece(
                 "engine", CapabilityStatus.UNVERIFIED, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:283 \"A [VT:60 \\\"Rive/iOS engine A\\\"]\"", gate = false
+                ".pm/out-r20/matrix.md:283 \"A [VT:60 \\\"Rive/iOS engine A\\\"]\""
             ),
             piece(
                 "wifi", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/vivo/res/values/ids.xml:2952 \"wifi_combo\"", gate = false
+                "reverse/decoded/vivo/res/values/ids.xml:2952 \"wifi_combo\""
             ),
             piece(
                 "cell", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/vivo/res/values/ids.xml:1498 \"mobile_combo\"", gate = false
+                "reverse/decoded/vivo/res/values/ids.xml:1498 \"mobile_combo\""
             ),
             piece(
                 "label", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/vivo/res/values/ids.xml:1512 \"mobile_type\"", gate = false
+                "reverse/decoded/vivo/res/values/ids.xml:1512 \"mobile_type\""
             ),
             piece(
                 "battery", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.IMAGE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/vivo/res/layout/system_icons.xml:5 " +
                     "\"VivoBatteryMeterView @id/battery visibility=gone\"",
-                gate = false
             ),
             piece(
                 "stacked", CapabilityStatus.UNSUPPORTED, CapabilityOwner.BINDER,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:283 \"N [VT:66 \\\"stacked N\\\"]\"", gate = false
+                ".pm/out-r20/matrix.md:283 \"N [VT:66 \\\"stacked N\\\"]\""
             ),
             piece(
                 "order", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.VIEW,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/vivo/res/values/arrays.xml:427 \"config_statusBarIcons\"", gate = false
+                "reverse/decoded/vivo/res/values/arrays.xml:427 \"config_statusBarIcons\""
             ),
             piece(
                 "extras", CapabilityStatus.UNSUPPORTED, CapabilityOwner.BINDER,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:283 \"A [VT:68 \\\"extras A\\\"]\"", gate = false
+                ".pm/out-r20/matrix.md:283 \"A [VT:68 \\\"extras A\\\"]\""
             ),
             piece(
                 "clock", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.TEXT,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/vivo/res/layout/status_bar.xml:12 \"policy.Clock\"", gate = false
+                "reverse/decoded/vivo/res/layout/status_bar.xml:12 \"policy.Clock\""
             )
         ),
         duo = listOf(
@@ -428,13 +410,11 @@ internal object CapabilityTable {
                 "container", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.VIEW,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/vivo/res/layout/status_bar.xml:21 \"status_bar_end_side_container\"",
-                gate = false
             ),
             piece(
                 "battery", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.VIEW,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/vivo/res/layout/system_icons.xml:5 \"VivoBatteryMeterView @id/battery\"",
-                gate = false
             )
         )
     )
@@ -448,57 +428,50 @@ internal object CapabilityTable {
             piece(
                 "engine", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:294 \"A [VT:60 \\\"Rive/iOS engine A\\\"]\"", gate = false
+                ".pm/out-r20/matrix.md:294 \"A [VT:60 \\\"Rive/iOS engine A\\\"]\""
             ),
             piece(
                 "wifi", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/honor/res/layout/hw_signal_cluster_view_normal.xml:10 \"wifi_signal\"",
-                gate = false
             ),
             piece(
                 "cell", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/honor/res/layout/hw_signal_cluster_view_normal.xml:20 " +
                     "\"mobile_signal_group\"",
-                gate = false
             ),
             piece(
                 "label", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/honor/res/layout/signal_unit_normal_view.xml:8 \"mobile_type\"",
-                gate = false
             ),
             piece(
                 "battery", CapabilityStatus.UNSUPPORTED, CapabilityOwner.IMAGE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/smali/honor/smali/com/android/systemui/battery/" +
                     "HwStatusBarBatteryView.smali:14 \"mBorderView\"",
-                gate = false
             ),
             piece(
                 "stacked", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.BINDER,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/honor/res/layout/hw_signal_cluster_view_normal.xml:20 " +
                     "\"mobile_signal_group\"",
-                gate = false
             ),
             piece(
                 "order", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:294 \"N [VT:26 \\\"no res/values\\\"]\"", gate = false
+                ".pm/out-r20/matrix.md:294 \"N [VT:26 \\\"no res/values\\\"]\""
             ),
             piece(
                 "extras", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.VIEW,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/honor/res/layout/hw_signal_cluster_view_normal.xml:4 \"id/vpn\"",
-                gate = false
             ),
             piece(
                 "clock", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.TEXT,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/honor/res/layout/hw_status_bar_clock.xml:2 \"HwStatusBarClock\"",
-                gate = false
             )
         ),
         duo = listOf(
@@ -506,14 +479,12 @@ internal object CapabilityTable {
                 "container", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.VIEW,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/honor/res/layout/hw_system_icons.xml:2 \"system_icons\"",
-                gate = false
             ),
             piece(
                 "battery", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.VIEW,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/honor/res/layout/hw_status_bar_battery.xml:2 " +
                     "\"HwStatusBarBatteryView @id/battery\"",
-                gate = false
             )
         )
     )
@@ -526,62 +497,59 @@ internal object CapabilityTable {
         ios = listOf(
             piece(
                 "engine", CapabilityStatus.UNVERIFIED, CapabilityOwner.RESOURCE, CapabilityTier.FIELD,
-                "$R06:1155 \"family=none active=false\"", gate = false
+                "$R06:1155 \"family=none active=false\""
             ),
             piece(
                 "wifi", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/motorola/res/layout/new_status_bar_wifi_group.xml:2 \"wifi_combo\"",
-                gate = false
             ),
             piece(
                 "cell", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/motorola/res/values/ids.xml:1489 \"mobile_combo\"", gate = false
+                "reverse/decoded/motorola/res/values/ids.xml:1489 \"mobile_combo\""
             ),
             piece(
                 "label", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/motorola/res/values/ids.xml:1513 \"mobile_type\"", gate = false
+                "reverse/decoded/motorola/res/values/ids.xml:1513 \"mobile_type\""
             ),
             piece(
                 "battery", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.IMAGE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/smali/motorola/smali/com/android/systemui/battery/" +
                     "BatteryMeterView.smali:16 \"mBatteryIconView:ImageView\"",
-                gate = false
             ),
             piece(
                 "stacked", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.BINDER,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/motorola/res/layout/status_bar_mobile_signal_group_dual_new.xml:18 " +
                     "\"mobile_group_slot2\"",
-                gate = false
             ),
             piece(
                 "order", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:320 \"A [VT:67 \\\"order A\\\"]\"", gate = false
+                ".pm/out-r20/matrix.md:320 \"A [VT:67 \\\"order A\\\"]\""
             ),
             piece(
                 "extras", CapabilityStatus.UNSUPPORTED, CapabilityOwner.BINDER,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:320 \"A [VT:68 \\\"extras A\\\"]\"", gate = false
+                ".pm/out-r20/matrix.md:320 \"A [VT:68 \\\"extras A\\\"]\""
             ),
             piece(
                 "clock", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.TEXT,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/motorola/res/layout/status_bar.xml:11 \"policy.Clock\"", gate = false
+                "reverse/decoded/motorola/res/layout/status_bar.xml:11 \"policy.Clock\""
             )
         ),
         duo = listOf(
             piece(
                 "container", CapabilityStatus.PARTIAL, CapabilityOwner.VIEW, CapabilityTier.FIELD,
-                "$R06:27 \"176x36 vis=0\"", gate = false
+                "$R06:27 \"176x36 vis=0\""
             ),
             piece(
                 "battery", CapabilityStatus.PARTIAL, CapabilityOwner.VIEW, CapabilityTier.FIELD,
-                "$R25:40 \"battery -> no such id\"", gate = false
+                "$R25:40 \"battery -> no such id\""
             )
         )
     )
@@ -594,62 +562,59 @@ internal object CapabilityTable {
         ios = listOf(
             piece(
                 "engine", CapabilityStatus.UNVERIFIED, CapabilityOwner.RESOURCE, CapabilityTier.FIELD,
-                "$R37:996 \"family=none active=false\"", gate = false
+                "$R37:996 \"family=none active=false\""
             ),
             piece(
                 "wifi", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/decoded/nothing/res/layout/new_status_bar_wifi_group.xml:2 \"wifi_combo\"",
-                gate = false
             ),
             piece(
                 "cell", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/smali/nothing/smali_classes5/com/android/systemui/statusbar/pipeline/" +
                     "mobile/ui/binder/MobileIconBinder.smali:182 \"new-instance ... NTSignalDrawable\"",
-                gate = false
             ),
             piece(
                 "label", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.RESOURCE,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/nothing/res/values/ids.xml:1300 \"mobile_type\"", gate = false
+                "reverse/decoded/nothing/res/values/ids.xml:1300 \"mobile_type\""
             ),
             piece(
                 "battery", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.IMAGE,
                 CapabilityTier.VENDOR_STATIC,
                 "reverse/smali/nothing/smali_classes3/com/android/systemui/battery/" +
                     "BatteryMeterView.smali:35 \"mBatteryIconView\"",
-                gate = false
             ),
             piece(
                 "stacked", CapabilityStatus.UNSUPPORTED, CapabilityOwner.BINDER,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:343 \"N [VT:66 \\\"stacked N\\\"]\"", gate = false
+                ".pm/out-r20/matrix.md:343 \"N [VT:66 \\\"stacked N\\\"]\""
             ),
             piece(
                 "order", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:343 \"A [VT:67 \\\"order A\\\"]\"", gate = false
+                ".pm/out-r20/matrix.md:343 \"A [VT:67 \\\"order A\\\"]\""
             ),
             piece(
                 "extras", CapabilityStatus.UNSUPPORTED, CapabilityOwner.BINDER,
                 CapabilityTier.VENDOR_STATIC,
-                ".pm/out-r20/matrix.md:343 \"A [VT:68 \\\"extras A\\\"]\"", gate = false
+                ".pm/out-r20/matrix.md:343 \"A [VT:68 \\\"extras A\\\"]\""
             ),
             piece(
                 "clock", CapabilityStatus.VENDOR_STATIC, CapabilityOwner.TEXT,
                 CapabilityTier.VENDOR_STATIC,
-                "reverse/decoded/nothing/res/layout/status_bar.xml:11 \"policy.Clock\"", gate = false
+                "reverse/decoded/nothing/res/layout/status_bar.xml:11 \"policy.Clock\""
             )
         ),
         duo = listOf(
             piece(
                 "container", CapabilityStatus.PARTIAL, CapabilityOwner.VIEW, CapabilityTier.FIELD,
-                "$R37:27 \"351x55 vis=0\"", gate = false
+                "$R37:27 \"351x55 vis=0\""
             ),
             piece(
                 "battery", CapabilityStatus.PARTIAL, CapabilityOwner.VIEW, CapabilityTier.FIELD,
-                "$R37:39 \"55x40 vis=0\"", gate = false
+                "$R37:39 \"55x40 vis=0\""
             )
         )
     )
@@ -663,39 +628,39 @@ internal object CapabilityTable {
             piece(
                 "engine", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
                 "$R12:1320 \"family=none active=false\"; " +
-                    "$A174406:749 \"stage=2 · renderer=Rive · attached=true\"", gate = false
+                    "$A174406:749 \"stage=2 · renderer=Rive · attached=true\""
             ),
             piece(
                 "wifi", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:376 \"off F (iOS off)\"", gate = false
+                ".pm/out-r20/matrix.md:376 \"off F (iOS off)\""
             ),
             piece(
                 "cell", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:376 \"off F (iOS off)\"", gate = false
+                ".pm/out-r20/matrix.md:376 \"off F (iOS off)\""
             ),
             piece(
                 "label", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                "$R12:1337 \"unsupported family=aosp\"", gate = false
+                "$R12:1337 \"unsupported family=aosp\""
             ),
             piece(
                 "battery", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                "$R12:1336 \"unsupported family=aosp\"", gate = false
+                "$R12:1336 \"unsupported family=aosp\""
             ),
             piece(
                 "stacked", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:376 \"U F (placement gated)\"", gate = false
+                ".pm/out-r20/matrix.md:376 \"U F (placement gated)\""
             ),
             piece(
                 "order", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:376 \"U F\"", gate = false
+                ".pm/out-r20/matrix.md:376 \"U F\""
             ),
             piece(
                 "extras", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:376 \"U F\"", gate = false
+                ".pm/out-r20/matrix.md:376 \"U F\""
             ),
             piece(
                 "clock", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:376 \"U F\"", gate = false
+                ".pm/out-r20/matrix.md:376 \"U F\""
             )
         ),
         duo = listOf(
@@ -705,7 +670,7 @@ internal object CapabilityTable {
                     "$A093242:28 \"system_icons ... 393x74\"; " +
                     "$A105014:28 \"system_icons ... 30x63\"; " +
                     "$A090914:28 \"system_icons ... 107x55\"; " +
-                    "$A104835:28 \"system_icons ... 240x58\"", gate = false
+                    "$A104835:28 \"system_icons ... 240x58\""
             ),
             piece(
                 "battery", CapabilityStatus.PARTIAL, CapabilityOwner.VIEW, CapabilityTier.FIELD,
@@ -717,7 +682,6 @@ internal object CapabilityTable {
                     "$A090914:40 \"BatteryMeterView 19x33\"; " +
                     "$A104835:40 \"battery -> no such id\"; " +
                     "$A104835:264 \"ComposeView id=battery_meter_composable_view 73x34\"",
-                gate = false
             )
         )
     )
@@ -730,49 +694,49 @@ internal object CapabilityTable {
         ios = listOf(
             piece(
                 "engine", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                "$R35:737 \"family=none active=false\"", gate = false
+                "$R35:737 \"family=none active=false\""
             ),
             piece(
                 "wifi", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:440 \"off F (iOS off)\"", gate = false
+                ".pm/out-r20/matrix.md:440 \"off F (iOS off)\""
             ),
             piece(
                 "cell", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:440 \"off F (iOS off)\"", gate = false
+                ".pm/out-r20/matrix.md:440 \"off F (iOS off)\""
             ),
             piece(
                 "label", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:440 \"off F (iOS off)\"", gate = false
+                ".pm/out-r20/matrix.md:440 \"off F (iOS off)\""
             ),
             piece(
                 "battery", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:440 \"off F (iOS off)\"", gate = false
+                ".pm/out-r20/matrix.md:440 \"off F (iOS off)\""
             ),
             piece(
                 "stacked", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:440 \"U F (placement gated)\"", gate = false
+                ".pm/out-r20/matrix.md:440 \"U F (placement gated)\""
             ),
             piece(
                 "order", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:440 \"U F\"", gate = false
+                ".pm/out-r20/matrix.md:440 \"U F\""
             ),
             piece(
                 "extras", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:440 \"U F\"", gate = false
+                ".pm/out-r20/matrix.md:440 \"U F\""
             ),
             piece(
                 "clock", CapabilityStatus.UNSUPPORTED, CapabilityOwner.NONE, CapabilityTier.FIELD,
-                ".pm/out-r20/matrix.md:440 \"U F\"", gate = false
+                ".pm/out-r20/matrix.md:440 \"U F\""
             )
         ),
         duo = listOf(
             piece(
                 "container", CapabilityStatus.PARTIAL, CapabilityOwner.VIEW, CapabilityTier.FIELD,
-                "$R35:27 \"230x47 vis=0\"", gate = false
+                "$R35:27 \"230x47 vis=0\""
             ),
             piece(
                 "battery", CapabilityStatus.PARTIAL, CapabilityOwner.VIEW, CapabilityTier.FIELD,
-                "$R35:39 \"BatteryMeterView 24x47 vis=0\"", gate = false
+                "$R35:39 \"BatteryMeterView 24x47 vis=0\""
             )
         )
     )
@@ -792,8 +756,8 @@ internal object CapabilityTable {
 
     /**
      * Alias index: every table row's canonical id plus its declared aliases. OxygenOS carries its own
-     * brand spellings (`oneplus`/`oxygen`) so the fast path, [forFamily] and [legacyGate] resolve the
-     * same object for every spelling.
+     * brand spellings (`oneplus`/`oxygen`) so the fast path and [forFamily] resolve the same object for
+     * every spelling.
      */
     private val byAlias: Map<String, RomCapability> = buildMap {
         FAMILY_ORDER.map { families.getValue(it) }.forEach { capability ->
@@ -822,18 +786,6 @@ internal object CapabilityTable {
             .sortedBy { it.key }
             .associate { it.key to it.value.status.name }
 
-    /**
-     * The historical `IosV2Profile` answer for [id]/[piece] (frozen table data, retained for the MERGE
-     * deep-dead-code pass, not called by production). `type` has no table row of its own (it is a
-     * placement, not a drawn capability), so it is resolved from the same rule the old profile used:
-     * OxygenOS only. An unknown family or piece returns false; it never falls back to AOSP.
-     */
-    fun legacyGate(id: String, piece: String): Boolean {
-        val family = resolve(id) ?: return false
-        if (piece == "type") return family.family == OOS
-        return family.ios[piece]?.legacyGate ?: false
-    }
-
     private fun family(
         id: String,
         aliases: List<String>,
@@ -856,21 +808,15 @@ internal object CapabilityTable {
         owner: CapabilityOwner,
         tier: CapabilityTier,
         evidence: String,
-        gate: Boolean,
         classes: List<String> = emptyList(),
-        methods: List<String> = emptyList(),
-        ids: List<String> = emptyList(),
-        resources: List<String> = emptyList()
+        ids: List<String> = emptyList()
     ): CapabilityPiece = CapabilityPiece(
         id = id,
         status = status,
         owner = owner,
         tier = tier,
         evidence = evidence,
-        legacyGate = gate,
         classes = classes,
-        methods = methods,
-        ids = ids,
-        resources = resources
+        ids = ids
     )
 }

@@ -2760,13 +2760,6 @@ internal class DuoIconHost(
     /** Test seam: the v3 surface the row hide was applied for [name]. */
     internal fun birthRowSurfaceForTest(name: String): IosV3Surface? = birthRowSurfaces[name]
 
-    /** Test seam: the live extra element for [name], so a test can assert its identity is stable. */
-    internal fun extraElementForTest(name: String): DuoElement? =
-        extras.firstOrNull { it.name == name }?.element
-
-    /** Test seam: the same readiness decision [applyPanelMode] uses for one-ring continuity. */
-    internal fun targetExtraReadyForTest(name: String?): Boolean = targetExtraReady(name)
-
     /** Test seam: drives the same panel entry the SystemUI callback uses. */
     internal fun setPanelForTest(owner: String?, fraction: Float) {
         setPanelOwner(owner, fraction)
@@ -4693,14 +4686,6 @@ internal class DuoIconHost(
         return BoxOutcome.Failed(result)
     }
 
-    /** True only when the view is proven, or safely deferred/positionally named. Used for visibility. */
-    private fun proofKeepsStock(view: View): Boolean = try {
-        val result = BoxProofCollector.prove(view, mainParentOk(view), "main")
-        result.ok || result.pending || result.failure == BoxFailure.ALPHA0
-    } catch (_: Throwable) {
-        false
-    }
-
     /** Bounded post-layout validation for an attached element. Falls back to Canvas on a 0x0 box. */
     private fun verifyAttachedBox(candidate: DuoElement, target: ViewGroup, frame: Int) {
         if (element !== candidate) return
@@ -4805,19 +4790,6 @@ internal class DuoIconHost(
             // BUG-7 + finding 2: one detach line, remove, restore; never another Canvas.
             failCanvas(canvas, target, outcome, "ensureCanvasBox")
         }
-    }
-
-    /** Triggers the Canvas fallback for the main element when it has no drawable box. */
-    private fun ensureMainFallback() {
-        val candidate = element ?: return
-        if (candidate is DuoRiveView && candidate.isReady &&
-            candidate.ui.isAttachedToWindow && !candidate.ui.isShown
-        ) {
-            L.i("Duo box: main copy not shown - keeping the bound Rive instead of falling back")
-            return
-        }
-        val target = hideStrip ?: (host as? ViewGroup) ?: return
-        onElementFailed(candidate, target, boxFailure = true)
     }
 
     private fun createElement(root: View, stage: Int, part: DuoPart = DuoPart.ALL): DuoElement {

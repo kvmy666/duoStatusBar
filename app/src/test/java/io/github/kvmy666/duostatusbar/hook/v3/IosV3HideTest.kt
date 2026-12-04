@@ -176,7 +176,7 @@ class IosV3HideTest {
     fun `the two production sources never write the secure setting`() {
         for (rel in listOf(
             "app/src/main/java/io/github/kvmy666/duostatusbar/hook/v3/IosV3Hide.kt",
-            "app/src/main/java/io/github/kvmy666/duostatusbar/hook/v3/IosHideMatrix.kt"
+            "app/src/test/java/io/github/kvmy666/duostatusbar/hook/v3/IosHideMatrix.kt"
         )) {
             val source = locate(rel).readText(Charsets.UTF_8)
             assertFalse("$rel must never reference Settings.*", source.contains("Settings."))

@@ -19,7 +19,7 @@ internal object IosGuard {
      *
      * The drawing-ready parameter is the capability seam: a build without the engine refuses iOS
      * mode even when the saved setting says otherwise, and the tests can exercise both sides. This
-     * build ships the real v2 engine.
+     * build ships the real v3 engine.
      */
     fun active(
         iosMode: Boolean,

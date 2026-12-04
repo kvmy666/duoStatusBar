@@ -97,8 +97,8 @@ internal object IosGeometry {
         /**
          * The R9 large bolt box (67 x 92, centred, solid system ink, no outline). `BOLT_POINTS` is
          * generated from [IosDigits.BOLT_NORMALIZED] for the Rive parity test; the runtime renderer
-         * asks [IosDigits.largeBoltPath] instead. `BOLT_OUTLINE`/`BOLT_FILL` are kept as deprecated
-         * compile-time shims for that test and are not used by the renderer (R9 removes the white
+         * asks [IosDigits.largeBoltPath] instead. `BOLT_OUTLINE` is kept as a deprecated
+         * compile-time shim for that test and is not used by the renderer (R9 removes the white
          * fill + black outline).
          */
         val BOLT_POINTS: FloatArray = FloatArray(42).also { out ->
@@ -112,9 +112,6 @@ internal object IosGeometry {
 
         @Deprecated("R9: the bolt has no outline.")
         const val BOLT_OUTLINE = 0f
-
-        @Deprecated("R9: the bolt is solid system ink, not a static white fill.")
-        const val BOLT_FILL = 0xFFFFFFFF.toInt()
 
         /** Fill width for a 0..1 level, clipped by the body path. */
         fun fillWidth(level: Float): Float = BODY_W * level.coerceIn(0f, 1f)
@@ -587,7 +584,7 @@ internal object IosGeometry {
         const val CELL_DUAL_DRAW_SCALE = 0.836f
 
         /**
-         * R9-design.md §8: the V2 layout owns the real size, so the drawable transform stays identity.
+         * R9-design.md §8: the v3 layout owns the real size, so the drawable transform stays identity.
          * The existing HOST/preview [drawScale] defaults are deliberately unchanged.
          */
         const val V2_DRAW_SCALE = 1f

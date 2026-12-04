@@ -69,7 +69,8 @@ internal data class IosV3Metrics(
  * The order and ratios are the contract's (`.pm/out-r29/contract.md` §Rendering): battery ink = the
  * supplied `inkPx`, cell = `1.033 x`, the Wi-Fi glyph = `0.944 x`; a data-type label keeps the
  * historical V2 measurement instead ([IosGeometry.DataLabel.CAP_HEIGHT] / [IosGeometry.Battery.BODY_H]
- * = `0.714 x`, the `IosSlotLayout.kt:451-455` label ink) so it is not 32 % larger than V2. Every ink
+ * = `0.714 x`, the historical `IosSlotLayout.kt:451-455` label ink) so it is not 32 % larger than the
+ * historical V2 layout. Every ink
  * shares one centre line. The gaps are the measured [IosGeometry.Strip] ink gaps scaled by
  * `batteryBodyPx / Battery.BODY_H`, so a comfortable 63 px row / 44.4 px ink at 1272 keeps the
  * historical reference proportion (`IosSlotLayout.kt:60-71`, a historical measurement).
