@@ -97,7 +97,7 @@ class ModuleLoadGuidanceTest {
             context.getString(R.string.module_health_cause_not_scoped)
         )
         assertTrue(
-            context.getString(R.string.module_health_fix_not_scoped).contains("scope")
+            context.getString(R.string.module_health_fix_not_scoped).contains("System UI")
         )
     }
 

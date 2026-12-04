@@ -43,10 +43,9 @@ class PullTraceSettingTest {
             )
         }
 
-        compose.onNodeWithText("v3 pull trace (developer)").assertExists()
+        compose.onNodeWithText("Record layout frames").assertExists()
         compose.onNodeWithText(
-            "Records shade and Quick Settings frames for 5 minutes and includes them in reports. " +
-                "Off by default."
+            "Saves layout frames for reports. Off by default."
         ).assertExists()
 
         val toggle = compose.onNode(isToggleable())

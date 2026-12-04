@@ -16,12 +16,12 @@
     <string name="settings_percent_detail">Show the battery number in the ring.</string>
     <string name="settings_show_charging_bolt">Show charging bolt</string>
     <string name="settings_show_charging_bolt_detail">Shows a bolt while charging.</string>
-    <string name="settings_percent_height">Percentage height</string>
+    <string name="settings_percent_height">Number height</string>
     <string name="settings_percent_height_detail">Raise the number above a camera hole.</string>
     <string name="settings_size">Size</string>
-    <string name="settings_size_live">Size and position apply live when Apply changes live is on - no restart needed.</string>
+    <string name="settings_size_live">Applies at once when live apply is on.</string>
     <string name="settings_restart">Restart</string>
-    <string name="restart_safe_mode_warning">Restarting System UI counts as a crash in LSPosed. After 4 restarts per boot LSPosed switches the module to safe mode, so use this only when nothing else works.</string>
+    <string name="restart_safe_mode_warning">Restarting often can put LSPosed in safe mode.</string>
     <!-- Both restart routes failed; %1$s is the su/root reason (e.g. su path and errno). -->
     <string name="settings_restart_failed">Restart failed: %1$s.</string>
     <string name="settings_live_apply">Apply changes live</string>
@@ -97,7 +97,7 @@
     <string name="settings_long_press">Long press</string>
 
     <!-- Status bar icons (issue #4) -->
-    <string name="section_surfaces">Surfaces</string>
+    <string name="section_surfaces">Where Duo shows</string>
     <string name="settings_show_in_qs">Show in Quick Settings</string>
     <string name="settings_show_in_qs_detail">Off keeps the Quick Settings header as is.</string>
     <string name="settings_show_in_shade">Show in the notification panel</string>
@@ -107,7 +107,7 @@
     <string name="settings_hide_other_icons_detail">Show only the ring.</string>
     <string name="settings_stock_icons_detail">Choose which icons Duo hides.</string>
     <string name="settings_stock_icons_empty">Turn on Duo, then open the status bar.</string>
-    <string name="settings_show_wifi_glyph">Wi-Fi glyph</string>
+    <string name="settings_show_wifi_glyph">Wi-Fi icon</string>
     <string name="settings_show_wifi_glyph_detail">Draw the Wi-Fi symbol inside the ring.</string>
     <string name="settings_show_cell_dots">Cellular dots</string>
     <string name="settings_show_cell_dots_detail">Draw the cellular dots inside the ring.</string>
@@ -167,7 +167,7 @@
     <string name="settings_reboot">Reboot</string>
     <string name="settings_report_bug">Send a bug report</string>
     <string name="module_health_restart_title">Update installed</string>
-    <string name="module_health_restart_text">System UI still runs %1$s; restart System UI or reboot to load %2$s.</string>
+    <string name="module_health_restart_text">System UI runs %1$s. Restart it to load %2$s.</string>
     <string name="module_health_noreport_title">Duo is not responding</string>
     <string name="module_health_noreport_text">Restart your phone to fix it.</string>
     <string name="module_health_never_title">Duo is not running</string>
@@ -181,16 +181,16 @@
     <string name="module_health_open_lsposed">Open LSPosed</string>
     <string name="module_health_scope_hint">Turn on Duo and choose the status bar.</string>
     <string name="module_health_cause_lsposed_missing">LSPosed not detected</string>
-    <string name="module_health_fix_lsposed_missing">Install LSPosed (Zygisk) and reboot. If it is already installed, make its manager app visible to Duo.</string>
+    <string name="module_health_fix_lsposed_missing">Install LSPosed, or make its manager visible to Duo.</string>
     <string name="module_health_cause_not_enabled">Duo is not enabled in LSPosed</string>
-    <string name="module_health_fix_not_enabled">Enable Duo Status Bar in LSPosed, then restart System UI.</string>
+    <string name="module_health_fix_not_enabled">Turn on Duo in LSPosed, then restart System UI.</string>
     <string name="module_health_cause_not_scoped">System UI is not in Duo\'s scope</string>
-    <string name="module_health_fix_not_scoped">Add System UI to Duo\'s scope in LSPosed, then restart System UI.</string>
+    <string name="module_health_fix_not_scoped">Add System UI to Duo in LSPosed, then restart.</string>
     <string name="module_health_cause_scoped_not_loaded">LSPosed is set up but Duo did not load</string>
     <string name="module_health_fix_scoped_not_loaded">Restart System UI or reboot your phone.</string>
     <string name="module_health_cause_unknown_scope">Duo is not enabled, or System UI is not in its scope</string>
-    <string name="module_health_fix_unknown_scope">In LSPosed, enable Duo Status Bar and add System UI to its scope, then restart System UI.</string>
-    <string name="module_health_report_no_framework_logs">Root or Shizuku is not granted, so this report cannot read LSPosed or framework logs.</string>
+    <string name="module_health_fix_unknown_scope">Turn on Duo and select System UI, then restart.</string>
+    <string name="module_health_report_no_framework_logs">No root or Shizuku, so framework logs are missing.</string>
     <string name="module_health_contact">Contact on Telegram</string>
     <string name="module_health_contact_hint">Contact here if it still does not work.</string>
     <string name="module_health_export">Export my log</string>
@@ -207,9 +207,9 @@
     <string name="settings_licenses_detail">Kyant0 Backdrop / AndroidLiquidGlass, Apache 2.0</string>
     <string name="settings_licenses_close">Close</string>
     <!-- A test override pins the module to the simple drawing. -->
-    <string name="settings_override_title">A test override is on</string>
-    <string name="settings_override_message">Test override is on at level %1$d.</string>
-    <string name="settings_override_clear">Clear override</string>
+    <string name="settings_override_title">A test setting is on</string>
+    <string name="settings_override_message">Test setting is on at level %1$d.</string>
+    <string name="settings_override_clear">Clear test setting</string>
     <string name="settings_override_clearing">Clearing…</string>
     <string name="settings_override_failed">Clear it manually with: %1$s.</string>
     <string name="settings_override_command">Command: %1$s</string>
@@ -267,7 +267,7 @@
     <string name="home_setup_step_2">2. Select System UI for Duo.</string>
     <string name="home_setup_step_3">3. Reboot the phone.</string>
     <string name="home_disabled_hint">Turn Duo on in Settings.</string>
-    <string name="home_update_hint">Update installed. Restart System UI or reboot to load %1$s.</string>
+    <string name="home_update_hint">New version installed. Restart System UI to load it.</string>
     <string name="home_live_preview">Live preview controls</string>
     <string name="home_live_preview_detail">Try battery, signal and mode changes.</string>
     <string name="home_live_preview_note">Simulations never change your settings.</string>
@@ -290,7 +290,7 @@
     <string name="engine_title">Drawing</string>
     <string name="engine_current">Using %1$s</string>
     <string name="engine_auto_note">Try Compatible if the ring freezes.</string>
-    <string name="engine_fallback">Last fallback: %1$s</string>
+    <string name="engine_fallback">Last backup drawing: %1$s</string>
     <string name="engine_mode">Mode</string>
     <string name="engine_mode_detail">Choose how the ring is drawn.</string>
     <string name="engine_auto">Automatic</string>
@@ -304,7 +304,7 @@
     <string name="report_label">Label</string>
     <string name="report_describe">Describe the problem</string>
     <string name="report_telegram_username">Telegram username (optional)</string>
-    <string name="report_telegram_hint">Add it to let the developer reach you.</string>
+    <string name="report_telegram_hint">Add it so we can reply.</string>
     <string name="report_collecting">Collecting device data and logs…</string>
     <string name="report_sent">Sent, keep the ticket number.</string>
     <string name="report_failed">Report saved but upload failed.</string>
@@ -317,8 +317,8 @@
     <string name="report_copy_ticket">Copy ticket number</string>
     <string name="report_ticket_copied">Ticket number copied</string>
     <string name="report_share_public">Share public update (no username)</string>
-    <string name="report_contact_developer">Contact developer</string>
-    <string name="report_follow_telegram">Follow the complaint on Telegram</string>
+    <string name="report_contact_developer">Contact us</string>
+    <string name="report_follow_telegram">Follow the report on Telegram</string>
     <string name="report_create_another">Create another report</string>
     <string name="report_share_chooser">Share public update</string>
     <!-- Preview -->
@@ -336,24 +336,24 @@
     <string name="preview_network">Network %1$s</string>
 
     <!-- iOS 27 status bar -->
-    <string name="section_ios">iOS 27 status bar</string>
-    <string name="settings_ios_mode">iOS 27 status bar</string>
+    <string name="section_ios">iOS status bar</string>
+    <string name="settings_ios_mode">iOS status bar</string>
     <string name="settings_ios_mode_detail">Uses iOS icons instead of the ring.</string>
     <string name="settings_ios_unsupported">Not available on this UI</string>
     <string name="settings_ios_unsupported_detail">iOS mode is not supported on %1$s yet.</string>
-    <string name="settings_ios_icons">Icon tuning</string>
+    <string name="settings_ios_icons">Icon size and position</string>
     <string name="settings_ios_icons_detail">Move or resize each icon.</string>
-    <string name="settings_ios_offset">Horizontal offset</string>
-    <string name="settings_ios_scale">Scale</string>
+    <string name="settings_ios_offset">Left or right</string>
+    <string name="settings_ios_scale">Size</string>
     <string name="ios_icon_battery">Battery</string>
     <string name="ios_icon_wifi">Wi-Fi</string>
     <string name="ios_icon_cell">Cellular</string>
     <string name="settings_ios_percent_inside">Percentage inside battery</string>
     <string name="settings_ios_percent_inside_detail">Puts the battery number inside the icon.</string>
     <string name="settings_ios_hide_extras">Hide extra icons</string>
-    <string name="settings_ios_hide_extras_detail">Hides Wi-Fi 6 badge and data arrows</string>
+    <string name="settings_ios_hide_extras_detail">Hides Wi-Fi 6 badge and data arrows.</string>
     <string name="settings_ios_piece_unsupported">Not available on this UI: %1$s</string>
-    <string name="settings_ios_piece_engine">Engine</string>
+    <string name="settings_ios_piece_engine">Drawing</string>
     <string name="settings_ios_piece_battery">Battery</string>
     <string name="settings_ios_piece_wifi">Wi-Fi</string>
     <string name="settings_ios_piece_cell">Cellular</string>
@@ -363,54 +363,54 @@
     <string name="settings_ios_piece_order">Icon order</string>
     <string name="settings_ios_piece_clock">Clock</string>
     <!-- iOS v3 block layout and per-surface live preview -->
-    <string name="settings_ios_v3_layout">Layout mode</string>
+    <string name="settings_ios_v3_layout">Layout</string>
     <string name="settings_ios_v3_mode">Mode</string>
-    <string name="settings_ios_v3_mode_detail">Simple draws battery, Wi-Fi and signal as one block. Advanced positions each piece.</string>
+    <string name="settings_ios_v3_mode_detail">Simple keeps one row. Advanced moves each icon.</string>
     <string name="settings_ios_v3_simple">Simple</string>
     <string name="settings_ios_v3_advanced">Advanced</string>
     <string name="settings_ios_v3_open_preview">Open live preview</string>
-    <string name="settings_ios_v3_open_preview_detail">Drag the block on a preview of each surface. Changes apply immediately.</string>
-    <string name="settings_ios_v3_legacy_note">These sliders tune the current iOS engine until the new layout replaces it.</string>
-    <string name="settings_ios_v3_beta">iOS v3 (beta)</string>
-    <string name="settings_ios_v3_beta_detail">Turns on the new iOS layout on this UI before it is reported as supported.</string>
+    <string name="settings_ios_v3_open_preview_detail">Drag the bar. Changes apply at once.</string>
+    <string name="settings_ios_v3_legacy_note">These sliders tune the current layout.</string>
+    <string name="settings_ios_v3_beta">New iOS layout</string>
+    <string name="settings_ios_v3_beta_detail">Try the new layout on this UI.</string>
     <string name="ios_v3_preview_title">iOS layout preview</string>
-    <string name="ios_v3_preview_detail">X and Y are offsets in dp from the recommended position. Changes apply immediately.</string>
+    <string name="ios_v3_preview_detail">Drag the bar. Changes apply at once.</string>
     <string name="ios_v3_back">Back</string>
     <string name="ios_v3_surface_home">Home</string>
     <string name="ios_v3_surface_keyguard">Lock screen</string>
     <string name="ios_v3_surface_shade">Shade</string>
     <string name="ios_v3_surface_qs">Quick Settings</string>
-    <string name="ios_v3_block_placement">Block placement</string>
-    <string name="ios_v3_piece_placement">Piece placement</string>
+    <string name="ios_v3_block_placement">Bar placement</string>
+    <string name="ios_v3_piece_placement">Icon placement</string>
     <string name="ios_v3_axis_x">X</string>
     <string name="ios_v3_axis_y">Y</string>
-    <string name="ios_v3_value_dp">%1$s: %2$+d dp</string>
-    <string name="ios_v3_block_size">Block size</string>
-    <string name="ios_v3_piece_size">Piece size</string>
+    <string name="ios_v3_value_dp">%1$s: %2$+d</string>
+    <string name="ios_v3_block_size">Bar size</string>
+    <string name="ios_v3_piece_size">Icon size</string>
     <string name="ios_v3_piece_cell">Signal</string>
     <string name="ios_v3_piece_wifi">Wi-Fi</string>
     <string name="ios_v3_piece_battery">Battery</string>
     <string name="ios_v3_recommended">Recommended here</string>
     <string name="ios_v3_back_to_recommended">Back to recommended</string>
-    <string name="ios_v3_gap_value">%1$s - %2$s: %3$.1f dp</string>
-    <string name="ios_v3_gap_measured">%1$s - %2$s: measured on device</string>
-    <string name="ios_v3_background_placeholder">Screenshot placeholder</string>
-    <string name="ios_v3_background_placeholder_detail">Owner screenshot pending</string>
-    <string name="ios_v3_drag_hint">Drag the block or use the sliders. Changes apply immediately.</string>
-    <string name="ios_v3_drag_block">Drag block</string>
-    <string name="ios_v3_shade_locked">On this phone the shade and Quick Settings share one header - use the Quick Settings controls</string>
+    <string name="ios_v3_gap_value">%1$s - %2$s: %3$.1f</string>
+    <string name="ios_v3_gap_measured">%1$s - %2$s: measured here</string>
+    <string name="ios_v3_background_placeholder">Screen preview</string>
+    <string name="ios_v3_background_placeholder_detail">Example screen</string>
+    <string name="ios_v3_drag_hint">Drag the bar or use the sliders.</string>
+    <string name="ios_v3_drag_block">Drag bar</string>
+    <string name="ios_v3_shade_locked">Shade uses the Quick Settings header here.</string>
 
     <!-- Automatic problem reports (on by default; opt-out) -->
     <string name="consent_title">Help fix bugs</string>
-    <string name="consent_question">Help fix bugs: allow Duo Status Bar to collect diagnostic logs and send them automatically when a problem is detected?</string>
+    <string name="consent_question">Allow Duo to collect and send logs when problems occur?</string>
     <string name="consent_yes">Yes (Recommended)</string>
     <string name="consent_no">No</string>
     <!-- Whole seconds left before the No button unlocks, shown inside the button. -->
     <string name="consent_no_countdown">No (%1$d)</string>
     <string name="settings_auto_report">Automatic problem reports</string>
-    <string name="settings_auto_report_detail">On by default. Turn off at any time to stop automatic reports.</string>
-    <string name="settings_v3_pull_trace">v3 pull trace (developer)</string>
-    <string name="settings_v3_pull_trace_detail">Records shade and Quick Settings frames for 5 minutes and includes them in reports. Off by default.</string>
+    <string name="settings_auto_report_detail">On by default. Turn off to stop reports.</string>
+    <string name="settings_v3_pull_trace">Record layout frames</string>
+    <string name="settings_v3_pull_trace_detail">Saves layout frames for reports. Off by default.</string>
 
     <!-- SIM &amp; signal -->
     <string name="section_sim">SIM &amp; signal</string>

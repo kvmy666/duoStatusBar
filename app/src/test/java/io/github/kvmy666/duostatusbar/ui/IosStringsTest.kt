@@ -112,13 +112,13 @@ class IosStringsTest {
         v3Ids.forEach { id ->
             assertTrue("string resource $id is blank", context.getString(id).isNotBlank())
         }
-        assertEquals("X: +12 dp", context.getString(R.string.ios_v3_value_dp, "X", 12))
+        assertEquals("X: +12", context.getString(R.string.ios_v3_value_dp, "X", 12))
         assertEquals(
-            "Signal - Wi-Fi: 6.0 dp",
+            "Signal - Wi-Fi: 6.0",
             context.getString(R.string.ios_v3_gap_value, "Signal", "Wi-Fi", 6f)
         )
         assertEquals(
-            "Signal - Wi-Fi: measured on device",
+            "Signal - Wi-Fi: measured here",
             context.getString(R.string.ios_v3_gap_measured, "Signal", "Wi-Fi")
         )
     }
