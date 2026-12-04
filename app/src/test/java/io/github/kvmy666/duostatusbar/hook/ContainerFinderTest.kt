@@ -397,7 +397,10 @@ class ContainerFinderTest {
     }
 
     @Test
-    fun `findShadeBattery prefers the vivo QS battery over batteryRemainingIcon`() {
+    fun `findShadeBattery uses the profile shadeBatteryId before the fallback list in 2_0_2`() {
+        // R34/B2: the vivo QS `shadeBatteryIds` forward-probe was added after 2.0.2 by `7f4e2f4`
+        // (ledger §3 #66, DROP). The restored finder tries `shadeBatteryId` first, so the generic
+        // `batteryRemainingIcon` wins over the unchecked profile list.
         val ids = FakeIds()
         val profile = rom.copy(
             shadeBatteryId = "batteryRemainingIcon",
@@ -409,7 +412,7 @@ class ContainerFinderTest {
         area.addView(generic)
         area.addView(vivo)
 
-        assertSame(vivo, finder(profile).findShadeBattery(area, ids::resolve))
+        assertSame(generic, finder(profile).findShadeBattery(area, ids::resolve))
     }
 
     @Test
@@ -526,71 +529,12 @@ class ContainerFinderTest {
         assertSame(cluster, finder().findVisibleShadeArea(window, ids::resolve))
     }
 
-    /**
-     * Android 17 AOSP leaves `system_icons` as a GONE stub and draws the cluster with Compose. When the
-     * stub is GONE and a Compose cluster exists, the host must not fall back to the stub's visible
-     * parent: the Compose path is the only one that draws and hides the real cluster.
+    /*
+     * R34/B2: the structural Compose-cluster finder tests were removed with the post-2.0.2 route.
+     * `8d3bc17` ("attach and hide the AOSP Compose icon cluster") and `7f4e2f4`/`8b99c5e` are DROP per
+     * the ledger (§3 #59/#66/#114); 2.0.2 skips a GONE `system_icons` and uses the role/anchor fallback,
+     * which `a gone strip is skipped` above already pins.
      */
-    @Test
-    fun `a gone strip stub with a Compose icon cluster takes the Compose path`() {
-        val ids = FakeIds()
-        val root = FrameLayout(context)
-        val parent = FrameLayout(context)
-        val stub = LinearLayout(context).apply {
-            id = ids.id("system_icons")
-            visibility = View.GONE
-        }
-        parent.addView(stub)
-        // The old fallbacks still see a real icon/battery pair under the visible parent.
-        parent.addView(FakeStatusIconContainer(context))
-        parent.addView(FakeBatteryMeterView(context))
-        val endSide = FrameLayout(context).apply { id = ids.id("status_bar_end_side_content") }
-        val compose = ComposeView(context)
-        endSide.addView(compose)
-        parent.addView(endSide)
-        root.addView(parent)
-
-        assertNull(finder().findStatusIconsHost(root, ids::resolve))
-        assertSame(compose, finder().findComposeIconView(root, ids::resolve))
-    }
-
-    /** Without a Compose cluster the GONE stub is skipped and the old role fallback still attaches. */
-    @Test
-    fun `a gone strip stub without a Compose cluster keeps the old fallback`() {
-        val ids = FakeIds()
-        val root = FrameLayout(context)
-        val parent = FrameLayout(context)
-        val stub = LinearLayout(context).apply {
-            id = ids.id("system_icons")
-            visibility = View.GONE
-        }
-        parent.addView(stub)
-        parent.addView(FakeStatusIconContainer(context))
-        parent.addView(FakeBatteryMeterView(context))
-        root.addView(parent)
-
-        assertSame(parent, finder().findStatusIconsHost(root, ids::resolve))
-    }
-
-    /**
-     * The `SingleBindableStatusBarComposeIconView` is the measured Android 17 cluster name. It is found
-     * even when the end-side ids do not resolve; a plain `ComposeView` is not, so a centre clock that is
-     * Compose is never mistaken for the cluster.
-     */
-    @Test
-    fun `a status bar compose icon view is found without end side ids`() {
-        val ids = FakeIds()
-        val root = FrameLayout(context)
-        val wrapper = FrameLayout(context)
-        val cluster = SingleBindableStatusBarComposeIconView(context)
-        wrapper.addView(cluster)
-        root.addView(wrapper)
-
-        assertSame(cluster, finder().findComposeIconView(root, ids::resolve))
-
-        val generic = FrameLayout(context).apply { addView(ComposeView(context)) }
-        assertNull(finder().findComposeIconView(generic, ids::resolve))
-    }
 
     /** A vendor container that rejects foreign children; only the standard ancestor is usable. */
     private class CustomContainer(context: Context) : ViewGroup(context) {

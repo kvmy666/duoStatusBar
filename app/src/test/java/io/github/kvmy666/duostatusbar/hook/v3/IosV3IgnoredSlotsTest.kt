@@ -196,6 +196,89 @@ class IosV3IgnoredSlotsTest {
         var mSlot: String? = null
     }
 
+    /** A getter that throws once must not escape [IosV3IgnoredSlots.readSlot]. */
+    private class ThrowingSlotView(context: Context) : View(context) {
+        @Suppress("unused")
+        fun getSlot(): String = throw IllegalStateException("slot boom")
+    }
+
+    // A2/A1 proof: every reflection lookup is cached per Class, positive and negative, so after one
+    // warm read a hot row walk makes no further `declaredFields`/`declaredMethods` reads and never
+    // creates a NoSuch*Exception.
+    @Test
+    fun `readSlot reflection is cached per class after the first call`() {
+        IosV3IgnoredSlots.resetReflectionCacheForTest()
+
+        val getSlot = IgnoredWifiView(context)
+        assertEquals("wifi", IosV3IgnoredSlots.readSlot(getSlot))
+        val afterGetSlot = IosV3IgnoredSlots.reflectionScanCountForTest()
+        assertTrue("the first read must resolve the class shape", afterGetSlot > 0)
+        repeat(50) { assertEquals("wifi", IosV3IgnoredSlots.readSlot(getSlot)) }
+        assertEquals(
+            "a warm getSlot view must not scan again",
+            afterGetSlot,
+            IosV3IgnoredSlots.reflectionScanCountForTest()
+        )
+
+        val mSlot = FieldSlotView(context).apply { this.mSlot = "mobile" }
+        assertEquals("mobile", IosV3IgnoredSlots.readSlot(mSlot))
+        val afterMSlot = IosV3IgnoredSlots.reflectionScanCountForTest()
+        assertTrue("the first field read must resolve the class shape", afterMSlot > afterGetSlot)
+        repeat(50) { assertEquals("mobile", IosV3IgnoredSlots.readSlot(mSlot)) }
+        assertEquals(
+            "a warm mSlot view must not scan again",
+            afterMSlot,
+            IosV3IgnoredSlots.reflectionScanCountForTest()
+        )
+
+        val plain = View(context)
+        assertEquals(null, IosV3IgnoredSlots.readSlot(plain))
+        val afterPlain = IosV3IgnoredSlots.reflectionScanCountForTest()
+        repeat(50) { assertEquals(null, IosV3IgnoredSlots.readSlot(plain)) }
+        assertEquals(
+            "a cached negative must not scan again",
+            afterPlain,
+            IosV3IgnoredSlots.reflectionScanCountForTest()
+        )
+
+        val throwing = ThrowingSlotView(context)
+        assertEquals(null, IosV3IgnoredSlots.readSlot(throwing))
+        val afterThrowing = IosV3IgnoredSlots.reflectionScanCountForTest()
+        repeat(50) { assertEquals(null, IosV3IgnoredSlots.readSlot(throwing)) }
+        assertEquals(
+            "an exception on invoke must not force a rescan",
+            afterThrowing,
+            IosV3IgnoredSlots.reflectionScanCountForTest()
+        )
+    }
+
+    // `supports()` used to run seven uncached scans per call from every row-walk step.
+    @Test
+    fun `supports reflection is cached per container class`() {
+        IosV3IgnoredSlots.resetReflectionCacheForTest()
+
+        val container = IgnoringStatusIconContainer(context)
+        assertTrue(IosV3IgnoredSlots.supports(container))
+        val warm = IosV3IgnoredSlots.reflectionScanCountForTest()
+        assertTrue("the first probe must resolve the class shape", warm > 0)
+        repeat(50) { assertTrue(IosV3IgnoredSlots.supports(container)) }
+        assertEquals(
+            "a warm supported container must not scan again",
+            warm,
+            IosV3IgnoredSlots.reflectionScanCountForTest()
+        )
+
+        val plain = LinearLayout(context)
+        assertFalse(IosV3IgnoredSlots.supports(plain))
+        val afterPlain = IosV3IgnoredSlots.reflectionScanCountForTest()
+        repeat(50) { assertFalse(IosV3IgnoredSlots.supports(plain)) }
+        assertEquals(
+            "a cached unsupported container must not scan again",
+            afterPlain,
+            IosV3IgnoredSlots.reflectionScanCountForTest()
+        )
+    }
+
     // R31i: the row container must be found while the row is INVISIBLE/alpha 0 and its leaves are
     // GONE/0x0, because the host is created before the header is shown.
     @Test

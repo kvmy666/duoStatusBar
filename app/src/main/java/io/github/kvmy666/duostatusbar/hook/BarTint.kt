@@ -12,8 +12,11 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import io.github.kvmy666.duostatusbar.L
+import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /** One tint callback exactly as it arrived: the hooked method and the values it carried. */
 internal data class TintObservation(
@@ -97,6 +100,9 @@ internal object BarTint {
     private val surfaceRoots: MutableSet<View> =
         Collections.synchronizedSet(Collections.newSetFromMap(surfaceRootStore))
 
+    /** R34 A2: how many times [readSurfaceTint] walked a root (test seam). */
+    private val surfaceReads = AtomicInteger()
+
     /**
      * R27: per-owner commit facts. Weak keys for the same reason as [surfaces]: a detached bar tree must
      * not be kept alive by diagnostics. The observation is the last one delivered, so a settle commit
@@ -119,6 +125,17 @@ internal object BarTint {
             null
         }
     }
+
+    /**
+     * `getIconColor` is looked up once per concrete view class and cached, including the negative
+     * result: `reseedRegisteredSurfaces` -> `readSurfaceTint` -> `iconColor` runs for every surface on
+     * every reseed, and a fresh `getDeclaredMethod` per superclass made each miss a thrown
+     * `NoSuchMethodException` (27% of the phone's pull trace). Class keys never retain a view.
+     */
+    private class IconColorLookup(val method: Method?)
+
+    private val iconColorLookups = ConcurrentHashMap<Class<*>, IconColorLookup>()
+    private val iconColorScans = AtomicInteger()
 
     private class TintRecord {
         /** The last callback delivered, kept for a settle commit that has no callback of its own. */
@@ -230,6 +247,8 @@ internal object BarTint {
         synchronized(surfaces) { surfaces.clear() }
         synchronized(surfaceRoots) { surfaceRoots.clear() }
         synchronized(recordMap) { recordMap.clear() }
+        surfaceReads.set(0)
+        resetIconColorCacheForTest()
         settledListener = null
         try {
             settleHandler?.removeCallbacks(settleRunnable)
@@ -336,7 +355,13 @@ internal object BarTint {
         commit(record, read, now)
     }
 
-    /** R27-A1: force-seeds every registered surface (a panel edge can change the shade/QS tint). */
+    /**
+     * R27-A1: force-seeds every registered surface (a panel edge can change the shade/QS tint).
+     *
+     * R34 A2: a real panel edge is the only caller, and the frequency is bounded by the DuoHook
+     * edge check, so the read is always repeated. Skipping on a cached key froze a stale tint when
+     * the vendor changed the stock icon colour without a commit the key could see.
+     */
     internal fun reseedRegisteredSurfaces() {
         val roots = synchronized(surfaceRoots) { surfaceRoots.toList() }
         for (root in roots) seedSurface(root, force = true)
@@ -370,6 +395,7 @@ internal object BarTint {
      * strip carries no readable tint and the caller keeps the day/night fallback.
      */
     internal fun readSurfaceTint(root: View): Int {
+        surfaceReads.incrementAndGet()
         val readable = ArrayList<Int>(4)
         val stack = ArrayDeque<Pair<View, Int>>()
         stack.addLast(root to 0)
@@ -419,24 +445,42 @@ internal object BarTint {
 
     /** `StatusBarIconView.getIconColor()` (or any view's same-named getter), by reflection. */
     private fun iconColor(view: View): Int? {
-        var type: Class<*>? = view.javaClass
-        while (type != null && type != View::class.java) {
-            try {
-                val method = type.getDeclaredMethod("getIconColor")
-                if (method.parameterCount == 0 &&
-                    method.returnType == Int::class.javaPrimitiveType
-                ) {
-                    method.isAccessible = true
-                    return method.invoke(view) as? Int
-                }
-            } catch (_: NoSuchMethodException) {
-                // Try the superclass.
-            } catch (_: Throwable) {
-                return null
-            }
-            type = type.superclass
+        val lookup = iconColorLookups.computeIfAbsent(view.javaClass) { buildIconColorLookup(it) }
+        val method = lookup.method ?: return null
+        return try {
+            method.invoke(view) as? Int
+        } catch (_: Throwable) {
+            null
         }
-        return null
+    }
+
+    /**
+     * Walks the class hierarchy once for a concrete class and scans each level's `declaredMethods`
+     * (never `getDeclaredMethod`, so a missing getter cannot throw). The negative is cached too.
+     */
+    private fun buildIconColorLookup(type: Class<*>): IconColorLookup {
+        var current: Class<*>? = type
+        while (current != null && current != View::class.java) {
+            iconColorScans.incrementAndGet()
+            val methods = try {
+                current.declaredMethods
+            } catch (_: Throwable) {
+                emptyArray()
+            }
+            for (method in methods) {
+                if (method.name != "getIconColor" || method.parameterCount != 0) continue
+                if (method.returnType != Int::class.javaPrimitiveType) continue
+                val accessible = try {
+                    method.isAccessible = true
+                    method
+                } catch (_: Throwable) {
+                    null
+                }
+                return IconColorLookup(accessible)
+            }
+            current = current.superclass
+        }
+        return IconColorLookup(null)
     }
 
     private fun tintListColor(list: ColorStateList?): Int? {
@@ -639,6 +683,23 @@ internal object BarTint {
 
     /** Test seam: true when the surface capture uses weak keys, so it cannot leak a bar tree. */
     internal fun isWeakForTest(): Boolean = WeakHashMap::class.java.isInstance(surfaceStore)
+
+    /** Test seam: clears the per-class `getIconColor` cache and resets its scan counter. */
+    internal fun resetIconColorCacheForTest() {
+        iconColorLookups.clear()
+        iconColorScans.set(0)
+    }
+
+    /** Test seam: how many `declaredMethods` arrays the icon-colour lookup has read. */
+    internal fun iconColorScanCountForTest(): Int = iconColorScans.get()
+
+    /** Test seam: how many root tint reads have run (forced reseeds skip an unchanged root). */
+    internal fun surfaceReadCountForTest(): Int = surfaceReads.get()
+
+    /** Test seam: resets the surface-read counter without clearing the seed state. */
+    internal fun resetSurfaceReadCountForTest() {
+        surfaceReads.set(0)
+    }
 
     /** Test seam: the number of live surface entries (a weak map drops a collected key on access). */
     internal fun surfaceCountForTest(): Int = synchronized(surfaces) { surfaces.size }

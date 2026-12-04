@@ -1,5 +1,6 @@
 package io.github.kvmy666.duostatusbar.hook.v3
 
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import io.github.kvmy666.duostatusbar.L
@@ -7,6 +8,7 @@ import io.github.kvmy666.duostatusbar.hook.LogOnce
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * How a piece is hidden. [BLACKLIST] never touches a view; it is the in-memory complement only.
@@ -490,6 +492,28 @@ internal class IosV3ViewHider(
     private val rowStates: MutableMap<ViewGroup, RowIgnoreState> =
         Collections.synchronizedMap(WeakHashMap<ViewGroup, RowIgnoreState>())
 
+    /**
+     * R34 A3: a row's own scan (up to [ROW_SCAN_LIMIT] nodes, each with a `readSlot` reflection call)
+     * is cached per row. The cheap steady-state check reads only the cached leaf views' visibility;
+     * only a row/container identity, child-count, birth-generation or age change rescans, and a cached
+     * leaf that left the row also forces a rescan.
+     */
+    private class RowLeaf(val view: View, val slot: String)
+
+    private class RowScan(
+        val container: ViewGroup?,
+        val rowChildCount: Int,
+        val containerChildCount: Int,
+        val leaves: List<RowLeaf>,
+        val generation: Long,
+        val atMs: Long
+    )
+
+    private val rowScans: MutableMap<ViewGroup, RowScan> =
+        Collections.synchronizedMap(WeakHashMap<ViewGroup, RowScan>())
+    private val rowScanCount = AtomicInteger()
+    private val rowReflectionCount = AtomicInteger()
+
     @Volatile
     private var reassertCount: Int = 0
 
@@ -727,9 +751,12 @@ internal class IosV3ViewHider(
         val container = state.container.takeIf {
             isUnder(it, row) && IosV3IgnoredSlots.supports(it)
         } ?: return false
+        // R34 A3 fix 2: always re-read the live ignore list. A vendor can clear it on the same
+        // container, and a cached copy would then keep this row marked current while the stock icons
+        // are visible again.
         val ignored = IosV3IgnoredSlots.readIgnored(container) ?: return false
         if (!ROW_SLOTS.all { it in ignored }) return false
-        return !hasVisibleRowLeaves(row)
+        return !hasVisibleRowLeaves(row, container)
     }
 
     /**
@@ -771,8 +798,9 @@ internal class IosV3ViewHider(
             IosV3IgnoredSlots.Result(false, emptyList(), "apply_threw", "view")
         }
         // The leaves are GONE only while they are actually visible; a hidden row has nothing to hide and
-        // the ignore list alone gets applied at birth.
-        val hidden = hideVisibleRowLeaves(row)
+        // the ignore list alone gets applied at birth. The scan is shared with the current-check path.
+        val scan = rowScanFor(row, container)
+        val hidden = hideVisibleRowLeaves(row, scan)
         val ignored = IosV3IgnoredSlots.readIgnored(container)
         val listed = ignored != null && ROW_SLOTS.all { it in ignored }
         val applied = result.applied && listed
@@ -824,66 +852,109 @@ internal class IosV3ViewHider(
     }
 
     /** True when a `wifi`/`mobile` leaf under [row] is still visible (a vendor reset to answer). */
-    private fun hasVisibleRowLeaves(row: ViewGroup): Boolean {
-        val pending = ArrayDeque<View>()
-        val seen = Collections.newSetFromMap(IdentityHashMap<View, Boolean>())
-        pending.add(row)
-        var inspected = 0
-        while (pending.isNotEmpty() && inspected < ROW_SCAN_LIMIT) {
-            val view = pending.removeLast()
-            if (!seen.add(view)) continue
-            inspected++
-            if (view !== row) {
-                val slot = IosV3IgnoredSlots.readSlot(view)
-                if ((slot == "wifi" || slot == "mobile") &&
-                    !IosV3HideRouter.isAirplaneNode(view) &&
-                    view.width > 0 && view.height > 0 &&
-                    visibleInRow(view, row)
-                ) {
-                    return true
-                }
-            }
-            if (view is ViewGroup) {
-                for (index in 0 until view.childCount) pending.add(view.getChildAt(index))
-            }
-        }
-        return false
+    private fun hasVisibleRowLeaves(row: ViewGroup, container: ViewGroup?): Boolean {
+        val scan = rowScanFor(row, container)
+        return scan.leaves.any { leafVisible(it.view, row) }
     }
 
     /** Makes every currently visible `wifi`/`mobile` leaf under [row] GONE, tracking its original state. */
-    private fun hideVisibleRowLeaves(row: ViewGroup): List<View> {
+    private fun hideVisibleRowLeaves(row: ViewGroup, scan: RowScan): List<View> {
         val hidden = ArrayList<View>()
-        val pending = ArrayDeque<View>()
-        val seen = Collections.newSetFromMap(IdentityHashMap<View, Boolean>())
-        pending.add(row)
-        var inspected = 0
-        while (pending.isNotEmpty() && inspected < ROW_SCAN_LIMIT) {
-            val view = pending.removeLast()
-            if (!seen.add(view)) continue
-            inspected++
-            if (view !== row) {
-                val slot = IosV3IgnoredSlots.readSlot(view)
-                if ((slot == "wifi" || slot == "mobile") &&
-                    !IosV3HideRouter.isAirplaneNode(view) &&
-                    view.width > 0 && view.height > 0 &&
-                    visibleInRow(view, row)
-                ) {
-                    val tracked = synchronized(originals) { originals.containsKey(view) }
-                    if (tracked || view.visibility == View.VISIBLE) {
-                        synchronized(originals) {
-                            if (!originals.containsKey(view)) originals[view] = view.visibility
-                        }
-                        view.visibility = View.GONE
-                        hidden += view
-                    }
+        for (leaf in scan.leaves) {
+            val view = leaf.view
+            if (!leafVisible(view, row)) continue
+            val tracked = synchronized(originals) { originals.containsKey(view) }
+            if (tracked || view.visibility == View.VISIBLE) {
+                synchronized(originals) {
+                    if (!originals.containsKey(view)) originals[view] = view.visibility
                 }
-            }
-            if (view is ViewGroup) {
-                for (index in 0 until view.childCount) pending.add(view.getChildAt(index))
+                view.visibility = View.GONE
+                hidden += view
             }
         }
         return hidden
     }
+
+    /**
+     * Returns [row]'s cached scan, rescanning when the row/container identity or child count changed,
+     * a birth was recorded, the scan aged past [ROW_SCAN_TTL_MS], or a cached leaf no longer lives
+     * under [row]. The scan records every `wifi`/`mobile` leaf with its slot so later checks need no
+     * reflection and no tree walk.
+     */
+    private fun rowScanFor(row: ViewGroup, container: ViewGroup?): RowScan {
+        val cached = synchronized(rowScans) {
+            // The scan no longer holds its row key, so drop other rows that have detached.
+            val stale = rowScans.entries.iterator()
+            while (stale.hasNext()) {
+                val entry = stale.next()
+                if (entry.key !== row && !entry.key.isAttachedToWindow) stale.remove()
+            }
+            rowScans[row]
+        }
+        val containerCount = container?.childCount ?: -1
+        if (cached != null && cached.container === container &&
+            cached.rowChildCount == row.childCount &&
+            cached.containerChildCount == containerCount &&
+            cached.generation == IosV3Status.rowGeneration &&
+            SystemClock.uptimeMillis() - cached.atMs <= ROW_SCAN_TTL_MS &&
+            cached.leaves.all { leafUnder(it.view, row) }
+        ) {
+            return cached
+        }
+        val scan = scanRow(row, container)
+        synchronized(rowScans) { rowScans[row] = scan }
+        return scan
+    }
+
+    /** Bounded parent-chain check: a cached leaf replaced by the vendor must force a rescan. */
+    private fun leafUnder(leaf: View, row: ViewGroup): Boolean {
+        var node: View? = leaf
+        var steps = 0
+        while (node != null && steps < ROW_LEAF_PARENT_LIMIT) {
+            if (node === row) return true
+            node = node.parent as? View
+            steps++
+        }
+        return false
+    }
+
+    private fun scanRow(row: ViewGroup, container: ViewGroup?): RowScan {
+        rowScanCount.incrementAndGet()
+        val leaves = ArrayList<RowLeaf>(4)
+        val pending = ArrayDeque<View>()
+        val seen = Collections.newSetFromMap(IdentityHashMap<View, Boolean>())
+        pending.add(row)
+        var inspected = 0
+        while (pending.isNotEmpty() && inspected < ROW_SCAN_LIMIT) {
+            val view = pending.removeLast()
+            if (!seen.add(view)) continue
+            inspected++
+            if (view !== row) {
+                rowReflectionCount.incrementAndGet()
+                val slot = IosV3IgnoredSlots.readSlot(view)
+                if ((slot == "wifi" || slot == "mobile") &&
+                    !IosV3HideRouter.isAirplaneNode(view)
+                ) {
+                    leaves += RowLeaf(view, slot)
+                }
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) pending.add(view.getChildAt(index))
+            }
+        }
+        return RowScan(
+            container = container,
+            rowChildCount = row.childCount,
+            containerChildCount = container?.childCount ?: -1,
+            leaves = leaves,
+            generation = IosV3Status.rowGeneration,
+            atMs = SystemClock.uptimeMillis()
+        )
+    }
+
+    /** A cached leaf is visible on both axes and along the visibility chain up to [row]. */
+    private fun leafVisible(view: View, row: ViewGroup): Boolean =
+        view.width > 0 && view.height > 0 && visibleInRow(view, row)
 
     /** VISIBLE with alpha > 0 from [view] up to (and including) [row]; size is checked by the caller. */
     private fun visibleInRow(view: View, row: View): Boolean {
@@ -1095,6 +1166,7 @@ internal class IosV3ViewHider(
         synchronized(originals) { originals.clear() }
         synchronized(provenSlots) { provenSlots.clear() }
         synchronized(rowStates) { rowStates.clear() }
+        synchronized(rowScans) { rowScans.clear() }
         runCatching { ignoredSlots.releaseAll() }
         // R31 review fix 1: release only this hider's own holds. A process-global draw-gate clear here
         // wiped the suppression of another surface's held battery; releaseAll unregisters its views.
@@ -1102,6 +1174,18 @@ internal class IosV3ViewHider(
     }
 
     fun hiddenCount(): Int = synchronized(originals) { originals.size }
+
+    /** Test seam: full row-tree scans performed (a steady row must not grow this after the first). */
+    internal fun rowHideScanCountForTest(): Int = rowScanCount.get()
+
+    /** Test seam: per-node `readSlot` reflection calls made while scanning rows. */
+    internal fun rowHideReflectionCountForTest(): Int = rowReflectionCount.get()
+
+    /** Test seam: resets the row-scan counters without disturbing the cache. */
+    internal fun resetRowScanCountersForTest() {
+        rowScanCount.set(0)
+        rowReflectionCount.set(0)
+    }
 
     /**
      * R31g: hide only the adopted battery's descendants and keep the battery itself VISIBLE as the
@@ -1213,6 +1297,12 @@ internal class IosV3ViewHider(
 
         /** The two slots the row hide owns; airplane is always the system's own icon. */
         val ROW_SLOTS = listOf("wifi", "mobile")
+
+        /** R34 A3 fix 2: the row-scan backstop when no birth event reaches the hide route (1.5 s). */
+        const val ROW_SCAN_TTL_MS = 1_500L
+
+        /** Bounded parent-chain length when validating a cached leaf is still inside its row. */
+        const val ROW_LEAF_PARENT_LIMIT = 24
 
         /** A bounded row scan: a cyclic/absurd tree is undeterminable rather than a hang. */
         const val ROW_SCAN_LIMIT = 512

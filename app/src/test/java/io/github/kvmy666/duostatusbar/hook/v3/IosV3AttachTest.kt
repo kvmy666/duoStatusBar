@@ -265,4 +265,35 @@ class IosV3AttachTest {
         val none = result as IosV3FindResult.None
         assertEquals("no_battery_row", none.reason)
     }
+
+    // A3 proof: `typeName`/`idName` were 22-35% of the shade-window walk. Both are cached per
+    // Class / (Resources, id), so a warm walk makes no further simple-name or resource-name lookups.
+    @Test
+    fun `node name lookups are cached after the first read`() {
+        IosV3NodeNames.resetNameCachesForTest()
+        val id = 0x7f0f00bb
+        val resources = NamedResources(context.resources, mapOf(id to "battery_meter"))
+        val view = BatteryMeterView(FixedResourcesContext(context, resources)).apply { setId(id) }
+
+        assertTrue(IosV3BatteryFinder.isBatteryView(view))
+        val classScans = IosV3NodeNames.classNameScanCountForTest()
+        val resourceScans = IosV3NodeNames.resourceNameScanCountForTest()
+        assertTrue("the first read must resolve the class name", classScans > 0)
+        assertEquals("the first read must resolve the resource name", 1, resourceScans)
+
+        repeat(50) {
+            assertTrue(IosV3BatteryFinder.isBatteryView(view))
+            assertEquals("battery_meter", IosV3NodeNames.idName(view))
+        }
+        assertEquals(
+            "a warm class name must not be looked up again",
+            classScans,
+            IosV3NodeNames.classNameScanCountForTest()
+        )
+        assertEquals(
+            "a warm resource name must not be looked up again",
+            resourceScans,
+            IosV3NodeNames.resourceNameScanCountForTest()
+        )
+    }
 }

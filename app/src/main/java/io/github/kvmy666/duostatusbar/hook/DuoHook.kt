@@ -228,6 +228,15 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private var monitor: DuoStateMonitor? = null
     private var statusBarRoot: View? = null
 
+    /**
+     * R34/B4: the one-shot live Duo->iOS start waiting for the home bar's next pre-draw, plus the
+     * view/listener used to cancel it. Pre-draw runs after measure/layout, so v3 measures the stock
+     * row that [stopDuoRuntime] restored, not the row Duo's hides were still zeroing.
+     */
+    private var deferredIosStart: Runnable? = null
+    private var deferredIosRoot: View? = null
+    private var deferredIosPreDraw: ViewTreeObserver.OnPreDrawListener? = null
+
     /** How many unreachable-provider re-reads have been scheduled since the last successful read. */
     private var settingsRereadAttempt = 0
 
@@ -238,17 +247,20 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     @Volatile private var v3: IosV3Runtime? = null
     @Volatile private var v3Settings: ModuleSettings? = null
 
-    /**
-     * R32b: set on the live settings tick immediately before the key enters IOS from a live Duo
-     * owner. The IOS factory then wraps the runtime so its start (which measures the stock ink) runs
-     * after one main-loop turn: Duo's teardown released the stock and queued requestLayout, and
-     * measuring before that layout is what left the home bar at 97x17. Boot/OFF starts leave this
-     * false, so the non-switch 131 path stays synchronous.
-     */
-    @Volatile private var deferV3StartForDuoSwitch = false
-
     /** Re-entrancy guard for the v3 attach pass (the HOME root read adopts the bar and re-enters). */
     @Volatile private var v3AttachRunning = false
+
+    /**
+     * R34 A3 fix 1: the coalesced attach after a real icon birth. The `onViewAdded` hook may fire for
+     * a burst of icons in one populating pass, so the generation is bumped once and the attach runs on
+     * the next main-loop turn instead of synchronously per icon.
+     */
+    private val birthAttachRunnable = Runnable {
+        // R34 fix C: a queued birth attach must not run against a stopped/other-mode owner.
+        if (!IosV3Status.active || !features.iosRuntime) return@Runnable
+        IosV3Status.noteRowBirth()
+        v3Attach()
+    }
 
     /**
      * R31b fix 4: the one crash guard for this SystemUI process. Created lazily on the first settings
@@ -342,6 +354,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private val settingsApply = Runnable {
         val ctx = app ?: return@Runnable
         L.guard("DuoHook settings changed") {
+            // R34/B4: a newer apply owns the decision; a pending live Duo->iOS start must not fire
+            // after this read and override it.
+            cancelDeferredIosStart()
             val applySavedSize = orientationPending.getAndSet(false)
             val guard = DuoGuard(ctx)
             // One immutable session per apply: stage, settings, override, revision and authority all
@@ -391,46 +406,55 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 commitFeatures(stage, snapshot, override, next, snap.revision)
                 logOnce.once("settings-ios-v3-on") { L.i("settings apply: iOS v3 on") }
                 IosAvailability.routeFailed = false
+                // R34/B4: capture the live Duo owner before stopDuoRuntime() drops it. Only this
+                // live switch needs the release-before-measure deferral; a boot/OFF start has no
+                // prior Duo owner and stays synchronous.
+                val wasDuo = host?.duo != null || ModeKeyController.current() == Mode.DUO
                 // Mutual exclusivity (rule 7, A6): no Duo host, monitor, hook or listener survives.
                 stopDuoRuntime()
                 installHooksOnce()
-                if (ModeKeyController.current() != Mode.IOS) {
-                    // R31d fix 1 review: install before the key starts the runtime so the very first
-                    // v3 attach is already covered by the birth signal.
-                    installV3BirthWatcher()
-                    // R32b: only a live Duo host needs the release/layout boundary. A boot/OFF start
-                    // has no Duo hold to release and keeps the synchronous 131 path.
-                    deferV3StartForDuoSwitch = host != null
-                    val proof = try {
-                        ModeKeyController.enter(Mode.IOS)
-                    } finally {
-                        deferV3StartForDuoSwitch = false
-                    }
-                    if (!proof.built) {
-                        // Honest refusal: no block exists, so nothing may claim IOS. Only the live
-                        // owner is stopped and reported as such.
-                        v3 = null
-                        IosV3Status.active = false
-                        logOnce.once("settings-ios-v3-refused") {
-                            L.w("settings apply: iOS v3 refused - stock bar kept")
+                // The post-enter body is one function so the synchronous and deferred starts cannot
+                // drift: proof refusal, commit, applySettings/refreshTints, registrations and report.
+                fun finishIosStart() {
+                    if (ModeKeyController.current() != Mode.IOS) {
+                        // R31d fix 1 review: install before the key starts the runtime so the very
+                        // first v3 attach is already covered by the birth signal.
+                        installV3BirthWatcher()
+                        val proof = ModeKeyController.enter(Mode.IOS)
+                        if (!proof.built) {
+                            // Honest refusal: no block exists, so nothing may claim IOS. Only the
+                            // live owner is stopped and reported as such.
+                            v3 = null
+                            IosV3Status.active = false
+                            logOnce.once("settings-ios-v3-refused") {
+                                L.w("settings apply: iOS v3 refused - stock bar kept")
+                            }
+                            commitFeatures(stage, snapshot, override, next.stopped(), snap.revision)
+                            reportIosCapability(ctx, iosSettings.revision)
+                            reporter.report(ctx, stage, iosSettings, features.owner)
+                            return
                         }
-                        commitFeatures(stage, snapshot, override, next.stopped(), snap.revision)
-                        reportIosCapability(ctx, iosSettings.revision)
-                        reporter.report(ctx, stage, iosSettings, features.owner)
-                        return@guard
+                        // The key's legacy stop mutated `features`; re-commit the same answer so
+                        // the diagnostics line names the owner that is actually attached.
+                        commitFeatures(stage, snapshot, override, next, snap.revision)
                     }
-                    // The key's legacy stop mutated `features`; re-commit the same answer so the
-                    // diagnostics line names the owner that is actually attached.
-                    commitFeatures(stage, snapshot, override, next, snap.revision)
+                    // applySettings re-runs the attach pass itself; a second attach here is a duplicate.
+                    v3?.applySettings(iosSettings)
+                    v3?.refreshTints()
+                    applyDuoRegistrations()
+                    settingsRereadAttempt = 0
+                    reportIosCapability(ctx, iosSettings.revision)
+                    reporter.report(ctx, stage, iosSettings, features.owner)
+                    if (v3 != null) scheduleV3Healthy(ctx)
                 }
-                // applySettings re-runs the attach pass itself; a second attach here is a duplicate.
-                v3?.applySettings(iosSettings)
-                v3?.refreshTints()
-                applyDuoRegistrations()
-                settingsRereadAttempt = 0
-                reportIosCapability(ctx, iosSettings.revision)
-                reporter.report(ctx, stage, iosSettings, features.owner)
-                if (v3 != null) scheduleV3Healthy(ctx)
+                if (wasDuo && ModeKeyController.current() != Mode.IOS) {
+                    // R34/B4: stopDuoRuntime() above restored the stock row. Let the next pre-draw
+                    // (after that row is measured) start v3, so its first attachPass sees the restored
+                    // stock home row instead of measuring while Duo's hides are still applied.
+                    scheduleDeferredIosStart { L.guard("DuoHook deferred iOS start") { finishIosStart() } }
+                } else {
+                    finishIosStart()
+                }
                 return@guard
             }
 
@@ -666,6 +690,65 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     }
 
     /**
+     * R34/B4: cancels a pending live Duo->iOS start. A newer settings apply calls this first so the
+     * newer read owns the decision, and the deferred runnable re-checks its identity before running.
+     */
+    private fun cancelDeferredIosStart() {
+        deferredIosStart?.let { handler.removeCallbacks(it) }
+        deferredIosStart = null
+        val root = deferredIosRoot
+        val listener = deferredIosPreDraw
+        if (root != null && listener != null) {
+            runCatching { root.viewTreeObserver.removeOnPreDrawListener(listener) }
+        }
+        deferredIosRoot = null
+        deferredIosPreDraw = null
+    }
+
+    /**
+     * R34/B4: runs [onReady] on the home bar's next pre-draw, or after a bounded fallback if no
+     * pre-draw arrives (the bar is not attached yet). [stopDuoRuntime] has already restored the stock
+     * icons, so the v3 attach pass measures a real row instead of the hidden 97x17 one.
+     */
+    private fun scheduleDeferredIosStart(onReady: () -> Unit) {
+        cancelDeferredIosStart()
+        lateinit var runnable: Runnable
+        runnable = Runnable {
+            if (deferredIosStart !== runnable) return@Runnable
+            val root = deferredIosRoot
+            val listener = deferredIosPreDraw
+            if (root != null && listener != null) {
+                runCatching { root.viewTreeObserver.removeOnPreDrawListener(listener) }
+            }
+            deferredIosStart = null
+            deferredIosRoot = null
+            deferredIosPreDraw = null
+            onReady()
+        }
+        deferredIosStart = runnable
+        // Bounded fallback: a bar that never draws must still start iOS; it is no worse than the old
+        // synchronous start and only this live-switch path pays the delay.
+        handler.postDelayed(runnable, DEFERRED_IOS_START_MS)
+        val root = liveStatusBarRoot() ?: statusBarRoot ?: return
+        val observer = root.viewTreeObserver
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (deferredIosStart !== runnable) return true
+                runCatching { observer.removeOnPreDrawListener(this) }
+                handler.removeCallbacks(runnable)
+                deferredIosStart = null
+                deferredIosRoot = null
+                deferredIosPreDraw = null
+                onReady()
+                return true
+            }
+        }
+        deferredIosRoot = root
+        deferredIosPreDraw = listener
+        observer.addOnPreDrawListener(listener)
+    }
+
+    /**
      * Re-reads the settings after an unreachable provider looked like "off" (C-07 / I-2).
      *
      * The element is deliberately kept: an unreachable provider is not a user decision, and tearing the
@@ -758,10 +841,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     onPathFailure = { reason -> v3CrashGuard(ctx).notePathFailure(reason) }
                 )
                 v3 = runtime
-                // R32b: post a live Duo -> IOS start one main-loop turn so the stock released by
-                // the Duo teardown is laid out before the size owner measures it. A boot/OFF start
-                // (no live Duo host) keeps the synchronous 131 path.
-                if (deferV3StartForDuoSwitch) deferredV3Start(runtime) else runtime
+                runtime
             })
             Breadcrumb.step("install:begin")
             // Earliest point the app can see: before any hook, Rive or ROM work below.
@@ -834,41 +914,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     }
 
     /**
-     * R32b: the Duo -> IOS switch boundary. The key has already stopped the outgoing Duo owner when
-     * the factory runs, so its hold is released and `DuoStockHold.restore` has queued `requestLayout`;
-     * the runtime start (and the stock-ink measure inside its first attach pass) is posted one
-     * main-loop turn later so the restored stock tree can lay out first.
-     *
-     * A start that fails is stopped and the key drops to OFF, then the settings tick reads again; the
-     * normal refusal path commits `stopped`, so a runtime that never proved leaves the stock bar
-     * whole instead of a block claimed by a key that cannot draw it.
-     */
-    private fun deferredV3Start(runtime: IosV3Runtime): ModeRuntime = object : ModeRuntime {
-        override val mode: Mode = Mode.IOS
-
-        override fun start() {
-            val action = object : Runnable {
-                override fun run() {
-                    if (ModeKeyController.current() != Mode.IOS || v3 !== runtime) return
-                    val failure = runCatching { runtime.start() }.exceptionOrNull() ?: return
-                    runCatching { L.w("v3 switch start failed: ${failure.javaClass.simpleName}") }
-                    runCatching { ModeKeyController.enter(Mode.OFF) }
-                    if (v3 === runtime) v3 = null
-                    IosV3Status.active = false
-                    runCatching { settingsApply.run() }
-                }
-            }
-            // A refused post (looper exiting) must not leave the key claiming a runtime that never
-            // started; run the same guarded action inline instead.
-            if (!runCatching { handler.post(action) }.getOrDefault(false)) action.run()
-        }
-
-        override fun stop() {
-            runCatching { runtime.stop() }
-        }
-    }
-
-    /**
      * Caches [next] and writes the deterministic boot line once per settings revision.
      *
      * The line is the single source of truth in a dump for "what did the module actually keep
@@ -935,6 +980,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      */
     private fun stopDuoRuntime(next: FeatureSet = features) {
         features = next
+        // R34 fix C: a queued birth attach belongs to the runtime being stopped; never let it run.
+        handler.removeCallbacks(birthAttachRunnable)
         // A pending unreachable-provider re-read belongs to the runtime being stopped; a later owner or a
         // real off answer must not be overwritten by it.
         cancelGateRetry()
@@ -1108,6 +1155,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      */
     private fun leaveV3() {
         ModeKeyController.enter(Mode.OFF)
+        // R34 fix C: drop any queued birth attach before the runtime/owner is torn down.
+        handler.removeCallbacks(birthAttachRunnable)
         IosV3Status.reset()
         v3 = null
         ModeKeyController.attachLegacyDuo(
@@ -1170,6 +1219,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         L.guard("DuoHook v3 birth watcher") {
             IosV3BirthWatcher.install(lp.classLoader) {
                 L.i("v3 birth")
+                // R34 A3 fix 1: a real birth invalidates a row list cached before the new row existed.
+                IosV3Status.noteRowBirth()
                 v3Attach()
             }
         }
@@ -1460,6 +1511,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      */
     private fun enable(ctx: Context, attempt: Int) {
         L.guard("DuoHook enable #$attempt") {
+            // R34 fix 4: a boot/retry pass owns the decision; never let a queued live-switch start
+            // fire after it and duplicate the iOS runtime.
+            cancelDeferredIosStart()
             val guard = DuoGuard(ctx)
             // One session per boot/retry: stage, settings, override and authority from one read.
             val snap = guard.session(IosAvailability.effective())
@@ -1549,14 +1603,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         // R31d fix 1 review: the boot path starts the runtime below; install before
                         // that so the first attach already has the birth signal.
                         installV3BirthWatcher()
-                        // R32b: if this boot/retry path still has a live Duo host, use the same
-                        // release/layout boundary as the live switch; otherwise stay synchronous.
-                        deferV3StartForDuoSwitch = host != null
-                        val proof = try {
-                            ModeKeyController.enter(Mode.IOS)
-                        } finally {
-                            deferV3StartForDuoSwitch = false
-                        }
+                        // R34/B2: 102 synchronous start (R32b deferral is a separate follow-up).
+                        val proof = ModeKeyController.enter(Mode.IOS)
                         if (!proof.built) {
                             // Honest refusal: no live owner may claim IOS while no block exists.
                             v3 = null
@@ -2085,17 +2133,18 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         if (!features.duoRuntime) return@onMain
                         try {
                             if (changed) {
-                                // R32 single owner: when the per-panel fraction callback exists it is
-                                // authoritative, and this aggregate boolean must not hide the home copy
-                                // early (the vendor fake copy is the only ring while the panel slides).
-                                // Only a ROM without that callback falls back to the coarse edges here.
-                                if (!panelHookInstalled) {
-                                    if (expanded) host?.setMainBarVisible(false) else host?.onPanelCollapsed()
-                                }
+                                // Entering QS/shade: hold the main copy until the incoming copy is
+                                // opaque. Leaving: onPanelCollapsed() owns the order (slide, latch,
+                                // opaque reveal), so no 267–283 ms blackout can open.
+                                if (expanded) host?.setMainBarVisible(false) else host?.onPanelCollapsed()
                                 L.i("shade/QS covered -> $expanded")
                             }
-                            // Never settle the owner from the aggregate boolean: on Oplus the per-panel
-                            // callback reports the real fraction and drives the one-ring transition.
+                            // Only the per-panel hook knows whether the content is the QS
+                            // or the notification surface. Do not lock ownership to null
+                            // when that hook was unavailable.
+                            if (!expanded && panelHookInstalled) {
+                                host?.setPanelOwner(null)
+                            }
                         } catch (t: Throwable) {
                             L.w("shade/QS coverage: ${t.javaClass.simpleName}: ${t.message}")
                         }
@@ -2207,16 +2256,18 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 try {
                                     if (covered != wasCovered) {
                                         if (covered) {
+                                            host?.setMainBarVisible(false)
                                             // The header is not shown until the panel expands, so the
                                             // retry started at boot can be expired already. Treat the
-                                            // expansion as a fresh attach event. Visibility itself is
-                                            // driven below by the fraction (one ring, no cross-fade).
+                                            // expansion as a fresh attach event.
                                             shadeRoot?.let { root ->
                                                 attachExtraBars(root)
                                                 shadeHeader?.let { header ->
                                                     host?.rearmShadeAttach(header, root)
                                                 }
                                             }
+                                        } else {
+                                            host?.onPanelCollapsed()
                                         }
                                     }
                                     // R27-A1: a panel edge can change the shade/QS icon tint. Re-read
@@ -2234,10 +2285,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                         qsExpanded -> "qs header"
                                         else -> null
                                     }
-                                    // The fraction is the settle signal: target extras stay hidden
-                                    // until it reaches 1.0, so the fake copy is the only ring during
-                                    // the slide and the extra appears once, with no cross-fade.
-                                    host?.setPanelOwner(owner, fraction)
+                                    host?.setPanelOwner(owner)
                                     val ownerKey = when (owner) {
                                         "shade header" -> "notification"
                                         "qs header" -> "qs"
@@ -2343,11 +2391,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 val duo = features.duoRuntime
                 val ios = features.iosRuntime
                 if (!duo && !ios) return@guard
-                // The keyguard strip can be inflated after the shade window was adopted, and it can be
-                // re-inflated while the window stays the same. Re-resolve the stale root instead of
-                // freezing the first one (A2); the roots provider reads the field at post time.
-                refreshKeyguardRoot(shade)
-                attachExtraBars(shade)
+                // R34/A: this listener runs on every layout pass. Only the cheap, change-gated hide
+                // check and the owner re-show stay here; resolving the keyguard strip and attaching
+                // the extra bars is debounced into the settle below (one per layout burst / real
+                // transition). No full-window walk, re-seed or re-assert runs per pass.
                 if (duo) {
                     // R3 A1/A6: every Duo call below is gated on a live host. While iOS owns the bar
                     // the settings apply drops the Duo host, so a torn-down instance is never touched.
@@ -2363,6 +2410,11 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 val settle = Runnable {
                     shadeSettle = null
                     L.guard("DuoHook shade settle") {
+                        // The keyguard strip can be inflated after the shade window was adopted, and
+                        // it can be re-inflated while the window stays the same. Re-resolve it once
+                        // per settle, not on every layout pass (A2).
+                        refreshKeyguardRoot(shade)
+                        attachExtraBars(shade)
                         if (!shadeSettleHeaderAttempted) {
                             shadeSettleHeaderAttempted = true
                             if (duo) shadeHeader?.let { host?.attachShadeHeader(it, shadeRoot) }
@@ -2416,6 +2468,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             "shadeProbe:attachExtraBars:window",
             "attachExtraBars window=${ShadeProbe.describe(shade)} attached=${shade.isAttachedToWindow}"
         )
+        // R34/A: a re-seed + full redraw after every attach is the measured hot path. Only a newly
+        // created/adopted surface needs its tint seeded; a real panel edge reseeds separately.
+        val surfacesBefore = host.extraSlotKey()
         host.attachExtra("keyguard bar", shade, rom.keyguardContainerId)
         // The shade header is not in this window; it arrives through hookShadeHeader. It is built early,
         // often before the main bar has attached, so this is also where a failed attempt is retried.
@@ -2429,9 +2484,11 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // cluster is still resolvable from the shade window, so never stop at "no header".
             val result = host.attachShadeWindow(shade)
             ShadeProbe.logOnce("shadeProbe:attachShadeWindow:$result", "attachShadeWindow result=$result")
-            // R27-A1: the just-attached extra surfaces may have a different tint from home.
-            host.reseedSurfaceTints()
-            monitor?.onBarAppearanceChanged()
+            // R27-A1: only a just-attached extra surface can carry a different tint from home.
+            if (host.extraSlotKey() != surfacesBefore) {
+                host.reseedSurfaceTints()
+                monitor?.onBarAppearanceChanged()
+            }
             return
         }
         val result = host.attachShadeHeader(header, shade)
@@ -2450,9 +2507,12 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 "attachShadeWindow fallback (dead header) result=$windowResult"
             )
         }
-        // R27-A1: after the keyguard/shade attaches, re-read their own surface tints and redraw.
-        host.reseedSurfaceTints()
-        monitor?.onBarAppearanceChanged()
+        // R27-A1: after the keyguard/shade attaches, re-read their own surface tints only when an
+        // attach actually created/adopted a surface (or on the panel edge in onPanelExpansionChanged).
+        if (host.extraSlotKey() != surfacesBefore) {
+            host.reseedSurfaceTints()
+            monitor?.onBarAppearanceChanged()
+        }
     }
 
     /**
@@ -2477,6 +2537,13 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         val added = param.method.name == "onViewAdded"
                         if (!added) return@guard
                         val child = param.args.firstOrNull() as? View ?: return@guard
+                        // R34 A3 fix 1: a nested battery row can be born under an unchanged direct
+                        // child. Bump the row generation and coalesce one pass rather than attaching
+                        // synchronously for every icon in a burst.
+                        if (features.iosRuntime && IosV3Status.active) {
+                            handler.removeCallbacks(birthAttachRunnable)
+                            handler.post(birthAttachRunnable)
+                        }
                         // A6: feed only the owner that is live. The other mode's fields are null while
                         // it is off, but the explicit gate keeps a slow async callback from reaching a
                         // host created for the other mode during a live switch.
@@ -2767,6 +2834,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
 
         /** After a shade drag settles, the ROM re-shows its icon views once more. */
         const val SHADE_SETTLE_MS = 400L
+
+        /** R34/B4: bounded fallback for a live Duo->iOS start when no pre-draw arrives. */
+        const val DEFERRED_IOS_START_MS = 400L
 
         /** Give the restart broadcast a moment to finish before the process goes. */
         const val RESTART_DELAY_MS = 300L

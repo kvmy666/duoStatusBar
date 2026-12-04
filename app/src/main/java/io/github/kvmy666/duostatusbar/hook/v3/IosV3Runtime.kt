@@ -2,6 +2,7 @@ package io.github.kvmy666.duostatusbar.hook.v3
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -97,6 +98,25 @@ internal class IosV3Runtime(
     /** R31h: reattaches/re-hides after the first attach, so a test can prove the steady state is silent. */
     private val rowReattaches: MutableMap<ViewGroup, Int> = java.util.IdentityHashMap()
     private val rowRehides: MutableMap<ViewGroup, Int> = java.util.IdentityHashMap()
+    /**
+     * R34 A3: a discovery walk is expensive (full shade window, battery shape + resource-name per
+     * node). The same root on two attach passes with no tree change must reuse its row list. The key
+     * is the root identity + the root's direct-child identity list + each discovered row's box; a
+     * child-count/dimension/identity change invalidates it. [IosV3Status.rowGeneration] covers a row
+     * born deeper under an unchanged direct child, and [atMs] is a bounded backstop for a missed birth
+     * event. Nothing is cached across [stop].
+     */
+    private class RowCache(
+        val directChildren: List<Long>,
+        val rowSignature: Long,
+        val rows: List<IosV3BatteryNode>,
+        val generation: Long,
+        val atMs: Long
+    )
+    private val rowCaches: MutableMap<ViewGroup, RowCache> =
+        java.util.WeakHashMap<ViewGroup, RowCache>()
+    private var rowWalkCount: Int = 0
+    private var rowCacheHitCount: Int = 0
     /** R31h: engines created for battery rows beyond the SHADE/QS pair (one row per extra engine). */
     private val extraEngines: MutableList<IosV3Engine> = ArrayList()
     /** R31 fix 5: one measured stock-ink size shared by every surface (home always wins). */
@@ -167,6 +187,7 @@ internal class IosV3Runtime(
         rowHostCreations.clear()
         rowReattaches.clear()
         rowRehides.clear()
+        rowCaches.clear()
         settingsApplies.clear()
         sizeOwner = null
         sharedLog = LogOnce()
@@ -272,7 +293,7 @@ internal class IosV3Runtime(
             cachedRoots[IosV3Surface.HOME],
             surfaceRows[IosV3Surface.HOME]
         ).distinctByIdentity()
-        val rows = runCatching { IosV3RowDiscovery.rows(window) }.getOrDefault(emptyList())
+        val rows = runCatching { rowsFor(window) }.getOrDefault(emptyList())
             .filterNot { node -> excluded.any { isUnder(node.row, it) } }
 
         // Free only rows that really left this window (destroyed, or the window was replaced). A row
@@ -396,14 +417,15 @@ internal class IosV3Runtime(
                 applyRole(assigned, currentRole(assigned) ?: defaultRole(surface))
                 return
             }
-            val node = runCatching { IosV3RowDiscovery.rows(root) }.getOrDefault(emptyList())
+            val node = runCatching { rowsFor(root) }.getOrDefault(emptyList())
                 .firstOrNull { it.row === assigned }
             if (node != null && assignAndAttach(surface, engine, root, node)) return
         } else if (assigned != null) {
             // The root was replaced: the old row is no longer under it. Never keep a stale host.
             releaseSurface(surface, engine, "row_gone")
+            rowCaches.remove(root)
         }
-        val node = runCatching { IosV3RowDiscovery.rows(root) }.getOrDefault(emptyList())
+        val node = runCatching { rowsFor(root) }.getOrDefault(emptyList())
             .firstOrNull()
         if (node != null && assignAndAttach(surface, engine, root, node)) return
         attachSurfaceLegacy(surface, engine, root, anchor)
@@ -590,6 +612,80 @@ internal class IosV3Runtime(
 
     private fun isAttached(engine: IosV3Engine): Boolean =
         runCatching { engine.snapshot().attached }.getOrDefault(false)
+
+    /**
+     * R34 A3: returns the rows for [root], reusing the last discovery when the root's identity, shape,
+     * birth generation and age are unchanged. The check reads only the root's direct children and the
+     * discovered rows' boxes - never the full tree - so an unchanged attach pass costs no walk. The
+     * time backstop self-heals a birth event that was missed.
+     */
+    private fun rowsFor(root: ViewGroup): List<IosV3BatteryNode> {
+        // The cache value no longer holds its key, so drop entries for other roots that have detached.
+        // Keep the current root's entry even if a test fixture is not attached; pruning is a leak fix.
+        val stale = rowCaches.entries.iterator()
+        while (stale.hasNext()) {
+            val entry = stale.next()
+            if (entry.key !== root && !entry.key.isAttachedToWindow) stale.remove()
+        }
+        val cached = rowCaches[root]
+        if (cached != null && rowCacheMatches(cached, root)) {
+            rowCacheHitCount++
+            return cached.rows
+        }
+        rowWalkCount++
+        val rows = IosV3RowDiscovery.rows(root)
+        rowCaches[root] = RowCache(
+            directChildIds(root),
+            rowSignature(rows),
+            rows,
+            IosV3Status.rowGeneration,
+            SystemClock.uptimeMillis()
+        )
+        return rows
+    }
+
+    private fun rowCacheMatches(cache: RowCache, root: ViewGroup): Boolean {
+        if (cache.generation != IosV3Status.rowGeneration) return false
+        if (SystemClock.uptimeMillis() - cache.atMs > ROW_CACHE_TTL_MS) return false
+        if (root.childCount != cache.directChildren.size) return false
+        for (index in cache.directChildren.indices) {
+            val child = root.getChildAt(index) ?: return false
+            val identity = System.identityHashCode(child).toLong()
+            val grandChildren = (child as? ViewGroup)?.childCount ?: 0
+            if (identity * 31 + grandChildren != cache.directChildren[index]) return false
+        }
+        if (rowSignature(cache.rows) != cache.rowSignature) return false
+        for (node in cache.rows) {
+            if (!isUnder(node.row, root)) return false
+        }
+        return true
+    }
+
+    /** Direct-child identity plus its own child count, so a nested birth invalidates cheaply. */
+    private fun directChildIds(root: ViewGroup): List<Long> {
+        val ids = ArrayList<Long>(root.childCount)
+        for (index in 0 until root.childCount) {
+            val child = root.getChildAt(index)
+            val identity = child?.let { System.identityHashCode(it).toLong() } ?: 0L
+            val grandChildren = (child as? ViewGroup)?.childCount ?: 0
+            ids += identity * 31 + grandChildren
+        }
+        return ids
+    }
+
+    private fun rowSignature(rows: List<IosV3BatteryNode>): Long {
+        var hash = 1L
+        for (node in rows) {
+            hash = hash * 31 + System.identityHashCode(node.row)
+            hash = hash * 31 + node.row.childCount
+            hash = hash * 31 + node.row.width
+            hash = hash * 31 + node.row.height
+            hash = hash * 31 + System.identityHashCode(node.view)
+            hash = hash * 31 + node.view.width
+            hash = hash * 31 + node.view.height
+        }
+        return hash
+    }
 
     /** R31 fix 4: reuse the first resolved root while it is alive; only a detached root re-resolves. */
     private fun resolveRoot(surface: IosV3Surface): ViewGroup? {
@@ -960,6 +1056,19 @@ internal class IosV3Runtime(
     /** Test seam: per-row engines created beyond SHADE/QS. */
     internal fun extraEngineCountForTest(): Int = extraEngines.size
 
+    /** Test seam: real `IosV3RowDiscovery.rows` calls made by this runtime. */
+    internal fun rowWalkCountForTest(): Int = rowWalkCount
+
+    /** Test seam: attach passes that reused a cached row list. */
+    internal fun rowCacheHitCountForTest(): Int = rowCacheHitCount
+
+    /** Test seam: clears the row walk/cache-hit counters and the discovery walk counter. */
+    internal fun resetRowWalkCountsForTest() {
+        rowWalkCount = 0
+        rowCacheHitCount = 0
+        IosV3RowDiscovery.resetWalkCountForTest()
+    }
+
     /** Publishes the last per-surface status so the diagnostics verdict can report the real v3 states. */
     private fun publishSurfaces() {
         val published = LinkedHashMap<String, IosV3SurfaceStatus>(engines.size)
@@ -1056,6 +1165,8 @@ internal class IosV3Runtime(
     private companion object {
         /** One row serves the shade and QS sections; the role/evidence pair is locked to this token. */
         const val SHARED_SHADE_QS = "shared_shade_qs"
+        /** R34 A3 fix 1: the row-cache backstop when a birth event was missed (5 s). */
+        const val ROW_CACHE_TTL_MS = 5_000L
         val SURFACES = listOf(
             IosV3Surface.HOME,
             IosV3Surface.KEYGUARD,

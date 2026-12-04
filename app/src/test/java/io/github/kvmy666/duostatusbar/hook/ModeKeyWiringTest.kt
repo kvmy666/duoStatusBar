@@ -75,27 +75,51 @@ class ModeKeyWiringTest {
     }
 
     @Test
-    fun `a live duo switch defers the ios start past the release`() {
+    fun `a live duo switch releases the stock row before the ios enter`() {
+        // R34/B4: on a live Duo->iOS switch the stock icons must be restored before v3 measures the
+        // home host. The enter waits for the next pre-draw (bounded fallback) after stopDuoRuntime.
         val code = duoHookCode()
         assertTrue(
-            "the live tick must mark a real Duo host before entering IOS",
-            code.contains("deferV3StartForDuoSwitch = host != null")
+            "the live switch must remember the Duo owner before the teardown",
+            code.contains("val wasDuo = host?.duo != null || ModeKeyController.current() == Mode.DUO")
         )
         assertTrue(
-            "the factory must choose the deferred runtime only for that switch",
-            code.contains("if (deferV3StartForDuoSwitch) deferredV3Start(runtime) else runtime")
+            "the deferred start must wait for a pre-draw",
+            code.contains("ViewTreeObserver.OnPreDrawListener")
         )
         assertTrue(
-            "the deferred start must be posted on the main handler",
-            code.contains("handler.post(action)")
+            "the deferred start must have a bounded fallback",
+            code.contains("DEFERRED_IOS_START_MS")
         )
+        val applyAt = code.indexOf("private val settingsApply = Runnable")
+        assertTrue("settingsApply must exist", applyAt >= 0)
+        val apply = code.substring(applyAt, code.indexOf("private fun scheduleGateRetry", applyAt))
+        val wasDuoAt = apply.indexOf("val wasDuo")
+        val stopAt = apply.indexOf("stopDuoRuntime()", wasDuoAt)
+        val deferAt = apply.indexOf("scheduleDeferredIosStart", stopAt)
+        assertTrue("the live branch must stop the Duo runtime", stopAt >= 0)
+        assertTrue("the live branch must defer the iOS enter", deferAt >= 0)
         assertTrue(
-            "a stop between the post and the start must not start a stale runtime",
-            code.contains("ModeKeyController.current() != Mode.IOS || v3 !== runtime")
+            "the stock row must be restored before the deferred enter is scheduled",
+            stopAt < deferAt
         )
+    }
+
+    @Test
+    fun `a boot or off start stays synchronous`() {
+        // R34/B4: only the live Duo->iOS switch defers. Boot/retry has no prior Duo owner and must
+        // still enter IOS in the same enable() pass.
+        val code = duoHookCode()
+        val enableAt = code.indexOf("private fun enable(")
+        assertTrue("enable() must exist", enableAt >= 0)
+        val enable = code.substring(enableAt, code.indexOf("private fun ", enableAt + 10))
         assertTrue(
-            "a refused post must still run the guarded action",
-            code.contains("if (!runCatching { handler.post(action) }.getOrDefault(false)) action.run()")
+            "boot must enter IOS synchronously",
+            enable.contains("ModeKeyController.enter(Mode.IOS)")
+        )
+        assertFalse(
+            "boot must not use the live-switch deferred start",
+            enable.contains("scheduleDeferredIosStart(")
         )
     }
 

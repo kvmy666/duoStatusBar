@@ -9,6 +9,8 @@ import java.lang.reflect.Method
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * R30 fix 1: hide inside the system icon container through its own ignore list.
@@ -148,7 +150,8 @@ internal class IosV3IgnoredSlots {
         toAdd: List<String>,
         existing: Set<String>?
     ): Result {
-        val addOne = findMethod(container, "addIgnoredSlot", String::class.java)
+        val shape = shapeOf(container.javaClass)
+        val addOne = shape.addOne
         if (addOne != null) {
             val added = ArrayList<String>(toAdd.size)
             for (slot in toAdd) {
@@ -167,7 +170,7 @@ internal class IosV3IgnoredSlots {
             return Result(true, added, "ignored_slots", "add_slot")
         }
 
-        val addMany = findCollectionMethod(container, "addIgnoredSlots")
+        val addMany = shape.addMany
         if (addMany != null) {
             return try {
                 addMany.invoke(container, ArrayList(toAdd))
@@ -179,7 +182,7 @@ internal class IosV3IgnoredSlots {
             }
         }
 
-        val setMany = findCollectionMethod(container, "setIgnoredSlots")
+        val setMany = shape.setMany
         if (setMany != null) {
             val union = LinkedHashSet<String>()
             existing?.let { union += it }
@@ -216,8 +219,9 @@ internal class IosV3IgnoredSlots {
         if (added.isEmpty()) return emptySet()
         val removed = LinkedHashSet<String>()
         val pending = ArrayList(added)
+        val shape = shapeOf(container.javaClass)
 
-        val removeOne = findMethod(container, "removeIgnoredSlot", String::class.java)
+        val removeOne = shape.removeOne
         if (removeOne != null) {
             val left = ArrayList<String>()
             for (slot in pending) {
@@ -233,7 +237,7 @@ internal class IosV3IgnoredSlots {
             pending.addAll(left)
         }
 
-        val removeMany = findCollectionMethod(container, "removeIgnoredSlots")
+        val removeMany = shape.removeMany
         if (removeMany != null) {
             try {
                 removeMany.invoke(container, ArrayList(pending))
@@ -243,7 +247,7 @@ internal class IosV3IgnoredSlots {
             }
         }
 
-        val setMany = findCollectionMethod(container, "setIgnoredSlots")
+        val setMany = shape.setMany
         if (setMany != null) {
             val current = readIgnored(container)
             if (current != null) {
@@ -283,15 +287,119 @@ internal class IosV3IgnoredSlots {
         private const val ROW_SCAN_LIMIT = 64
         private const val ROW_LEAF_LIMIT = 512
 
+        /**
+         * The reflected API shape for one concrete view class, resolved once by walking the class
+         * hierarchy. A null member is a cached negative too: a plain view with no `getSlot`, no
+         * `mSlot`/`slot` field and no ignore-list API costs no reflection after its first call.
+         */
+        private class Shape(
+            val getSlot: Method?,
+            val mSlot: Field?,
+            val slot: Field?,
+            val ignoredField: Field?,
+            val addOne: Method?,
+            val removeOne: Method?,
+            val addMany: Method?,
+            val removeMany: Method?,
+            val setMany: Method?
+        ) {
+            val supports: Boolean
+                get() = ignoredField != null ||
+                    addMany != null || setMany != null || removeMany != null ||
+                    addOne != null || removeOne != null
+        }
+
+        /**
+         * Class-keyed caches: a Class lives with its loader, not with a view, so no view is retained.
+         * [fieldScans]/[methodScans] only move when a `declaredFields`/`declaredMethods` array is read.
+         */
+        private class DeclaredMembers(val fields: Array<Field>, val methods: Array<Method>)
+
+        private val declared = ConcurrentHashMap<Class<*>, DeclaredMembers>()
+        private val shapes = ConcurrentHashMap<Class<*>, Shape>()
+        private val fieldScans = AtomicInteger()
+        private val methodScans = AtomicInteger()
+
+        private fun shapeOf(type: Class<*>): Shape =
+            shapes.computeIfAbsent(type) { buildShape(it) }
+
+        /** Each class's declared arrays are read at most once, ever (negative results included). */
+        private fun declaredOf(type: Class<*>): DeclaredMembers =
+            declared.computeIfAbsent(type) {
+                val fields = try {
+                    type.declaredFields
+                } catch (_: Throwable) {
+                    emptyArray()
+                }
+                fieldScans.incrementAndGet()
+                val methods = try {
+                    type.declaredMethods
+                } catch (_: Throwable) {
+                    emptyArray()
+                }
+                methodScans.incrementAndGet()
+                DeclaredMembers(fields, methods)
+            }
+
+        /** One hierarchy walk per concrete class; every later lookup is a map hit. */
+        private fun buildShape(type: Class<*>): Shape {
+            val fields = ArrayList<Field>(8)
+            val methods = ArrayList<Method>(16)
+            var current: Class<*>? = type
+            while (current != null) {
+                val members = declaredOf(current)
+                for (field in members.fields) fields.add(field)
+                for (method in members.methods) methods.add(method)
+                current = current.superclass
+            }
+            // FIELD wins over FIELD_LEGACY across the whole hierarchy, exactly as the old field() did.
+            val ignored = (
+                fields.firstOrNull { it.name == FIELD }
+                    ?: fields.firstOrNull { it.name == FIELD_LEGACY }
+                )?.accessible()
+            return Shape(
+                getSlot = findMethodIn(methods, "getSlot"),
+                mSlot = fields.firstOrNull { it.name == "mSlot" }?.accessible(),
+                slot = fields.firstOrNull { it.name == "slot" }?.accessible(),
+                ignoredField = ignored,
+                addOne = findMethodIn(methods, "addIgnoredSlot", String::class.java),
+                removeOne = findMethodIn(methods, "removeIgnoredSlot", String::class.java),
+                addMany = findCollectionMethodIn(methods, "addIgnoredSlots"),
+                removeMany = findCollectionMethodIn(methods, "removeIgnoredSlots"),
+                setMany = findCollectionMethodIn(methods, "setIgnoredSlots")
+            )
+        }
+
+        private fun findMethodIn(methods: List<Method>, name: String, vararg params: Class<*>): Method? {
+            for (method in methods) {
+                if (method.name != name || method.parameterCount != params.size) continue
+                if (!matches(method.parameterTypes, params)) continue
+                return method.accessible()
+            }
+            return null
+        }
+
+        /** A `List`/`Collection`-parameter method (ColorOS/HyperOS name the same method either way). */
+        private fun findCollectionMethodIn(methods: List<Method>, name: String): Method? =
+            findMethodIn(methods, name, List::class.java)
+                ?: findMethodIn(methods, name, Collection::class.java)
+
+        private fun Field.accessible(): Field? = try {
+            isAccessible = true
+            this
+        } catch (_: Throwable) {
+            null
+        }
+
+        private fun Method.accessible(): Method? = try {
+            isAccessible = true
+            this
+        } catch (_: Throwable) {
+            null
+        }
+
         /** The first field/method shape the measured families expose; used only to locate the owner. */
-        fun supports(container: ViewGroup): Boolean =
-            field(container, FIELD) != null ||
-                field(container, FIELD_LEGACY) != null ||
-                findCollectionMethod(container, "addIgnoredSlots") != null ||
-                findCollectionMethod(container, "setIgnoredSlots") != null ||
-                findCollectionMethod(container, "removeIgnoredSlots") != null ||
-                findMethod(container, "addIgnoredSlot", String::class.java) != null ||
-                findMethod(container, "removeIgnoredSlot", String::class.java) != null
+        fun supports(container: ViewGroup): Boolean = shapeOf(container.javaClass).supports
 
         /**
          * The nearest ancestor of [node] that owns an ignore list. [node] itself is a leaf and is never
@@ -364,9 +472,17 @@ internal class IosV3IgnoredSlots {
          * fields. Never a tag: the dump's slot is the container's own key, and a tag is not.
          */
         fun readSlot(view: View): String? {
-            callSlot(view)?.let { return it }
-            fieldString(view, "mSlot")?.let { return it }
-            return fieldString(view, "slot")
+            val shape = shapeOf(view.javaClass)
+            val fromMethod = shape.getSlot?.let { method ->
+                try {
+                    (method.invoke(view) as? String)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            if (fromMethod != null) return fromMethod
+            fieldString(view, shape.mSlot)?.let { return it }
+            return fieldString(view, shape.slot)
         }
 
         /** The container's own current ignore list, or null when it cannot be read. */
@@ -379,19 +495,8 @@ internal class IosV3IgnoredSlots {
             return out
         }
 
-        private fun callSlot(view: View): String? {
-            val method = findMethod(view, "getSlot")
-                ?: findDeclaredMethod(view, "getSlot")
-                ?: return null
-            return try {
-                (method.invoke(view) as? String)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-            } catch (_: Throwable) {
-                null
-            }
-        }
-
-        private fun fieldString(view: View, name: String): String? {
-            val field = field(view, name) ?: return null
+        private fun fieldString(view: View, field: Field?): String? {
+            field ?: return null
             return try {
                 (field.get(view) as? String)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
             } catch (_: Throwable) {
@@ -400,60 +505,13 @@ internal class IosV3IgnoredSlots {
         }
 
         private fun fieldCollection(container: ViewGroup): Collection<*>? {
-            val field = field(container, FIELD) ?: field(container, FIELD_LEGACY) ?: return null
+            val field = shapeOf(container.javaClass).ignoredField ?: return null
             return try {
                 field.get(container) as? Collection<*>
             } catch (_: Throwable) {
                 null
             }
         }
-
-        private fun field(type: Any, name: String): Field? {
-            var current: Class<*>? = type.javaClass
-            while (current != null) {
-                val found = try {
-                    current.getDeclaredField(name)
-                } catch (_: Throwable) {
-                    null
-                }
-                if (found != null) {
-                    return try {
-                        found.isAccessible = true
-                        found
-                    } catch (_: Throwable) {
-                        null
-                    }
-                }
-                current = current.superclass
-            }
-            return null
-        }
-
-        /** A `List`/`Collection`-parameter method (ColorOS/HyperOS name the same method either way). */
-        private fun findCollectionMethod(type: Any, name: String): Method? =
-            findMethod(type, name, List::class.java)
-                ?: findMethod(type, name, Collection::class.java)
-
-        private fun findMethod(type: Any, name: String, vararg params: Class<*>): Method? {
-            var current: Class<*>? = type.javaClass
-            while (current != null) {
-                for (method in runCatching { current.declaredMethods }.getOrDefault(emptyArray())) {
-                    if (method.name != name || method.parameterCount != params.size) continue
-                    if (!matches(method.parameterTypes, params)) continue
-                    return try {
-                        method.isAccessible = true
-                        method
-                    } catch (_: Throwable) {
-                        null
-                    }
-                }
-                current = current.superclass
-            }
-            return null
-        }
-
-        private fun findDeclaredMethod(type: Any, name: String): Method? =
-            findMethod(type, name)
 
         private fun matches(actual: Array<Class<*>>, expected: Array<out Class<*>>): Boolean {
             for (index in expected.indices) {
@@ -465,5 +523,16 @@ internal class IosV3IgnoredSlots {
             }
             return true
         }
+
+        /** Test seam: clears the per-class shape/declared caches and resets both scan counters. */
+        internal fun resetReflectionCacheForTest() {
+            declared.clear()
+            shapes.clear()
+            fieldScans.set(0)
+            methodScans.set(0)
+        }
+
+        /** Test seam: how many `declaredFields`/`declaredMethods` array reads have happened. */
+        internal fun reflectionScanCountForTest(): Int = fieldScans.get() + methodScans.get()
     }
 }

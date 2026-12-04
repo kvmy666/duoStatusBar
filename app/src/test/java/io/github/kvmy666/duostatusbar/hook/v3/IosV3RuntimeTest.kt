@@ -33,6 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 
 /**
  * R29/R31f production runtime: four engines start only inside IOS. HOME and KEYGUARD own one row each;
@@ -533,14 +534,111 @@ class IosV3RuntimeTest {
             )
         )
         val runtime = runtime!!
+        runtime.resetRowWalkCountsForTest()
         repeat(20) { runtime.attachPass() }
 
         val engine = runtime.engineForTest(IosV3Surface.HOME)!!
         assertEquals(1, engine.snapshot().creations)
         assertEquals(1, countBlocks(home))
+        assertEquals("an unchanged home pass must not walk", 0, runtime.rowWalkCountForTest())
+        assertEquals("an unchanged home pass must not walk", 0, IosV3RowDiscovery.walkCountForTest())
         val log = L.recentText()
         assertTrue("the attach proof must stay at zero reasserts: $log", log.contains("reasserts=0"))
         assertFalse("no pull may add a reassert: $log", log.contains("reasserts=1"))
+    }
+
+    @Test
+    fun `unchanged shade passes reuse the row cache and a child count change walks once`() {
+        val first = row()
+        val second = row()
+        val window = shadeWindow(first, second)
+        layout(first)
+        layout(second)
+
+        enterIos(
+            mapOf(
+                IosV3Surface.HOME to null,
+                IosV3Surface.KEYGUARD to null,
+                IosV3Surface.SHADE to window,
+                IosV3Surface.QS to window
+            )
+        )
+        val runtime = runtime!!
+        // The first attach hides the battery and adds the host; absorb that real change, then prove
+        // the steady state is silent.
+        runtime.attachPass()
+        runtime.resetRowWalkCountsForTest()
+        repeat(20) { runtime.attachPass() }
+
+        assertEquals("no full shade walk on an unchanged window", 0, runtime.rowWalkCountForTest())
+        assertEquals("the discovery walk counter stays put", 0, IosV3RowDiscovery.walkCountForTest())
+        assertTrue("later passes hit the row cache", runtime.rowCacheHitCountForTest() >= 20)
+
+        window.addView(FrameLayout(context))
+        runtime.attachPass()
+
+        assertEquals("a real child count change walks once", 1, runtime.rowWalkCountForTest())
+        assertEquals("the discovery walk counter sees it", 1, IosV3RowDiscovery.walkCountForTest())
+    }
+
+    @Test
+    fun `a nested row birth under an unchanged direct child invalidates the row cache`() {
+        // R34 A3 fix 1: the root's direct-child shape stays identical while a battery row is born two
+        // levels down. Only the birth generation (or the time backstop) can discover it.
+        val first = row()
+        val second = row()
+        val wrapperA = FrameLayout(context)
+        val grandchildA = FrameLayout(context)
+        wrapperA.addView(grandchildA)
+        val wrapperB = FrameLayout(context)
+        val grandchildB = FrameLayout(context)
+        wrapperB.addView(grandchildB)
+        val window = shadeWindow(first, second, wrapperA, wrapperB)
+        layout(first)
+        layout(second)
+        layout(wrapperA)
+        layout(grandchildA)
+        layout(wrapperB)
+        layout(grandchildB)
+
+        enterIos(
+            mapOf(
+                IosV3Surface.HOME to null,
+                IosV3Surface.KEYGUARD to null,
+                IosV3Surface.SHADE to window,
+                IosV3Surface.QS to window
+            )
+        )
+        val runtime = runtime!!
+        runtime.attachPass()
+        runtime.resetRowWalkCountsForTest()
+        repeat(20) { runtime.attachPass() }
+        assertEquals("the unchanged window stays cached", 0, runtime.rowWalkCountForTest())
+        assertTrue(runtime.rowCacheHitCountForTest() >= 20)
+
+        // (1) Explicit birth: a battery row added under grandchildA, wrapperA's childCount unchanged.
+        val nestedA = row()
+        grandchildA.addView(nestedA)
+        layout(grandchildA)
+        IosV3Status.noteRowBirth()
+        runtime.resetRowWalkCountsForTest()
+        runtime.attachPass()
+
+        assertEquals("a recorded birth walks the window once", 1, runtime.rowWalkCountForTest())
+        assertNotNull("the nested row must get a host", runtime.engineForRowForTest(nestedA))
+        assertEquals("the nested row owns one block", 1, countBlocks(nestedA))
+
+        // (2) No birth event: the bounded cache age must self-heal the same way.
+        val nestedB = row()
+        grandchildB.addView(nestedB)
+        layout(grandchildB)
+        runtime.resetRowWalkCountsForTest()
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(5_001))
+        runtime.attachPass()
+
+        assertEquals("the time backstop walks the window once", 1, runtime.rowWalkCountForTest())
+        assertNotNull("the late nested row must get a host", runtime.engineForRowForTest(nestedB))
+        assertEquals("the late nested row owns one block", 1, countBlocks(nestedB))
     }
 
     @Test

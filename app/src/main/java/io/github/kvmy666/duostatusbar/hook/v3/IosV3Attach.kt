@@ -1,11 +1,16 @@
 package io.github.kvmy666.duostatusbar.hook.v3
 
+import android.content.res.Resources
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
+import java.util.Collections
 import java.util.Locale
+import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The three shapes a v3 attach can anchor on.
@@ -311,19 +316,68 @@ internal object IosV3BatteryFinder {
 /** Stable class/id tokens shared by the finder, the proof and the lifecycle. */
 internal object IosV3NodeNames {
 
+    /**
+     * `Class.getSimpleName` was 22-35% of the v3 shade-window walk: the same handful of view classes
+     * is named once per node on every walk. A Class key never retains a view.
+     */
+    private val typeNames = ConcurrentHashMap<Class<*>, String>()
+
+    /**
+     * Entry names are stable per [Resources] id. The Resources key is weak so a config/resource
+     * remount (or a detached window's context) is dropped instead of pinning a stale tree.
+     */
+    private val idNames: MutableMap<Resources, MutableMap<Int, String>> =
+        Collections.synchronizedMap(WeakHashMap<Resources, MutableMap<Int, String>>())
+
+    private val classNameScans = AtomicInteger()
+    private val resourceNameScans = AtomicInteger()
+
     /** Simple class name; an anonymous subclass keeps its outer name so `ComposeView$1` still reads. */
-    fun typeName(v: View): String {
-        val simple = v.javaClass.simpleName
-        if (simple.isNotEmpty()) return simple
-        return v.javaClass.name.substringAfterLast('.').substringBefore('$')
+    fun typeName(v: View): String = typeNames.computeIfAbsent(v.javaClass) { type ->
+        classNameScans.incrementAndGet()
+        val simple = type.simpleName
+        if (simple.isNotEmpty()) simple else type.name.substringAfterLast('.').substringBefore('$')
     }
 
     /** Resource entry name, or `-` when the view has no resolvable id (anonymous A17 battery). */
     fun idName(v: View): String {
         val id = v.id
         if (id == View.NO_ID) return "-"
-        return runCatching { v.resources.getResourceEntryName(id) }.getOrNull() ?: "-"
+        val resources = try {
+            v.resources
+        } catch (_: Throwable) {
+            return "-"
+        }
+        val names = synchronized(idNames) {
+            idNames.getOrPut(resources) { HashMap() }
+        }
+        return synchronized(names) {
+            names[id] ?: resolveEntryName(resources, id).also { names[id] = it }
+        }
     }
+
+    private fun resolveEntryName(resources: Resources, id: Int): String {
+        resourceNameScans.incrementAndGet()
+        return try {
+            resources.getResourceEntryName(id)
+        } catch (_: Throwable) {
+            "-"
+        }
+    }
+
+    /** Test seam: clears both name caches and resets the lookup counters. */
+    internal fun resetNameCachesForTest() {
+        typeNames.clear()
+        synchronized(idNames) { idNames.clear() }
+        classNameScans.set(0)
+        resourceNameScans.set(0)
+    }
+
+    /** Test seam: how many class simple-name lookups have run. */
+    internal fun classNameScanCountForTest(): Int = classNameScans.get()
+
+    /** Test seam: how many `getResourceEntryName` lookups have run. */
+    internal fun resourceNameScanCountForTest(): Int = resourceNameScans.get()
 }
 
 /**

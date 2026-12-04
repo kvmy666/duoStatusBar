@@ -429,6 +429,154 @@ class IosV3HideRouteTest {
     }
 
     @Test
+    fun `row hide current check scans the row only once`() {
+        // R34 A3: rowHideIsCurrent used to walk up to 512 nodes and reflect a slot per node on every
+        // layout pass. The first pass scans; the steady state reads only the cached leaves.
+        val container = IgnoringStatusIconContainer(context)
+        val wifi = IgnoredSlotWifiView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        val mobile = IgnoredSlotMobileView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        container.addView(wifi)
+        container.addView(mobile)
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 190, 63)
+        val row = root().apply { addView(container) }
+
+        val hider = IosV3ViewHider()
+        val proof = hider.hideRowSlots(IosV3Surface.HOME, row)
+        assertTrue("the row slots apply: ${proof.reason}", proof.applied)
+        assertTrue(hider.rowHideIsCurrent(IosV3Surface.HOME, row))
+
+        hider.resetRowScanCountersForTest()
+        val warmReflectionScans = IosV3IgnoredSlots.reflectionScanCountForTest()
+        repeat(50) { assertTrue(hider.rowHideIsCurrent(IosV3Surface.HOME, row)) }
+
+        assertEquals("an unchanged row is never rescanned", 0, hider.rowHideScanCountForTest())
+        assertEquals(
+            "the steady check does no per-node reflection",
+            0,
+            hider.rowHideReflectionCountForTest()
+        )
+        assertEquals(
+            "no new class reflection scan either",
+            warmReflectionScans,
+            IosV3IgnoredSlots.reflectionScanCountForTest()
+        )
+    }
+
+    @Test
+    fun `a vendor re-show of a cached row leaf is detected and re-hidden`() {
+        val container = IgnoringStatusIconContainer(context)
+        val wifi = IgnoredSlotWifiView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        val mobile = IgnoredSlotMobileView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        container.addView(wifi)
+        container.addView(mobile)
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 190, 63)
+        val row = root().apply { addView(container) }
+
+        val hider = IosV3ViewHider()
+        assertTrue(hider.hideRowSlots(IosV3Surface.HOME, row).applied)
+        assertTrue(hider.rowHideIsCurrent(IosV3Surface.HOME, row))
+
+        // The vendor re-shows the same cached leaf without a child-count change.
+        wifi.visibility = View.VISIBLE
+        assertFalse("the cached leaf check sees the re-show", hider.rowHideIsCurrent(IosV3Surface.HOME, row))
+
+        assertTrue("the existing hide path re-applies", hider.hideRowSlots(IosV3Surface.HOME, row).applied)
+        assertEquals(View.GONE, wifi.visibility)
+        assertTrue(hider.rowHideIsCurrent(IosV3Surface.HOME, row))
+    }
+
+    @Test
+    fun `a nested row leaf birth invalidates the cached row scan`() {
+        // R34 A3 fix 2: a leaf added under an unchanged grandchild is not visible to the cached scan;
+        // the birth generation must force exactly one rescan and the new leaf must be hidden.
+        val container = IgnoringStatusIconContainer(context)
+        val deep = FrameLayout(context)
+        container.addView(deep)
+        val wifi = IgnoredSlotWifiView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        val mobile = IgnoredSlotMobileView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        container.addView(wifi)
+        container.addView(mobile)
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 190, 63)
+        val row = root().apply { addView(container) }
+
+        val hider = IosV3ViewHider()
+        assertTrue(hider.hideRowSlots(IosV3Surface.HOME, row).applied)
+        assertTrue(hider.rowHideIsCurrent(IosV3Surface.HOME, row))
+
+        // Add a fresh wifi leaf one level below the container: row.childCount and container.childCount
+        // are unchanged, so only the birth generation can see it.
+        val late = IgnoredSlotWifiView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        deep.addView(late)
+        late.layout(0, 0, 63, 63)
+        IosV3Status.noteRowBirth()
+        hider.resetRowScanCountersForTest()
+
+        assertFalse("the new leaf must not be reported current", hider.rowHideIsCurrent(IosV3Surface.HOME, row))
+        assertEquals("the birth forces exactly one rescan", 1, hider.rowHideScanCountForTest())
+
+        assertTrue(hider.hideRowSlots(IosV3Surface.HOME, row).applied)
+        assertEquals("the new leaf is hidden too", View.GONE, late.visibility)
+    }
+
+    @Test
+    fun `a vendor cleared ignore list makes a cached row no longer current`() {
+        // R34 A3 fix 2: rowHideIsCurrent must re-read the live list every call; a cached scan.ignored
+        // kept reporting current after the vendor cleared the slots.
+        val container = IgnoringStatusIconContainer(context)
+        val wifi = IgnoredSlotWifiView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        val mobile = IgnoredSlotMobileView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(63, 63)
+        }
+        container.addView(wifi)
+        container.addView(mobile)
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(190, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(63, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 190, 63)
+        val row = root().apply { addView(container) }
+
+        val hider = IosV3ViewHider()
+        assertTrue(hider.hideRowSlots(IosV3Surface.HOME, row).applied)
+        assertTrue(hider.rowHideIsCurrent(IosV3Surface.HOME, row))
+
+        container.mIgnoredSlots.clear()
+        container.mIgnoredSlots.add("alarm_clock")
+        assertFalse(
+            "a cleared ignore list must fail the current check on the same tree",
+            hider.rowHideIsCurrent(IosV3Surface.HOME, row)
+        )
+    }
+
+    @Test
     fun `blacklist is only a complement when proven and never replaces a visible node`() {
         // attach-points §4 PM rule: blacklist only when proven on every surface; a visible node wins.
         val empty = root()

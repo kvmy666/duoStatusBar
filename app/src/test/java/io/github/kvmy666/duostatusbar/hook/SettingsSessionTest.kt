@@ -563,7 +563,11 @@ class SettingsSessionTest {
         assertEquals("both v3 beta branches must handle a refused enter", 2, starts.size)
 
         for (start in starts) {
-            val end = code.indexOf("return@guard", start)
+            // R34/B4: settingsApply's refusal now lives in a local function, so it returns from that
+            // function; the boot branch still returns from the guard. Either way the refusal ends the
+            // branch before any v3 call.
+            val end = Regex("\\breturn(?:@guard)?\\b").find(code, start)?.range?.first
+                ?: throw AssertionError("a refusal must return from its branch")
             assertTrue("a refusal must return from the apply/boot guard", end > start)
             val branch = code.substring(start, end)
             assertTrue("the stale runtime must be dropped: $branch", branch.contains("v3 = null"))

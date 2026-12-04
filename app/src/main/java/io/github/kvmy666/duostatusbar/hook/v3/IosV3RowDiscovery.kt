@@ -2,6 +2,7 @@ package io.github.kvmy666.duostatusbar.hook.v3
 
 import android.view.View
 import android.view.ViewGroup
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Generic battery-row discovery for the shade window.
@@ -18,7 +19,11 @@ import android.view.ViewGroup
  */
 internal object IosV3RowDiscovery {
 
+    /** One full-tree walk per [rows] call; a test proves the runtime cache makes later passes 0. */
+    private val walkCount = AtomicInteger()
+
     fun rows(root: View): List<IosV3BatteryNode> {
+        walkCount.incrementAndGet()
         val candidates = ArrayList<IosV3BatteryNode>(4)
         walk(root, candidates)
         val byRow = LinkedHashMap<ViewGroup, IosV3BatteryNode>(candidates.size)
@@ -160,4 +165,12 @@ internal object IosV3RowDiscovery {
     }
 
     private const val ROW_WALK_LIMIT = 24
+
+    /** Test seam: how many full-tree [rows] walks have run. */
+    internal fun walkCountForTest(): Int = walkCount.get()
+
+    /** Test seam: resets the walk counter (the object lives for the process). */
+    internal fun resetWalkCountForTest() {
+        walkCount.set(0)
+    }
 }

@@ -1,5 +1,7 @@
 package io.github.kvmy666.duostatusbar.hook.v3
 
+import java.util.concurrent.atomic.AtomicLong
+
 /** One surface's published v3 state: whether a block is attached, why not, and how many blocks exist. */
 internal data class IosV3SurfaceStatus(
     val attached: Boolean,
@@ -41,6 +43,24 @@ internal object IosV3Status {
     @Volatile
     var sharedShadeQs: Boolean = false
 
+    /**
+     * R34 A3 fix 1: a birth generation for battery rows, bumped by the real birth events (the v3 birth
+     * watcher and the icon-container `onViewAdded` hook). A nested row can be born under an unchanged
+     * direct child, which the cheap row-cache shape check cannot see, so the cache also keys on this.
+     *
+     * R34 fix B: this is monotonic across runtime restarts. [reset] never rewinds it, so a cache left
+     * alive from a stopped runtime can never match generation 0 again. The counter is atomic so a
+     * birth bump from the icon hook cannot race an attach read.
+     */
+    private val rowGenerationCounter = AtomicLong(0L)
+
+    val rowGeneration: Long get() = rowGenerationCounter.get()
+
+    /** Records a real battery-row birth so the next attach invalidates its stale row list. */
+    fun noteRowBirth() {
+        rowGenerationCounter.incrementAndGet()
+    }
+
     /** Replaces the published surface map; the runtime calls this after start, every attach and stop. */
     fun publish(surfaces: Map<String, IosV3SurfaceStatus>) {
         this.surfaces = surfaces
@@ -49,5 +69,7 @@ internal object IosV3Status {
     fun reset() {
         active = false
         sharedShadeQs = false
+        // The birth generation is deliberately NOT reset: it must stay monotonic so a live cache can
+        // never match a restarted runtime's generation 0.
     }
 }

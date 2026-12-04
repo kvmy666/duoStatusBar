@@ -11,7 +11,9 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.animation.LinearInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import java.util.WeakHashMap
@@ -25,10 +27,6 @@ import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.hook.surface.surfaceForSlot
-import io.github.kvmy666.duostatusbar.hook.v3.IosV3IgnoredSlots
-import io.github.kvmy666.duostatusbar.hook.v3.IosV3RowDiscovery
-import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
-import io.github.kvmy666.duostatusbar.hook.v3.IosV3ViewHider
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 
 /**
@@ -242,129 +240,6 @@ internal fun fallbackReportText(
     return "Rive did not $verb on $model ($parenthesised); using the simple drawing"
 }
 
-/** The single-owner panel phase. A transition never draws the target extra; the home copy does. */
-internal enum class PanelMode { COLLAPSED, EXPANDING, EXPANDED, COLLAPSING }
-
-/** Which of the four persistent row surfaces may draw in one frame. */
-internal data class PanelVisibility(
-    val main: Boolean,
-    val qs: Boolean,
-    val shade: Boolean,
-    val keyguard: Boolean
-) {
-    /** Number of row surfaces allowed to draw; the panel transition requires this to stay at most 1. */
-    fun drawing(): Int = listOf(main, qs, shade, keyguard).count { it }
-}
-
-/**
- * R32 single-owner policy for a panel transition, independent of the vendor fake copy.
- *
- * Two complete rings were recorded because the previous hand-off cross-faded copies: the home ring
- * (drawn again by the vendor's fake pull frame) and the QS/shade extra could both be visible. This
- * policy draws exactly one of the four row surfaces at a time and never needs a cross-fade:
- *
- *  - expanding: the home surface stays visible; the target extra is hidden until the panel settles.
- *  - expanded: the home surface is hidden and exactly one target extra (QS or shade) is shown.
- *  - collapsing: the target extra is hidden immediately; the home surface stays hidden until the
- *    panel is fully collapsed, so the fake copy is the only ring during the slide.
- *  - collapsed: the home surface is shown again once, immediately.
- *
- * The per-row elements are never touched beyond alpha/visibility; this object cannot add, remove or
- * re-parent a view.
- */
-internal object PanelSingleOwner {
-    /** SystemUI reaches 1.0 only when the panel is fully open (state OPEN); below it is a transition. */
-    const val SETTLED_FRACTION = 0.999f
-
-    /** At or below this fraction the panel is closed, not merely collapsing. */
-    const val COLLAPSED_FRACTION = 0.001f
-
-    /**
-     * @param previous the phase before this callback.
-     * @param owner "qs header"/"shade header", or null while collapsed/closing.
-     * @param fraction SystemUI's expansion fraction (0..1), or null when the ROM cannot report it.
-     * @param collapsedSignal the aggregate collapse callback fired (fallback ROMs without fractions).
-     */
-    fun next(
-        previous: PanelMode,
-        owner: String?,
-        fraction: Float?,
-        collapsedSignal: Boolean = false
-    ): PanelMode {
-        if (owner == null) {
-            if (collapsedSignal || fraction == null || fraction <= COLLAPSED_FRACTION) {
-                return PanelMode.COLLAPSED
-            }
-            // A closing drag owns no extra, but the home copy must stay hidden until it reaches 0.
-            return when (previous) {
-                PanelMode.EXPANDED, PanelMode.COLLAPSING -> PanelMode.COLLAPSING
-                else -> previous
-            }
-        }
-        if (fraction != null && fraction >= SETTLED_FRACTION) return PanelMode.EXPANDED
-        // A stale owner flag must not keep the home copy hidden once the fraction says closed.
-        if (fraction != null && fraction <= COLLAPSED_FRACTION) {
-            return when (previous) {
-                PanelMode.EXPANDED, PanelMode.COLLAPSING -> PanelMode.COLLAPSED
-                else -> previous
-            }
-        }
-        return when (previous) {
-            PanelMode.EXPANDED -> PanelMode.COLLAPSING
-            PanelMode.COLLAPSING -> PanelMode.COLLAPSING
-            else -> PanelMode.EXPANDING
-        }
-    }
-
-    /**
-     * The fraction a one-arg attach/rebuild should use. It keeps the live fraction and never assumes
-     * the panel settled: with no live fraction the rebuild is a transition, so the target extra stays
-     * hidden while the vendor fake copy is the only ring. A rebuild while collapsed stays collapsed.
-     */
-    fun rebuildFraction(owner: String?, liveFraction: Float?): Float? =
-        if (owner == null) 0f else liveFraction
-
-    /**
-     * The visibility of each row surface. A live keyguard row always owns the one ring.
-     *
-     * [targetReady] is the R33 one-ring continuity guard: at a settled fraction the outgoing home copy
-     * may only be hidden once the target extra is attached, laid out and ready to draw at alpha 1. If
-     * it is not (the fast-pull window where the QS row exists but has not bound yet), the home copy
-     * stays visible so the frame never draws zero rings. The default keeps the pure policy backwards
-     * compatible for callers that do not have a live target (older tests and the collapse edges).
-     */
-    fun visibility(
-        mode: PanelMode,
-        owner: String?,
-        keyguardOwnsSeat: Boolean,
-        targetReady: Boolean = true
-    ): PanelVisibility {
-        if (keyguardOwnsSeat) {
-            return PanelVisibility(main = false, qs = false, shade = false, keyguard = true)
-        }
-        return when (mode) {
-            PanelMode.COLLAPSED, PanelMode.EXPANDING ->
-                PanelVisibility(main = true, qs = false, shade = false, keyguard = false)
-            PanelMode.EXPANDED -> {
-                val ownsTarget = owner == "qs header" || owner == "shade header"
-                if (ownsTarget && !targetReady) {
-                    // Never blank: keep the outgoing home copy until the target can actually draw.
-                    PanelVisibility(main = true, qs = false, shade = false, keyguard = false)
-                } else {
-                    PanelVisibility(
-                        main = false,
-                        qs = owner == "qs header",
-                        shade = owner == "shade header",
-                        keyguard = false
-                    )
-                }
-            }
-            PanelMode.COLLAPSING ->
-                PanelVisibility(main = false, qs = false, shade = false, keyguard = false)
-        }
-    }
-}
-
 internal class DuoIconHost(
     private val context: Context,
     /**
@@ -488,12 +363,7 @@ internal class DuoIconHost(
     /** One-shot log gates, so a repeated pass cannot spam the log (see [LogOnce]). */
     private val logOnce = LogOnce()
 
-    private inner class ExtraBar(
-        val name: String,
-        val center: Boolean = true,
-        /** Identity that owns this surface's [DuoStockHold] claim (a new one per live slot). */
-        val stockOwner: Any = Any()
-    ) {
+    private inner class ExtraBar(val name: String, val center: Boolean = true) {
         var container: ViewGroup? = null
 
         /** The strip whose stock icons this slot hides (may differ from the element parent). */
@@ -511,6 +381,9 @@ internal class DuoIconHost(
          * permanently (the middle airplane on Rive). Recomputed in [render] and on a fresh ready pass.
          */
         var owned: Set<StockIconKind> = emptySet()
+
+        /** Target of the last alpha fade for this slot; null once it has settled. */
+        var alphaRequest: Float? = null
 
         /**
          * The slot width to draw at. It is the width pinned for the main bar at attach — one size for
@@ -555,18 +428,6 @@ internal class DuoIconHost(
                 if (parent === host || parent === hideStrip || extra != null) {
                     val container = parent
                     val owner = extra?.stock ?: hider
-                    // R32: a battery that arrives on a managed row is held from birth, before (and
-                    // independently of) the ready/box decision below. This is the vendor re-inflate
-                    // path; the hold never runs on the Rive view.
-                    if (StockIconKey.kindOf(view) == StockIconKind.BATTERY) {
-                        if (extra != null) {
-                            extra.stockBattery = view
-                            runCatching { DuoStockHold.hold(view, extra.stockOwner) }
-                        } else {
-                            mainStockBattery = view
-                            runCatching { DuoStockHold.hold(view, this) }
-                        }
-                    }
                     // Never hide the last stock icon over an element that is not drawing in this very
                     // container: the ROM can add an icon before Rive binds or while the slot is being
                     // rebuilt, and hiding then leaves a blank status bar.
@@ -659,56 +520,6 @@ internal class DuoIconHost(
     private val extras = ArrayList<ExtraBar>()
 
     /**
-     * The stock battery held for the home surface, resolved at attach (before the element is ready) and
-     * re-resolved on every hide pass. The hold is owned by this host instance.
-     */
-    private var mainStockBattery: View? = null
-
-    /** One hold owner per extra surface name, used before the surface's slot exists. */
-    private val birthStockOwners = HashMap<String, Any>()
-
-    /** The battery currently held for each extra surface name, so a re-inflate swaps it cleanly. */
-    private val surfaceStockBatteries = HashMap<String, View>()
-
-    /**
-     * R33: the proven v3 row route for the shade-window rows, one hider per surface. Its ignore list is
-     * applied at birth, independent of VISIBLE/isShown/box-ready, kept for the row's life, reasserted on
-     * a vendor reset and released on teardown. A per-surface hider keeps its own tracked slots so it
-     * never removes a slot another surface (or the v3 engine) added, and can be released alone.
-     */
-    private val rowHiders = HashMap<String, IosV3ViewHider>()
-
-    /** The row that owns each shade-window surface, so a layout pass can reassert without rediscovery. */
-    private val birthRows = LinkedHashMap<String, ViewGroup>()
-
-    /** The v3 surface the row hide was applied for, kept beside [birthRows]. */
-    private val birthRowSurfaces = HashMap<String, IosV3Surface>()
-
-    /**
-     * R32b: the window and header instance the birth rows were discovered in. A repeat call with the
-     * same window and header is O(1); only a window/header replacement triggers another
-     * [IosV3RowDiscovery.rows] walk. This is what keeps the 500 ms shade layout tick from walking the
-     * measured 3,125-view shade window.
-     */
-    private var birthWindow: View? = null
-    private var birthHeader: View? = null
-    private var birthWindowScanned = false
-
-    /** R32b test counters: how often the window was discovered and how often a row hide really ran. */
-    internal var shadeRowDiscoveryCount: Int = 0
-        private set
-    internal var shadeRowHideApplyCount: Int = 0
-        private set
-
-    /** R32b test counter: how many times a new panel visibility actually wrote alpha/render state. */
-    internal var panelApplyWritesForTest: Int = 0
-        private set
-
-    /** The last visibility/keyguard target actually written by [applyPanelMode]. */
-    private var appliedVisibility: PanelVisibility? = null
-    private var appliedKeyguardTarget: Boolean? = null
-
-    /**
      * The shade/QS cluster the current shade slot draws in. The OnePlus simple-header and split-header
      * hooks can both fire for the same view (and the generic header fallback may follow), so an attach
      * is keyed by the cluster's identity instead of the number of callbacks.
@@ -729,16 +540,32 @@ internal class DuoIconHost(
     private var panelStateKnown = false
     private var panelOwner: String? = null
 
-    /** Latest expansion fraction from the per-panel callback; null until that callback arrives. */
-    private var panelFraction: Float? = null
-
-    /** Single-owner phase; only [PanelSingleOwner] moves it. */
-    private var panelMode = PanelMode.COLLAPSED
-    private var appliedPanelMode: PanelMode? = null
-    private var appliedPanelOwner: String? = null
+    /**
+     * The running collapse slide of the main copy: its resting translation and the animator that is
+     * carrying it back there. Only [View.getTranslationX] is touched — alpha, y, size and parent are
+     * never changed by the hand-off.
+     */
+    private var handoffView: View? = null
+    private var handoffBaseX = 0f
+    private var handoffAnimator: ObjectAnimator? = null
 
     /** Last requested main-bar visibility, re-applied to a newly created split indicator. */
     private var mainBarVisible = true
+
+    /**
+     * HUD -> QS/shade: a hide was requested, but the incoming copy has not been confirmed drawable.
+     * The main copy stays visible until the one-frame guard sees it (or fails silent).
+     */
+    private var mainCoverPending = false
+    private var mainCoverGuardView: View? = null
+    private var mainCoverGuardAttempts = 0
+
+    /** QS/shade -> HUD: the outgoing extra is held while the main copy has not drawn yet. */
+    private var mainRevealGuardView: View? = null
+    private var mainRevealGuardAttempts = 0
+
+    /** QS/shade -> HUD: the outgoing copy is latched out once the main copy owns the seat. */
+    private val drawOrder = PanelHandoff.OutgoingLatch()
 
     private val guard = DuoGuard(context)
     private val rom = RomResolver.resolve(context)
@@ -751,6 +578,17 @@ internal class DuoIconHost(
 
     /** Resolves the strip and the element's parent view from the tree; see [ContainerFinder]. */
     private val finder = ContainerFinder(context, rom, logOnce)
+
+    /**
+     * R34 test seam: a Robolectric tree cannot resolve SystemUI's resource ids, so the QS structural
+     * route takes its id lookup from here. Production leaves this null and uses [RomResources].
+     */
+    internal var idResolver: ((String) -> Int)? = null
+
+    /** The same lookup production uses, exposed once so every QS structural route shares it. */
+    private fun id(name: String): Int =
+        idResolver?.invoke(name) ?: RomResources.id(context, rom, name)
+
     private var settings = ModuleSettings.DEFAULT
     /** The stage the live element was attached with; extra bars reuse it instead of re-reading. */
     internal var appliedStage: Int = DuoGuard.OFF
@@ -920,6 +758,16 @@ internal class DuoIconHost(
         BarTint.reseedRegisteredSurfaces()
     }
 
+    /**
+     * R34/A: a cheap identity of the live extra slots. The caller compares it before/after an attach
+     * to reseed tints only when an attach actually created/adopted a surface, not on every pass.
+     */
+    internal fun extraSlotKey(): Int {
+        var key = 1
+        for (slot in extras) key = 31 * key + System.identityHashCode(slot)
+        return key
+    }
+
     /** Views this module added, so a hiding pass never treats them as stock icons. */
     private fun ourViews(): List<View> = allElements().map { it.ui } + listOfNotNull(ringSpacer)
 
@@ -1032,23 +880,6 @@ internal class DuoIconHost(
             val ui = existing.element?.ui
             val liveParent = ui?.parent as? ViewGroup
             val window = root.rootView
-            // R32b: the keyguard strip is the same live instance on an idle layout tick. Resolving the
-            // id with findViewById would walk the whole shade window for nothing; keep the already-held
-            // battery and re-seat only.
-            val pinnedNow = geometry.slotBasePx
-            val fastSizeChanged = pinnedNow > 0 && existing.basePx != pinnedNow
-            val stockStillLive = existing.stockContainer?.let {
-                it.isAttachedToWindow && it.rootView === window
-            } == true
-            if (!fastSizeChanged && stockStillLive && ui != null && liveParent != null &&
-                slotSharesWindow(ui.isAttachedToWindow, ui.rootView, window)
-            ) {
-                existing.container = liveParent
-                holdSurfaceStock(name, existing.stockContainer, existing.stockBattery)
-                applyExtraLayout(existing)
-                syncExtraIndicators(existing)
-                return true
-            }
             val id = RomResources.id(context, rom, stripId)
             val resolved = if (id != 0) root.findViewById<View>(id) as? ViewGroup else null
             val stillCurrent = ui != null && liveParent != null &&
@@ -1075,7 +906,6 @@ internal class DuoIconHost(
                         }
                     }
                 }
-                holdSurfaceStock(name, resolved ?: existing.stockContainer, existing.stockBattery)
                 applyExtraLayout(existing)
                 syncExtraIndicators(existing)
                 logOnce.once("reuse:$name:${System.identityHashCode(liveParent)}") {
@@ -1113,10 +943,6 @@ internal class DuoIconHost(
             // R27-A1: the keyguard/shade strip is its own surface; record and seed it from the stock
             // icons it actually contains, so this bar never borrows the home bar's tint.
             adoptSurfaceIfMissing(surfaceForSlot(name), target)
-            // R32: hold the keyguard battery at birth. The keyguard row may be INVISIBLE at attach, so
-            // this must not wait for `isReady`, a proven box or a visible row. The same pass re-asserts
-            // an existing hold when the strip is re-inflated.
-            holdSurfaceStock(name, target)
             // One Duo per surface: the main element may already draw here, or another slot may own this
             // keyguard/shade strip under a different name. Reuse it instead of adding a second element.
             if (target === hideStrip || element?.ui?.parent === target) {
@@ -1175,8 +1001,8 @@ internal class DuoIconHost(
         // header. On a ROM without `header_container`, dimensions alone would misname it as
         // "shade header" and hide the QS copy.
         if (source == "OplusSplitShade") return false
-        val id = RomResources.id(context, rom, "header_container")
-        if (id != 0) return finder.hasAncestorId(cluster, id)
+        val headerContainerId = id("header_container")
+        if (headerContainerId != 0) return finder.hasAncestorId(cluster, headerContainerId)
         return source != "OplusQSSimpleHeader" && shadeSlotName(source, cluster) == "shade header"
     }
 
@@ -1195,16 +1021,8 @@ internal class DuoIconHost(
         // SystemUI itself, not here. A failure returns false and leaves the stock header untouched -
         // never a half-attached extra bar (FR-21).
         return try {
-            // R33: create the shade-window row elements (QS root and shade header) from birth first.
-            // R32b: the header instance is the birth marker, so the 500 ms re-attach of the same header
-            // is O(1) and only a genuinely new header rescans the window.
-            window?.let { ensureShadeRowsBirth(it, marker = header) }
-            // R32b: an idle shade pass with the same window/header and every born row live needs no
-            // cluster search (which would walk the whole 3,125-view window) and no re-seat writes.
-            if (panelStateKnown && window != null && shadeBirthSettled(window, header)) return true
             val already = extras.firstOrNull { it.name == "shade header" }
             if (already != null && slotElementAttached(already, already.container)) {
-                holdSurfaceStock("shade header", already.stockContainer ?: already.container, already.stockBattery)
                 // A reused slot is not re-laid out by the attach path; re-seat it so a host layout that
                 // changed the container width or the child left cannot leave the stale right seat.
                 applyExtraLayout(already)
@@ -1213,35 +1031,22 @@ internal class DuoIconHost(
             // Never remove/reparent a live Duo from a layout/hook callback. Ownership is checked
             // against the *resolved* container below; a live QS slot must not block the real shade
             // header (the boot-time split header can be the QS surface).
-            val cluster = window?.let { finder.findVisibleQuickQsCluster(it) }
+            val cluster = window?.let { finder.findVisibleQuickQsCluster(it, ::id) }
             if (cluster is ViewGroup) {
                 ShadeProbe.logOnce(
                     "shadeProbe:reResolve:${ShadeProbe.key(cluster)}",
                     "shadeProbe reResolve: visible cluster ${ShadeProbe.describe(cluster)}"
                 )
-                // R33: a tall/narrow cluster is the QS surface. It must own a persistent element and
-                // its stock hide from birth; skipping it left slow QS with stock icons and no ring.
+                // A tall/narrow cluster is the QS surface, owned by its vendor route; the generic
+                // shade path must not consume the shade slot with it before the shade opens.
                 if (cluster.width < cluster.height) {
                     logOnce.once("shadeNarrow:${System.identityHashCode(cluster)}") {
-                        L.i("shade route attaching the narrow QS cluster " +
-                            "(${cluster.width}x${cluster.height}) and waiting for the wide shade cluster")
+                        L.i("shade route skipping narrow QS cluster " +
+                            "(${cluster.width}x${cluster.height}) - waiting for the wide shade cluster")
                     }
                     // The QS surface is defined even when the header route only sees it: this is the
                     // explicit QS root R4/D8 says the old code never had.
                     adoptSurfaceRoot(StatusSurface.QS, cluster, cluster.isAttachedToWindow)
-                    // R32: the QS root exists here even before the header is ready; hold its battery
-                    // from birth regardless of the row's visibility.
-                    holdSurfaceStock("qs header", cluster)
-                    // R33: the QS row's Wi-Fi/mobile ignored-slot hide is applied at birth too.
-                    applyRowHide("qs header", cluster)
-                    if (element != null && extras.none { it.name == "qs header" }) {
-                        runCatching {
-                            attachShadeSlot(
-                                cluster, cluster, battery = null, source = "header-qs",
-                                slotName = "qs header", birth = true
-                            )
-                        }
-                    }
                     markSurface("qs header")
                     scheduleShadeRetry(header, window)
                     return false
@@ -1250,7 +1055,7 @@ internal class DuoIconHost(
                 if (!attached) scheduleShadeRetry(header, window)
                 return attached
             }
-            val area = finder.findShadeIconsArea(header)
+            val area = finder.findShadeIconsArea(header, ::id)
             if (area == null) {
                 logOnce.once("missing:shade header") {
                     L.w("shade header: no icon area found in ${header.javaClass.simpleName}")
@@ -1260,11 +1065,6 @@ internal class DuoIconHost(
             }
             val quick = finder.isQuickQsCluster(area)
             adoptSurfaceRoot(StatusSurface.SHADE_HEADER, area, area.isAttachedToWindow)
-            // R32: hold the shade header's battery as soon as the header area is resolved. The area
-            // (and its row) can still be INVISIBLE/0x0 here; the hold must not wait for the expansion.
-            holdSurfaceStock("shade header", area)
-            // R33: the shade row's Wi-Fi/mobile ignored-slot hide is applied at birth too.
-            applyRowHide("shade header", area)
             var previous = extras.firstOrNull { it.name == "shade header" }
             if (previous != null && previous.container === area) {
                 val slot = previous
@@ -1283,12 +1083,12 @@ internal class DuoIconHost(
                     previous = null
                 }
             }
-            // Measured on the CPH2747: `quick_qs_status_icons` is 0x0 until the shade expands. R33:
-            // the element is created at birth even while the row is hidden; only an actually detached
-            // area defers. The birth attach is independent of VISIBLE/isShown/box-ready.
-            if (!shadeClusterReady(area.width, area.visibility, area.isAttachedToWindow, area.isShown) &&
-                !birthClusterReady(area)
-            ) {
+            // Measured on the CPH2747: `quick_qs_status_icons` is 0x0 until the shade expands. Laying
+            // Duo out there now would leave it invisible while the hide pass removed the stock battery.
+            // The fallback area is gated the same way: wait for the first layout with a real width,
+            // visible, attached and shown, then attach exactly once. The working slot is kept until
+            // this replacement has passed the check.
+            if (!shadeClusterReady(area.width, area.visibility, area.isAttachedToWindow, area.isShown)) {
                 ShadeProbe.log(
                     "shadeProbe retry: shade icon area not usable " +
                         "(${ShadeProbe.describe(area)}) - waiting for the shade to expand"
@@ -1296,26 +1096,13 @@ internal class DuoIconHost(
                 scheduleShadeRetry(header, window)
                 return false
             }
-            // R33: a tall/narrow cluster is the QS surface. It must still get its own persistent
-            // element from birth (the old skip left the QS root to a vendor hook, so slow QS showed
-            // stock icons and no ring). Keep retrying for the wide shade header, but never skip the
-            // QS row.
-            if (area.width in 1 until area.height) {
+            // The generic route owns the shade header only. A tall/narrow cluster is the QS surface;
+            // attaching it here would consume the shade slot before the wide shade cluster exists.
+            if (area.width < area.height) {
                 ShadeProbe.log(
                     "shadeProbe generic: header cluster is narrow " +
-                        "(${ShadeProbe.describe(area)}) - attaching the QS row and waiting for the wide shade"
+                        "(${ShadeProbe.describe(area)}) - waiting for the wide shade cluster"
                 )
-                adoptSurfaceRoot(StatusSurface.QS, area, area.isAttachedToWindow)
-                holdSurfaceStock("qs header", area)
-                applyRowHide("qs header", area)
-                if (element != null && extras.none { it.name == "qs header" }) {
-                    runCatching {
-                        attachShadeSlot(
-                            area, header, battery = null, source = "generic-qs",
-                            slotName = "qs header", birth = true
-                        )
-                    }
-                }
                 markSurface("qs header")
                 scheduleShadeRetry(header, window)
                 return false
@@ -1355,7 +1142,7 @@ internal class DuoIconHost(
             // (measured - it is laid out later), and the header is what has a real height to cap against.
             val attached = replaceSlot(previous) {
                 attachExtraView(
-                    "shade header", area, header, center = false, qsCluster = quick, birth = true
+                    "shade header", area, header, center = false, qsCluster = quick
                 )
             }
             if (attached) {
@@ -1381,10 +1168,6 @@ internal class DuoIconHost(
     fun rearmShadeAttach(header: View, window: View?) {
         clearShadeRetry()
         scheduleShadeRetry(header, window)
-        // R33: every open re-runs the birth pass, so a row that was rebuilt while collapsed gets its
-        // element/hide again without waiting for a layout callback. R32b: the header identity keeps the
-        // same-window/same-header rearm from invalidating the cache or walking the window again.
-        window?.let { ensureShadeRowsBirth(it, marker = header) }
     }
 
     /**
@@ -1392,197 +1175,20 @@ internal class DuoIconHost(
      * controller has not produced a header yet (the live enable-from-off path runs after the vendor
      * `onInit`, so the cluster is already in the window). Never falls back to the header search here.
      */
-    fun attachShadeWindow(window: View): Boolean {
-        return try {
-            // R33: the window route runs after the vendor init, so the rows and their hides are born here.
-            ensureShadeRowsBirth(window)
-            // R32b: same O(1) idle pass as the header route; never walk the window for a born, live row.
-            if (panelStateKnown && shadeBirthSettled(window, null)) return true
-            val cluster = finder.findVisibleShadeArea(window)
-            if (cluster == null) {
-                ShadeProbe.logOnce(
-                    "shadeProbe:attachShadeWindow:absent",
-                    "attachShadeWindow: no visible shade area in ${ShadeProbe.describe(window)}"
-                )
-                false
-            } else {
-                attachShadeCluster(cluster, battery = null, source = "window")
-            }
-        } catch (t: Throwable) {
-            L.e("shade window attach: ${t.javaClass.simpleName}: ${t.message}")
+    fun attachShadeWindow(window: View): Boolean = try {
+        val cluster = finder.findVisibleShadeArea(window)
+        if (cluster == null) {
+            ShadeProbe.logOnce(
+                "shadeProbe:attachShadeWindow:absent",
+                "attachShadeWindow: no visible shade area in ${ShadeProbe.describe(window)}"
+            )
             false
+        } else {
+            attachShadeCluster(cluster, battery = null, source = "window")
         }
-    }
-
-    /**
-     * R33 birth pass: every header row in the shade window gets its persistent Duo element and its
-     * stock Wi-Fi/mobile hide-ignore list from birth, independent of VISIBLE/isShown/box-ready.
-     *
-     * Rows are discovered by [IosV3RowDiscovery], which deliberately includes a laid-out but hidden
-     * header (the measured collapsed shade header). Each row is named with the same rule as the live
-     * routes (`isShadeSurface`). An element is created once and kept: an existing live slot is never
-     * dropped, reparented or resized here. The call runs from the existing attach hooks, never from a
-     * layout/draw pass, so it never adds or removes a view inside layout.
-     */
-    internal fun ensureShadeRowsBirth(
-        window: View,
-        marker: View? = null,
-        attachElements: Boolean = true
-    ) {
-        if (element == null && attachElements) return
-        // R32b: the birth cache. A repeat call for the same window and header is O(1) and does no
-        // discovery, hold or hide. Only a new window or a new header instance (a real birth) re-scans;
-        // the 500 ms layout tick and a panel-edge rearm pass the same instances and therefore never walk
-        // the whole shade window again. A re-inflated row is handled by the attach route that resolved it.
-        val windowChanged = birthWindow !== window
-        val headerChanged = marker != null && birthHeader !== marker
-        if (marker != null) birthHeader = marker
-        if (!windowChanged && !headerChanged && birthWindowScanned) return
-        val rows = try {
-            shadeRowDiscoveryCount++
-            IosV3RowDiscovery.rows(window)
-        } catch (t: Throwable) {
-            L.w("shade rows: ${t.javaClass.simpleName}: ${t.message}")
-            return
-        }
-        birthWindow = window
-        birthWindowScanned = true
-        for (node in rows) {
-            runCatching {
-                val row = node.row
-                // The home strip is never a shade-window row; never adopt it as QS/shade.
-                if (row === host || row === hideStrip || row === flowHost) return@runCatching
-                val name = birthRowSlotName(row) ?: return@runCatching
-                if (!surfaceEnabled(name)) return@runCatching
-                // The stock battery hold and the row's Wi-Fi/mobile ignore list are applied before
-                // (and independently of) any element/box decision.
-                holdSurfaceStock(name, row)
-                applyRowHide(name, row)
-                if (!attachElements) return@runCatching
-                // One element per surface, created once and kept. A live slot is left exactly where it
-                // is; a detached stale slot is dropped by attachShadeSlot's own same-window check and
-                // rebuilt.
-                if (extras.any { it.name == name && slotElementAttached(it, it.container) }) {
-                    return@runCatching
-                }
-                attachShadeSlot(row, row, battery = null, source = "birth", slotName = name, birth = true)
-            }.onFailure {
-                L.w("shade row birth: ${it.javaClass.simpleName}: ${it.message}")
-            }
-        }
-    }
-
-    /**
-     * R32b: true once the birth row that matters for this window/header has a live element (or every
-     * born row, while the panel is collapsed). The attach routes then return without the full-window
-     * header search, so a 500 ms layout pass is O(1). Only consulted while the panel state is
-     * authoritative; before that the attach route still has to set the bootstrap owner, so the old
-     * fallback is left untouched.
-     */
-    private fun shadeBirthSettled(window: View, header: View?): Boolean {
-        if (!birthWindowScanned || birthWindow !== window) return false
-        if (header != null && birthHeader != null && birthHeader !== header) return false
-        // A ROM whose discovery finds no row still attaches through the generic route; once that route
-        // has a live owner extra, the idle pass is O(1) as well.
-        if (birthRows.isEmpty()) {
-            val named = panelOwner
-            return extras.any { slot ->
-                (if (named != null) slot.name == named
-                else slot.name == "qs header" || slot.name == "shade header") &&
-                    slotElementAttached(slot, slot.container)
-            }
-        }
-        // While the panel names an owner, only that row has to be live; another row that was not laid
-        // out at birth is attached when it becomes the owner. While collapsed, every born row of this
-        // window must be live (the measured collapsed header is discovered, so this still settles).
-        val owner = panelOwner
-        if (owner != null) {
-            val row = birthRows[owner] ?: return false
-            if (!isDescendantOf(row, window)) return false
-            return !surfaceEnabled(owner) ||
-                extras.any { it.name == owner && slotElementAttached(it, it.container) }
-        }
-        return birthRows.all { (name, row) ->
-            !isDescendantOf(row, window) ||
-                !surfaceEnabled(name) ||
-                extras.any { it.name == name && slotElementAttached(it, it.container) }
-        }
-    }
-
-    /**
-     * The surface a birth row belongs to. `header_container` (when the ROM has it) is the measured
-     * shade marker; otherwise the generic dimension rule names a narrow row QS, and a row that *is*
-     * the measured QS cluster is QS. A wide row is the shade header, which is the same fallback the
-     * generic attach path uses, so no vendor literal drives the decision.
-     */
-    internal fun birthRowSlotName(row: ViewGroup): String? {
-        if (isShadeSurface(row, null)) return "shade header"
-        if (finder.isQuickQsCluster(row)) return "qs header"
-        if (row.width in 1 until row.height) return "qs header"
-        if (row.width > 0) return "shade header"
-        return null
-    }
-
-    /**
-     * Applies the v3 row hide for a shade-window row: the row container's own ignored-slot list gets
-     * exactly `wifi,mobile`, independent of visibility, and any visible leaves are also GONE. The row
-     * is remembered for the surface's life so [reassertShadeRows] can answer a vendor reset.
-     */
-    private fun applyRowHide(name: String, row: ViewGroup) {
-        if (!surfaceEnabled(name)) return
-        val surface = when (name) {
-            "qs header" -> IosV3Surface.QS
-            "shade header" -> IosV3Surface.SHADE
-            else -> return
-        }
-        birthRowSurfaces[name] = surface
-        val remembered = birthRows[name]
-        // Keep the row this surface was born on; only replace it when that row left the window (a
-        // vendor re-inflate is a new row life), so a duplicate dead view can never steal the surface.
-        if (remembered == null || remembered === row || !remembered.isAttachedToWindow) {
-            birthRows[name] = row
-        }
-        val hider = rowHiders.getOrPut(name) { IosV3ViewHider() }
-        // R32b: a reassert on an unchanged row is a no-op. The hider has already cached this row's
-        // container, so an idle pass only reads its ignore list (and the visible leaves) instead of
-        // running findRowContainer/hideRowSlots/requestLayout again.
-        if (hider.rowHideIsCurrent(surface, row)) return
-        shadeRowHideApplyCount++
-        runCatching { hider.hideRowSlots(surface, row) }
-            .onFailure { L.w("$name row hide: ${it.javaClass.simpleName}: ${it.message}") }
-    }
-
-    /** Re-applies the remembered row ignore lists after a vendor reset (no add/remove, no re-host). */
-    private fun reassertShadeRows() {
-        for ((name, row) in birthRows) {
-            if (extras.none { it.name == name }) continue
-            val surface = birthRowSurfaces[name] ?: continue
-            val hider = rowHiders[name] ?: continue
-            // Same cached no-op check: only a real vendor reset reaches hideRowSlots.
-            if (hider.rowHideIsCurrent(surface, row)) continue
-            shadeRowHideApplyCount++
-            runCatching { hider.hideRowSlots(surface, row) }
-                .onFailure { L.w("$name row reassert: ${it.javaClass.simpleName}: ${it.message}") }
-        }
-    }
-
-    /** Releases one shade-window row hide when its surface is disabled or its slot is dropped. */
-    private fun releaseShadeRow(name: String) {
-        birthRows.remove(name)
-        birthRowSurfaces.remove(name)
-        runCatching { rowHiders.remove(name)?.restoreAll() }
-    }
-
-    /** Releases the shade-window row hides and forgets the rows (teardown / disabled surface). */
-    private fun releaseShadeRows() {
-        for (hider in rowHiders.values) runCatching { hider.restoreAll() }
-        rowHiders.clear()
-        birthRows.clear()
-        birthRowSurfaces.clear()
-        // R32b: a teardown/new lifetime must re-discover from scratch.
-        birthWindow = null
-        birthHeader = null
-        birthWindowScanned = false
+    } catch (t: Throwable) {
+        L.e("shade window attach: ${t.javaClass.simpleName}: ${t.message}")
+        false
     }
 
     /**
@@ -1596,6 +1202,9 @@ internal class DuoIconHost(
             shadeOpen = slotName == "shade header"
         }
         showSurfaceOwner()
+        // A late attach is the second chance for a cover whose extra was not drawable on the first
+        // frame. The view may already be visible now; re-check once.
+        if (mainCoverPending) armMainCoverGuard(force = true)
         val effective = if (panelStateKnown) panelOwner ?: "none" else slotName
         if (lastSurfaceOwner != effective) {
             lastSurfaceOwner = effective
@@ -1603,158 +1212,303 @@ internal class DuoIconHost(
         }
     }
 
-    /**
-     * Panel callback entry: "qs header", "shade header", or null when collapsed. [fraction] is
-     * SystemUI's expansion fraction; the default keeps the live value for attach-order callers, so a
-     * rebuild mid-slide stays EXPANDING instead of settling the panel early.
-     */
-    fun setPanelOwner(
-        owner: String?,
-        // Attach/rebuild callers have no fraction; keep the live one so a late attach cannot settle a
-        // moving panel early. With no callback yet this is null, which stays EXPANDING (extra hidden)
-        // instead of defaulting to a settled 1.0 that would show the target extra mid-slide.
-        fraction: Float? = PanelSingleOwner.rebuildFraction(owner, panelFraction)
-    ) {
+    /** Panel callback entry: "qs header", "shade header", or null when collapsed. */
+    fun setPanelOwner(owner: String?) {
         val previous = panelOwner
+        val wasKnown = panelStateKnown
+        val changed = !wasKnown || previous != owner
         panelStateKnown = true
         panelOwner = owner
-        panelFraction = fraction
         shadeOpen = owner == "shade header"
-        panelMode = PanelSingleOwner.next(panelMode, owner, fraction)
-        applyPanelMode(panelMode)
-        if (previous != owner) L.i("panel owner -> ${owner ?: "collapsed"}")
+        if (changed) {
+            // A new expansion owns the seat again: an old collapse slide must never run into it.
+            // On a collapse, onPanelCollapsed may already have started the slide; cancelling it here
+            // restored the HUD x before the first frame and removed the measured hand-off.
+            if (owner != null) {
+                cancelMainHandoff()
+                drawOrder.onExpand()
+            }
+            // Collapse hand-off: start the slide while the main copy is still hidden, then lock the
+            // outgoing copy out and reveal the main copy opaque. Doing it in that order removes the
+            // measured inversion (main at the HUD x, then the old copy at the shade x again).
+            if (owner == null && wasKnown && previous != null && handoffAnimator == null) {
+                collapseHandoff(previous)
+            }
+            showSurfaceOwner()
+            // HUD -> QS/shade: the panel is now known. Never hide the main copy until this owner's
+            // copy is actually drawable; DuoHook may have requested the hide before this callback.
+            if (owner != null && surfaceEnabled(owner) && mainBarVisible) {
+                mainCoverGuardAttempts = 0
+                mainCoverPending = true
+                armMainCoverGuard(force = true)
+            }
+            L.i("panel owner -> ${owner ?: "collapsed"}")
+        }
     }
 
     /**
-     * Aggregate collapse entry for ROMs without the per-panel fraction callback. The caller cannot
-     * report a fraction, so this is the collapse-settled edge: hide the extra and show the home copy
-     * once, immediately.
+     * Panel collapse entry (SystemUI's coverage hook). Runs before [setPanelOwner] when that callback
+     * comes second, so the main copy is positioned on the outgoing x before it is revealed. Both
+     * callbacks are idempotent: once the main copy is visible the slide is not restarted.
      */
     fun onPanelCollapsed() {
-        panelOwner = null
-        panelFraction = 0f
-        shadeOpen = false
-        panelMode = PanelSingleOwner.next(
-            panelMode, owner = null, fraction = 0f, collapsedSignal = true
-        )
-        applyPanelMode(panelMode, force = true)
+        val owner = activeSurfaceOwner()
+        if (owner != null) {
+            collapseHandoff(owner)
+        } else {
+            mainCoverPending = false
+            setMainBarVisible(true, immediateReveal = true)
+        }
+        showSurfaceOwner()
     }
 
     /**
-     * Applies exactly one owner's visibility in this frame. Alpha is written immediately: a panel
-     * hand-off never fades, cross-fades or slides a copy. The four row elements are only toggled,
-     * never added, removed or re-parented.
+     * The single collapse order: position the hidden main copy on the outgoing copy's last x, latch
+     * the outgoing copy out, then reveal the main copy opaque in the same frame. If the main copy
+     * cannot draw, the outgoing copy is kept (fail silent, never a blackout). If it is already
+     * visible, the slide is skipped: a second slide would be the measured backwards jump.
      */
-    private fun applyPanelMode(mode: PanelMode, force: Boolean = false) {
-        if (!force && mode == appliedPanelMode && panelOwner == appliedPanelOwner) return
-        val keyguardOwns = keyguardOwnsSeat()
-        val visibility = PanelSingleOwner.visibility(
-            mode,
-            panelOwner,
-            keyguardOwns,
-            targetExtraReady(panelOwner)
-        )
-        // On the collapsed home screen the keyguard row is GONE, but its alpha must be back at 1 for
-        // the next lock screen (there is no keyguard-state callback to restore it later).
-        val keyguardTarget = keyguardOwns || mode == PanelMode.COLLAPSED || mode == PanelMode.EXPANDING
-        // R32b: a settle/layout pass that produces the same owner, mode and visibility must not touch a
-        // view or a renderer. In particular `force` no longer re-writes the same alpha/render state on
-        // every hide pass, which used to start/stop Rive once per pass.
-        val previousVisibility = appliedVisibility
-        val previousKeyguardTarget = appliedKeyguardTarget
-        if (mode == appliedPanelMode && panelOwner == appliedPanelOwner &&
-            visibility == previousVisibility && keyguardTarget == previousKeyguardTarget
-        ) {
+    private fun collapseHandoff(owner: String) {
+        mainCoverPending = false
+        if (!surfaceEnabled(owner)) {
+            if (mainCopyReady()) setMainBarVisible(true, immediateReveal = true)
             return
         }
-        appliedPanelMode = mode
-        appliedPanelOwner = panelOwner
-        appliedVisibility = visibility
-        appliedKeyguardTarget = keyguardTarget
-        panelApplyWritesForTest++
-        // R32b: only the surface whose bit actually changed is written. A mode change that keeps the
-        // same alpha no longer stops/starts the Rive renderer of an untouched row.
-        if (previousVisibility == null || previousVisibility.main != visibility.main) {
-            applyMainVisibility(visibility.main)
+        if (mainCopyReady()) {
+            if (!mainBarVisible) startMainHandoff(owner)
+            lockOutgoingSurface(owner)
+            setMainBarVisible(true, immediateReveal = true)
+            return
         }
-        if (previousVisibility == null || previousVisibility.qs != visibility.qs) {
-            setSurfaceAlpha("qs header", if (visibility.qs) 1f else 0f)
+        // No drawable main copy: keep the outgoing copy and clear any old latch.
+        drawOrder.onCollapse(owner, mainReady = false)
+        L.i("panel reveal: keeping the outgoing extra (main copy not drawable)")
+        if (!outgoingSurfaceVisible()) {
+            L.w("Duo box: 0x0 main on collapse - falling back to Canvas")
+            ensureMainFallback()
         }
-        if (previousVisibility == null || previousVisibility.shade != visibility.shade) {
-            setSurfaceAlpha("shade header", if (visibility.shade) 1f else 0f)
-        }
-        if (previousKeyguardTarget == null || previousKeyguardTarget != keyguardTarget) {
-            setSurfaceAlpha("keyguard bar", if (keyguardTarget) 1f else 0f)
-        }
+        // Ensure a fallback/canvas during collapse is visible once the panel is closed.
+        if (!panelIsOpen()) setMainBarVisible(true, immediateReveal = true)
     }
 
     /**
-     * R33 one-ring continuity: true only when [name]'s extra element is attached, laid out and ready,
-     * so the same frame can write main alpha 0 and target alpha 1 without a blank (or a cross-fade).
-     *
-     * The element is created at row birth, so a fast pull finds it before the panel settles; until it
-     * binds/lays out this stays false and [PanelSingleOwner.visibility] keeps the outgoing home copy.
+     * Hard-hides the outgoing QS/shade copy and latches it out until the next panel expansion. Alpha
+     * zero, not a fade: the owner capture showed the outgoing copy still drawing at the shade x for
+     * ~32 ms after the main copy had reached the HUD x. The latch also ignores late redraws.
      */
-    private fun targetExtraReady(name: String?): Boolean {
-        if (name == null) return false
-        if (!surfaceEnabled(name)) return false
-        val slot = extras.firstOrNull { it.name == name } ?: return false
-        val element = slot.element ?: return false
-        val ui = element.ui
-        // The element may draw in an overlay parent (slot.container stays the stock strip), so the
-        // readiness test is the view's own box, not a parent identity.
-        return try {
-            element.isReady && ui.isAttachedToWindow && ui.width > 0 && ui.height > 0
-        } catch (t: Throwable) {
-            L.w("target ready: ${t.javaClass.simpleName}: ${t.message}")
-            false
+    private fun lockOutgoingSurface(name: String) {
+        val already = drawOrder.isLocked(name)
+        if (!drawOrder.onCollapse(name, mainReady = true)) return
+        val slot = extras.firstOrNull { it.name == name }
+        if (slot != null) {
+            slot.alphaRequest = null
+            for (view in listOfNotNull(slot.element?.ui, slot.indicators?.ui)) {
+                try {
+                    view.animate().cancel()
+                    view.alpha = 0f
+                } catch (t: Throwable) {
+                    L.w("panel reveal: ${t.javaClass.simpleName}: ${t.message}")
+                }
+            }
+            slot.element?.setRenderActive(false)
+            slot.indicators?.setRenderActive(false)
+        }
+        if (!already) L.i("panel reveal: outgoing $name locked out")
+    }
+
+    /**
+     * True when the main copy can actually draw, even while it is still hidden for the hand-off.
+     * This is the structural gate for locking the outgoing copy; alpha is deliberately not part of
+     * it because the main copy is revealed only after the slide has been positioned.
+     */
+    private fun mainCopyReady(): Boolean {
+        if (element?.isReady != true) return false
+        return mainViews().any { hasBox(it) }
+    }
+
+    /**
+     * Carries the main copy from the outgoing QS/shade copy's last x, so the collapse does not snap
+     * sideways. Only a bounded translation is applied: y stays host-driven, and the view is neither
+     * moved, resized nor reparented. A skip is logged once and leaves the main copy untouched.
+     */
+    private fun startMainHandoff(owner: String) {
+        val main = element?.ui ?: return
+        val slot = extras.firstOrNull { it.name == owner } ?: return
+        val extraAlpha = listOfNotNull(slot.element?.ui, slot.indicators?.ui)
+            .maxOfOrNull { it.alpha } ?: 0f
+        val stable = mainHandoffBaseStable(main) && extraAlpha > PanelHandoff.EPSILON
+        val maxPx = PanelHandoff.HANDOFF_MAX_DP * context.resources.displayMetrics.density
+        when (val decision = PanelHandoff.horizontalHandoff(
+            extraCenterX = centerXOnScreen(slot.element?.ui ?: slot.indicators?.ui),
+            mainCenterX = centerXOnScreen(main),
+            baseStable = stable,
+            maxPx = maxPx
+        )) {
+            is PanelHandoff.Handoff.Skip ->
+                L.i("panel handoff: no x slide (${decision.reason})")
+            is PanelHandoff.Handoff.Slide -> slideMainX(main, decision)
         }
     }
 
-    /** True only when the lock-screen row is live and actually shown; it then owns the one ring. */
-    private fun keyguardOwnsSeat(): Boolean {
-        val slot = extras.firstOrNull { it.name == "keyguard bar" } ?: return false
-        val view = slot.element?.ui ?: return false
+    /** True only when the main view's resting translation can be captured and restored safely. */
+    private fun mainHandoffBaseStable(main: View): Boolean = try {
+        element?.isReady == true &&
+            main.isAttachedToWindow && main.width > 0 && main.height > 0 &&
+            main.translationX.isFinite() &&
+            handoffAnimator == null &&
+            (shakes[main]?.isRunning != true)
+    } catch (t: Throwable) {
+        L.w("panel handoff base: ${t.javaClass.simpleName}: ${t.message}")
+        false
+    }
+
+    private fun centerXOnScreen(view: View?): Float? {
+        view ?: return null
         return try {
-            slot.element?.isReady == true && view.isShown && view.visibility == View.VISIBLE
+            if (!view.isAttachedToWindow || view.width <= 0) return null
+            val location = IntArray(2)
+            view.getLocationOnScreen(location)
+            location[0] + view.width / 2f
         } catch (t: Throwable) {
-            L.w("keyguard owner: ${t.javaClass.simpleName}: ${t.message}")
-            false
+            L.w("panel handoff centre: ${t.javaClass.simpleName}: ${t.message}")
+            null
         }
     }
 
-    /** Writes the main ring's alpha directly. No animator, no translation, no layout write. */
-    private fun applyMainVisibility(visible: Boolean) {
-        mainBarVisible = visible
-        for (view in mainViews()) {
+    private fun slideMainX(main: View, slide: PanelHandoff.Handoff.Slide) {
+        val base = main.translationX
+        if (!base.isFinite()) {
+            L.i("panel handoff: no x slide (base-not-finite)")
+            return
+        }
+        cancelMainHandoff()
+        handoffView = main
+        handoffBaseX = base
+        // Start where the outgoing copy was, then settle on the geometry-owned seat.
+        main.translationX = base + slide.deltaPx
+        val animator = ObjectAnimator.ofFloat(main, "translationX", base + slide.deltaPx, base).apply {
+            duration = slide.durationMs
+            interpolator = HANDOFF_X
+        }
+        animator.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                // An older animator must not clear a newer slide's base.
+                if (handoffAnimator !== animation) return
+                handoffAnimator = null
+                handoffView = null
+                try {
+                    main.translationX = handoffBaseX
+                } catch (t: Throwable) {
+                    L.w("panel handoff end: ${t.javaClass.simpleName}: ${t.message}")
+                }
+            }
+        })
+        handoffAnimator = animator
+        try {
+            animator.start()
+            L.i("panel handoff: x slide ${Math.round(slide.deltaPx)} px over ${slide.durationMs} ms")
+        } catch (t: Throwable) {
+            handoffAnimator = null
+            handoffView = null
+            main.translationX = base
+            L.w("panel handoff start: ${t.javaClass.simpleName}: ${t.message}")
+        }
+    }
+
+    /** Stops the slide and puts the main copy back on its geometry-owned seat. */
+    private fun cancelMainHandoff() {
+        val animator = handoffAnimator
+        val view = handoffView
+        val base = handoffBaseX
+        handoffAnimator = null
+        handoffView = null
+        if (animator != null) {
             try {
-                view.animate().cancel()
-                view.alpha = if (visible) 1f else 0f
+                animator.cancel()
             } catch (t: Throwable) {
-                L.w("main visibility: ${t.javaClass.simpleName}: ${t.message}")
+                L.w("panel handoff cancel: ${t.javaClass.simpleName}: ${t.message}")
             }
         }
-        element?.setRenderActive(visible)
-        indicators?.setRenderActive(visible)
+        if (view != null) {
+            try {
+                view.translationX = base
+            } catch (t: Throwable) {
+                L.w("panel handoff restore: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        }
     }
 
     /**
      * Hides/shows the main status-bar copy and its split indicator; extras are untouched.
      *
-     * Visibility is immediate on both edges (no 100 ms hide fade, no 320 ms reveal, no slide): the
-     * single-owner transition relies on the fake copy while the panel moves, and must never overlap two
-     * Duo surfaces for even one frame.
+     * Hiding is a short panel fade (≤100 ms) so the copy does not vanish a frame before the panel
+     * covers it. A panel hand-off reveals immediately: the measured QS/shade → collapsed blackout was
+     * the 50 ms delay plus the 320 ms alpha-in, while the outgoing extra was already hidden. The
+     * initial reveal still uses the ROM's own motion (320 ms, `Interpolators.ALPHA_IN`, 50 ms delay).
      */
-    fun setMainBarVisible(visible: Boolean) {
-        if (panelStateKnown) {
-            // The panel fraction is authoritative on both edges; recompute instead of writing blind
-            // on a mid-slide attach. A settled panel hides the home copy and shows the owner extra in
-            // this frame; a collapsed panel shows the home copy once.
-            panelMode = PanelSingleOwner.next(panelMode, panelOwner, panelFraction)
-            applyPanelMode(panelMode, force = true)
+    fun setMainBarVisible(visible: Boolean, immediateReveal: Boolean = false) {
+        if (!visible && mainViews().isNotEmpty() && mainViews().none { proofKeepsStock(it) }) {
+            // Safe restore only: this path never records a position failure (the surface may simply be
+            // hidden behind the panel). Hiding the stock icons is what needs the proof, not showing them.
+            L.w("setMainBarVisible: main not drawable - restoring stock icons")
+            restoreStockGuarded("main bar not drawable")
             return
         }
-        applyMainVisibility(visible)
+        // HUD -> QS/shade: the incoming copy is revealed first. The main copy is only faded out once
+        // the guard below has seen that copy draw; a missing extra keeps the main visible (fail silent)
+        // instead of opening a one-frame hole.
+        if (!visible && mainBarVisible && mainViews().isNotEmpty() && panelCoverExpected()) {
+            // An incoming copy that is already opaque needs no delay. A copy that is merely attached
+            // or still fading in buys the one-frame hold (and a missing one keeps the main, fail
+            // silent). A new expansion owns the seat again, so an old collapse latch is cleared first.
+            val owner = activeSurfaceOwner()
+            drawOrder.onExpand()
+            if (owner != null) makeSurfaceOpaque(owner)
+            if (PanelHandoff.coverOrder(
+                    extraCopyDrawable(owner), extraCopyAlpha(owner), waitedFrames = 0
+                ) == PanelHandoff.SwapOrder.SWAP
+            ) {
+                mainCoverPending = false
+                applyMainBarVisible(false, immediateReveal = false)
+                return
+            }
+            mainCoverGuardAttempts = 0
+            mainCoverPending = true
+            showSurfaceOwner()
+            armMainCoverGuard()
+            return
+        }
+        if (visible) mainCoverPending = false
+        applyMainBarVisible(visible, immediateReveal)
+    }
+
+    private fun applyMainBarVisible(visible: Boolean, immediateReveal: Boolean) {
+        if (visible == mainBarVisible && !(visible && immediateReveal)) return
+        mainBarVisible = visible
+        val views = mainViews()
+        if (views.isEmpty()) return
+        for (view in views) {
+            when (val change = PanelHandoff.main(visible, immediateReveal, view.alpha)) {
+                is PanelHandoff.Change.Keep -> Unit
+                is PanelHandoff.Change.Set -> {
+                    view.animate().cancel()
+                    view.alpha = change.alpha
+                }
+                is PanelHandoff.Change.Fade -> {
+                    view.animate().cancel()
+                    view.animate()
+                        .alpha(change.alpha)
+                        .setDuration(change.durationMs)
+                        .setStartDelay(change.startDelayMs)
+                        .setInterpolator(MAIN_ALPHA_IN)
+                        .start()
+                }
+            }
+        }
+        // A hidden main copy must not keep a looping Rive renderer alive. It is re-armed the moment
+        // the copy is revealed again; writing snapshots while hidden still keeps the view model current.
+        element?.setRenderActive(visible)
+        indicators?.setRenderActive(visible)
     }
 
     private fun mainViews(): List<View> = listOfNotNull(element?.ui, indicators?.ui)
@@ -1768,30 +1522,235 @@ internal class DuoIconHost(
 
     private fun panelIsOpen(): Boolean = activeSurfaceOwner() != null
 
+    /**
+     * Whether a panel expansion owns the current transition. Before the panel callback arrives, any
+     * enabled header surface is reason to hold the main copy for one frame rather than hide it blind.
+     */
+    private fun panelCoverExpected(): Boolean {
+        val owner = activeSurfaceOwner()
+        if (owner != null) return surfaceEnabled(owner)
+        return settings.showInQs || settings.showInShade
+    }
+
+    /**
+     * True only when the view is attached, shown, laid out and actually has ink to draw. This is the
+     * structural proof the one-frame guard uses; it never touches size, parent or renderer state.
+     */
+    private fun copyDrawable(view: View): Boolean = try {
+        hasDrawableBox(view)
+    } catch (t: Throwable) {
+        L.w("draw guard: ${t.javaClass.simpleName}: ${t.message}")
+        false
+    }
+
+    private fun mainCopyDrawable(): Boolean {
+        if (element?.isReady != true) return false
+        return mainViews().any { copyDrawable(it) }
+    }
+
+    private fun extraCopyDrawable(name: String?): Boolean {
+        name ?: return false
+        if (!surfaceEnabled(name)) return false
+        val slot = extras.firstOrNull { it.name == name } ?: return false
+        if (slot.element?.isReady != true) return false
+        return listOfNotNull(slot.element?.ui, slot.indicators?.ui).any { copyDrawable(it) }
+    }
+
+    /** Highest alpha of an extra's ring and indicators; 0 when the slot is absent. */
+    private fun extraCopyAlpha(name: String?): Float {
+        name ?: return 0f
+        val slot = extras.firstOrNull { it.name == name } ?: return 0f
+        return listOfNotNull(slot.element?.ui, slot.indicators?.ui)
+            .maxOfOrNull { it.alpha } ?: 0f
+    }
+
+    /**
+     * Makes the incoming panel copy opaque in this frame. The main copy may only be hidden once the
+     * copy underneath is fully drawn; an attached copy that is still fading in showed a 60 % frame in
+     * the owner capture. A locked outgoing copy is left at zero: the latch owns it.
+     */
+    private fun makeSurfaceOpaque(name: String) {
+        if (drawOrder.isLocked(name) || !surfaceEnabled(name)) return
+        val slot = extras.firstOrNull { it.name == name } ?: return
+        slot.alphaRequest = null
+        for (view in listOfNotNull(slot.element?.ui, slot.indicators?.ui)) {
+            try {
+                view.animate().cancel()
+                view.alpha = 1f
+            } catch (t: Throwable) {
+                L.w("panel cover opaque: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        }
+    }
+
+    /** A currently visible outgoing copy that must not vanish before the main copy draws. */
+    private fun outgoingSurfaceVisible(): Boolean = extras.any { slot ->
+        surfaceEnabled(slot.name) &&
+            listOfNotNull(slot.element?.ui, slot.indicators?.ui)
+                .any { it.alpha > PanelHandoff.EPSILON }
+    }
+
+    /**
+     * Runs [action] once on the next frame: a pre-draw listener sees the frame's final alpha, and a
+     * single post-on-animation fallback covers a view whose traversal does not happen. There is no
+     * retry loop; the caller decides whether a missed frame is a hold or a fail-silent stop.
+     */
+    private fun onNextFrame(view: View, action: () -> Unit) {
+        var fired = false
+        var listener: ViewTreeObserver.OnPreDrawListener? = null
+        fun finish() {
+            if (fired) return
+            fired = true
+            val pending = listener
+            listener = null
+            if (pending != null) {
+                try {
+                    val observer = view.viewTreeObserver
+                    if (observer.isAlive) observer.removeOnPreDrawListener(pending)
+                } catch (_: Throwable) {
+                }
+            }
+            action()
+        }
+        try {
+            val observer = view.viewTreeObserver
+            if (observer.isAlive) {
+                val pending = object : ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        finish()
+                        return true
+                    }
+                }
+                listener = pending
+                observer.addOnPreDrawListener(pending)
+            }
+            if (view.isAttachedToWindow) view.postOnAnimation { finish() } else view.post { finish() }
+        } catch (t: Throwable) {
+            L.w("one-frame guard: ${t.javaClass.simpleName}: ${t.message}")
+            view.post { finish() }
+        }
+    }
+
+    /**
+     * HUD -> QS/shade guard: hide the main copy only after the owner's copy has drawn. The incoming
+     * copy may settle over more than one frame, so the check is retried for a bounded window; when it
+     * never becomes drawable the main stays visible and the pending cover is cleared (fail silent).
+     */
+    private fun armMainCoverGuard(force: Boolean = false) {
+        if (!mainCoverPending) return
+        val view = mainViews().firstOrNull() ?: return
+        if (!force && mainCoverGuardView === view) return
+        mainCoverGuardView = view
+        onNextFrame(view) {
+            if (mainCoverGuardView === view) mainCoverGuardView = null
+            if (!mainCoverPending) return@onNextFrame
+            val owner = activeSurfaceOwner()
+            if (owner != null) makeSurfaceOpaque(owner)
+            when (PanelHandoff.coverOrder(
+                    extraCopyDrawable(owner), extraCopyAlpha(owner), waitedFrames = 1
+                )) {
+                PanelHandoff.SwapOrder.SWAP -> {
+                    mainCoverGuardAttempts = 0
+                    mainCoverPending = false
+                    applyMainBarVisible(false, immediateReveal = false)
+                    L.i("panel cover: main hidden after the incoming copy drew")
+                }
+                else -> {
+                    if (mainCoverGuardAttempts < HANDOFF_GUARD_MAX_FRAMES) {
+                        mainCoverGuardAttempts++
+                        armMainCoverGuard(force = true)
+                    } else {
+                        mainCoverGuardAttempts = 0
+                        mainCoverPending = false
+                        L.i("panel cover: keeping the main copy after $HANDOFF_GUARD_MAX_FRAMES frames")
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * QS/shade -> HUD guard: the outgoing extra is held while the main copy has not drawn. The check
+     * is retried for a bounded window; after that the extra is kept (fail silent).
+     */
+    private fun armMainRevealGuard() {
+        val view = mainViews().firstOrNull() ?: return
+        if (mainRevealGuardView === view) return
+        mainRevealGuardView = view
+        onNextFrame(view) {
+            if (mainRevealGuardView === view) mainRevealGuardView = null
+            if (panelIsOpen()) {
+                mainRevealGuardAttempts = 0
+                return@onNextFrame
+            }
+            val waited = if (mainRevealGuardAttempts == 0) 0 else 1
+            when (PanelHandoff.swapOrder(mainCopyDrawable(), waitedFrames = waited)) {
+                PanelHandoff.SwapOrder.SWAP -> {
+                    mainRevealGuardAttempts = 0
+                    showSurfaceOwner()
+                }
+                else -> {
+                    if (mainRevealGuardAttempts < HANDOFF_GUARD_MAX_FRAMES) {
+                        mainRevealGuardAttempts++
+                        armMainRevealGuard()
+                    } else {
+                        mainRevealGuardAttempts = 0
+                        if (outgoingSurfaceVisible()) {
+                            L.i("panel reveal: keeping the outgoing extra (main copy not drawable after $HANDOFF_GUARD_MAX_FRAMES frames)")
+                        } else if (element?.ui?.let { !hasDrawableBox(it) } == true) {
+                            L.w("Duo box: 0x0 main on reveal - falling back to Canvas")
+                            ensureMainFallback()
+                        } else {
+                            L.i("panel reveal: keeping the outgoing extra (main copy not drawable after $HANDOFF_GUARD_MAX_FRAMES frames)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /** Whether the user allows Duo in one of the optional header surfaces. */
     private fun surfaceEnabled(name: String): Boolean = surfaceEnabled(name, settings)
 
-    /** The copy the panel is expected to show; only the attach-order fallback still needs it. */
+    /**
+     * The copy the panel is expected to show. While a cover is pending and the owner callback has not
+     * arrived yet, the last attached surface is the best prediction; showing it for that frame keeps
+     * the call from fading the incoming copy to zero just before the owner names it.
+     */
     private fun displaySurfaceOwner(): String? = when {
-        panelStateKnown -> panelOwner
+        panelStateKnown -> panelOwner ?: when {
+            !mainCoverPending -> null
+            shadeOpen -> "shade header"
+            else -> "qs header"
+        }
         shadeOpen -> "shade header"
         else -> "qs header"
     }
 
-    /**
-     * Re-applies the current owner. When the per-panel callback is live it is authoritative and the
-     * single-owner phase decides everything; otherwise the attach route is the old ROM fallback.
-     */
+    /** Reveals exactly the current owner (QS or shade); the other copy is always hidden. */
     fun showSurfaceOwner() {
-        if (panelStateKnown) {
-            applyPanelMode(panelMode, force = true)
-            return
-        }
         val owner = displaySurfaceOwner()
         val qs = owner == "qs header" && settings.showInQs
         val shade = owner == "shade header" && settings.showInShade
-        setSurfaceAlpha("qs header", if (qs) 1f else 0f)
-        setSurfaceAlpha("shade header", if (shade) 1f else 0f)
+        // QS/shade -> HUD: the main copy is already opaque (setMainBarVisible(true, immediateReveal)),
+        // but if it has no drawable view yet the outgoing copy is held for one frame instead of being
+        // faded out over an empty seat.
+        if (!panelIsOpen() && !mainCopyDrawable() && outgoingSurfaceVisible()) {
+            armMainRevealGuard()
+            return
+        }
+        val qsTarget = if (qs) 1f else 0f
+        val shadeTarget = if (shade) 1f else 0f
+        // Apply the incoming copy first. `anotherCopyVisible` reads the current alphas, so hiding the
+        // outgoing copy first turned the QS -> shade swap into a hard cut at two different positions;
+        // the reverse direction faded, which made the six transition directions asymmetric.
+        if (shadeTarget > qsTarget) {
+            setSurfaceAlpha("shade header", shadeTarget)
+            setSurfaceAlpha("qs header", qsTarget)
+        } else {
+            setSurfaceAlpha("qs header", qsTarget)
+            setSurfaceAlpha("shade header", shadeTarget)
+        }
     }
 
     /**
@@ -1811,7 +1770,6 @@ internal class DuoIconHost(
                     L.i("${slot.name}: surface disabled - dropping its element and restoring its stock icons")
                 }
                 dropSlot(slot)
-                releaseShadeRow(slot.name)
             } catch (t: Throwable) {
                 L.w("${slot.name} surface setting: ${t.javaClass.simpleName}: ${t.message}")
             }
@@ -1820,45 +1778,80 @@ internal class DuoIconHost(
     }
 
     /**
-     * Applies the same alpha to the ring and its split indicator view for one extra surface. The write
-     * is immediate and unconditional: the panel transition never cross-fades two copies.
+     * Applies the same alpha to the ring and its split indicator view for one extra surface.
+     *
+     * A fade is used only while another copy can bridge the swap; a disabled surface and the first
+     * attach with nothing visible are hard-set, so the stock header is never left behind a fade.
      */
     private fun setSurfaceAlpha(name: String, alpha: Float) {
-        val target = if (surfaceEnabled(name)) alpha else 0f
+        if (drawOrder.isLocked(name)) {
+            // The collapse latch owns this copy: hard-zero, never fade, until the next expansion.
+            for (slot in extras) {
+                if (slot.name != name) continue
+                slot.alphaRequest = null
+                for (view in listOfNotNull(slot.element?.ui, slot.indicators?.ui)) {
+                    try {
+                        view.animate().cancel()
+                        view.alpha = 0f
+                    } catch (t: Throwable) {
+                        L.w("${slot.name} latch: ${t.javaClass.simpleName}: ${t.message}")
+                    }
+                }
+                slot.element?.setRenderActive(false)
+                slot.indicators?.setRenderActive(false)
+            }
+            return
+        }
+        val enabled = surfaceEnabled(name)
+        val target = if (enabled) alpha else 0f
+        val coexist = anotherCopyVisible(name)
         for (slot in extras) {
             if (slot.name != name) continue
             val views = listOfNotNull(slot.element?.ui, slot.indicators?.ui)
             if (views.isEmpty()) continue
-            for (view in views) {
-                try {
-                    view.animate().cancel()
-                    view.alpha = target
-                } catch (t: Throwable) {
-                    L.w("${slot.name} alpha: ${t.javaClass.simpleName}: ${t.message}")
+            val current = views.maxOf { it.alpha }
+            when (val change = PanelHandoff.extra(target, enabled, current, slot.alphaRequest, coexist)) {
+                is PanelHandoff.Change.Keep -> Unit
+                is PanelHandoff.Change.Set -> {
+                    slot.alphaRequest = null
+                    for (view in views) {
+                        view.animate().cancel()
+                        view.alpha = change.alpha
+                    }
+                }
+                is PanelHandoff.Change.Fade -> {
+                    slot.alphaRequest = change.alpha
+                    for (view in views) {
+                        view.animate().cancel()
+                        view.animate()
+                            .alpha(change.alpha)
+                            .setDuration(change.durationMs)
+                            .withEndAction {
+                                if (slot.alphaRequest == change.alpha) slot.alphaRequest = null
+                            }
+                            .start()
+                    }
                 }
             }
-            // Keep the renderer in step with the copy: a zero-alpha QS/shade copy that keeps restarting
-            // on every status change is the same drain as an off-screen main bar.
-            val renderActive = target > 0f
+            // Keep the renderer in step with the copy's target: a zero-alpha QS/shade copy that keeps
+            // restarting on every status change is the same drain as an off-screen main bar.
+            val renderActive = target > PanelHandoff.EPSILON
             slot.element?.setRenderActive(renderActive)
             slot.indicators?.setRenderActive(renderActive)
         }
     }
 
-    /** Alpha a freshly attached row must start with under the current panel owner. */
-    private fun initialSurfaceAlpha(name: String): Float {
-        if (!panelStateKnown) return 1f
-        val visibility = PanelSingleOwner.visibility(
-            panelMode,
-            panelOwner,
-            keyguardOwnsSeat(),
-            targetExtraReady(name)
-        )
-        return when (name) {
-            "qs header" -> if (visibility.qs) 1f else 0f
-            "shade header" -> if (visibility.shade) 1f else 0f
-            "keyguard bar" -> if (visibility.keyguard) 1f else 0f
-            else -> 1f
+    /**
+     * True when a copy other than [name] is visible enough to cross-fade with. The main bar counts even
+     * while it is fading out (its view alpha is still above zero), which covers panel expansion.
+     */
+    private fun anotherCopyVisible(name: String): Boolean {
+        val mainAlpha = listOfNotNull(element?.ui, indicators?.ui)
+            .maxOfOrNull { it.alpha } ?: 0f
+        if (mainAlpha > PanelHandoff.EPSILON) return true
+        return extras.any { slot ->
+            slot.name != name && listOfNotNull(slot.element?.ui, slot.indicators?.ui)
+                .any { it.alpha > PanelHandoff.EPSILON }
         }
     }
 
@@ -1879,9 +1872,6 @@ internal class DuoIconHost(
         // vendor simple header) owns "qs header", so a QS owner can no longer block the shade.
         val slotName = if (isShadeSurface(cluster, source)) "shade header" else "qs header"
         adoptSurfaceRoot(surfaceForSlot(slotName), cluster, cluster.isAttachedToWindow)
-        holdSurfaceStock(slotName, cluster, battery)
-        // R33: the row's Wi-Fi/mobile ignored-slot list is applied from birth, before any box proof.
-        applyRowHide(slotName, cluster)
         val target = finder.usableShadeHost(cluster)
         logOnce.once("shadeRoute:$slotName:${System.identityHashCode(target)}") {
             L.i("shade route slot=$slotName cluster=${cluster.width}x${cluster.height} " +
@@ -1900,7 +1890,6 @@ internal class DuoIconHost(
                         "not adding a second Duo")
                 }
                 if (battery != null) owner.stockBattery = battery
-                holdSurfaceStock(owner.name, target, owner.stockBattery)
                 clearShadeRetry()
                 markSurface(owner.name)
                 return true
@@ -1940,10 +1929,9 @@ internal class DuoIconHost(
                 scheduleShadeRetryForCluster(target, battery, source)
                 false
             }
-            // The host can be a wider ancestor while the original cluster is still 0x0. R33: the
-            // element is born while the row is hidden; only a detached cluster defers.
-            !shadeClusterReady(cluster.width, cluster.visibility, cluster.isAttachedToWindow, cluster.isShown) &&
-                !birthClusterReady(cluster) -> {
+            // The host can be a wider ancestor while the original cluster is still 0x0. Keep waiting on
+            // the cluster itself, or Duo would be attached (and the stock battery hidden) before layout.
+            !shadeClusterReady(cluster.width, cluster.visibility, cluster.isAttachedToWindow, cluster.isShown) -> {
                 ShadeProbe.log(
                     "shadeProbe $source: cluster not laid out " +
                         "(${ShadeProbe.describe(cluster)}) - waiting"
@@ -1951,12 +1939,12 @@ internal class DuoIconHost(
                 scheduleShadeRetryForCluster(target, battery, source)
                 false
             }
-            !containerUsable(target, birth = true) -> {
+            !containerUsable(target) -> {
                 ShadeProbe.log("shadeProbe $source: shade target not usable - waiting")
                 scheduleShadeRetryForCluster(target, battery, source)
                 false
             }
-            else -> attachShadeSlot(target, target, battery, source, slotName, birth = true)
+            else -> attachShadeSlot(target, target, battery, source, slotName)
         }
     } catch (t: Throwable) {
         L.e("shade cluster attach: ${t.javaClass.simpleName}: ${t.message}")
@@ -1969,9 +1957,6 @@ internal class DuoIconHost(
         val target = finder.usableShadeHost(cluster)
         val slotName = if (isShadeSurface(cluster, null)) "shade header" else "qs header"
         adoptSurfaceRoot(surfaceForSlot(slotName), cluster, cluster.isAttachedToWindow)
-        // R33: the row hide and battery hold are born before the element/box decision.
-        holdSurfaceStock(slotName, cluster)
-        applyRowHide(slotName, cluster)
         logOnce.once("shadeRoute:generic:${System.identityHashCode(target)}") {
             L.i("shade route slot=$slotName cluster=${cluster.width}x${cluster.height} " +
                 "target=${target.javaClass.name}[${target.width}x${target.height}] source=generic")
@@ -1982,7 +1967,6 @@ internal class DuoIconHost(
         val owner = liveSlotIn(target)
         if (owner != null) {
             if (!slotSizeChanged(owner, owner.name)) {
-                holdSurfaceStock(owner.name, target, owner.stockBattery)
                 markSurface(owner.name)
                 return true
             }
@@ -2007,42 +1991,31 @@ internal class DuoIconHost(
             markSurface(slotName)
             return true
         }
-        return attachShadeSlot(
-            target, header, battery = null, source = null, slotName = slotName, birth = true
-        )
+        return attachShadeSlot(target, header, battery = null, source = null, slotName = slotName)
     }
 
     /**
      * The shared shade slot attach. [cap] is what the element's height is capped by (the vendor cluster
      * for the OnePlus routes, the header for the generic fallback) and [battery] is passed only when a
      * hook read it outside the cluster; otherwise it is resolved inside [cluster]. [slotName] is the
-     * owner this route writes to ("qs header" or "shade header"). [birth] bypasses the VISIBLE/isShown
-     * gate so the element is created while the row is still hidden.
+     * owner this route writes to ("qs header" or "shade header").
      */
     private fun attachShadeSlot(
         cluster: ViewGroup,
         cap: View,
         battery: View?,
         source: String?,
-        slotName: String,
-        birth: Boolean = false
+        slotName: String
     ): Boolean {
         if (!surfaceEnabled(slotName)) {
             L.i("$slotName disabled by setting - leaving stock header")
-            releaseSurfaceStock(slotName)
             return true
         }
         if (cluster === host) return true
-        // R27-A1: the QS/shade cluster is its own surface; record and seed it from the stock icons
-        // it actually contains (the header route can see the QS cluster before the wide shade one).
+        // R27-A1: the QS/shade cluster is its own surface; record and seed it from the stock icons it
+        // actually contains (the header route can see the QS cluster before the wide shade one).
         adoptSurfaceIfMissing(surfaceForSlot(slotName), cluster)
-        // R32: hold this surface's battery from birth, not after the box/ready proof.
-        holdSurfaceStock(slotName, cluster, battery)
-        // R33: the per-row Wi-Fi/mobile ignore list is applied at birth, independent of visibility.
-        applyRowHide(slotName, cluster)
-        if (!shadeClusterReady(cluster.width, cluster.visibility, cluster.isAttachedToWindow, cluster.isShown) &&
-            !(birth && birthClusterReady(cluster))
-        ) {
+        if (!shadeClusterReady(cluster.width, cluster.visibility, cluster.isAttachedToWindow, cluster.isShown)) {
             ShadeProbe.log(
                 "shadeProbe ${source ?: "shade"}: cluster not laid out " +
                     "(${ShadeProbe.describe(cluster)}) - waiting"
@@ -2062,7 +2035,6 @@ internal class DuoIconHost(
             val liveParent = slot.element?.ui?.parent as? ViewGroup
             if (liveParent != null) slot.container = liveParent
             if (battery != null) slot.stockBattery = battery
-            holdSurfaceStock(slotName, cluster, slot.stockBattery)
             applyExtraLayout(slot)
             syncExtraIndicators(slot)
             clearShadeRetry()
@@ -2084,7 +2056,7 @@ internal class DuoIconHost(
         val capView = (cluster.rootView as? View) ?: cap
         val attached = attachExtraView(
             slotName, cluster, capView, center = false, qsCluster = true,
-            battery = battery, source = source, birth = birth
+            battery = battery, source = source
         )
         if (attached) {
             clearShadeRetry()
@@ -2101,19 +2073,12 @@ internal class DuoIconHost(
         center: Boolean = true,
         qsCluster: Boolean = false,
         battery: View? = null,
-        source: String? = null,
-        birth: Boolean = false
+        source: String? = null
     ): Boolean {
         if (!surfaceEnabled(slotName)) return true
         // R27-A1: the container this slot attaches into is the surface it owns; record and seed it so
         // QS/shade never stays `missing` in the tint ledger.
         adoptSurfaceIfMissing(surfaceForSlot(slotName), target)
-        // R32: hold this surface's stock battery at birth, before any ready/box decision. The QS and
-        // shade rows can still be hidden here; the hold is keyed on the stock container, never on the
-        // element and never on a visibility check.
-        holdSurfaceStock(slotName, target, battery)
-        // R33: the same row's Wi-Fi/mobile ignored-slot hide from birth, independent of the element.
-        applyRowHide(slotName, target)
         // The measured QS chain puts the cluster inside a custom `OplusQuickStatusBarHeader`; a
         // foreign child there measured 0 px wide. Draw in the nearest plain frame instead, while the
         // stock icons are still hidden inside the original container.
@@ -2172,7 +2137,7 @@ internal class DuoIconHost(
             attachInto(
                 slotName, elementParent, cap, center, elementRoot = elementParent, stage = stage,
                 logClass = target.javaClass.simpleName, qsCluster = qsCluster,
-                battery = battery, source = source, stockTarget = target, birth = birth
+                battery = battery, source = source, stockTarget = target
             )
         } catch (t: Throwable) {
             L.e("$slotName attach: ${t.javaClass.simpleName}: ${t.message}")
@@ -2199,8 +2164,7 @@ internal class DuoIconHost(
         qsCluster: Boolean = false,
         battery: View? = null,
         source: String? = null,
-        stockTarget: ViewGroup? = null,
-        birth: Boolean = false
+        stockTarget: ViewGroup? = null
     ): Boolean {
         // Reuse a live same-named slot instead of creating a second element/re-adding the view.
         liveSlotFor(name, target)?.let { slot ->
@@ -2214,7 +2178,6 @@ internal class DuoIconHost(
                 val liveParent = slot.element?.ui?.parent as? ViewGroup
                 if (liveParent != null) slot.container = liveParent
                 if (battery != null) slot.stockBattery = battery
-                holdSurfaceStock(name, stockTarget ?: slot.stockContainer ?: target, slot.stockBattery)
                 applyExtraLayout(slot)
                 syncExtraIndicators(slot)
                 logOnce.once("reuse:$name:${System.identityHashCode(liveParent)}") {
@@ -2258,7 +2221,7 @@ internal class DuoIconHost(
                 return true
             }
         }
-        if (!containerUsable(target, birth) || !containerUsable(stock, birth)) {
+        if (!containerUsable(target) || !containerUsable(stock)) {
             ShadeProbe.log(
                 "shadeProbe attach: $name target not usable " +
                     "(${ShadeProbe.describe(target)} / stock ${ShadeProbe.describe(stock)}) - waiting"
@@ -2268,9 +2231,7 @@ internal class DuoIconHost(
         // R27-A1: the stock container is this slot's surface; record and seed it before the element
         // exists, so a callback on its icons updates this bar and not the home one.
         adoptSurfaceIfMissing(surfaceForSlot(name), stock)
-        // The birth hold (if any) becomes this live slot's claim, so dropping the slot releases the
-        // exact claim it inherited instead of leaving an orphan hold behind.
-        val slot = ExtraBar(name, center, birthStockOwners.remove(name) ?: Any())
+        val slot = ExtraBar(name, center)
         val candidate = createElement(elementRoot, stage, ringPart())
         slot.container = target
         slot.stockContainer = stock
@@ -2279,7 +2240,6 @@ internal class DuoIconHost(
         if (qsCluster) {
             slot.stockStatusIcons = finder.findShadeStatusIcons(stock)
             slot.stockBattery = battery ?: finder.findShadeBattery(stock)
-                ?: resolveStockBattery(stock)
             ShadeProbe.log(
                 "shadeProbe container: ${ShadeProbe.describe(target)} stock=${ShadeProbe.describe(stock)} " +
                     "statusIcons=${ShadeProbe.describe(slot.stockStatusIcons)} " +
@@ -2287,24 +2247,12 @@ internal class DuoIconHost(
                     "source=${source ?: "generic"}"
             )
         }
-        if (slot.stockBattery == null) {
-            slot.stockBattery = battery ?: resolveStockBattery(stock)
-        }
-        // The slot's owner is the same identity the birth hold used, so this is a refresh, not a
-        // second claim. It happens before the element is created/drawn.
-        slot.stockBattery?.let { runCatching { DuoStockHold.hold(it, slot.stockOwner) } }
         // One size for every bar: reuse the width pinned for the main bar at attach, so the lock screen
         // and the shade header cannot draw the ring at a different size than the home bar (reported: "the
         // icon is bigger on the lock screen"). Falls back to this bar's own measurement only when the main
         // bar never captured one. The bar-height cap in [SlotGeometry.sidePx] still applies per bar.
         slot.basePx = if (geometry.slotBasePx > 0) geometry.slotBasePx else geometry.measuredWidth(stock)
         slot.element = candidate
-        // Start hidden unless this row is the current single owner: a target extra attaching mid-slide
-        // must never draw beside the fake copy for one frame.
-        candidate.ui.alpha = initialSurfaceAlpha(name)
-        // R32b: set the new renderer's state once here, so a settled same-visibility panel pass can be a
-        // genuine no-op instead of re-writing every row to start/stop Rive.
-        candidate.setRenderActive(candidate.ui.alpha > 0f)
         extras.add(slot)
         claimSurface(surfaceForSlot(name), candidate)
         try {
@@ -2382,10 +2330,7 @@ internal class DuoIconHost(
             // lifetime of the window; after one survival window it is removed and stock is restored.
             // The timer is scheduled on the attached parent, not the candidate, because a view that was
             // never attached may never run its own callback.
-            // R33: a birth element is intentionally created while its row is hidden/not-yet-laid-out, so
-            // the survival window would remove exactly the persistent row element this change adds. The
-            // row owns its element for the row's life; teardown/dropSlot releases it.
-            if (!birth) target.postDelayed({
+            target.postDelayed({
                 try {
                     if (slot.element === candidate && extras.contains(slot) &&
                         shouldRemoveUnready(
@@ -2433,9 +2378,9 @@ internal class DuoIconHost(
             if (settings.animationsEnabled && settings.arrivalEnabled) {
                 candidate.reveal(settings.revealMs)
             }
-            // Enforce the single owner on the frame this copy becomes live: a target extra must stay
-            // hidden while the panel is still moving, and the settled owner must not wait for a fade.
-            if (panelStateKnown) applyPanelMode(panelMode, force = true)
+            // A cover that was held because this copy was not drawable gets its second check once the
+            // copy is live. Still one frame, still no retry loop.
+            if (mainCoverPending) armMainCoverGuard(force = true)
             // Hiding the stock battery keeps its INVISIBLE frame, but the cluster may still have moved;
             // re-anchor every slot (not only the QS cluster) so a reused shade header cannot keep the
             // pre-hide right seat.
@@ -2639,157 +2584,6 @@ internal class DuoIconHost(
     val showCellDots: Boolean get() = settings.showCellDots
 
     /**
-     * Resolves the stock battery host on [container] without looking at whether it - or its row - is
-     * shown. The keyguard row is legitimately INVISIBLE at attach, so a visibility check here would
-     * skip exactly the battery this hold exists for. A laid-out host wins; the exact battery id is the
-     * fallback for a row that has not been measured yet.
-     */
-    private fun resolveStockBattery(container: View?): View? {
-        val group = container as? ViewGroup ?: return null
-        val ours = ourViews()
-        val host = try {
-            finder.findBatteryHost(group)
-        } catch (t: Throwable) {
-            L.w("stock battery host: ${t.javaClass.simpleName}: ${t.message}")
-            null
-        }
-        if (host != null && ours.none { it === host }) return host
-        val exact = try {
-            finder.findBattery(group)
-        } catch (t: Throwable) {
-            L.w("stock battery id: ${t.javaClass.simpleName}: ${t.message}")
-            null
-        }
-        return exact?.takeUnless { candidate -> ours.any { it === candidate } }
-    }
-
-    /** The owner holding [name]'s stock battery: the live slot, else the pending birth owner. */
-    private fun stockOwner(name: String): Any =
-        extras.firstOrNull { it.name == name }?.stockOwner
-            ?: birthStockOwners.getOrPut(name) { Any() }
-
-    /**
-     * Applies the stock-battery hold for one surface from birth. It runs at attach and on every hide
-     * pass (the row/container is the only thing consulted), never on the Rive view and never after an
-     * `isReady`/box decision. A re-inflated battery replaces the previous identity instead of stacking.
-     */
-    private fun holdSurfaceStock(name: String, container: View?, known: View? = null) {
-        if (!surfaceEnabled(name)) return
-        // A re-inflated strip leaves the previous identity detached; only reuse the known view while
-        // it still belongs to this container, otherwise adopt the row's current battery.
-        val knownLive = known?.takeIf {
-            it.isAttachedToWindow && (container == null || it === container ||
-                isDescendantOf(it, container))
-        }
-        val battery = knownLive
-            ?: resolveStockBattery(container)
-            ?: surfaceStockBatteries[name]
-            ?: known
-            ?: return
-        val ours = ourViews()
-        if (ours.any { it === battery }) return
-        val owner = stockOwner(name)
-        val previous = surfaceStockBatteries[name]
-        if (previous != null && previous !== battery) {
-            runCatching { DuoStockHold.release(previous, owner) }
-        }
-        surfaceStockBatteries[name] = battery
-        runCatching { DuoStockHold.hold(battery, owner) }
-        logOnce.once("stockHold:$name:${System.identityHashCode(battery)}") {
-            L.i(
-                "Duo $name stock battery held: ${battery.javaClass.simpleName} " +
-                    "id=${idNameOf(battery)} ${battery.width}x${battery.height} " +
-                    "visibility=${battery.visibility}"
-            )
-        }
-    }
-
-    /** Releases one surface's hold (surface disabled or detached). */
-    private fun releaseSurfaceStock(name: String) {
-        val owner = extras.firstOrNull { it.name == name }?.stockOwner ?: birthStockOwners[name]
-        if (owner == null) return
-        birthStockOwners.remove(name)
-        runCatching { DuoStockHold.releaseOwner(owner) }
-        surfaceStockBatteries.remove(name)
-    }
-
-    /**
-     * Test seam: runs the same birth-hold path an attach uses and returns the battery it held.
-     * Production never calls this; it exists because the attach hooks around it are ROM-bound.
-     */
-    internal fun holdStockBatteryForTest(name: String, container: View): View? {
-        holdSurfaceStock(name, container)
-        return surfaceStockBatteries[name]
-    }
-
-    /**
-     * Test seam: runs the birth row pass against a fake shade window. Production calls it from the
-     * existing shade attach hooks only; it never runs from a layout/draw pass.
-     */
-    internal fun ensureShadeRowsBirthForTest(window: View, marker: View? = null) {
-        // Element creation is ROM-bound; the idle test only needs the discovery/hold/hide cache.
-        ensureShadeRowsBirth(window, marker = marker, attachElements = false)
-    }
-
-    /** Test seam: drives the panel path that a shade layout pass calls on every tick. */
-    internal fun showSurfaceOwnerForTest() {
-        showSurfaceOwner()
-    }
-
-    /** Test seam: clear the R32b counters so a test can measure one phase on its own. */
-    internal fun resetIdleWorkCountersForTest() {
-        shadeRowDiscoveryCount = 0
-        shadeRowHideApplyCount = 0
-        panelApplyWritesForTest = 0
-    }
-
-    /** Test seam: applies only the per-row Wi-Fi/mobile hide, exactly as a row's birth does. */
-    internal fun hideShadeRowAtBirthForTest(name: String, row: ViewGroup) {
-        applyRowHide(name, row)
-    }
-
-    /** Test seam: reads the ignored-slot list the birth hide put on [row]'s container. */
-    internal fun rowIgnoredSlotsForTest(row: ViewGroup): Set<String>? {
-        val container = IosV3IgnoredSlots.findRowContainer(row) ?: row
-        return IosV3IgnoredSlots.readIgnored(container)
-    }
-
-    /** Test seam: the row remembered for [name] (null until a birth pass saw it). */
-    internal fun birthRowForTest(name: String): ViewGroup? = birthRows[name]
-
-    /** Test seam: the v3 surface the row hide was applied for [name]. */
-    internal fun birthRowSurfaceForTest(name: String): IosV3Surface? = birthRowSurfaces[name]
-
-    /** Test seam: drives the same panel entry the SystemUI callback uses. */
-    internal fun setPanelForTest(owner: String?, fraction: Float) {
-        setPanelOwner(owner, fraction)
-    }
-
-    /** Test seam: the current single-owner visibility, without touching any view. */
-    internal fun panelVisibilityForTest(): PanelVisibility =
-        PanelSingleOwner.visibility(panelMode, panelOwner, keyguardOwnsSeat(), targetExtraReady(panelOwner))
-
-    /**
-     * Keeps the hold alive on the row/container after a vendor re-show, a re-inflate or a layout pass.
-     * The battery is re-resolved from the same stock container; the Rive view is never touched.
-     */
-    private fun reassertStockHolds() {
-        val strip = hideStrip ?: host
-        val fresh = resolveStockBattery(strip)
-        val previous = mainStockBattery
-        if (fresh != null && fresh !== previous) {
-            previous?.let { runCatching { DuoStockHold.release(it, this) } }
-            mainStockBattery = fresh
-        }
-        mainStockBattery?.let { runCatching { DuoStockHold.hold(it, this) } }
-        for (slot in extras.toList()) {
-            holdSurfaceStock(slot.name, slot.stockContainer ?: slot.container, slot.stockBattery)
-        }
-        // R33: answer a vendor reset of a shade-window row's ignored-slot list without any add/remove.
-        reassertShadeRows()
-    }
-
-    /**
      * FR-08/08b: hides the stock views per the user's choice — everything, or only what Duo replaces.
      * One place so the main bar, the keyguard bar and the shade header can never disagree.
      */
@@ -2802,42 +2596,15 @@ internal class DuoIconHost(
         owned: Set<StockIconKind> = emptySet()
     ) {
         val ours = ourViews()
-        // A Compose status bar: the stock battery may be a generic ComposeView rather than a `battery`
-        // View. Resolve it structurally so the pass keeps its layout (INVISIBLE) instead of walking past it.
-        val batteryHost = try {
-            (composeAnchor ?: finder.findBatteryHost(container))?.takeUnless { it === keep }
-        } catch (t: Throwable) {
-            L.w("battery host resolve: ${t.javaClass.simpleName}: ${t.message}")
-            null
-        }
-        logOnce.once("batteryHost:${System.identityHashCode(container)}") {
-            if (batteryHost != null) {
-                L.i("battery host hidden: ${batteryHost.javaClass.simpleName} " +
-                    "id=${idNameOf(batteryHost)} ${batteryHost.width}x${batteryHost.height}")
-            } else {
-                L.i("battery host: none")
-            }
-        }
         if (settings.hideOtherIcons) {
             // The Compose anchor is never a View strip child; keep its layout so the bar it draws in
             // does not collapse.
-            owner.hideAllExcept(container, keep, keepLayout ?: batteryHost, ours)
+            owner.hideAllExcept(container, keep, keepLayout ?: composeAnchor, ours)
         } else {
-            owner.hideReplaced(container, keep, keepLayout, ours, hiddenStockKeys, batteryHost, owned)
+            owner.hideReplaced(container, keep, keepLayout, ours, hiddenStockKeys, composeAnchor, owned)
         }
-        // The pass ignores a generic ComposeView by class, and a host resolved outside the strip is not
-        // a child the passes reach; hide the resolved anchor with its layout kept in both modes.
-        batteryHost?.let { owner.hideKeepLayout(it) }
-    }
-
-    /** The resource entry name for the battery-host log, or `-`/the hex id when it is unreadable. */
-    private fun idNameOf(view: View): String {
-        if (view.id == View.NO_ID) return "-"
-        return try {
-            view.resources.getResourceEntryName(view.id)
-        } catch (_: Throwable) {
-            "0x${Integer.toHexString(view.id)}"
-        }
+        // The pass ignores a generic ComposeView by class; hide the resolved anchor explicitly.
+        composeAnchor?.let { owner.hideKeepLayout(it) }
     }
 
     /**
@@ -2886,36 +2653,14 @@ internal class DuoIconHost(
      */
     private fun hideSlotStock(slot: ExtraBar, container: ViewGroup, keep: View?) {
         if (!slot.qsCluster) {
-            // The battery may be a ComposeView on a Compose status bar, so resolve it structurally and
-            // keep its layout instead of allowing the pass to walk past it and leave it visible.
-            val batteryHost = try {
-                finder.findBatteryHost(container)
-                    ?: (slot.bar as? ViewGroup)?.let { finder.findBatteryHost(it) }
-            } catch (t: Throwable) {
-                L.w("slot battery host: ${t.javaClass.simpleName}: ${t.message}")
-                null
-            }
-            // The hide pass is Ready-gated; this binding keeps the birth hold's identity current so a
-            // later re-show is answered on the same view. It is still a hold, not a visibility-only hide.
-            batteryHost?.let {
-                slot.stockBattery = it
-                runCatching { DuoStockHold.hold(it, slot.stockOwner) }
-            }
-            hideStock(container, keep, keepLayout = batteryHost, owner = slot.stock, owned = slot.owned)
+            hideStock(container, keep, owner = slot.stock, owned = slot.owned)
             return
         }
         val icons = (slot.stockStatusIcons ?: finder.findShadeStatusIcons(container).also {
             slot.stockStatusIcons = it
         }) as? ViewGroup
-        val battery = slot.stockBattery ?: finder.findShadeBattery(container) ?: try {
-            finder.findBatteryHost(container)
-        } catch (t: Throwable) {
-            L.w("shade battery host: ${t.javaClass.simpleName}: ${t.message}")
-            null
-        }
-        if (battery != null) {
-            slot.stockBattery = battery
-            runCatching { DuoStockHold.hold(battery, slot.stockOwner) }
+        val battery = slot.stockBattery ?: finder.findShadeBattery(container).also {
+            slot.stockBattery = it
         }
         // Never hide the whole `statusIcons` container: it carries every icon in the cluster, so a
         // GONE container removes icons the user did not select and cannot be restored per icon.
@@ -3015,6 +2760,7 @@ internal class DuoIconHost(
             L.i("element views ${if (on) "shown" else "hidden"} on ${allElements().size} surface(s)")
         }
         if (!on) {
+            cancelMainHandoff()
             // Drop a pending re-hide: the next show schedules a fresh one.
             if (rehidePosted) {
                 element?.ui?.let { view ->
@@ -3076,6 +2822,8 @@ internal class DuoIconHost(
     fun shakeAll() {
         // The 20 % charge shake is part of both the animation master and the charging-motion feature.
         if (!settings.animationsEnabled || !settings.chargingEnabled) return
+        // The shake owns translationX while it runs; a collapse slide must not fight it.
+        cancelMainHandoff()
         val amp = ChargeMotion.SHAKE_AMPLITUDE_DP * context.resources.displayMetrics.density
         for (target in allElements()) {
             val view = target.ui
@@ -3365,6 +3113,7 @@ internal class DuoIconHost(
 
     private fun placeLocked(view: View, frame: FrameLayout, side: Int, offsetDp: Int) {
         if (frame.width <= 0 || frame.height <= 0) return
+        if (view === element?.ui) cancelMainHandoff()
         val density = context.resources.displayMetrics.density
         view.translationX = lockedTranslationX(
             0, frame.width, 0, frame.paddingLeft, side, offsetDp * density
@@ -3629,6 +3378,8 @@ internal class DuoIconHost(
         /** Icon-cluster spacer hold, folded into the one absolute seat (never added afterwards). */
         holdPx: Int = 0
     ) {
+        // A layout pass is the new owner of the seat: stop the slide before writing its resting value.
+        if (view === element?.ui) cancelMainHandoff()
         val burnInShift = if (burnIn) burnInShiftNow() else 0f
         if (overlay && container === host) {
             // The parent is a plain FrameLayout that places children top-left, so the element is moved
@@ -3771,7 +3522,6 @@ internal class DuoIconHost(
         // A settings change can create this view while QS is open; do not let its default alpha
         // show a second main-bar cluster over the QS surface.
         indicators?.ui?.alpha = if (mainBarVisible) 1f else 0f
-        indicators?.setRenderActive(mainBarVisible)
     }
 
     /** The same cluster, for a keyguard bar or the shade header. */
@@ -3796,10 +3546,6 @@ internal class DuoIconHost(
             alignOverlay = true,
             clampSize = slot.name != "qs header"
         ) { slot.indicators = it }
-        // The split view is a second drawing of the same row; it must never outlive the row's alpha.
-        val rowAlpha = slot.element?.ui?.alpha ?: 0f
-        slot.indicators?.ui?.alpha = rowAlpha
-        slot.indicators?.setRenderActive(rowAlpha > 0f)
     }
 
     /**
@@ -3973,18 +3719,10 @@ internal class DuoIconHost(
         }
     }
 
-    /**
-     * A container this host may inject into. The normal path needs a laid-out, VISIBLE, attached
-     * container. The birth path only needs it attached: the measured collapsed shade header is laid
-     * out while INVISIBLE, and its element must exist before the panel opens (R33).
-     */
-    private fun containerUsable(container: ViewGroup?, birth: Boolean = false): Boolean =
-        container != null && container.width > 0 && container.isAttachedToWindow &&
-            (birth || container.visibility == View.VISIBLE)
-
-    /** A shade-window row that exists in the window; visibility/isShown/box-ready are not required. */
-    private fun birthClusterReady(container: ViewGroup?): Boolean =
-        container != null && container.isAttachedToWindow
+    /** A container this host may inject into: laid out, shown and in the window. */
+    private fun containerUsable(container: ViewGroup?): Boolean =
+        container != null && container.width > 0 && container.visibility == View.VISIBLE &&
+            container.isAttachedToWindow
 
     /** True only while the slot's element is still the container's child and attached to a window. */
     private fun slotElementAttached(slot: ExtraBar?, container: ViewGroup?): Boolean {
@@ -4069,13 +3807,6 @@ internal class DuoIconHost(
             slot.element = null
             slot.stock.restore()
         } finally {
-            // Release this slot's exact hold claim. If a replacement slot already took the same
-            // battery with its own owner, the stock view stays held for that slot.
-            runCatching { DuoStockHold.releaseOwner(slot.stockOwner) }
-            if (birthStockOwners[slot.name] === slot.stockOwner) birthStockOwners.remove(slot.name)
-            if (surfaceStockBatteries[slot.name] === slot.stockBattery) {
-                surfaceStockBatteries.remove(slot.name)
-            }
             if (element != null) surfaces.releaseElement(surfaceForSlot(slot.name), element)
             extras.remove(slot)
         }
@@ -4338,21 +4069,6 @@ internal class DuoIconHost(
                     if (overlay) " (overlay on ${anchorBattery?.javaClass?.simpleName}, strip ${target.javaClass.simpleName})" else "")
             // Capture the anchor's visibility before the first hide, not after it has been set INVISIBLE.
             rememberAnchorVisibility()
-            // Hold the stock battery from birth, independently of the element's ready/box state. The
-            // hold preserves the slot, so the ring keeps the bounds it was about to be given.
-            resolveStockBattery(target)?.let { battery ->
-                mainStockBattery?.takeIf { it !== battery }?.let {
-                    runCatching { DuoStockHold.release(it, this) }
-                }
-                mainStockBattery = battery
-                runCatching { DuoStockHold.hold(battery, this) }
-                logOnce.once("stockHold:home:${System.identityHashCode(battery)}") {
-                    L.i(
-                        "Duo stock battery held: ${battery.javaClass.simpleName} " +
-                            "id=${idNameOf(battery)} ${battery.width}x${battery.height}"
-                    )
-                }
-            }
             val container = if (overlay) parent else target
             val side = geometry.sidePx(target, root)
             allowOverflow(container)
@@ -4366,7 +4082,6 @@ internal class DuoIconHost(
             container.requestLayout()
             candidate.ui.requestLayout()
             candidate.ui.alpha = if (mainBarVisible) 1f else 0f
-            candidate.setRenderActive(candidate.ui.alpha > 0f)
             applyLayout()
             syncIndicators()
             clock.apply(root, settings.systemClockFont)
@@ -4624,7 +4339,6 @@ internal class DuoIconHost(
         // A fallback during collapse (main hidden, panel closed) must be visible; keep panel-open
         // behavior (alpha 0 then revealed) intact.
         canvas.ui.alpha = if (mainBarVisible || !panelIsOpen()) 1f else 0f
-        canvas.setRenderActive(canvas.ui.alpha > 0f)
         applyLayout()
         syncIndicators()
         canvas.onReady {
@@ -4684,6 +4398,14 @@ internal class DuoIconHost(
             }
         }
         return BoxOutcome.Failed(result)
+    }
+
+    /** True only when the view is proven, or safely deferred/positionally named. Used for visibility. */
+    private fun proofKeepsStock(view: View): Boolean = try {
+        val result = BoxProofCollector.prove(view, mainParentOk(view), "main")
+        result.ok || result.pending || result.failure == BoxFailure.ALPHA0
+    } catch (_: Throwable) {
+        false
     }
 
     /** Bounded post-layout validation for an attached element. Falls back to Canvas on a 0x0 box. */
@@ -4790,6 +4512,19 @@ internal class DuoIconHost(
             // BUG-7 + finding 2: one detach line, remove, restore; never another Canvas.
             failCanvas(canvas, target, outcome, "ensureCanvasBox")
         }
+    }
+
+    /** Triggers the Canvas fallback for the main element when it has no drawable box. */
+    private fun ensureMainFallback() {
+        val candidate = element ?: return
+        if (candidate is DuoRiveView && candidate.isReady &&
+            candidate.ui.isAttachedToWindow && !candidate.ui.isShown
+        ) {
+            L.i("Duo box: main copy not shown - keeping the bound Rive instead of falling back")
+            return
+        }
+        val target = hideStrip ?: (host as? ViewGroup) ?: return
+        onElementFailed(candidate, target, boxFailure = true)
     }
 
     private fun createElement(root: View, stage: Int, part: DuoPart = DuoPart.ALL): DuoElement {
@@ -4965,9 +4700,6 @@ internal class DuoIconHost(
      */
     fun reapplyHiding() {
         if (!HidePassPolicy.allowsHidePass(elementsHidden, thrashTripped)) return
-        // R32: the stock-battery hold is birth-state, not ready-state. Re-resolve/re-assert it before
-        // any `isReady`/box gate below, so a keyguard row that is still hidden keeps its battery held.
-        runCatching { reassertStockHolds() }
         // FR-03b: the keyguard bar and the shade header are re-shown on every shade/lock transition,
         // so they get the same pass.
         reapplyExtraHiding()
@@ -5195,6 +4927,7 @@ internal class DuoIconHost(
         if (restoreStock) rebuiltAwaitingHideReset = false
         clearShadeRetry()
         cancelSurvivalTimer()
+        cancelMainHandoff()
         // Each step is guarded on its own: a failed drop or remove must never skip
         // `element.teardown()`, which pauses the renderer (C8) and restores native state.
         try {
@@ -5238,29 +4971,11 @@ internal class DuoIconHost(
             } catch (t: Throwable) {
                 L.w("extra ${slot.name} teardown restore: ${t.javaClass.simpleName}: ${t.message}")
             }
-            // This slot is going away: release exactly its hold claim. A live replacement that took
-            // the same battery with its own owner keeps the subtree held.
-            runCatching { DuoStockHold.releaseOwner(slot.stockOwner) }
-            if (birthStockOwners[slot.name] === slot.stockOwner) birthStockOwners.remove(slot.name)
-            if (surfaceStockBatteries[slot.name] === slot.stockBattery) {
-                surfaceStockBatteries.remove(slot.name)
-            }
         }
         extras.clear()
-        // R33: release the shade-window row ignore lists (their own tracked slots only) before the
-        // surface state is forgotten, so a disabled/stopped module leaves the stock rows visible.
-        releaseShadeRows()
-        birthStockOwners.clear()
-        surfaceStockBatteries.clear()
         surfaces.releaseAllElements()
         panelStateKnown = false
         panelOwner = null
-        panelFraction = null
-        panelMode = PanelMode.COLLAPSED
-        appliedPanelMode = null
-        appliedPanelOwner = null
-        appliedVisibility = null
-        appliedKeyguardTarget = null
         shadeOpen = false
         lastSurfaceOwner = null
         mainBarVisible = true
@@ -5273,10 +4988,6 @@ internal class DuoIconHost(
             // The One UI 8 anchor is hidden directly (it is not in the strip the hider restores), so its
             // own visibility is put back here or the stock cluster would be left invisible after teardown.
             restoreAnchorVisibility()
-            // Master-key/teardown: the Duo subtree holds own the true birth visibility, so release them
-            // after the visibility-only hider/anchor restores (never before, or the old write wins).
-            runCatching { DuoStockHold.releaseAll() }
-            mainStockBattery = null
             clock.restore()
         }
         if (resetGeometry) geometry.reset()
@@ -5312,6 +5023,7 @@ internal class DuoIconHost(
             if (!surfaceEnabled(slot.name)) {
                 // The user disabled this surface; leave the stock header exactly as it was, not a
                 // hidden-stock hole behind an invisible Duo. Hard-zero: no fade may re-show it.
+                slot.alphaRequest = null
                 slot.element?.ui?.animate()?.cancel()
                 slot.indicators?.ui?.animate()?.cancel()
                 slot.element?.ui?.alpha = 0f
@@ -5332,13 +5044,7 @@ internal class DuoIconHost(
                 },
                 { slot.stock.restore() }
             )) {
-                is BoxOutcome.Ready -> {
-                    // R33: the target just became legal to draw at alpha 1; switch the one ring in the
-                    // same frame as the stock hide (main 0, target 1) even without a new fraction event.
-                    // R32b: the force flag re-evaluates readiness; applyPanelMode writes only if the
-                    // resulting visibility actually changed, so repeated hide passes do not toggle Rive.
-                    if (panelStateKnown && slot.name == panelOwner) applyPanelMode(panelMode, force = true)
-                }
+                is BoxOutcome.Ready -> Unit
                 is BoxOutcome.Pending, is BoxOutcome.Position -> continue
                 is BoxOutcome.Failed -> {
                     // Never hide this surface's stock icons behind a view that is not proven.
@@ -5559,7 +5265,7 @@ internal class DuoIconHost(
         val anchor = shadeRetryView ?: return
         // Re-resolve on every tick: the header's own `quick_qs_status_icons` (split_shade_status_bar)
         // is the 0x0 duplicate that kept hiding the retry from the laid-out one in qs_frame.
-        val cluster = window?.let { finder.findVisibleQuickQsCluster(it) }
+        val cluster = window?.let { finder.findVisibleQuickQsCluster(it, ::id) }
         ShadeProbe.log(
             "shadeProbe reResolve $shadeRetryAttempts/$MAX_SHADE_RETRIES: " +
                 "cluster=${ShadeProbe.describe(cluster)}"
@@ -5574,7 +5280,7 @@ internal class DuoIconHost(
             }
         } else if (window == null) {
             // No shade window was handed over (an early header hook): keep the old header-only check.
-            val area = finder.findShadeIconsArea(header)
+            val area = finder.findShadeIconsArea(header, ::id)
             if (area != null && area.width > 0 && area.visibility == View.VISIBLE) {
                 ShadeProbe.log(
                     "shadeProbe retry $shadeRetryAttempts/$MAX_SHADE_RETRIES: header cluster visible - attaching"
@@ -5654,7 +5360,7 @@ internal class DuoIconHost(
 
     internal companion object {
         // box = structural validity (attached/shown/visible/laid out) - used for readiness/attach/fallback;
-        // drawable = ink/alpha on top of box - used for readiness/diagnostics, never panel ordering.
+        // drawable = ink/alpha on top of box - used for handoff ordering only.
         /**
          * R9: removes Duo children of [container] that are not in [owned] (live elements/indicators),
          * returning how many were removed. A re-inflated HyperOS strip used to accumulate 18 orphan
@@ -5715,12 +5421,21 @@ internal class DuoIconHost(
         /** True only when the view is attached, shown, visible, laid out and has ink to draw. */
         internal fun hasDrawableBox(view: View): Boolean = try {
             view.isAttachedToWindow && view.isShown && view.visibility == View.VISIBLE &&
-                view.width > 0 && view.height > 0 && view.alpha > 0f
+                view.width > 0 && view.height > 0 && view.alpha > PanelHandoff.EPSILON
         } catch (_: Throwable) {
             false
         }
 
         const val SURVIVAL_MS = 4_000L
+
+        /** Bounded retry for the panel hand-off guards: 6 frames, about 100 ms at 60 Hz. */
+        const val HANDOFF_GUARD_MAX_FRAMES = 6
+
+        /** Matches the ROM status-bar reveal animation (CollapsedStatusBarFragmentExImpl). */
+        val MAIN_ALPHA_IN = PathInterpolator(0.4f, 0f, 1f, 1f)
+
+        /** Decelerating x slide for the panel hand-off; alpha and y are not part of it. */
+        val HANDOFF_X = PathInterpolator(0.2f, 0f, 0f, 1f)
 
         /** Short recheck for the QS cluster, bounded by count and wall time (measured 0x0 at attach). */
         const val SHADE_RETRY_DELAY_MS = 50L

@@ -1,142 +1,46 @@
 package io.github.kvmy666.duostatusbar.hook
 
-import android.content.Context
-import android.view.View
-import android.widget.FrameLayout
-import androidx.test.core.app.ApplicationProvider
-import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
+import java.io.File
 
 /**
- * R32 integration seam: the Duo host resolves the keyguard battery structurally and holds it at
- * attach, before any `isReady`/box/visibility decision. The primitives are covered by
- * [DuoStockHoldTest]; this proves the host calls them on the row it was handed.
+ * R34/B2: [DuoStockHold] leaves the Duo path but stays for iOS v3.
+ *
+ * The b102 dumps show the home/keyguard/shade stock battery already INVISIBLE with its real frame and
+ * no hold was needed (ledger §1 "DuoStockHold decision"); the 2.0.2 hide path is
+ * [StockIconHider.hideKeepLayout]/`hideSlotStock`. [DuoStockHold] itself is still checked by
+ * `v3/IosV3Ink.kt:80`, so the class must remain in the tree.
  */
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
 class DuoIconHostStockHoldTest {
 
-    private val context: Context get() = ApplicationProvider.getApplicationContext()
-
-    /** Named so [ContainerFinder]'s structural role probe sees a battery view. */
-    private class FakeStatBatteryMeterView(context: Context) : FrameLayout(context)
-
-    private class ChildIconView(context: Context) : View(context)
-
-    @Before
-    fun setUp() {
-        DuoStockHold.clear()
-        DuoStockHold.markInstalledForTest()
-    }
-
-    @After
-    fun tearDown() {
-        DuoStockHold.releaseAll()
-        DuoStockHold.clear()
-    }
-
-    private fun exactly(size: Int): Int =
-        View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
-
-    /** A keyguard-like row: the strip is INVISIBLE but laid out, the battery sits inside it. */
-    private fun keyguardRow(): Triple<FrameLayout, FakeStatBatteryMeterView, ChildIconView> {
-        val strip = FrameLayout(context)
-        strip.visibility = View.INVISIBLE
-        val battery = FakeStatBatteryMeterView(context)
-        val child = ChildIconView(context)
-        battery.addView(child, FrameLayout.LayoutParams(82, 51))
-        strip.addView(battery, FrameLayout.LayoutParams(86, 94))
-        strip.measure(exactly(400), exactly(120))
-        strip.layout(0, 0, 400, 120)
-        battery.measure(exactly(86), exactly(94))
-        battery.layout(0, 0, 86, 94)
-        child.layout(2, 2, 84, 53)
-        return Triple(strip, battery, child)
+    private fun file(rel: String): String {
+        val file = listOf(File(rel), File("app/$rel"), File("../$rel")).firstOrNull { it.isFile }
+            ?: throw AssertionError("$rel not found from ${File(".").absolutePath}")
+        return file.readText()
     }
 
     @Test
-    fun `the keyguard battery is held at birth even with the row invisible`() {
-        val host = DuoIconHost(context)
-        val (strip, battery, child) = keyguardRow()
-
-        val held = host.holdStockBatteryForTest("keyguard bar", strip)
-
-        assertSame("the structural battery host is the one held", battery, held)
-        assertTrue("the host keeps the hold", DuoStockHold.holds(battery))
-        assertEquals(View.INVISIBLE, battery.visibility)
-        assertEquals("the child that can draw outside the box is held too", View.INVISIBLE, child.visibility)
-
-        host.teardown()
+    fun `the Duo host and hook do not call DuoStockHold`() {
+        val host = file("src/main/java/io/github/kvmy666/duostatusbar/hook/DuoIconHost.kt")
+        val hook = file("src/main/java/io/github/kvmy666/duostatusbar/hook/DuoHook.kt")
+        assertFalse("DuoStockHold must not be used by the Duo host (ledger §1)", host.contains("DuoStockHold"))
+        assertFalse("DuoStockHold must not be used by the Duo hook (ledger §1)", hook.contains("DuoStockHold"))
     }
 
     @Test
-    fun `a vendor re-show is re-asserted by the host hold path`() {
-        val host = DuoIconHost(context)
-        val (strip, battery, child) = keyguardRow()
-        host.holdStockBatteryForTest("keyguard bar", strip)
-
-        battery.visibility = View.VISIBLE
-        child.visibility = View.VISIBLE
-        host.holdStockBatteryForTest("keyguard bar", strip)
-
-        assertEquals(View.INVISIBLE, battery.visibility)
-        assertEquals(View.INVISIBLE, child.visibility)
-
-        host.teardown()
+    fun `the 2_0_2 hide path keeps the stock battery laid out`() {
+        val host = file("src/main/java/io/github/kvmy666/duostatusbar/hook/DuoIconHost.kt")
+        assertTrue(host.contains("hideKeepLayout"))
+        assertTrue(host.contains("hideSlotStock"))
     }
 
     @Test
-    fun `teardown is the master-key release`() {
-        val host = DuoIconHost(context)
-        val (strip, battery, child) = keyguardRow()
-        host.holdStockBatteryForTest("keyguard bar", strip)
-        assertTrue(DuoStockHold.holds(battery))
-
-        host.teardown()
-
-        assertFalse("teardown releases the hold", DuoStockHold.holds(battery))
-        assertFalse(DuoStockHold.shouldSuppressDraw(battery))
-        assertFalse(DuoStockHold.shouldSuppressDraw(child))
-        assertEquals("the strip's own INVISIBLE state is untouched", View.INVISIBLE, strip.visibility)
-    }
-
-    @Test
-    fun `the Duo view is never resolved as the stock battery`() {
-        val host = DuoIconHost(context)
-        val strip = FrameLayout(context)
-        val duoLike = View(context)
-        duoLike.id = View.generateViewId()
-        strip.addView(duoLike, FrameLayout.LayoutParams(114, 114))
-        strip.measure(exactly(400), exactly(120))
-        strip.layout(0, 0, 400, 120)
-
-        val held = host.holdStockBatteryForTest("keyguard bar", strip)
-
-        assertEquals("no battery on this row means no hold", null, held)
-        assertEquals(0, DuoStockHold.heldCount())
-
-        host.teardown()
-    }
-
-    @Test
-    fun `releasing one surface does not unhold another surface's battery`() {
-        val host = DuoIconHost(context)
-        val (stripA, batteryA, _) = keyguardRow()
-        val (stripB, batteryB, _) = keyguardRow()
-        assertSame(batteryA, host.holdStockBatteryForTest("keyguard bar", stripA))
-        assertSame(batteryB, host.holdStockBatteryForTest("shade header", stripB))
-
-        host.teardown()
-
-        assertFalse(DuoStockHold.holds(batteryA))
-        assertFalse(DuoStockHold.holds(batteryB))
+    fun `DuoStockHold stays in the tree for iOS v3`() {
+        val hold = file("src/main/java/io/github/kvmy666/duostatusbar/hook/DuoStockHold.kt")
+        assertTrue("the class must still exist", hold.contains("object DuoStockHold"))
+        val ink = file("src/main/java/io/github/kvmy666/duostatusbar/hook/v3/IosV3Ink.kt")
+        assertTrue("v3 still checks the hold", ink.contains("DuoStockHold.holds"))
     }
 }

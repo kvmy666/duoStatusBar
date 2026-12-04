@@ -15,6 +15,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -184,8 +185,92 @@ class BarTintSurfaceSeedTest {
         assertEquals(0, fact.areas)
     }
 
+    @Test
+    fun `a panel edge reseed reads the new tint and the class lookup stays warm`() {
+        // R34 fix 3: the reseed skip froze a stale tint when the vendor changed the stock icon colour
+        // without a commit the key could see. A panel edge must always re-read the surface.
+        val root = FrameLayout(activity)
+        val leaf = MutableIconColorLeaf(activity, BarTint.WHITE)
+        root.addView(leaf)
+        val probe = View(activity).also { root.addView(it) }
+        BarTint.registerSurface(root)
+        assertEquals(BarTint.WHITE, BarTint.fgColor(context, probe))
+
+        // Warm the per-Class getIconColor lookup; repeated reads must not scan again.
+        assertEquals(BarTint.WHITE, BarTint.readSurfaceTint(root))
+        val warmScans = BarTint.iconColorScanCountForTest()
+        repeat(20) { assertEquals(BarTint.WHITE, BarTint.readSurfaceTint(root)) }
+        assertEquals(
+            "a warm positive class must not scan again",
+            warmScans,
+            BarTint.iconColorScanCountForTest()
+        )
+
+        leaf.color = BarTint.BLACK
+        BarTint.reseedRegisteredSurfaces()
+
+        assertEquals(
+            "a panel-edge reseed must read the committed colour",
+            BarTint.BLACK,
+            BarTint.fgColor(context, probe)
+        )
+        assertEquals(
+            "the reseed reuses the cached Class lookup",
+            warmScans,
+            BarTint.iconColorScanCountForTest()
+        )
+    }
+
     private class IconColorView(context: Context, private val color: Int) : View(context) {
         @Suppress("unused")
         fun getIconColor(): Int = color
+    }
+
+    /** A stock icon whose colour can change, for the panel-edge reseed proof. */
+    private class MutableIconColorLeaf(context: Context, var color: Int) : View(context) {
+        @Suppress("unused")
+        fun getIconColor(): Int = color
+    }
+
+    /** The measured shape: the getter lives on a superclass, not the concrete view class. */
+    private open class IconColorBase(context: Context, private val color: Int) : View(context) {
+        @Suppress("unused")
+        fun getIconColor(): Int = color
+    }
+
+    private class IconColorLeaf(context: Context, color: Int) : IconColorBase(context, color)
+
+    // A2 proof: `reseedRegisteredSurfaces` -> `readSurfaceTint` -> `iconColor` used a fresh
+    // `getDeclaredMethod` per superclass on every call; the positive and negative are now cached per
+    // concrete Class, so a warm reseed makes no further `declaredMethods` reads and never throws.
+    @Test
+    fun `getIconColor reflection is cached per class after the first read`() {
+        BarTint.reset()
+
+        val root = FrameLayout(activity)
+        root.addView(IconColorLeaf(activity, BarTint.WHITE))
+        assertEquals(BarTint.WHITE, BarTint.readSurfaceTint(root))
+        val warm = BarTint.iconColorScanCountForTest()
+        assertTrue("the first read must walk the class hierarchy", warm > 0)
+        repeat(50) { assertEquals(BarTint.WHITE, BarTint.readSurfaceTint(root)) }
+        assertEquals(
+            "a warm positive class must not scan again",
+            warm,
+            BarTint.iconColorScanCountForTest()
+        )
+
+        val plain = FrameLayout(activity)
+        plain.addView(View(activity))
+        assertEquals(0, BarTint.readSurfaceTint(plain))
+        val afterPlainWarm = BarTint.iconColorScanCountForTest()
+        repeat(50) {
+            assertEquals(0, BarTint.readSurfaceTint(plain))
+            assertEquals(BarTint.WHITE, BarTint.readSurfaceTint(root))
+        }
+        assertEquals(
+            "a cached negative class must not scan again",
+            afterPlainWarm,
+            BarTint.iconColorScanCountForTest()
+        )
     }
 }
