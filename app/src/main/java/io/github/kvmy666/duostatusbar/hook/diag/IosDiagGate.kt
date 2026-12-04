@@ -23,10 +23,9 @@ internal object IosDiagGate {
         family: String,
         iosMode: Boolean,
         hideOtherIcons: Boolean,
-        hiddenStockIcons: String,
-        hideExtras: Boolean
+        hiddenStockIcons: String
     ): Boolean {
         if (isOxygenos(family)) return false
-        return iosMode || hideOtherIcons || hiddenStockIcons.isNotBlank() || hideExtras
+        return iosMode || hideOtherIcons || hiddenStockIcons.isNotBlank()
     }
 }

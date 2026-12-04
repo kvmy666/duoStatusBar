@@ -67,19 +67,19 @@ import io.github.kvmy666.duostatusbar.settings.UpdateInfo
 import kotlin.math.roundToInt
 
 /**
- * True when the iOS drawing actually owns the bar. The v3 beta opt-in counts as available on a family the
- * module does not report yet, so the user can try the drawing there; a stale mode still owns nothing.
+ * True when the iOS drawing actually owns the bar. v3 is the only iOS engine, so an available iOS mode
+ * owns the bar; a stale mode on an unavailable family owns nothing.
  */
 internal fun iosOwnsBar(
     settings: DuoSettings,
     iosAvailable: Boolean = iosModeAvailable()
-): Boolean = settings.iosMode && (iosAvailable || settings.iosV3Beta)
+): Boolean = settings.iosMode && iosAvailable
 
-/** The iOS switch: available to turn on, the beta opt-in turns it on, or already on so it can be turned off. */
+/** The iOS switch: available to turn on, or already on so it can be turned off. */
 internal fun iosCardEnabled(
     settings: DuoSettings,
     iosAvailable: Boolean = iosModeAvailable()
-): Boolean = iosAvailable || settings.iosMode || settings.iosV3Beta
+): Boolean = iosAvailable || settings.iosMode
 
 /** True when Duo (not an available iOS mode) owns the bar; the master switch and external actions follow it. */
 internal fun duoOwnsBar(
@@ -92,12 +92,6 @@ internal fun duoControlsEnabled(
     settings: DuoSettings,
     iosAvailable: Boolean = iosModeAvailable()
 ): Boolean = settings.enabled && !iosOwnsBar(settings, iosAvailable)
-
-/** The SIM display choice belongs to the iOS drawing, so it is usable only while iOS owns the bar. */
-internal fun iosSimDisplayEnabled(
-    settings: DuoSettings,
-    iosAvailable: Boolean = iosModeAvailable()
-): Boolean = iosOwnsBar(settings, iosAvailable)
 
 /** The cellular-line picker and the Wi-Fi dots belong to the Duo drawing and follow the master switch. */
 internal fun duoSimRowsEnabled(
@@ -116,16 +110,15 @@ internal fun iosModeAvailable(supported: Boolean? = null): Boolean = supported ?
 
 /**
  * One mode owns the bar: OFF (both switches off), DUO (master on) or IOS (iOS on, Duo off).
- * While the mode is unavailable only switching it off is possible, unless the v3 beta opt-in is on:
- * then the user may turn iOS on anyway. A refused "on" click returns the exact same instance, so no
- * write happens. Turning iOS off always hands the bar to Duo.
+ * While the mode is unavailable the switch cannot be turned on; a refused "on" click returns the exact
+ * same instance, so no write happens. Turning iOS off always hands the bar to Duo.
  */
 internal fun applyIosModeToggle(
     settings: DuoSettings,
     requested: Boolean,
     available: Boolean = iosModeAvailable()
 ): DuoSettings = when {
-    requested && !available && !settings.iosV3Beta -> settings
+    requested && !available -> settings
     requested -> settings.copy(iosMode = true, enabled = false)
     else -> settings.copy(iosMode = false, enabled = true)
 }
@@ -143,11 +136,11 @@ internal fun applyDuoMasterToggle(
     settings.copy(enabled = false, iosMode = false)
 }
 
-/** iOS tuning rows are live only in IOS mode and while the drawing is ready or the v3 beta is on. */
+/** iOS tuning rows are live only in IOS mode and while the drawing is ready. */
 internal fun iosTuningEnabled(
     settings: DuoSettings,
     available: Boolean = iosModeAvailable()
-): Boolean = settings.iosMode && (available || settings.iosV3Beta)
+): Boolean = settings.iosMode && available
 
 // --------------------------------------------------------------------- iOS 27 mode
 
@@ -175,9 +168,6 @@ internal fun IosModeSection(
     onOpenPreview: (() -> Unit)? = null
 ) {
     val available = iosAvailable
-    // The v3 beta opt-in is what makes this section usable on a UI the module has not measured
-    // yet (the same rule the tuning switches and the mode-owner helpers already follow); gating
-    // the layout mode and the live preview on `available` alone left them dead with beta on.
     val tuning = iosTuningEnabled(settings, available)
     if (matches(
             stringResource(R.string.section_ios),
@@ -190,20 +180,8 @@ internal fun IosModeSection(
             stringResource(R.string.settings_ios_v3_advanced),
             stringResource(R.string.settings_ios_v3_open_preview),
             stringResource(R.string.settings_ios_v3_open_preview_detail),
-            stringResource(R.string.settings_ios_v3_legacy_note),
-            stringResource(R.string.settings_ios_icons),
-            stringResource(R.string.settings_ios_icons_detail),
-            stringResource(R.string.settings_ios_offset),
-            stringResource(R.string.settings_ios_scale),
-            stringResource(R.string.ios_icon_battery),
-            stringResource(R.string.ios_icon_wifi),
-            stringResource(R.string.ios_icon_cell),
             stringResource(R.string.settings_ios_percent_inside),
-            stringResource(R.string.settings_ios_percent_inside_detail),
-            stringResource(R.string.settings_ios_hide_extras),
-            stringResource(R.string.settings_ios_hide_extras_detail),
-            stringResource(R.string.settings_ios_v3_beta),
-            stringResource(R.string.settings_ios_v3_beta_detail)
+            stringResource(R.string.settings_ios_percent_inside_detail)
         )
     ) GlassCard(
         shape = RoundedCornerShape(22.dp),
@@ -223,12 +201,6 @@ internal fun IosModeSection(
                 checked = settings.iosMode,
                 enabled = iosCardEnabled(settings, available)
             ) { onUpdate(applyIosModeToggle(settings, it, available)) }
-            SettingSwitch(
-                label = stringResource(R.string.settings_ios_v3_beta),
-                detail = stringResource(R.string.settings_ios_v3_beta_detail),
-                checked = settings.iosV3Beta,
-                enabled = true
-            ) { onUpdate(settings.copy(iosV3Beta = it)) }
             if (!available) {
                 // The module is loaded and told us iOS cannot draw here; keep Duo and say why.
                 Text(
@@ -281,95 +253,15 @@ internal fun IosModeSection(
                 text = stringResource(R.string.settings_ios_v3_open_preview_detail),
                 style = MaterialTheme.typography.bodySmall
             )
-            IosPreviewPane(settings)
             SettingSwitch(
                 label = stringResource(R.string.settings_ios_percent_inside),
                 detail = stringResource(R.string.settings_ios_percent_inside_detail),
                 checked = settings.iosPercentInside,
                 enabled = iosTuningEnabled(settings, available)
             ) { onUpdate(settings.copy(iosPercentInside = it)) }
-            SettingSwitch(
-                label = stringResource(R.string.settings_ios_hide_extras),
-                detail = stringResource(R.string.settings_ios_hide_extras_detail),
-                checked = settings.hideExtras,
-                enabled = iosTuningEnabled(settings, available)
-            ) { onUpdate(settings.copy(hideExtras = it)) }
-
-            Text(
-                text = stringResource(R.string.settings_ios_icons),
-                style = MaterialTheme.typography.titleSmall
-            )
-            Text(
-                text = stringResource(R.string.settings_ios_icons_detail),
-                style = MaterialTheme.typography.bodySmall
-            )
-            Text(
-                text = stringResource(R.string.settings_ios_v3_legacy_note),
-                style = MaterialTheme.typography.bodySmall
-            )
-            val tuningEnabled = iosTuningEnabled(settings, available)
-
-            Text(
-                text = stringResource(R.string.ios_icon_battery),
-                style = MaterialTheme.typography.titleSmall
-            )
-            LabelledSlider(
-                label = "${stringResource(R.string.settings_ios_offset)}: ${signed(settings.iosBatteryOffset)}%",
-                value = settings.iosBatteryOffset.toFloat(),
-                range = DuoPrefs.MIN_ICON_OFFSET.toFloat()..DuoPrefs.MAX_ICON_OFFSET.toFloat(),
-                steps = 49,
-                enabled = tuningEnabled
-            ) { onUpdate(settings.copy(iosBatteryOffset = it.roundToInt())) }
-            LabelledSlider(
-                label = "${stringResource(R.string.settings_ios_scale)}: ${settings.iosBatteryScale}%",
-                value = settings.iosBatteryScale.toFloat(),
-                range = DuoPrefs.MIN_ICON_SCALE.toFloat()..DuoPrefs.MAX_ICON_SCALE.toFloat(),
-                steps = 99,
-                enabled = tuningEnabled
-            ) { onUpdate(settings.copy(iosBatteryScale = it.roundToInt())) }
-
-            Text(
-                text = stringResource(R.string.ios_icon_wifi),
-                style = MaterialTheme.typography.titleSmall
-            )
-            LabelledSlider(
-                label = "${stringResource(R.string.settings_ios_offset)}: ${signed(settings.iosWifiOffset)}%",
-                value = settings.iosWifiOffset.toFloat(),
-                range = DuoPrefs.MIN_ICON_OFFSET.toFloat()..DuoPrefs.MAX_ICON_OFFSET.toFloat(),
-                steps = 49,
-                enabled = tuningEnabled
-            ) { onUpdate(settings.copy(iosWifiOffset = it.roundToInt())) }
-            LabelledSlider(
-                label = "${stringResource(R.string.settings_ios_scale)}: ${settings.iosWifiScale}%",
-                value = settings.iosWifiScale.toFloat(),
-                range = DuoPrefs.MIN_ICON_SCALE.toFloat()..DuoPrefs.MAX_ICON_SCALE.toFloat(),
-                steps = 99,
-                enabled = tuningEnabled
-            ) { onUpdate(settings.copy(iosWifiScale = it.roundToInt())) }
-
-            Text(
-                text = stringResource(R.string.ios_icon_cell),
-                style = MaterialTheme.typography.titleSmall
-            )
-            LabelledSlider(
-                label = "${stringResource(R.string.settings_ios_offset)}: ${signed(settings.iosCellOffset)}%",
-                value = settings.iosCellOffset.toFloat(),
-                range = DuoPrefs.MIN_ICON_OFFSET.toFloat()..DuoPrefs.MAX_ICON_OFFSET.toFloat(),
-                steps = 49,
-                enabled = tuningEnabled
-            ) { onUpdate(settings.copy(iosCellOffset = it.roundToInt())) }
-            LabelledSlider(
-                label = "${stringResource(R.string.settings_ios_scale)}: ${settings.iosCellScale}%",
-                value = settings.iosCellScale.toFloat(),
-                range = DuoPrefs.MIN_ICON_SCALE.toFloat()..DuoPrefs.MAX_ICON_SCALE.toFloat(),
-                steps = 99,
-                enabled = tuningEnabled
-            ) { onUpdate(settings.copy(iosCellScale = it.roundToInt())) }
         }
     }
 }
-
-private fun signed(v: Int): String = if (v > 0) "+$v" else "$v"
 
 // ------------------------------------------------------------------ Battery icon
 @Composable
@@ -908,11 +800,6 @@ internal fun SimSection(
     val previewRaw = rawResourceFor(settings.designStyle)
     if (matches(
             stringResource(R.string.section_sim),
-            stringResource(R.string.settings_sim_display),
-            stringResource(R.string.settings_sim_display_detail),
-            stringResource(R.string.settings_sim_display_auto),
-            stringResource(R.string.settings_sim_display_single),
-            stringResource(R.string.settings_sim_display_dual),
             stringResource(R.string.settings_sim),
             stringResource(R.string.settings_sim_detail),
             stringResource(R.string.settings_wifi_dots),
@@ -927,20 +814,6 @@ internal fun SimSection(
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SectionTitle(stringResource(R.string.section_sim))
-            OptionPicker(
-                label = stringResource(R.string.settings_sim_display),
-                options = listOf(
-                    DuoPrefs.SIM_DISPLAY_AUTO to stringResource(R.string.settings_sim_display_auto),
-                    DuoPrefs.SIM_DISPLAY_SINGLE to stringResource(R.string.settings_sim_display_single),
-                    DuoPrefs.SIM_DISPLAY_DUAL to stringResource(R.string.settings_sim_display_dual)
-                ),
-                selectedKey = settings.simDisplay,
-                enabled = enabled && iosSimDisplayEnabled(settings, iosAvailable)
-            ) { onUpdate(settings.copy(simDisplay = it)) }
-            Text(
-                text = stringResource(R.string.settings_sim_display_detail),
-                style = MaterialTheme.typography.bodySmall
-            )
             OptionPicker(
                 label = stringResource(R.string.settings_sim),
                 options = listOf(

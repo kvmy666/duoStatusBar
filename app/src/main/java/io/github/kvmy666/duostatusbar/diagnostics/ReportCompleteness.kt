@@ -484,6 +484,9 @@ private fun SectionState.toReportState(): ReportSectionState = when (this) {
  */
 internal object ReportFacts {
 
+    /** Bound on how many `v3 attach:`/`v3 hide:` lines one report prints. */
+    private const val MAX_V3_LINES = 12
+
     fun perPieceStatus(
         status: String,
         dump: String,
@@ -594,72 +597,40 @@ internal object ReportFacts {
             }
         )
 
-        val timing = dumpLine(dump, "ios v2 timing:")
-        if (timing == null) {
-            appendLine(
-                "ios engine: missing:no ios v2 timing line in dump " +
-                    "(iOS inactive or build predates evidence)"
-            )
+        // v3 replaces the retired V2 timing/coverage/delivery/miss/order block. The engine's own
+        // `v3 attach:` lines carry surface/creations/verdict/hide, `v3 hide:` lines carry the route
+        // decision per piece, and `ios verdict:` summarises the run. Missing evidence is an explicit
+        // `missing:...` token, never a blank line.
+        val attaches = dump.lineSequence().map { it.trim() }
+            .filter { it.startsWith("v3 attach:") }
+            .toList()
+        if (attaches.isEmpty()) {
+            appendLine("v3 attach: missing:no v3 attach line in dump (iOS inactive or old build)")
         } else {
-            val facts = fields(timing)
-            appendLine(
-                "ios engine: " +
-                    "calls=${facts["calls"] ?: "missing"} " +
-                    "hits=${facts["hits"] ?: "missing"} " +
-                    "misses=${facts["misses"] ?: "missing"} " +
-                    "callsBeforeMap=${facts["callsBeforeMap"] ?: "missing"} " +
-                    "activatedAt=${facts["activatedAt"] ?: "missing"} " +
-                    "mapReadyAt=${facts["mapReadyAt"] ?: "missing"} " +
-                    "buildMs=${facts["buildMs"] ?: "missing"}"
-            )
-        }
-
-        val coverage = dump.lineSequence()
-            .map { it.trim() }
-            .filter { it.startsWith("ios v2 coverage") }
-            .joinToString("; ")
-        appendLine(
-            "ios coverage: " + coverage.ifBlank {
-                "missing:no ios v2 coverage line in dump (iOS inactive or old build)"
+            attaches.take(MAX_V3_LINES).forEach { appendLine(it) }
+            if (attaches.size > MAX_V3_LINES) {
+                appendLine("v3 attach: truncated:${attaches.size - MAX_V3_LINES} more line(s)")
             }
-        )
-
-        val delivery = dumpLine(dump, "ios v2 delivery:")
-            ?.removePrefix("ios v2 delivery:")?.trim()
-        appendLine(
-            "ios delivery: " + delivery?.takeIf { it.isNotBlank() }
-                .orEmpty().ifBlank { "missing:no ios v2 delivery line in dump" }
-        )
-
-        fun miss(piece: String, label: String) {
-            val pattern = Regex("""\bpiece=${Regex.escape(piece)}\b""")
-            val line = dump.lineSequence()
-                .map { it.trim() }
-                .firstOrNull { it.startsWith("ios v2 miss") && pattern.containsMatchIn(it) }
-            appendLine(
-                "$label: " + (line
-                    ?: "missing:no $piece failure line in dump (piece ok or iOS inactive)")
-            )
         }
-        miss("battery", "battery")
-        miss("stacked", "stacked")
-        miss("extras", "extras")
 
-        val hooks2 = dump.lineSequence().map { it.trim() }
-            .firstOrNull { it.contains("hooks2 ") && it.contains("order=") }
-        val counters = dump.lineSequence().map { it.trim() }
-            .firstOrNull { it.contains("counters ") && it.contains("orderPasses=") }
-        val order = hooks2?.let { fields(it)["order"] }
-        val passes = counters?.let { fields(it)["orderPasses"] }
-        val moves = counters?.let { fields(it)["orderMoves"] }
-        if (order == null && passes == null && moves == null) {
-            appendLine("order: missing:no order hooks/counters in dump")
+        val hides = dump.lineSequence().map { it.trim() }
+            .filter { it.startsWith("v3 hide:") }
+            .toList()
+        if (hides.isEmpty()) {
+            appendLine("v3 hide: missing:no v3 hide line in dump (iOS inactive or no replaced stock)")
         } else {
-            appendLine(
-                "order: hooks=${order ?: "missing"} passes=${passes ?: "missing"} " +
-                    "moves=${moves ?: "missing"}"
-            )
+            hides.take(MAX_V3_LINES).forEach { appendLine(it) }
+            if (hides.size > MAX_V3_LINES) {
+                appendLine("v3 hide: truncated:${hides.size - MAX_V3_LINES} more line(s)")
+            }
         }
+
+        val verdict = dump.lineSequence().map { it.trim() }
+            .firstOrNull { it.startsWith("ios verdict:") }
+        appendLine(
+            verdict
+                ?: "ios verdict: missing:no ios verdict line in dump (iOS inactive or old build)"
+        )
 
         appendLine(
             "mode: " + if (health != null || status.isNotBlank()) {
@@ -766,11 +737,6 @@ private fun dumpField(dump: String, key: String): String? =
 
 private fun dumpLine(dump: String, prefix: String): String? =
     dump.lineSequence().map { it.trim() }.firstOrNull { it.startsWith(prefix) }
-
-private fun fields(line: String): Map<String, String> =
-    Regex("""(\w+)=([^\s;]+)""")
-        .findAll(line)
-        .associate { it.groupValues[1] to it.groupValues[2] }
 
 private fun captureInfo(
     capture: RootCapture?,

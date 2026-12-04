@@ -138,10 +138,11 @@ internal object ModuleHealthCheck {
      * means neither mode is on.
      *
      * [iosMode] and [capability] come from the same session as [loadedAt]. A valid report whose owner is
-     * iOS **and whose live route is [IosCapability.ROUTE_V2]** means iOS is actually drawing, so the
-     * state is [ModuleState.IOS_ACTIVE] even though `enabled` is false. An owner tag alone is not enough:
-     * the module can briefly report `owner=ios` with `route=none` while refusing an activation and
-     * falling back to Duo, and a transient report must not claim iOS is active. A valid report that says
+     * iOS **and whose live route is [IosCapability.ROUTE_V3]** means iOS is actually drawing, so the
+     * state is [ModuleState.IOS_ACTIVE] even though `enabled` is false. (A legacy [IosCapability.ROUTE_V2]
+     * report from an old System UI process is also accepted while that process still runs.) An owner tag
+     * alone is not enough: the module can briefly report `owner=ios` with `route=none` while refusing an
+     * activation, and a transient report must not claim iOS is active. A valid report that says
      * iOS is not supported while the user asked for it is [ModuleState.IOS_UNSUPPORTED] and outranks the
      * owner tag; Duo still owns the bar, so it is never [ModuleState.DISABLED]. An UNKNOWN report (null)
      * changes nothing: iOS mode is not turned into "off" and no owner is claimed.
@@ -173,7 +174,8 @@ internal object ModuleHealthCheck {
             // Active means the live route, not just the owner tag (route=none is a transient/fallback).
             capability != null &&
                 capability.owner == IosCapability.OWNER_IOS &&
-                capability.route == IosCapability.ROUTE_V2 -> ModuleState.IOS_ACTIVE
+                (capability.route == IosCapability.ROUTE_V3 ||
+                    capability.route == IosCapability.ROUTE_V2) -> ModuleState.IOS_ACTIVE
             !settingsEnabled && !iosRequested -> ModuleState.DISABLED
             statusBlank -> ModuleState.NOT_REPORTING
             else -> ModuleState.OK

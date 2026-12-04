@@ -6,7 +6,6 @@ import io.github.kvmy666.duostatusbar.hook.IosCellMode
 import io.github.kvmy666.duostatusbar.hook.IosCellRole
 import io.github.kvmy666.duostatusbar.hook.IosGeometry
 import io.github.kvmy666.duostatusbar.hook.IosIconKind
-import io.github.kvmy666.duostatusbar.hook.IosSlotLayout
 import io.github.kvmy666.duostatusbar.hook.IosVisual
 import kotlin.math.max
 import kotlin.math.min
@@ -21,8 +20,7 @@ import kotlin.math.roundToInt
  * revision, record [SettingsHistory] or broadcast.
  *
  * The legacy slider is a percent of the glyph's drawn ink width. The runtime's unit is
- * `screenWidthPx * IosSlotLayout.UNIT_PER_SCREEN_WIDTH / 100` px per design unit (IosSlotLayout.kt:61),
- * so the migrated X is:
+ * `screenWidthPx * IosGeometry.UNIT_PER_SCREEN_WIDTH / 100` px per design unit, so the migrated X is:
  *
  *   inkPx = IosGeometry.inkBox(kind, reference).width * unitPx * (legacyScale / 100)
  *   dxPx  = inkPx * (legacyOffset / 100)
@@ -163,7 +161,7 @@ internal object IosV3Migration {
     ): Int {
         if (legacyOffset == 0) return 0
         val inkWidthUnits = IosGeometry.inkBox(kind, reference).width
-        val unitPx = screenPx.coerceAtLeast(1) * IosSlotLayout.UNIT_PER_SCREEN_WIDTH / 100f
+        val unitPx = screenPx.coerceAtLeast(1) * IosGeometry.UNIT_PER_SCREEN_WIDTH / 100f
         val inkPx = inkWidthUnits * unitPx * (legacyScale / 100f)
         val dxPx = inkPx * (legacyOffset / 100f)
         return (dxPx / density).roundToInt()

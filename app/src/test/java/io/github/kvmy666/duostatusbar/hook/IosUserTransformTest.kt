@@ -18,15 +18,6 @@ class IosUserTransformTest {
     }
 
     @Test
-    fun `the module defaults keep today's pixels for every glyph`() {
-        for (kind in IosIconKind.values()) {
-            val transform = ModuleSettings.DEFAULT.iosTransform(kind, 100f)
-            assertEquals(0f, transform.dxPx, delta)
-            assertEquals(1f, transform.scale, delta)
-        }
-    }
-
-    @Test
     fun `percent values map to pixels and scale`() {
         val larger = iosUserTransform(25, 150, 40f)
         assertEquals(10f, larger.dxPx, delta)
@@ -50,17 +41,5 @@ class IosUserTransformTest {
         val low = iosUserTransform(-999, 0, 100f)
         assertEquals(-25f, low.dxPx, delta)
         assertEquals(0.5f, low.scale, delta)
-    }
-
-    @Test
-    fun `each glyph reads its own stored fields`() {
-        val settings = ModuleSettings.DEFAULT.copy(iosWifiOffset = 10, iosWifiScale = 200)
-
-        val wifi = settings.iosTransform(IosIconKind.WIFI, 100f)
-        assertEquals(10f, wifi.dxPx, delta)
-        assertEquals(2f, wifi.scale, delta)
-
-        assertEquals(identity, settings.iosTransform(IosIconKind.BATTERY, 100f))
-        assertEquals(identity, settings.iosTransform(IosIconKind.CELL, 100f))
     }
 }

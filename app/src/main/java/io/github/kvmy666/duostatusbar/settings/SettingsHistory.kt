@@ -92,18 +92,7 @@ internal object SettingsHistory {
         )
         add(DuoPrefs.COL_BURN_IN, previous.burnInEnabled != next.burnInEnabled)
         add(DuoPrefs.COL_IOS_MODE, previous.iosMode != next.iosMode)
-        add(
-            DuoPrefs.COL_IOS_BATTERY_OFFSET,
-            previous.iosBatteryOffset != next.iosBatteryOffset
-        )
-        add(DuoPrefs.COL_IOS_BATTERY_SCALE, previous.iosBatteryScale != next.iosBatteryScale)
-        add(DuoPrefs.COL_IOS_WIFI_OFFSET, previous.iosWifiOffset != next.iosWifiOffset)
-        add(DuoPrefs.COL_IOS_WIFI_SCALE, previous.iosWifiScale != next.iosWifiScale)
-        add(DuoPrefs.COL_IOS_CELL_OFFSET, previous.iosCellOffset != next.iosCellOffset)
-        add(DuoPrefs.COL_IOS_CELL_SCALE, previous.iosCellScale != next.iosCellScale)
-        add(DuoPrefs.COL_SIM_DISPLAY, previous.simDisplay != next.simDisplay)
         add(DuoPrefs.COL_IOS_PERCENT_INSIDE, previous.iosPercentInside != next.iosPercentInside)
-        add(DuoPrefs.COL_HIDE_EXTRAS, previous.hideExtras != next.hideExtras)
         // The 22 v3 placement values are one logical change, so they take one grouped key instead of
         // 22 of the 12 slots a record can hold.
         add(

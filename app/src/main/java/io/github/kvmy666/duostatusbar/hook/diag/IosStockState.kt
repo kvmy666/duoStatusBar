@@ -5,7 +5,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import io.github.kvmy666.duostatusbar.hook.CellReader
-import io.github.kvmy666.duostatusbar.hook.IosLeafBinds
 import io.github.kvmy666.duostatusbar.hook.SystemReaders
 
 /**
@@ -99,7 +98,7 @@ internal object IosStockState {
             null
         } ?: return "none" to "none"
         val res = try {
-            val id = IosLeafBinds.lastId(leaf)
+            val id = lastDrawableId(leaf)
             if (id > 0) leaf.resources.getResourceEntryName(id) else null
         } catch (_: Throwable) {
             null
@@ -112,6 +111,18 @@ internal object IosStockState {
             "none"
         }
         return if (label == "none") "none" to "none" else label to resolved
+    }
+
+    /**
+     * The last drawable resource id an `ImageView` bound. The V2 bind recorder is gone, so this reads
+     * the framework's private `mDrawableId` directly (the same measured field) and fails to 0.
+     */
+    private fun lastDrawableId(view: View): Int = try {
+        val field = view.javaClass.getDeclaredField("mDrawableId")
+        field.isAccessible = true
+        field.getInt(view)
+    } catch (_: Throwable) {
+        0
     }
 
     private fun factOf(scanned: IosScannedSlot, subs: List<Int>): IosStockFact {

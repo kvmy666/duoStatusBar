@@ -115,13 +115,22 @@ object BackupCodec {
         val allowed = DuoPrefs.PORTRAIT_COLUMNS.toSet() +
             DuoPrefs.LANDSCAPE_COLUMNS.toSet() +
             setOf("hide_stock_icons", "check_updates", "landscape_set")
+        // Removed V2 keys stay declared in the wire columns (so no position moves) but are never
+        // exported and are dropped on import, in either orientation. The migration reads the raw
+        // stored values directly, so dropping them from a backup cannot lose an old user's look.
+        val removedLegacyKeys = setOf(
+            DuoPrefs.COL_IOS_BATTERY_OFFSET, DuoPrefs.COL_IOS_BATTERY_SCALE,
+            DuoPrefs.COL_IOS_WIFI_OFFSET, DuoPrefs.COL_IOS_WIFI_SCALE,
+            DuoPrefs.COL_IOS_CELL_OFFSET, DuoPrefs.COL_IOS_CELL_SCALE,
+            DuoPrefs.COL_SIM_DISPLAY, DuoPrefs.COL_HIDE_EXTRAS, DuoPrefs.COL_IOS_V3_BETA
+        ).flatMap { listOf(it, DuoPrefs.LAND_PREFIX + it) }
         val excluded = setOf(
             "revision", "last_dump", "last_status", "status_history", "last_fallback",
             "root_allowed", "log_sent_at", "update_notified", "update_check_at",
             // Debug-only tracing must never be turned on by a restore, in either orientation.
             DuoPrefs.COL_V3_PULL_TRACE,
             DuoPrefs.LAND_PREFIX + DuoPrefs.COL_V3_PULL_TRACE
-        )
+        ) + removedLegacyKeys
         val out = LinkedHashMap<String, Any?>()
         for ((key, value) in values) {
             if (key in excluded) continue

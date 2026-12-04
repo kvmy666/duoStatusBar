@@ -14,20 +14,26 @@ import org.json.JSONObject
 /**
  * One-tap bug-report delivery.
  *
- * Preferred route: a Cloudflare Worker relay ([BuildConfig.TELEGRAM_RELAY_URL]) holds the Telegram bot
- * token as a server secret, so the APK carries nothing secret; the app POSTs the report there and the
- * relay forwards it to the developer's chat. Fallback route: a directory bot token compiled from `.env`
- * ([BuildConfig.TELEGRAM_BOT_TOKEN]), used only for local/private builds. With neither configured the
- * caller falls back to the system share sheet.
+ * Delivery goes through a Cloudflare Worker relay ([BuildConfig.TELEGRAM_RELAY_URL]); the Worker holds
+ * the Telegram bot token as a server secret, so the APK carries nothing secret. The app authenticates
+ * with the relay key ([BuildConfig.TELEGRAM_RELAY_KEY]) sent as `X-Duo-Key`. There is no direct
+ * bot-token route.
  *
- * Everything is best-effort: no config, no network, or a rejection returns a non-SENT result. Never throws.
+ * Everything is best-effort: no config, no network, or a rejection returns a non-SENT result with a
+ * stable reason. Never throws.
  */
 internal object TelegramLog {
 
     /** What happened when a send was attempted. */
     enum class Result { SENT, RATE_LIMITED, FAILED }
 
-    data class SendResult(val result: Result, val ticket: String? = null)
+    /** A closed set of failure causes the manual report screen can explain. */
+    enum class FailureGroup { NOT_CONFIGURED, RATE_LIMITED, NETWORK, SERVER, NO_TICKET, OTHER }
+
+    /** What the manual report screen should show after a send attempt. */
+    enum class ReportOutcome { SENT_WITH_TICKET, SENT_NO_TICKET, WRITE_FAILED, FAILED }
+
+    data class SendResult(val result: Result, val ticket: String? = null, val reason: String = "")
 
     /** The automatic reporter's outcome, with a stable reason for the reporter-failure fingerprint. */
     data class RelaySendResult(val sent: Boolean, val error: String = "")
@@ -83,7 +89,30 @@ internal object TelegramLog {
         else -> "connect"
     }
 
-    private const val API = "https://api.telegram.org"
+    /** Stable reason for a report ZIP that could not be saved locally. */
+    internal const val REASON_REPORT_WRITE = "report-write"
+
+    /**
+     * Classify a stable failure token into a closed set so the report screen can show a short,
+     * plain-English reason. Pure, so the mapping is pinned by a unit test.
+     */
+    internal fun reasonGroup(reason: String): FailureGroup {
+        val token = reason.trim()
+        return when {
+            token == "not-configured" -> FailureGroup.NOT_CONFIGURED
+            token == "rate-limited" -> FailureGroup.RATE_LIMITED
+            token == "no-ticket" -> FailureGroup.NO_TICKET
+            token == REASON_REPORT_WRITE -> FailureGroup.OTHER
+            token.matches(Regex("http-[45]\\d\\d")) -> FailureGroup.SERVER
+            token.contains(":connect") || token.contains(":body") || token.contains(":response") ->
+                FailureGroup.NETWORK
+            token.contains("ConnectException") ||
+                token.contains("SocketTimeoutException") ||
+                token.contains("IOException") ||
+                token.contains("UnknownHostException") -> FailureGroup.NETWORK
+            else -> FailureGroup.OTHER
+        }
+    }
 
     /**
      * Hidden cooldown between successful sends. Repeated taps (or a stuck finger) cannot spam the bot,
@@ -91,9 +120,9 @@ internal object TelegramLog {
      */
     internal const val COOLDOWN_MS = 60_000L
 
-    /** Whether a relay URL or a bot token was compiled in. False means the share sheet is used. */
+    /** Whether both a relay URL and the relay key were compiled in. */
     fun configured(): Boolean =
-        BuildConfig.TELEGRAM_RELAY_URL.isNotBlank() || BuildConfig.TELEGRAM_BOT_TOKEN.isNotBlank()
+        BuildConfig.TELEGRAM_RELAY_URL.isNotBlank() && BuildConfig.TELEGRAM_RELAY_KEY.isNotBlank()
 
     /**
      * True while [now] is inside the cooldown that started at [lastSentAt]. Pure, so the "the button
@@ -102,54 +131,86 @@ internal object TelegramLog {
     internal fun withinCooldown(lastSentAt: Long, now: Long): Boolean =
         (now - lastSentAt) in 0 until COOLDOWN_MS
 
-    /** Uploads [file] and returns the sequential ticket assigned by the relay (if any). */
-    fun sendWithTicket(context: Context, file: File, caption: String): SendResult {
+    /**
+     * The guard that runs before any network call: configuration first, then the cooldown. Pure, so the
+     * ordering ("not configured" beats "rate limited") is pinned by JVM tests without touching
+     * [BuildConfig].
+     */
+    internal fun preflightReason(
+        relayUrl: String,
+        relayKey: String,
+        lastSentAt: Long,
+        now: Long
+    ): String? = when {
+        relayUrl.isBlank() || relayKey.isBlank() -> "not-configured"
+        withinCooldown(lastSentAt, now) -> "rate-limited"
+        else -> null
+    }
+
+    /**
+     * What the report screen should show. A missing ZIP is its own outcome, so the screen never claims
+     * the report was saved when it was not. Pure, so the UI branch is pinned by a JVM test.
+     */
+    internal fun reportOutcome(result: SendResult, zipWritten: Boolean): ReportOutcome = when {
+        !zipWritten -> ReportOutcome.WRITE_FAILED
+        result.result == Result.SENT && !result.ticket.isNullOrBlank() ->
+            ReportOutcome.SENT_WITH_TICKET
+        result.result == Result.SENT -> ReportOutcome.SENT_NO_TICKET
+        else -> ReportOutcome.FAILED
+    }
+
+    /** Uploads [file] to the relay and returns the sequential ticket assigned by it (if any). */
+    fun sendWithTicket(
+        context: Context,
+        file: File,
+        caption: String,
+        connectionFactory: (String) -> HttpURLConnection = {
+            URL(it).openConnection() as HttpURLConnection
+        }
+    ): SendResult {
         val relay = BuildConfig.TELEGRAM_RELAY_URL
-        val token = BuildConfig.TELEGRAM_BOT_TOKEN
         val relayKey = BuildConfig.TELEGRAM_RELAY_KEY
-        if (relay.isBlank() && token.isBlank()) return SendResult(Result.FAILED)
-
         val now = System.currentTimeMillis()
-        if (withinCooldown(DuoPrefs.logSentAt(context), now)) {
-            L.i("telegram: rate limited")
-            return SendResult(Result.RATE_LIMITED)
+        val preflight = preflightReason(relay, relayKey, DuoPrefs.logSentAt(context), now)
+        if (preflight != null) {
+            if (preflight == "rate-limited") {
+                L.i("telegram: rate limited")
+                return SendResult(Result.RATE_LIMITED, reason = preflight)
+            }
+            L.w("telegram: relay url or key missing; not sending")
+            return SendResult(Result.FAILED, reason = preflight)
         }
 
-        val body = if (relay.isNotBlank() && relayKey.isNotBlank()) {
-            // Preferred: the Worker holds the token, the app holds nothing secret. The Worker also
-            // enforces its own per-IP cooldown, which a modified app cannot bypass. The relay is
-            // secured: it rejects requests without a matching X-Duo-Key, so the key must be present.
-            postMultipart(
-                relay,
-                file,
-                caption,
-                extraFields = emptyMap(),
-                headers = mapOf("X-Duo-Key" to relayKey)
-            )
-        } else if (token.isNotBlank()) {
-            val chatId = BuildConfig.TELEGRAM_CHAT_ID.ifBlank {
-                discoverChatId(token) ?: return SendResult(Result.FAILED)
-            }
-            postMultipart(
-                "$API/bot$token/sendDocument",
-                file,
-                caption,
-                extraFields = mapOf("chat_id" to chatId)
-            )
-        } else {
-            // Relay URL is configured but no key is baked in: do not send an unauthenticated
-            // request. This is a configuration error, not a network failure.
-            L.w("telegram: relay key missing; not sending unauthenticated request")
-            null
+        // The Worker holds the token, the app holds only the client key. The Worker also enforces its
+        // own per-IP cooldown, which a modified app cannot bypass. It rejects requests without a
+        // matching X-Duo-Key, so the key must be present.
+        val outcome = postMultipartOutcome(
+            relay,
+            file,
+            caption,
+            extraFields = emptyMap(),
+            headers = mapOf("X-Duo-Key" to relayKey),
+            connectionFactory = connectionFactory
+        )
+        if (!outcome.delivered) {
+            return SendResult(Result.FAILED, reason = outcome.error.ifBlank { "upload" })
         }
-        if (body == null) return SendResult(Result.FAILED)
+        // The relay accepted the report, so start the cooldown even if it returned no ticket; a
+        // re-send would duplicate the upload.
         DuoPrefs.writeLogSentAt(context, now)
         val ticket = try {
-            JSONObject(body).optString("ticket").takeIf { it.isNotBlank() }
+            outcome.body
+                ?.let { JSONObject(it).optString("ticket") }
+                ?.takeIf { it.isNotBlank() }
         } catch (t: Throwable) {
             null
         }
-        return SendResult(Result.SENT, ticket)
+        return if (ticket != null) {
+            SendResult(Result.SENT, ticket)
+        } else {
+            // Delivered, so this is a success with a missing ticket, not an upload failure.
+            SendResult(Result.SENT, ticket = null, reason = "no-ticket")
+        }
     }
 
     /** Uploads [file] to the developer's chat, honouring the hidden client-side cooldown. */
@@ -174,37 +235,6 @@ internal object TelegramLog {
         )
         return relayResult(outcome)
     }
-
-    /** The chat id of the most recent message sent to the bot, or null. See the class note. */
-    private fun discoverChatId(token: String): String? = try {
-        val result = JSONObject(httpGet("$API/bot$token/getUpdates")).optJSONArray("result")
-        var id: String? = null
-        if (result != null) {
-            for (i in 0 until result.length()) {
-                val chat = result.getJSONObject(i).optJSONObject("message")?.optJSONObject("chat")
-                if (chat != null && chat.has("id")) id = chat.getLong("id").toString()
-            }
-        }
-        id
-    } catch (t: Throwable) {
-        L.w("telegram getUpdates: ${t.javaClass.simpleName}: ${t.message}")
-        null
-    }
-
-    /**
-     * POSTs the log as `multipart/form-data`. [extraFields] are added as form fields (the direct bot path
-     * sends `chat_id`; the relay needs none). Returns whether the endpoint accepted it.
-     *
-     * Only [sendRelayOnly] maps delivery-unknown and 2xx-response-body-timeout outcomes to delivered;
-     * the manual path needs a body/ticket, so it returns FAILED for those outcomes.
-     */
-    private fun postMultipart(
-        url: String,
-        file: File,
-        caption: String,
-        extraFields: Map<String, String>,
-        headers: Map<String, String> = emptyMap()
-    ): String? = postMultipartOutcome(url, file, caption, extraFields, headers).body
 
     /**
      * The one multipart upload. [UploadOutcome.error] is a stable token (`not-configured`, `http-403`,
@@ -301,13 +331,5 @@ internal object TelegramLog {
         out.write("Content-Type: $contentType\r\n\r\n".toByteArray())
         file.inputStream().use { it.copyTo(out) }
         out.write("\r\n".toByteArray())
-    }
-
-    private fun httpGet(url: String): String {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
-            readTimeout = 15_000
-        }
-        return conn.inputStream.bufferedReader().use { it.readText() }
     }
 }

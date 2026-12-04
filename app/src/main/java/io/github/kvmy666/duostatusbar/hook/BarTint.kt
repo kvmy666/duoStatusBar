@@ -109,8 +109,8 @@ internal object BarTint {
 
     /**
      * `PorterDuffColorFilter.getColor()` is `@hide`; the captured colour is read from the framework's
-     * private `mColor` field (the same route as `IosDrawables`). A missing field disables only the
-     * drawable-filter probe and the seed reader keeps its other getters.
+     * private `mColor` field. A missing field disables only the drawable-filter probe and the seed
+     * reader keeps its other getters.
      */
     private val porterDuffColorField: java.lang.reflect.Field? by lazy {
         try {
@@ -554,8 +554,8 @@ internal object BarTint {
             }
             if (best.isEmpty()) return 0
             // R7/D7: only the window root is common. A sibling bar must never answer for the probe,
-            // but a probe that IS the bar/window root owns every surface below it (IosResourceEngine
-            // primes the tint with the status-bar window root). Accept only those, never the siblings.
+            // but a probe that IS the bar/window root owns every surface below it. Accept only those,
+            // never the siblings.
             val candidates = if (bestDepth == 0) {
                 best.filter { isDescendantOrSelf(it.first, probe) }
             } else {

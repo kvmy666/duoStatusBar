@@ -33,8 +33,15 @@ internal object AutoReportSettle {
 
     private val ATTACHED = Regex("""\battached=(true|false|pending)\b""")
     private val RENDERER_READY = Regex("""renderer=\S+\s+ready=(true|false)""")
-    private val MAP_READY_AT = Regex("""mapReadyAt=(\d+)""")
-    private val IOS_V2_ACTIVE = Regex("""iOS v2 active:""")
+    /**
+     * v3 first-draw evidence. The runtime writes one `v3 attach:` line per surface (a refusal is
+     * `v3 attach: none surface=…`), and the dump carries `ios surface roots: home=attached …`. Either
+     * proves a block actually attached; the retired V2 `mapReadyAt`/`iOS v2 active:` markers are gone.
+     */
+    private val V3_ATTACH = Regex("""(?m)^\s*v3 attach: surface=\S""")
+    private val V3_ROOTS_ATTACHED = Regex(
+        """ios surface roots:.*(?:home|keyguard|shade|header|qs)=attached"""
+    )
     private val SLOTS_HOME = Regex("""(?m)^\s*slots home:\s*\S""")
     private val ROOTS_KEYGUARD = Regex("""ios surface roots:.*keyguard=attached""")
     private val ROOTS_SHADE = Regex("""ios surface roots:.*shade=attached""")
@@ -51,11 +58,9 @@ internal object AutoReportSettle {
         val renderer = RENDERER_READY.find(dump)
         val firstDraw = when {
             renderer != null -> renderer.groupValues[1] == "true"
-            iosRequested -> {
-                val mapReady = MAP_READY_AT.find(dump)?.groupValues?.get(1)
-                    ?.toLongOrNull()?.let { it > 0L } == true
-                mapReady || (IOS_V2_ACTIVE.containsMatchIn(dump) && SLOTS_HOME.containsMatchIn(dump))
-            }
+            iosRequested -> V3_ATTACH.containsMatchIn(dump) ||
+                V3_ROOTS_ATTACHED.containsMatchIn(dump) ||
+                SLOTS_HOME.containsMatchIn(dump)
             else -> true
         }
         return SettleFacts(

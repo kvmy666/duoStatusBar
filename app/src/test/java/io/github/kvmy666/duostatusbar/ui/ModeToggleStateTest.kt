@@ -64,15 +64,7 @@ class ModeToggleStateTest {
         downloadProgressEnabled = false,
         burnInEnabled = true,
         iosMode = iosMode,
-        iosBatteryOffset = -13,
-        iosBatteryScale = 88,
-        iosWifiOffset = 7,
-        iosWifiScale = 91,
-        iosCellOffset = -5,
-        iosCellScale = 112,
-        simDisplay = DuoPrefs.SIM_DISPLAY_DUAL,
-        iosPercentInside = true,
-        hideExtras = false
+        iosPercentInside = true
     )
 
     // ---------------------------------------------------------------- toggle matrix
@@ -185,7 +177,6 @@ class ModeToggleStateTest {
         assertTrue(iosCardEnabled(ios, iosAvailable = true))
         assertFalse(duoOwnsBar(ios, iosAvailable = true))
         assertFalse(duoControlsEnabled(ios, iosAvailable = true))
-        assertTrue(iosSimDisplayEnabled(ios, iosAvailable = true))
         assertTrue(sharedCardEnabled(ios, iosAvailable = true))
 
         assertTrue(customCardEnabled(CustomCard.IOS_MODE, ios, iosAvailable = true))
@@ -211,7 +202,6 @@ class ModeToggleStateTest {
         assertTrue(iosCardEnabled(duo, iosAvailable = true))
         assertTrue(duoOwnsBar(duo, iosAvailable = true))
         assertTrue(duoControlsEnabled(duo, iosAvailable = true))
-        assertFalse(iosSimDisplayEnabled(duo, iosAvailable = true))
         assertFalse("iOS tuning follows iosMode", iosTuningEnabled(duo, available = true))
         assertFalse("iOS tuning needs the drawing", iosTuningEnabled(duo, available = false))
         assertTrue(sharedCardEnabled(duo, iosAvailable = true))
@@ -236,7 +226,6 @@ class ModeToggleStateTest {
         assertTrue(iosCardEnabled(off, iosAvailable = true))
         assertTrue(duoOwnsBar(off, iosAvailable = true))
         assertFalse(duoControlsEnabled(off, iosAvailable = true))
-        assertFalse(iosSimDisplayEnabled(off, iosAvailable = true))
         assertFalse(sharedCardEnabled(off, iosAvailable = true))
 
         assertTrue(customCardEnabled(CustomCard.IOS_MODE, off, iosAvailable = true))

@@ -70,7 +70,7 @@ class IosOxygenosFullDumpTest {
      * `oneplus` and `oxygen` must therefore get the input back unchanged.
      */
     private fun withUpgrade(dumpBody: String, family: String): String {
-        if (!IosDiagGate.enabled(family, iosMode = true, hideOtherIcons = true, hiddenStockIcons = "", hideExtras = true)) {
+        if (!IosDiagGate.enabled(family, iosMode = true, hideOtherIcons = true, hiddenStockIcons = "")) {
             return dumpBody
         }
         val withReaders = insertAfterLastIndentedLine(dumpBody, "readers:", readersUpgrade)
@@ -119,12 +119,12 @@ class IosOxygenosFullDumpTest {
         for (family in listOf("oxygenos", "oneplus", "oxygen")) {
             assertFalse(
                 "gate must stay off for $family",
-                IosDiagGate.enabled(family, iosMode = true, hideOtherIcons = true, hiddenStockIcons = "battery", hideExtras = true)
+                IosDiagGate.enabled(family, iosMode = true, hideOtherIcons = true, hiddenStockIcons = "battery")
             )
         }
         assertTrue(
             "the test must not be vacuous: a non-OxygenOS family opens the gate",
-            IosDiagGate.enabled("samsung", iosMode = true, hideOtherIcons = false, hiddenStockIcons = "", hideExtras = false)
+            IosDiagGate.enabled("samsung", iosMode = true, hideOtherIcons = false, hiddenStockIcons = "")
         )
     }
 

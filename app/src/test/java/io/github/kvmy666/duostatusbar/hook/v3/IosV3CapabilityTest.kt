@@ -9,16 +9,15 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Capability gates are data, not brand checks: every family is disabled in this lane and the override
- * is the only way to turn one on (`.pm/out-r28/attach-points.md` §10 "MasterKey"; `.pm/R28-report.md`
- * "What the v3 engine must implement"). OxygenOS stays frozen on v2, AOSP 17 proof is still pending.
+ * R33: capability gates are data, not brand checks. v3 is the only iOS engine, so every family is
+ * enabled; the table evidence says which family is owner-verified and which is still unverified.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class IosV3CapabilityTest {
 
     @Test
-    fun `every family is present and disabled in this lane`() {
+    fun `every family is present and enabled`() {
         assertEquals(
             listOf(
                 "oxygenos", "coloros", "samsung", "hyperos", "vivo",
@@ -26,35 +25,31 @@ class IosV3CapabilityTest {
             ),
             IosV3Capabilities.TABLE.map { it.family }
         )
-        assertTrue(IosV3Capabilities.TABLE.all { !it.enabled })
+        assertTrue(IosV3Capabilities.TABLE.all { it.enabled })
     }
 
     @Test
-    fun `evidence text names the frozen or pending proof`() {
+    fun `evidence text is honest about the measured and unverified families`() {
         assertEquals(
-            "v2 frozen until image parity",
+            "owner-verified build 131",
             IosV3Capabilities.TABLE.first { it.family == "oxygenos" }.evidence
-        )
-        assertEquals(
-            "A17 emulator proof pending",
-            IosV3Capabilities.TABLE.first { it.family == "aosp" }.evidence
         )
         assertTrue(
             IosV3Capabilities.TABLE
-                .filter { it.family != "oxygenos" && it.family != "aosp" }
-                .all { it.evidence == "no lane proof" }
+                .filter { it.family != "oxygenos" }
+                .all { it.evidence == "v3 only; unverified" }
         )
     }
 
     @Test
     fun `enabled follows the table unless an override is given`() {
-        assertFalse(IosV3Capabilities.enabled("samsung"))
+        assertTrue(IosV3Capabilities.enabled("samsung"))
         assertFalse(IosV3Capabilities.enabled("unknown"))
-        assertFalse(IosV3Capabilities.enabled("lineage"))
+        assertTrue(IosV3Capabilities.enabled("lineage"))
         assertTrue(IosV3Capabilities.enabled("samsung", override = true))
         assertFalse(IosV3Capabilities.enabled("samsung", override = false))
-        // Owner decision: the explicit beta opt-in wins for any non-blank family, even one with no row
-        // (or a family emitted as `lineage`). Only a null override consults the table.
+        // The override wins for any non-blank family, even one with no row. Only a null override
+        // consults the table.
         assertTrue(IosV3Capabilities.enabled("unknown", override = true))
         assertTrue(IosV3Capabilities.enabled("lineage", override = true))
         assertFalse(IosV3Capabilities.enabled("lineage", override = false))
@@ -75,8 +70,7 @@ class IosV3CapabilityTest {
         assertEquals("motorola", IosV3Capabilities.normalize("moto"))
         assertEquals("honor", IosV3Capabilities.normalize("huawei"))
         assertEquals("unknown", IosV3Capabilities.normalize("unknown"))
-        // An alias still cannot enable a disabled table row without an override.
-        assertFalse(IosV3Capabilities.enabled("oneplus"))
+        assertTrue(IosV3Capabilities.enabled("oneplus"))
         assertTrue(IosV3Capabilities.enabled("oneplus", override = true))
     }
 }

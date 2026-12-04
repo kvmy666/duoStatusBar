@@ -297,7 +297,6 @@
     <string name="report_telegram_hint">Add it to let the developer reach you.</string>
     <string name="report_collecting">Collecting device data and logs…</string>
     <string name="report_sent">Sent, keep the ticket number.</string>
-    <string name="report_failed">Report saved but upload failed.</string>
     <string name="report_send">Send report</string>
     <string name="report_sending">Sending…</string>
     <string name="report_telegram_user">Telegram: %1$s</string>
@@ -331,17 +330,8 @@
     <string name="settings_ios_mode_detail">Uses iOS icons instead of the ring.</string>
     <string name="settings_ios_unsupported">Not available on this UI</string>
     <string name="settings_ios_unsupported_detail">iOS mode is not supported on %1$s yet.</string>
-    <string name="settings_ios_icons">Icon tuning</string>
-    <string name="settings_ios_icons_detail">Move or resize each icon.</string>
-    <string name="settings_ios_offset">Horizontal offset</string>
-    <string name="settings_ios_scale">Scale</string>
-    <string name="ios_icon_battery">Battery</string>
-    <string name="ios_icon_wifi">Wi-Fi</string>
-    <string name="ios_icon_cell">Cellular</string>
     <string name="settings_ios_percent_inside">Percentage inside battery</string>
     <string name="settings_ios_percent_inside_detail">Puts the battery number inside the icon.</string>
-    <string name="settings_ios_hide_extras">Hide extra icons</string>
-    <string name="settings_ios_hide_extras_detail">Hides Wi-Fi 6 badge and data arrows</string>
     <string name="settings_ios_piece_unsupported">Not available on this UI: %1$s</string>
     <string name="settings_ios_piece_engine">Engine</string>
     <string name="settings_ios_piece_battery">Battery</string>
@@ -360,9 +350,6 @@
     <string name="settings_ios_v3_advanced">Advanced</string>
     <string name="settings_ios_v3_open_preview">Open live preview</string>
     <string name="settings_ios_v3_open_preview_detail">Drag the block on a preview of each surface. Changes apply immediately.</string>
-    <string name="settings_ios_v3_legacy_note">These sliders tune the current iOS engine until the new layout replaces it.</string>
-    <string name="settings_ios_v3_beta">iOS v3 (beta)</string>
-    <string name="settings_ios_v3_beta_detail">Turns on the new iOS layout on this UI before it is reported as supported.</string>
     <string name="ios_v3_preview_title">iOS layout preview</string>
     <string name="ios_v3_preview_detail">X and Y are offsets in dp from the recommended position. Changes apply immediately.</string>
     <string name="ios_v3_back">Back</string>
@@ -404,10 +391,5 @@
 
     <!-- SIM &amp; signal -->
     <string name="section_sim">SIM &amp; signal</string>
-    <string name="settings_sim_display">SIM display</string>
-    <string name="settings_sim_display_detail">How many SIMs the icons show.</string>
-    <string name="settings_sim_display_auto">Automatic</string>
-    <string name="settings_sim_display_single">Single SIM</string>
-    <string name="settings_sim_display_dual">Dual SIM</string>
 
 </resources>

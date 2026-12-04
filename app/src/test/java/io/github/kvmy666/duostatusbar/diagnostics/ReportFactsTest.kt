@@ -31,16 +31,11 @@ class ReportFactsTest {
           stageSource=app-settings
           provider=ok
           renderer=none ready=false
-          ios v2 timing: activatedAt=100 mapReadyAt=200 buildMs=5 callsBeforeMap=2 calls=9 hits=7 misses=2
-          ios v2 coverage family=oxygenos piece=wifi resolved=8/10 tried=a,b
-          ios v2 coverage family=oxygenos piece=cell resolved=4/4 tried=none
-          ios v2 runtimeMisses: family=oxygenos wifi=0 cell=0 label=0 hidden=0
-          ios v2 delivery: resourcesImpl calls=11; viewIcons=ImageView:IosWifiDrawable
-          hooks2 stacked=ok placement=ok extras=ok order=ok
-          counters failures=0 retries=1 firstFailure=none orderPasses=3 orderMoves=1 extrasHidden=2 engineCalls=9 engineHits=7 stackedSwaps=0 guardAttempts=0
-          ios v2 miss family=oxygenos piece=battery tried=StatBatteryMeterView
-          ios v2 miss family=oxygenos piece=stacked tried=BatteryViewBinder
-          ios v2 miss family=oxygenos piece=extras tried=IosExtrasView
+          v3 attach: surface=home creations=1 verdict=ok hide=proven
+          v3 attach: surface=keyguard creations=1 verdict=ok hide=proven
+          v3 hide: surface=home piece=wifi route=ignored_slots state=proven
+          v3 hide: surface=home piece=battery route=hold state=proven
+          ios verdict: family=oxygenos route=v3 beta=on v3SharedShadeQs=false device=works surfaces=home:ok,keyguard:ok,shade:ok,qs:na hide=proven pieces=wifi:ok,cell:ok,label:ok,battery:ok reason=none
     """.trimIndent()
 
     private val captureText = """
@@ -252,7 +247,7 @@ class ReportFactsTest {
         assertTrue(out.contains("mode: OK (iOS active)"))
         assertFalse("a stale dump must not produce missing: spam:\n$out", out.contains("missing:"))
         assertFalse("a live module must not be called NEVER_LOADED:\n$out", out.contains("NEVER_LOADED"))
-        assertFalse("dump-derived per-piece facts must be absent", out.contains("ios engine"))
+        assertFalse("dump-derived per-piece facts must be absent", out.contains("v3 attach:"))
     }
 
     // M2: when the app update stamp is unreadable the running build is unknown, but a dump from another
@@ -263,7 +258,7 @@ class ReportFactsTest {
             Duo Status Bar diagnostic dump
             version: 2.1.1 (code 111, debug=false)
             module:
-              ios v2 timing: calls=9 hits=7 misses=2
+              v3 attach: surface=home creations=1 verdict=ok
         """.trimIndent()
         val out = facts(
             status = "process=com.android.systemui pid=7525 · owner=ios · stage=2",
@@ -282,7 +277,7 @@ class ReportFactsTest {
             "an old dump must be stale even when runningVersion is unreadable: $out",
             out.contains("dump: STALE diagnostic dump from 2.1.1")
         )
-        assertFalse("dump-derived facts must be absent: $out", out.contains("ios engine"))
+        assertFalse("dump-derived facts must be absent: $out", out.contains("v3 attach:"))
     }
 
     // m2: a nonsensical future stamp is clamped to now instead of printed as a future write time.
@@ -414,27 +409,25 @@ class ReportFactsTest {
     }
 
     @Test
-    fun `ios engine calls hits misses timing map coverage and delivery come from the dump`() {
+    fun `v3 attach hide and verdict come from the dump`() {
         val out = facts()
-        assertTrue(out.contains("calls=9"))
-        assertTrue(out.contains("hits=7"))
-        assertTrue(out.contains("misses=2"))
-        assertTrue(out.contains("mapReadyAt=200"))
-        assertTrue(out.contains("buildMs=5"))
-        assertTrue(out.contains("activate"))
-        assertTrue(out.contains("ios coverage: "))
-        assertTrue(out.contains("piece=wifi resolved=8/10"))
-        assertTrue(out.contains("ios delivery: resourcesImpl calls=11"))
+        assertTrue(out.contains("v3 attach: surface=home creations=1 verdict=ok"))
+        assertTrue(out.contains("v3 attach: surface=keyguard creations=1 verdict=ok"))
+        assertTrue(out.contains("v3 hide: surface=home piece=wifi route=ignored_slots state=proven"))
+        assertTrue(out.contains("v3 hide: surface=home piece=battery route=hold state=proven"))
+        assertTrue(out.contains("ios verdict: family=oxygenos route=v3 beta=on"))
     }
 
     @Test
-    fun `battery stacked order and extras failure lines are named`() {
-        val out = facts()
-        assertTrue(out.contains("battery: ios v2 miss"))
-        assertTrue(out.contains("piece=battery"))
-        assertTrue(out.contains("stacked: ios v2 miss"))
-        assertTrue(out.contains("extras: ios v2 miss"))
-        assertTrue(out.contains("order: hooks=ok passes=3 moves=1"))
+    fun `v3 facts are bounded even with many hide lines`() {
+        val many = buildString {
+            appendLine("Duo Status Bar diagnostic dump")
+            appendLine("module:")
+            repeat(20) { appendLine("  v3 hide: surface=home piece=wifi route=ignored_slots state=proven n=$it") }
+        }
+        val out = facts(dump = many)
+        assertTrue("the first hide lines are printed", out.contains("v3 hide: surface=home piece=wifi"))
+        assertTrue("the tail is summarised, not dropped silently", out.contains("v3 hide: truncated:"))
     }
 
     @Test
@@ -450,11 +443,9 @@ class ReportFactsTest {
         )
         assertTrue(out.contains("duo attach: attached=missing:"))
         assertTrue(out.contains("rive bind: missing:"))
-        assertTrue(out.contains("ios engine: missing:"))
-        assertTrue(out.contains("battery: missing:"))
-        assertTrue(out.contains("stacked: missing:"))
-        assertTrue(out.contains("order: missing:"))
-        assertTrue(out.contains("extras: missing:"))
+        assertTrue(out.contains("v3 attach: missing:"))
+        assertTrue(out.contains("v3 hide: missing:"))
+        assertTrue(out.contains("ios verdict: missing:"))
         assertTrue(out.contains("mode: missing:"))
         assertTrue(out.contains("design: missing:"))
         assertTrue(out.contains("last settings change: ${SettingsHistory.ABSENT}"))

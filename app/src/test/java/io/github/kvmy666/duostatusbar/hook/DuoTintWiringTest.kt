@@ -65,11 +65,15 @@ class DuoTintWiringTest {
     }
 
     @Test
-    fun `the refresh roots provider includes the keyguard root`() {
+    fun `the keyguard surface resolver includes the keyguard root`() {
         val code = duoHookCode()
         assertTrue(
-            "the keyguard strip is a separate bar and must reach the reload pass",
-            code.contains("listOfNotNull(statusBarRoot, shadeRoot, shadeHeader, keyguardRoot)")
+            "the keyguard strip is a separate bar and must reach the v3 keyguard surface",
+            code.contains("IosV3Surface.KEYGUARD -> keyguardHeader")
+        )
+        assertTrue(
+            "the keyguard surface must derive from the stored keyguard root",
+            code.contains("keyguardRoot ?: shadeRoot?.let { resolveKeyguardRoot(it) }")
         )
     }
 

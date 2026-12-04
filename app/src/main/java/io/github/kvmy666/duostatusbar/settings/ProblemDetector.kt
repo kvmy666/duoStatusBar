@@ -143,7 +143,6 @@ internal object ProblemDetector {
             type == "crash" && location == LOCATION_SYSTEMUI ->
                 "System UI crashed above the LSPosed threshold"
             type == "crash" -> "System UI crashed"
-            type == "ios_miss" -> "An iOS-mode piece missed its runtime owner"
             type == "collector" -> "The diagnostic collector could not read anything"
             type == "reporter" -> reporterReason(location)
             else -> "Reported problem: $type ($location)"

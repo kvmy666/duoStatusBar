@@ -1,5 +1,6 @@
 package io.github.kvmy666.duostatusbar.ui
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -42,6 +43,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val REPORT_CATEGORIES = listOf("Bug", "Device support", "Feature request")
+
+/** A short, plain-English reason for a failed upload, keyed off the stable reason token. */
+private fun failureReasonText(context: Context, reason: String): String =
+    when (TelegramLog.reasonGroup(reason)) {
+        TelegramLog.FailureGroup.NOT_CONFIGURED -> context.getString(R.string.report_reason_not_configured)
+        TelegramLog.FailureGroup.RATE_LIMITED -> context.getString(R.string.report_reason_rate_limited)
+        TelegramLog.FailureGroup.NETWORK -> context.getString(R.string.report_reason_network)
+        TelegramLog.FailureGroup.SERVER -> context.getString(R.string.report_reason_server)
+        TelegramLog.FailureGroup.NO_TICKET -> context.getString(R.string.report_reason_no_ticket)
+        TelegramLog.FailureGroup.OTHER -> context.getString(R.string.report_reason_other)
+    }
 
 /**
  * In-app report form. The ticket number is created locally and copied into the Telegram log
@@ -120,7 +132,8 @@ fun DuoReportScreen(
             )
             val collectingText = stringResource(R.string.report_collecting)
             val sentText = stringResource(R.string.report_sent)
-            val failedText = stringResource(R.string.report_failed)
+            val sentNoTicketText = stringResource(R.string.report_sent_no_ticket)
+            val writeFailedText = stringResource(R.string.report_write_failed)
             Button(
                 onClick = {
                     if (problem.isBlank() || sending) return@Button
@@ -182,20 +195,37 @@ fun DuoReportScreen(
                             if (it.isBlank()) "" else if (it.startsWith("@")) it else "@$it"
                         }
                         val caption = "Ticket #PENDING · [$category]${if (handle.isBlank()) "" else " $handle"} · ${problem.take(180)}"
+                        val zipWritten = zip != null
                         val result = if (zip != null) {
                             withContext(Dispatchers.IO) {
                                 TelegramLog.sendWithTicket(context, zip, caption)
                             }
                         } else {
-                            TelegramLog.SendResult(TelegramLog.Result.FAILED)
+                            TelegramLog.SendResult(
+                                TelegramLog.Result.FAILED,
+                                reason = TelegramLog.REASON_REPORT_WRITE
+                            )
                         }
                         sending = false
-                        val assigned = result.ticket
-                        if (result.result == TelegramLog.Result.SENT && !assigned.isNullOrBlank()) {
-                            ticket = assigned
-                            status = sentText
-                        } else {
-                            status = failedText
+                        when (TelegramLog.reportOutcome(result, zipWritten)) {
+                            TelegramLog.ReportOutcome.SENT_WITH_TICKET -> {
+                                ticket = result.ticket.orEmpty()
+                                status = sentText
+                            }
+                            // Delivered but no ticket: keep the form visible with a plain status.
+                            TelegramLog.ReportOutcome.SENT_NO_TICKET -> {
+                                status = sentNoTicketText
+                            }
+                            TelegramLog.ReportOutcome.WRITE_FAILED -> {
+                                status = writeFailedText
+                            }
+                            TelegramLog.ReportOutcome.FAILED -> {
+                                // The ZIP was already written and stays saved; only the upload failed.
+                                status = context.getString(
+                                    R.string.report_failed_reason,
+                                    failureReasonText(context, result.reason)
+                                )
+                            }
                         }
                     }
                 },

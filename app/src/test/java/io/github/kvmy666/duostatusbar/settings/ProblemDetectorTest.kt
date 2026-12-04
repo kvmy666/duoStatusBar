@@ -41,7 +41,7 @@ class ProblemDetectorTest {
         val problems = ProblemDetector.detect(
             ProblemInputs(
                 status = "process=com.android.systemui pid=1 · owner=duo · stage=1 renderer=Rive attached=true",
-                dump = "ios v2 runtimeMisses: family=x wifi=0 cell=0 label=0 hidden=0",
+                dump = "v3 attach: surface=home creations=1 verdict=ok",
                 moduleState = ModuleState.OK,
                 moduleEnabled = true,
                 iosActive = false,
@@ -177,18 +177,6 @@ class ProblemDetectorTest {
             )
         )
         assertTrue(problems.none { it.type == "fallback" })
-    }
-
-    @Test
-    fun `an ios miss is never a trigger`() {
-        val problems = ProblemDetector.detect(
-            ProblemInputs(
-                dump = "ios v2 miss family=x piece=battery tried=StatBatteryMeterView",
-                iosActive = true,
-                capture = capture(facts())
-            )
-        )
-        assertTrue(problems.none { it.type == "ios_miss" })
     }
 
     @Test
@@ -404,7 +392,6 @@ class ProblemDetectorTest {
             "module|report|2.1.2|M",
             "crash|safe-mode|2.1.2|M",
             "crash|systemui|2.1.2|M",
-            "ios_miss|wifi|2.1.2|M",
             "collector|capture|2.1.2|M",
             "reporter|upload:IOException|2.1.2|M"
         ).forEach { fingerprint ->

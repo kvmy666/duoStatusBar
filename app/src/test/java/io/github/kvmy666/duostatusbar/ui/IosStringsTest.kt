@@ -51,9 +51,8 @@ class IosStringsTest {
         R.string.settings_ios_v3_advanced,
         R.string.settings_ios_v3_open_preview,
         R.string.settings_ios_v3_open_preview_detail,
-        R.string.settings_ios_v3_legacy_note,
-        R.string.settings_ios_v3_beta,
-        R.string.settings_ios_v3_beta_detail,
+        R.string.settings_ios_percent_inside,
+        R.string.settings_ios_percent_inside_detail,
         R.string.ios_v3_preview_title,
         R.string.ios_v3_preview_detail,
         R.string.ios_v3_back,
@@ -105,6 +104,36 @@ class IosStringsTest {
             context.getString(R.string.settings_ios_unsupported_detail, "OxygenOS")
         )
         assertEquals("Not available on this UI", context.getString(R.string.settings_ios_unsupported))
+    }
+
+    @Test
+    fun `removed v2 strings are gone`() {
+        val removed = listOf(
+            "settings_ios_v3_beta",
+            "settings_ios_v3_beta_detail",
+            "settings_ios_v3_legacy_note",
+            "settings_ios_icons",
+            "settings_ios_icons_detail",
+            "settings_ios_offset",
+            "settings_ios_scale",
+            "settings_ios_hide_extras",
+            "settings_ios_hide_extras_detail",
+            "settings_sim_display",
+            "settings_sim_display_detail",
+            "settings_sim_display_auto",
+            "settings_sim_display_single",
+            "settings_sim_display_dual",
+            "ios_icon_battery",
+            "ios_icon_wifi",
+            "ios_icon_cell"
+        )
+        for (name in removed) {
+            assertEquals(
+                "$name must be removed",
+                0,
+                context.resources.getIdentifier(name, "string", context.packageName)
+            )
+        }
     }
 
     @Test

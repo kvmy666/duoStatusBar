@@ -7,10 +7,9 @@ import android.view.View
 /**
  * The iOS glyph drawn with the platform `Canvas` — the only iOS renderer created at runtime.
  *
- * The drawing itself lives in [IosGlyphRenderer], which is shared with [IosDrawables]: this view only
- * supplies the bounds and the snapshot, so the Canvas element and a true in-place Drawable replacement
- * produce identical pixels (`IosDrawableParityTest`). Every shape comes from [IosGeometry], the same
- * constants the design scene repeats, so every occupant is drawn (C9/M13).
+ * The drawing itself lives in [IosGlyphRenderer]: this view only supplies the bounds and the snapshot.
+ * Every shape comes from [IosGeometry], the same constants the design scene repeats, so every occupant
+ * is drawn (C9/M13).
  * The stock view owns the slot; this view only fills the bounds it is given and scales the artboard
  * with `min(w/W, h/H)`, centred, exactly like `Fit.CONTAIN` + `Alignment.CENTER`.
  *

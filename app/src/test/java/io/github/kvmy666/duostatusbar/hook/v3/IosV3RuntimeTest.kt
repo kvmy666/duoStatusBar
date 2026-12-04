@@ -69,8 +69,8 @@ class IosV3RuntimeTest {
         L.clearRecentForTest()
     }
 
-    private fun settings(beta: Boolean = true): ModuleSettings =
-        ModuleSettings.DEFAULT.copy(iosMode = true, iosV3Beta = beta)
+    private fun settings(): ModuleSettings =
+        ModuleSettings.DEFAULT.copy(iosMode = true)
 
     /** A stock Wi-Fi ink source: R31 refuses to attach when no stock ink is measurable. */
     private class RuntimeWifiView(context: Context) : FrameLayout(context)

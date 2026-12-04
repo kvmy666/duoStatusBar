@@ -403,7 +403,7 @@ class AutoReportPulseTest {
         val problems = listOf(
             DetectedProblem("attach", "attach"),
             DetectedProblem("fallback", "rive"),
-            DetectedProblem("hook", "panel")
+            DetectedProblem("module", "module-load")
         )
         problems.forEach { problem ->
             val sent = pulse(
@@ -419,7 +419,7 @@ class AutoReportPulseTest {
 
         val capped = pulse(
             store,
-            FakeCollector(problems = listOf(DetectedProblem("ios_miss", "wifi"))),
+            FakeCollector(problems = listOf(DetectedProblem("hook", "panel"))),
             sender = sender
         ).run()
         assertEquals(PulseAction.CAPPED, capped.action)

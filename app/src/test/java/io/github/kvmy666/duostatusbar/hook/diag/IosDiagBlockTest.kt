@@ -13,8 +13,6 @@ import io.github.kvmy666.duostatusbar.hook.BarTint
 import io.github.kvmy666.duostatusbar.hook.DuoGuard
 import io.github.kvmy666.duostatusbar.hook.DuoMapping
 import io.github.kvmy666.duostatusbar.hook.HideSlotFact
-import io.github.kvmy666.duostatusbar.hook.IosBatteryV2
-import io.github.kvmy666.duostatusbar.hook.IosResourceEngine
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
@@ -95,10 +93,6 @@ class IosDiagBlockTest {
         IosV3Status.beta = false
         IosV3Status.sharedShadeQs = false
         IosV3Status.publish(emptyMap())
-        IosResourceEngine.resetEvidenceForTest()
-        IosResourceEngine.deactivate()
-        IosBatteryV2.resetCountersForTest()
-        IosBatteryV2.setOwnerHooksForTest(oplusHooked = false, aospHooked = false, oplusBinderHooked = false)
         Settings.Secure.putString(context.contentResolver, "icon_blacklist", "")
     }
 
@@ -111,7 +105,6 @@ class IosDiagBlockTest {
         IosV3Status.beta = false
         IosV3Status.sharedShadeQs = false
         IosV3Status.publish(emptyMap())
-        IosBatteryV2.setOwnerHooksForTest(oplusHooked = false, aospHooked = false, oplusBinderHooked = false)
         Settings.Secure.putString(context.contentResolver, "icon_blacklist", "")
     }
 
@@ -191,7 +184,7 @@ class IosDiagBlockTest {
     }
 
     @Test
-    fun `a non oxygenos family without the v2 route is never works`() {
+    fun `a non oxygenos family without a live v3 route is never works`() {
         val settings = ModuleSettings.DEFAULT.copy(iosMode = true, hideOtherIcons = true)
         val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("samsung"))
 
@@ -448,63 +441,15 @@ class IosDiagBlockTest {
     }
 
     @Test
-    fun `a beta off dump keeps the v2 route and beta off`() {
+    fun `an inactive dump reports route none and beta off`() {
         val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
         val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("samsung"))
 
         val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
         assertNotNull("a verdict line must be emitted: $module", verdict)
         assertTrue("verdict: $verdict", verdict!!.contains("beta=off "))
+        assertTrue("verdict: $verdict", verdict.contains("route=none"))
         assertFalse("verdict: $verdict", verdict.contains("route=v3"))
-    }
-
-    @Test
-    fun `one epoch line immediately precedes the verdict and shares its install id`() {
-        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
-        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("samsung"))
-
-        val epochs = module.filter { it.startsWith("ios epoch:") }
-        assertEquals("exactly one epoch line: $module", 1, epochs.size)
-        val epochLine = epochs.single()
-        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
-        assertNotNull("a verdict line must be emitted: $module", verdict)
-        assertEquals(
-            "the epoch line must be the line immediately before the verdict: $module",
-            module.indexOf(verdict!!) - 1,
-            module.indexOf(epochLine)
-        )
-
-        val install = Regex("(?:^| )install=([^ ]+)")
-        val epochInstall = install.find(epochLine)?.groupValues?.get(1)
-        val verdictInstall = install.find(verdict)?.groupValues?.get(1)
-        assertNotNull("the epoch line must carry install=: $epochLine", epochInstall)
-        assertTrue("the epoch install must be a real id, not '-': $epochLine", epochInstall != "-")
-        assertEquals("the epoch and verdict must name the same install", verdictInstall, epochInstall)
-        assertTrue("epoch line: $epochLine", epochLine.contains("pid="))
-        assertTrue("epoch line: $epochLine", epochLine.contains("activatedAt="))
-        assertTrue("epoch line: $epochLine", epochLine.contains("generation="))
-        assertTrue("epoch line: $epochLine", epochLine.contains("build="))
-        assertTrue("epoch line: $epochLine", epochLine.contains("epoch="))
-    }
-
-    @Test
-    fun `battery counts come from the producer getters not the diagnostic text`() {
-        IosBatteryV2.resetCountersForTest()
-        setBatteryCounter("installs", 4)
-        setBatteryCounter("failures", 1)
-        try {
-            assertEquals(4 to 1, IosDiagBlock.batteryCounts())
-        } finally {
-            IosBatteryV2.resetCountersForTest()
-        }
-    }
-
-    /** Drives the private process counters the same way production increments them. */
-    private fun setBatteryCounter(field: String, value: Int) {
-        val declared = IosBatteryV2::class.java.getDeclaredField(field)
-        declared.isAccessible = true
-        // `IosBatteryV2` is the singleton instance; a static field ignores the receiver.
-        declared.setInt(IosBatteryV2, value)
     }
 
     private fun slotFact(role: String): IosSlotFact = IosSlotFact(
@@ -523,7 +468,7 @@ class IosDiagBlockTest {
     )
 
     @Test
-    fun `v2 never requests a hide for a core role while Duo does`() {
+    fun `iOS mode never requests an inventory hide for a core role while Duo does`() {
         val v2 = ModuleSettings.DEFAULT.copy(iosMode = true, hideOtherIcons = true)
         val duo = ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = true)
 
@@ -542,7 +487,7 @@ class IosDiagBlockTest {
     }
 
     @Test
-    fun `a v2 dump with hideOtherIcons cannot aggregate hide failed for a drawn core slot`() {
+    fun `an iOS dump with hideOtherIcons cannot aggregate hide failed for a drawn core slot`() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val root = FrameLayout(activity)
         activity.setContentView(root)
@@ -684,6 +629,7 @@ class IosDiagBlockTest {
 
     @Test
     fun `a GONE airplane with an applied hide fact is proven and takes the view route`() {
+        // hideOtherIcons opens the module section (the dump is gated on a real iOS/Duo hide request).
         val (activity, pair) = airplaneHome()
         val (root, airplane) = pair
         // The real dump has a laid-out box (47x58) left behind by a GONE + 0x0 hide; the inventory
@@ -694,7 +640,7 @@ class IosDiagBlockTest {
 
         val module = IosDiagBlock.moduleLines(
             activity,
-            ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = false),
+            ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = true),
             listOf(IosSurface("home", root)),
             rom("samsung"),
             hideFacts = listOf(fact)
@@ -713,7 +659,7 @@ class IosDiagBlockTest {
 
         val module = IosDiagBlock.moduleLines(
             activity,
-            ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = false),
+            ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = true),
             listOf(IosSurface("home", root)),
             rom("samsung")
         )
@@ -784,7 +730,7 @@ class IosDiagBlockTest {
     }
 
     @Test
-    fun `a hidden stock slot is not a blank outside the v2 route`() {
+    fun `a hidden stock slot is never a blank`() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val root = FrameLayout(activity)
         activity.setContentView(root)
@@ -808,7 +754,7 @@ class IosDiagBlockTest {
 
         val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
         assertNotNull("a verdict line must be emitted: $module", verdict)
-        assertTrue("a non-v2 route owns no blanks: $verdict", verdict!!.contains("blanks=none"))
+        assertTrue("the v3 route owns no blanks: $verdict", verdict!!.contains("blanks=none"))
         assertFalse("a hidden stock slot must not become a blank: $verdict", verdict.contains("blanks=wifi"))
     }
 

@@ -9,7 +9,7 @@ import java.util.Locale
  *
  * The module writes one `Settings.Global` string, which a normal app can read without a permission:
  *
- *     owner=<none|duo|ios> family=<id> supported=<true|false> route=<none|v2> rev=<long> pid=<int> at=<epoch-ms> [pieces=<id:STATUS,...>]
+ *     owner=<none|duo|ios> family=<id> supported=<true|false> route=<none|v3> rev=<long> pid=<int> at=<epoch-ms> [pieces=<id:STATUS,...>]
  *
  * This is derived state, not a setting: there is no extra settings column and the app never writes it.
  * A report is trusted only for the module session that produced it ([read]): a missing, stale or
@@ -22,7 +22,7 @@ internal data class IosCapability(
     val family: String,
     /** iOS is deliverable on this device now: family + battery owner + engine installed. */
     val supported: Boolean,
-    /** The live route: [ROUTE_NONE] while iOS is off, [ROUTE_V2] while it draws. */
+    /** The live route: [ROUTE_NONE] while iOS is off, [ROUTE_V3] while it draws. */
     val route: String,
     /** The module's settings revision when the report was written. */
     val revision: Long,
@@ -64,13 +64,21 @@ internal data class IosCapability(
         const val OWNER_IOS = "ios"
 
         const val ROUTE_NONE = "none"
+
+        /** The only route this build writes: the v3 engine. */
+        const val ROUTE_V3 = "v3"
+
+        /**
+         * Legacy route written by the retired V2 engine. Accepted by [parse] so a report from an old
+         * System UI process still reads as iOS active; never written by this build.
+         */
         const val ROUTE_V2 = "v2"
 
         /** The fields the module always writes; a report missing one of them is truncated. */
         private val REQUIRED = setOf("owner", "family", "supported", "route", "at")
 
         private val OWNERS = setOf(OWNER_NONE, OWNER_DUO, OWNER_IOS)
-        private val ROUTES = setOf(ROUTE_NONE, ROUTE_V2)
+        private val ROUTES = setOf(ROUTE_NONE, ROUTE_V3, ROUTE_V2)
 
         /** The iOS pieces the app can label; any other piece token in a report is ignored. */
         private val PIECES = setOf(

@@ -3,21 +3,17 @@ package io.github.kvmy666.duostatusbar.hook.diag
 import android.content.Context
 import android.graphics.Rect
 import android.view.View
-import io.github.kvmy666.duostatusbar.BuildConfig
-import io.github.kvmy666.duostatusbar.ProcessIdentity
 import io.github.kvmy666.duostatusbar.hook.CellReader
 import io.github.kvmy666.duostatusbar.hook.DuoGuard
 import io.github.kvmy666.duostatusbar.hook.HideSlotFact
-import io.github.kvmy666.duostatusbar.hook.IosBatteryV2
-import io.github.kvmy666.duostatusbar.hook.IosResourceEngine
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import io.github.kvmy666.duostatusbar.hook.SignalMapping
 import io.github.kvmy666.duostatusbar.hook.SystemReaders
 import io.github.kvmy666.duostatusbar.hook.WifiReader
 import io.github.kvmy666.duostatusbar.hook.readStickyBattery
-import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Capabilities
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3SurfaceStatus
 import java.lang.ref.WeakReference
@@ -108,8 +104,7 @@ internal object IosDiagBlock {
             rom.id,
             settings?.iosMode == true,
             settings?.hideOtherIcons == true,
-            settings?.hiddenStockIcons.orEmpty(),
-            settings?.hideExtras == true
+            settings?.hiddenStockIcons.orEmpty()
         )
     } catch (_: Throwable) {
         false
@@ -308,16 +303,11 @@ internal object IosDiagBlock {
                     IosDiag.note(key, IosDiagFormat.tint(tint))
                 }
             }
-            val tints = synchronized(lock) { ordered.mapNotNull { lastTints[it.name] } }
 
             // §3.10: one surface line per surface, updated so `attached`/`hide` are current.
             for (fact in surfaceFacts) {
                 val hide = aggregate(perSurfaceCore[fact.name].orEmpty())
-                val reason = when {
-                    !fact.attached -> "surface_not_attached"
-                    !CapabilityTable.legacyGate(rom.id, "engine") -> "unsupported_family"
-                    else -> "none"
-                }
+                val reason = if (!fact.attached) "surface_not_attached" else "none"
                 IosDiag.note(
                     "m:surface:${fact.name}",
                     IosDiagFormat.surface(
@@ -337,18 +327,12 @@ internal object IosDiagBlock {
                 context = context,
                 settings = settings,
                 rom = rom,
-                ordered = ordered,
-                surfaceFacts = surfaceFacts,
                 scans = scans,
-                tints = tints,
-                hideAggregate = aggregate(coreStates),
-                perSurfaceCore = perSurfaceCore
+                coreStates = coreStates
             )
 
-            // The verdict is the current report's summary (reason/hide/doubled move with the dump); the
-            // epoch is the one immutable per-process line, so it is recorded once and re-emitted stable.
+            // The verdict is the current report's summary (reason/hide/doubled move with the dump).
             IosDiag.note("m:verdict", verdict, IosDiag.MAX_VERDICT)
-            IosDiag.record("m:epoch", epochLine(context))
 
             val out = ArrayList<String>()
             out.addAll(IosDiag.snapshot("m:root:"))
@@ -360,8 +344,6 @@ internal object IosDiagBlock {
             out.addAll(IosDiag.snapshot("m:failed:"))
             out.addAll(IosDiag.snapshot("m:tint:"))
             out.addAll(IosDiag.snapshot("m:surface:"))
-            // One gated epoch line, immediately before the verdict: the same session the counters use.
-            out.addAll(IosDiag.snapshot("m:epoch"))
             out.addAll(IosDiag.snapshot("m:verdict"))
             out
         }
@@ -874,99 +856,28 @@ internal object IosDiagBlock {
 
     // ---- verdict --------------------------------------------------------------------------------
 
-    /**
-     * The gated `ios epoch:` line. Every field is closed and stable so the report parser can pair it
-     * with the counters: the process, when the engine activated, its generation, the build, the shared
-     * `pid:activatedAt:generation` epoch and the opaque install id. A value that could not be read
-     * stays `-`, never blank, and the line is emitted only through [moduleLines]' already-gated path.
-     */
-    private fun epochLine(context: Context): String {
-        val guard = try {
-            DuoGuard(context)
-        } catch (_: Throwable) {
-            null
-        }
-        val activatedAt = try {
-            IosResourceEngine.activatedAtForDiagnostics
-        } catch (_: Throwable) {
-            0L
-        }
-        val generation = try {
-            IosResourceEngine.generationForDiagnostics
-        } catch (_: Throwable) {
-            0
-        }
-        val pid = try {
-            ProcessIdentity.pid()
-        } catch (_: Throwable) {
-            -1
-        }
-        val build = try {
-            BuildConfig.VERSION_NAME
-        } catch (_: Throwable) {
-            "unknown"
-        }
-        val epoch = try {
-            guard?.epoch(activatedAt, generation)
-        } catch (_: Throwable) {
-            null
-        } ?: "$pid:$activatedAt:$generation"
-        val install = try {
-            guard?.installId()
-        } catch (_: Throwable) {
-            null
-        }
-        val activatedField = if (activatedAt > 0L) activatedAt.toString() else "-"
-        val generationField = if (generation > 0) generation.toString() else "-"
-        return "ios epoch: pid=$pid activatedAt=$activatedField generation=$generationField " +
-            "build=${IosSanitize.token(build, "unknown", 64)} epoch=$epoch " +
-            "install=${IosSanitize.token(install, "-", 64)}"
-    }
-
     private fun buildVerdict(
         context: Context,
         settings: ModuleSettings?,
         rom: RomAdapter,
-        ordered: List<IosSurface>,
-        surfaceFacts: List<IosSurfaceFact>,
         scans: List<IosScan>,
-        tints: List<IosTintFact>,
-        hideAggregate: String,
-        perSurfaceCore: Map<String, List<String>>
+        coreStates: List<String>
     ): String {
         val family = rom.id
-        val activeFamily = try {
-            IosResourceEngine.activeFamilyForDiagnostics
-        } catch (_: Throwable) {
-            ""
-        }
-        val installed = try {
-            IosBatteryV2.installedFor(family)
-        } catch (_: Throwable) {
-            false
-        }
         val v3Active = try {
             IosV3Status.active
         } catch (_: Throwable) {
             false
         }
-        val route = when {
-            v3Active -> "v3"
-            activeFamily.isNotEmpty() && installed -> "v2"
-            else -> "none"
-        }
-        // The beta opt-in is the v3 capability override: once the v3 route is live, the frozen V2
-        // capability table no longer decides whether the run is supported.
-        val supported = if (route == "v3") {
-            true
-        } else {
-            try {
-                CapabilityTable.legacyGate(family, "engine")
-            } catch (_: Throwable) {
-                false
-            }
-        }
+        // The v3 engine is the only route: `v3` while it owns the bar, otherwise `none`.
+        val route = if (v3Active) "v3" else "none"
         val iosRequested = settings?.iosMode == true
+        // v3 is available on every known family. The support answer is owner IOS / a live v3 runtime;
+        // the retired V2 capability table no longer decides it.
+        val supported = v3Active ||
+            (iosRequested && runCatching {
+                IosV3Capabilities.enabled(family, override = true)
+            }.getOrDefault(false))
         val readers = lastReaders ?: run {
             val stocks = if (scans.isEmpty()) {
                 emptyList()
@@ -976,8 +887,8 @@ internal object IosDiagBlock {
             readerData(context, settings, scans, stocks).fact
         }
 
-        // A v3 report must use the engine's own per-surface outcome, not the v2 inventory: a surface
-        // that refused before attaching has no v2 core row to prove it either way.
+        // A v3 report uses the engine's own per-surface outcome, not the V2 inventory: a surface that
+        // refused before attaching has no core row to prove it either way.
         val v3SurfaceStatuses = if (route == "v3") {
             try {
                 IosV3Status.surfaces
@@ -995,39 +906,7 @@ internal object IosDiagBlock {
             emptyList()
         }
 
-        val coverage = try {
-            IosResourceEngine.coverageForDiagnostics
-        } catch (_: Throwable) {
-            emptyList()
-        }
-        val byPiece = coverage.associateBy { it.piece }
-        val visibleMobile = scans.sumOf { scan ->
-            scan.slots.count { it.fact.role == "mobile" && it.fact.drawable.contains("Ios") }
-        }
-        val pieces = if (route == "v3") {
-            v3Pieces(v3Attached)
-        } else {
-            listOf("wifi", "cell", "label", "battery").map { name ->
-                val cov = byPiece[name]
-                val visible = when (name) {
-                    "wifi" -> anyIos(scans, "wifi")
-                    "cell" -> visibleMobile > 0 && readers.subs <= visibleMobile
-                    "label" -> anyIos(scans, "data")
-                    "battery" -> anyIos(scans, "battery")
-                    else -> false
-                }
-                val counts = if (name == "battery") batteryCounts() else 0 to 0
-                IosPieceFact(
-                    piece = name,
-                    resolved = cov?.resolved ?: 0,
-                    total = cov?.total ?: 0,
-                    visible = visible,
-                    installed = name == "battery" && installed,
-                    installs = counts.first,
-                    failures = counts.second
-                )
-            }
-        }
+        val pieces = if (route == "v3") v3Pieces(v3Attached) else emptyList()
 
         val doubled = ArrayList<String>(2)
         for (scan in scans) {
@@ -1042,48 +921,19 @@ internal object IosDiagBlock {
             }
         }
 
-        // Only the v2 in-place route can leave a blank: it hides a stock drawable it could not replace.
-        // A future V3 row's hidden stock (with its stock drawable) is expected, so its facts own their
-        // own blanks and this builder contributes none.
-        val blanks = ArrayList<String>(2)
-        if (route == "v2") {
-            for (scan in scans) {
-                for (slot in scan.slots) {
-                    // Only the three replaced core pieces can leave a blank; a hidden `data` row is the
-                    // intentionally absent label leaf, not a blank (kept as label evidence instead).
-                    if (slot.fact.role !in setOf("wifi", "mobile", "battery")) continue
-                    if (proofOf(slot.view) == IosHideState.HIDDEN &&
-                        !slot.fact.drawable.contains("Ios")) {
-                        blanks.add(slot.fact.role)
-                    }
-                }
-            }
-        }
+        // V3 owns its own blanks through the hide proof; the in-place V2 blank scan is gone.
+        val blanks = emptyList<String>()
 
-        val tint = when (route) {
-            "v2" -> "na"
-            "v3" -> v3Tint(v3Attached)
-            else -> "na"
-        }
+        val tint = if (route == "v3") v3Tint(v3Attached) else "na"
 
         val surfaceStates = if (route == "v3") {
             V3_SURFACES.associateWith { name -> v3SurfaceState(name, v3SurfaceStatuses[name]) }
         } else {
-            surfaceFacts.associate { fact ->
-                val coreStates = perSurfaceCore[fact.name].orEmpty()
-                val value = when {
-                    !fact.attached -> "unmeasured"
-                    aggregate(coreStates) == "failed" -> "failed"
-                    // Attached but no core row measured yet: the surface is not ready, never "ok".
-                    coreStates.isEmpty() -> "pending"
-                    else -> "ok"
-                }
-                fact.name to value
-            }
+            emptyMap()
         }
 
-        // The verdict carries the same opaque install id as the epoch line. A read failure only omits
-        // the field; it never drops the verdict.
+        // The verdict carries the same opaque install id the report uses. A read failure only omits the
+        // field; it never drops the verdict.
         val install = try {
             DuoGuard(context).installId()
         } catch (_: Throwable) {
@@ -1097,7 +947,7 @@ internal object IosDiagBlock {
             supportedFamily = supported,
             moduleLoaded = true,
             surfaces = surfaceStates,
-            hide = if (route == "v3") v3Hide(v3Attached) else hideAggregate,
+            hide = if (route == "v3") v3Hide(v3Attached) else aggregate(coreStates),
             pieces = pieces,
             doubled = doubled.distinct(),
             blanks = blanks.distinct(),
@@ -1117,17 +967,6 @@ internal object IosDiagBlock {
             install = install
         )
         return IosVerdict.evaluate(facts).line
-    }
-
-    private fun anyIos(scans: List<IosScan>, role: String): Boolean = scans.any { scan ->
-        scan.slots.any { it.fact.role == role && it.fact.drawable.contains("Ios") }
-    }
-
-    /** The battery owner's own counters (R27): an int read, never a regex over diagnostic text. */
-    internal fun batteryCounts(): Pair<Int, Int> = try {
-        IosBatteryV2.installsForDiagnostics to IosBatteryV2.failuresForDiagnostics
-    } catch (_: Throwable) {
-        0 to 0
     }
 
     // ---- stored snapshots -----------------------------------------------------------------------
@@ -1153,7 +992,6 @@ internal object IosDiagBlock {
         out.addAll(IosDiag.snapshot("m:failed:"))
         out.addAll(IosDiag.snapshot("m:tint:"))
         out.addAll(IosDiag.snapshot("m:surface:"))
-        out.addAll(IosDiag.snapshot("m:epoch"))
         out.addAll(IosDiag.snapshot("m:verdict"))
         return out
     }

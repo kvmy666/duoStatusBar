@@ -227,16 +227,19 @@ class DuoSettingsProvider : ContentProvider() {
             ),
             DuoPrefs.normalizeDesignStyle(settings.designStyle),
             if (settings.iosMode) 1 else 0,
-            settings.iosBatteryOffset.coerceIn(DuoPrefs.MIN_ICON_OFFSET, DuoPrefs.MAX_ICON_OFFSET),
-            settings.iosBatteryScale.coerceIn(DuoPrefs.MIN_ICON_SCALE, DuoPrefs.MAX_ICON_SCALE),
-            settings.iosWifiOffset.coerceIn(DuoPrefs.MIN_ICON_OFFSET, DuoPrefs.MAX_ICON_OFFSET),
-            settings.iosWifiScale.coerceIn(DuoPrefs.MIN_ICON_SCALE, DuoPrefs.MAX_ICON_SCALE),
-            settings.iosCellOffset.coerceIn(DuoPrefs.MIN_ICON_OFFSET, DuoPrefs.MAX_ICON_OFFSET),
-            settings.iosCellScale.coerceIn(DuoPrefs.MIN_ICON_SCALE, DuoPrefs.MAX_ICON_SCALE),
-            DuoPrefs.normalizeSimDisplay(settings.simDisplay),
+            // Deprecated V2 per-icon sliders: placeholder zeros keep every wire position unchanged.
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            // Deprecated V2 SIM display placeholder.
+            DuoPrefs.SIM_DISPLAY_AUTO,
             if (settings.iosPercentInside) 1 else 0,
-            if (settings.hideExtras) 1 else 0,
-            // iOS v3 placement, appended after hideExtras in [DuoPrefs.PORTRAIT_COLUMNS] order.
+            // Deprecated V2 hide-extras placeholder (true, the original drawing).
+            1,
+            // iOS v3 placement, appended after the deprecated columns in [DuoPrefs.PORTRAIT_COLUMNS] order.
             DuoPrefs.normalizeIosV3Mode(settings.iosV3Mode),
             settings.iosV3HomeX.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
             settings.iosV3HomeY.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
@@ -259,8 +262,8 @@ class DuoSettingsProvider : ContentProvider() {
             settings.iosV3BatteryX.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
             settings.iosV3BatteryY.coerceIn(DuoPrefs.MIN_IOS_V3_OFFSET_DP, DuoPrefs.MAX_IOS_V3_OFFSET_DP),
             settings.iosV3BatteryScale.coerceIn(DuoPrefs.MIN_IOS_V3_SCALE, DuoPrefs.MAX_IOS_V3_SCALE),
-            // The iOS v3 beta opt-in, appended in [DuoPrefs.PORTRAIT_COLUMNS] order.
-            if (settings.iosV3Beta) 1 else 0,
+            // Deprecated beta opt-in placeholder.
+            0,
             // Debug-only v3 pull trace, appended last in [DuoPrefs.PORTRAIT_COLUMNS] order.
             if (settings.v3PullTrace) 1 else 0
         )

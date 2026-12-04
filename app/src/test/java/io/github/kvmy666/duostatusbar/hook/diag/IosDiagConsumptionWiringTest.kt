@@ -25,8 +25,14 @@ class IosDiagConsumptionWiringTest {
         val code = source("diag/IosDiagBlock.kt")
         assertTrue("hide route uses the recorded fact", code.contains("recordedRoute(recorded"))
         assertTrue("hide line uses the recorded culprit", code.contains("recorded?.culprit"))
-        assertTrue("battery installs from the getter", code.contains("installsForDiagnostics"))
-        assertTrue("battery failures from the getter", code.contains("failuresForDiagnostics"))
+        assertTrue(
+            "battery installs derive from the v3 hide routes",
+            code.contains("statuses.any { status -> status.hideRoutes[key] in V3_VISIBLE_ROUTES }")
+        )
+        assertTrue(
+            "battery failures derive from the v3 hide failures",
+            code.contains("status.hideFailures.any { it.startsWith(\"battery\") }")
+        )
         assertTrue("the registry formatter is called", code.contains("IosDiagFormat.surfaceRegistry("))
         assertFalse("the battery regex is gone", code.contains("Regex(\"\\\\binstalls="))
         assertFalse("hide facts are not parsed from text", code.contains("parseBatteryCounts"))

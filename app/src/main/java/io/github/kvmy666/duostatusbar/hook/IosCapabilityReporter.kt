@@ -5,6 +5,7 @@ import android.os.Process
 import android.provider.Settings
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.settings.IosCapability
 
 /**
@@ -12,8 +13,8 @@ import io.github.kvmy666.duostatusbar.settings.IosCapability
  * IOS_ACTIVE / IOS_UNSUPPORTED instead of a false DISABLED.
  *
  * The wire format is owned by [IosCapability.format]/[IosCapability.parse]; this object only supplies
- * the live values ([FeatureSet.owner], the ROM family, the live [IosRoute] and [IosAvailability]) and
- * de-duplicates repeated applies so a settings drag does not churn the global setting.
+ * the live values ([FeatureSet.owner], the ROM family and the live v3 runtime state) and de-duplicates
+ * repeated applies so a settings drag does not churn the global setting.
  *
  * The value is derived state, never a setting: a normal app reads it without a permission and never
  * writes it. A write failure costs the report, not the bar, so it is swallowed and logged once.
@@ -27,28 +28,31 @@ internal object IosCapabilityReporter {
     private val failureLogged = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
-     * Builds the report from the live runtime facts. [supported] defaults to
-     * [IosAvailability.effective], so a refused route reports false without a second code path.
+     * Builds the report from the live runtime facts. `route` is `v3` exactly while the v3 runtime owns
+     * the bar, `none` otherwise; [supported] is true when iOS actually owns the bar (owner IOS or a live
+     * v3 runtime).
      */
     internal fun capabilityFor(
         features: FeatureSet,
         family: String,
-        route: IosRoute,
         revision: Long,
-        supported: Boolean = IosAvailability.effective(),
+        supported: Boolean? = null,
         pid: Int = Process.myPid(),
         at: Long = System.currentTimeMillis(),
         pieces: Map<String, String> = emptyMap()
-    ): IosCapability = IosCapability(
-        owner = features.owner.tag,
-        family = family,
-        supported = supported,
-        route = route.name.lowercase(),
-        revision = revision,
-        pid = pid,
-        at = at,
-        pieces = pieces
-    )
+    ): IosCapability {
+        val v3Active = runCatching { IosV3Status.active }.getOrDefault(false)
+        return IosCapability(
+            owner = features.owner.tag,
+            family = family,
+            supported = supported ?: (features.owner == BarOwner.IOS || v3Active),
+            route = if (v3Active) IosCapability.ROUTE_V3 else IosCapability.ROUTE_NONE,
+            revision = revision,
+            pid = pid,
+            at = at,
+            pieces = pieces
+        )
+    }
 
     /** The de-dupe identity: every reported field except the wall-clock `at`. */
     internal fun stateKey(capability: IosCapability): String = buildString {
@@ -84,11 +88,10 @@ internal object IosCapabilityReporter {
         context: Context,
         features: FeatureSet,
         family: String,
-        route: IosRoute,
         revision: Long
     ) {
         val capability = capabilityFor(
-            features, family, route, revision, pieces = piecesFor(family)
+            features, family, revision, pieces = piecesFor(family)
         )
         val key = stateKey(capability)
         if (!shouldWrite(lastState, capability)) return

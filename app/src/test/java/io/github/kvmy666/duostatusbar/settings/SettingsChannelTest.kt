@@ -232,7 +232,7 @@ class SettingsChannelTest {
         assertEquals(157, DuoPrefs.COLUMNS.size)
         assertEquals(78, DuoPrefs.PORTRAIT_COLUMNS.size)
         assertEquals(77, DuoPrefs.LANDSCAPE_COLUMNS.size)
-        // The pre-v3 portrait block ends at 53 (hideExtras); v3 starts at 54.
+        // The pre-v3 portrait block ends at 53 (the deprecated hide-extras placeholder); v3 starts at 54.
         assertEquals(DuoPrefs.COL_HIDE_EXTRAS, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 1])
         assertEquals(DuoPrefs.COL_IOS_PERCENT_INSIDE, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 2])
         assertEquals(DuoPrefs.COL_SIM_DISPLAY, DuoPrefs.PORTRAIT_COLUMNS[DuoPrefs.V3_PORTRAIT_START - 3])
@@ -358,28 +358,13 @@ class SettingsChannelTest {
             enabled = true,
             sizePercent = 130,
             offsetX = -7,
-            iosBatteryOffset = 11,
-            iosBatteryScale = 120,
-            iosWifiOffset = -9,
-            iosWifiScale = 80,
-            iosCellOffset = 5,
-            iosCellScale = 140,
-            simDisplay = DuoPrefs.SIM_DISPLAY_DUAL,
             iosPercentInside = true
         )
         val landscape = DuoSettings(
             enabled = false,
             sizePercent = 170,
             offsetX = -22,
-            iosBatteryOffset = -12,
-            iosBatteryScale = 130,
-            iosWifiOffset = 6,
-            iosWifiScale = 90,
-            iosCellOffset = -4,
-            iosCellScale = 110,
-            simDisplay = DuoPrefs.SIM_DISPLAY_SINGLE,
-            iosPercentInside = false,
-            hideExtras = false
+            iosPercentInside = false
         )
 
         val standard = DuoSettingsProvider.rowFor(portrait, 42L, landscape)
@@ -429,7 +414,7 @@ class SettingsChannelTest {
         assertEquals(1, bridge[103])
         assertEquals(0, bridge[104])
         assertEquals(1, bridge[105])
-        assertEquals(0, bridge[106])
+        assertEquals(1, bridge[106])
         assertArrayEquals(standard.copyOfRange(52, 53), bridge.copyOfRange(103, 104))
         assertArrayEquals(
             standard.copyOfRange(portraitCount + 51, portraitCount + 52),
@@ -440,13 +425,13 @@ class SettingsChannelTest {
             standard.copyOfRange(portraitCount + 52, portraitCount + 53),
             bridge.copyOfRange(106, 107)
         )
-        // Distinctive values, so a portrait/landscape swap at either tail cannot pass.
-        assertEquals(11, bridge[89])
-        assertEquals(120, bridge[90])
-        assertEquals(-12, bridge[96])
-        assertEquals(130, bridge[97])
-        assertEquals(DuoPrefs.SIM_DISPLAY_DUAL, bridge[95])
-        assertEquals(DuoPrefs.SIM_DISPLAY_SINGLE, bridge[102])
+        // Removed V2 slots are placeholder defaults in both orientations.
+        assertEquals(0, bridge[89])
+        assertEquals(0, bridge[90])
+        assertEquals(0, bridge[96])
+        assertEquals(0, bridge[97])
+        assertEquals(DuoPrefs.SIM_DISPLAY_AUTO, bridge[95])
+        assertEquals(DuoPrefs.SIM_DISPLAY_AUTO, bridge[102])
         // Wire metadata is appended after the 107 layout values, in COLUMNS order.
         assertEquals(DuoPrefs.COL_WIRE_SCHEMA, DuoPrefs.BRIDGE_COLUMNS[107])
         assertEquals(DuoPrefs.COL_INSTALL_ID, DuoPrefs.BRIDGE_COLUMNS[108])
@@ -461,70 +446,53 @@ class SettingsChannelTest {
     }
 
     @Test
-    fun `bridge values map by name for a new 107-value push`() {
+    fun `bridge values map by name and removed V2 slots read their placeholders`() {
         val portrait = DuoSettings(
             enabled = true,
             sizePercent = 130,
             offsetX = -7,
-            iosBatteryOffset = 11,
-            iosBatteryScale = 120,
-            iosWifiOffset = -9,
-            iosWifiScale = 80,
-            iosCellOffset = 5,
-            iosCellScale = 140,
-            simDisplay = DuoPrefs.SIM_DISPLAY_DUAL,
-            iosPercentInside = true
+            iosPercentInside = true,
+            iosV3HomeX = 12
         )
         val landscape = DuoSettings(
             enabled = false,
             sizePercent = 170,
             offsetX = -22,
-            iosBatteryOffset = -12,
-            iosBatteryScale = 130,
-            iosWifiOffset = 6,
-            iosWifiScale = 90,
-            iosCellOffset = -4,
-            iosCellScale = 110,
-            simDisplay = DuoPrefs.SIM_DISPLAY_SINGLE,
-            iosPercentInside = false,
-            hideExtras = false
+            iosPercentInside = false
         )
 
         val bridge = DuoSettingsProvider.bridgeRowFor(portrait, 42L, landscape)
+        // Removed V2 slots carry the documented placeholders and never the removed setting values.
+        assertEquals(0, bridge[89])
+        assertEquals(0, bridge[90])
+        assertEquals(0, bridge[96])
+        assertEquals(0, bridge[97])
+        assertEquals(DuoPrefs.SIM_DISPLAY_AUTO, bridge[95])
+        assertEquals(DuoPrefs.SIM_DISPLAY_AUTO, bridge[102])
+        assertEquals(1, bridge[105])
+        assertEquals(1, bridge[106])
+        assertEquals(0, bridge[153])
+        assertEquals(0, bridge[154])
+
         val row = DuoSettingsClient.bridgeValuesToRow(bridge.toList())
         val cursor = MatrixCursor(DuoPrefs.COLUMNS).apply { addRow(row) }
         cursor.moveToFirst()
 
         val inPortrait = DuoSettingsClient.fromCursor(cursor, Configuration.ORIENTATION_PORTRAIT)
-        assertEquals(11, inPortrait.iosBatteryOffset)
-        assertEquals(120, inPortrait.iosBatteryScale)
-        assertEquals(-9, inPortrait.iosWifiOffset)
-        assertEquals(80, inPortrait.iosWifiScale)
-        assertEquals(5, inPortrait.iosCellOffset)
-        assertEquals(140, inPortrait.iosCellScale)
-        assertEquals(DuoPrefs.SIM_DISPLAY_DUAL, inPortrait.simDisplay)
         assertEquals(true, inPortrait.iosPercentInside)
-        assertEquals(true, inPortrait.hideExtras)
+        assertEquals(12, inPortrait.iosV3HomeX)
         assertEquals(130, inPortrait.sizePercent)
         assertEquals(-7, inPortrait.offsetX)
         assertEquals(42L, inPortrait.revision)
 
         val inLandscape = DuoSettingsClient.fromCursor(cursor, Configuration.ORIENTATION_LANDSCAPE)
-        assertEquals(-12, inLandscape.iosBatteryOffset)
-        assertEquals(130, inLandscape.iosBatteryScale)
-        assertEquals(6, inLandscape.iosWifiOffset)
-        assertEquals(90, inLandscape.iosWifiScale)
-        assertEquals(-4, inLandscape.iosCellOffset)
-        assertEquals(110, inLandscape.iosCellScale)
-        assertEquals(DuoPrefs.SIM_DISPLAY_SINGLE, inLandscape.simDisplay)
         assertEquals(false, inLandscape.iosPercentInside)
-        assertEquals(false, inLandscape.hideExtras)
         assertEquals(170, inLandscape.sizePercent)
         assertEquals(-22, inLandscape.offsetX)
         assertEquals(42L, inLandscape.revision)
 
         // An older module may still push the pre-R2 89 values; the new tail must read as defaults and
-        // the old fields must stay intact.
+        // the kept fields must stay intact.
         val full = DuoSettingsProvider.rowFor(portrait, 42L, landscape)
         // Pre-R2 89-value push: 45 portrait + 44 landscape, with the provider's landscape tail starting
         // after the 78 portrait columns and skipping the shared revision (already absent from the tail).
@@ -538,26 +506,15 @@ class SettingsChannelTest {
 
         val oldPortrait =
             DuoSettingsClient.fromCursor(legacyCursor, Configuration.ORIENTATION_PORTRAIT)
-        assertEquals(0, oldPortrait.iosBatteryOffset)
-        assertEquals(DuoPrefs.DEFAULT_ICON_SCALE, oldPortrait.iosBatteryScale)
-        assertEquals(0, oldPortrait.iosWifiOffset)
-        assertEquals(DuoPrefs.DEFAULT_ICON_SCALE, oldPortrait.iosWifiScale)
-        assertEquals(0, oldPortrait.iosCellOffset)
-        assertEquals(DuoPrefs.DEFAULT_ICON_SCALE, oldPortrait.iosCellScale)
-        assertEquals(DuoPrefs.SIM_DISPLAY_AUTO, oldPortrait.simDisplay)
         assertEquals(false, oldPortrait.iosPercentInside)
-        assertEquals(true, oldPortrait.hideExtras)
+        assertEquals(0, oldPortrait.iosV3HomeX)
         assertEquals(130, oldPortrait.sizePercent)
         assertEquals(-7, oldPortrait.offsetX)
         assertEquals(42L, oldPortrait.revision)
 
         val oldLandscape =
             DuoSettingsClient.fromCursor(legacyCursor, Configuration.ORIENTATION_LANDSCAPE)
-        assertEquals(0, oldLandscape.iosBatteryOffset)
-        assertEquals(DuoPrefs.DEFAULT_ICON_SCALE, oldLandscape.iosBatteryScale)
-        assertEquals(DuoPrefs.SIM_DISPLAY_AUTO, oldLandscape.simDisplay)
         assertEquals(false, oldLandscape.iosPercentInside)
-        assertEquals(true, oldLandscape.hideExtras)
         assertEquals(170, oldLandscape.sizePercent)
         assertEquals(-22, oldLandscape.offsetX)
         assertEquals(42L, oldLandscape.revision)
@@ -1462,7 +1419,7 @@ class SettingsChannelTest {
         // The pull-trace pair is the last portrait+landscape pair in BRIDGE_COLUMNS: a schema-2 build
         // that predates it pushes 155 values, and the new column must fall back to off rather than shift.
         val full = DuoSettingsProvider.bridgeRowFor(
-            DuoSettings(iosV3Beta = true, v3PullTrace = true),
+            DuoSettings(v3PullTrace = true),
             1L
         )
         assertEquals("the bridge layout carries both appended pairs", 157, full.size)
@@ -1474,7 +1431,6 @@ class SettingsChannelTest {
         }
         newCursor.moveToFirst()
         val newRow = DuoSettingsClient.fromCursor(newCursor, Configuration.ORIENTATION_PORTRAIT)
-        assertTrue(newRow.iosV3Beta)
         assertTrue(newRow.v3PullTrace)
 
         val oldCursor = MatrixCursor(DuoPrefs.COLUMNS).apply {
@@ -1482,21 +1438,21 @@ class SettingsChannelTest {
         }
         oldCursor.moveToFirst()
         val oldRow = DuoSettingsClient.fromCursor(oldCursor, Configuration.ORIENTATION_PORTRAIT)
-        assertTrue("the older push still carries beta", oldRow.iosV3Beta)
         assertFalse("a missing trace column must keep tracing off", oldRow.v3PullTrace)
         val oldLandscape = DuoSettingsClient.fromCursor(oldCursor, Configuration.ORIENTATION_LANDSCAPE)
         assertFalse("a missing landscape trace column must keep tracing off", oldLandscape.v3PullTrace)
 
-        // An even older 153-value push predates the beta pair as well.
+        // An even older 153-value push predates the beta pair as well. The beta slot is a deprecated
+        // placeholder now, so a missing pair is indistinguishable from the default: zero either way.
         val oldest = full.toList().dropLast(4)
         assertEquals(153, oldest.size)
-        val oldestCursor = MatrixCursor(DuoPrefs.COLUMNS).apply {
-            addRow(DuoSettingsClient.bridgeValuesToRow(oldest))
-        }
+        val oldestRow = DuoSettingsClient.bridgeValuesToRow(oldest)
+        assertNull(oldestRow[DuoPrefs.COLUMNS.indexOf(DuoPrefs.COL_IOS_V3_BETA)])
+        val oldestCursor = MatrixCursor(DuoPrefs.COLUMNS).apply { addRow(oldestRow) }
         oldestCursor.moveToFirst()
         assertFalse(
-            "a missing beta column must keep v2",
-            DuoSettingsClient.fromCursor(oldestCursor, Configuration.ORIENTATION_PORTRAIT).iosV3Beta
+            "a missing trace column must keep tracing off",
+            DuoSettingsClient.fromCursor(oldestCursor, Configuration.ORIENTATION_PORTRAIT).v3PullTrace
         )
     }
 

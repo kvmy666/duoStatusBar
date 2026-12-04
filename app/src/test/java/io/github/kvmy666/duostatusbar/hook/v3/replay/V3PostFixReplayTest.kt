@@ -104,7 +104,7 @@ class V3PostFixReplayTest {
 
         enterIosKey()
 
-        val settings = ModuleSettings.DEFAULT.copy(iosMode = true, iosV3Beta = true)
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
         val rows = mutableListOf<Cell>()
 
         for (fixture in fixtures) {
