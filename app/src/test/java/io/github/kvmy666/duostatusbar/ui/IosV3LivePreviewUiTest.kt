@@ -59,9 +59,9 @@ class IosV3LivePreviewUiTest {
         compose.onNodeWithText("Shade").assertExists()
         compose.onNodeWithText("Quick Settings").assertExists()
         compose.onNodeWithText("Recommended here").assertExists()
-        compose.onNodeWithText("Block placement").assertExists()
-        compose.onNodeWithText("X: +0 dp").assertExists()
-        compose.onNodeWithText("Y: +0 dp").assertExists()
+        compose.onNodeWithText("Bar placement").assertExists()
+        compose.onNodeWithText("X: +0").assertExists()
+        compose.onNodeWithText("Y: +0").assertExists()
         compose.onNodeWithText("Back to recommended").assertExists()
     }
 
@@ -77,14 +77,14 @@ class IosV3LivePreviewUiTest {
             )
         }
 
-        // OptionPicker shows the current choice; open it and pick Advanced.
-        compose.onNodeWithText("Simple").performClick()
-        compose.onNodeWithText("Advanced").performClick()
+        // The editor's layout-mode chips are the only control; both are visible and Advanced is picked directly.
+        compose.onNodeWithText("Simple").assertExists()
+        compose.onNodeWithText("Advanced").assertExists().performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText("Signal - Wi-Fi: measured on device").assertExists()
-        compose.onNodeWithText("Wi-Fi - Battery: measured on device").assertExists()
-        assertTrue(compose.onAllNodesWithText("measured on device", substring = true).fetchSemanticsNodes().size >= 2)
+        compose.onNodeWithText("Signal - Wi-Fi: measured here").assertExists()
+        compose.onNodeWithText("Wi-Fi - Battery: measured here").assertExists()
+        assertTrue(compose.onAllNodesWithText("measured here", substring = true).fetchSemanticsNodes().size >= 2)
         assertTrue(compose.onAllNodesWithText("Signal", substring = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(compose.onAllNodesWithText("Wi-Fi", substring = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(compose.onAllNodesWithText("Battery", substring = true).fetchSemanticsNodes().isNotEmpty())
@@ -92,11 +92,11 @@ class IosV3LivePreviewUiTest {
         // Advanced sizes each piece; the whole-block size slider belongs to simple mode only.
         assertTrue(
             "advanced mode must not show the block-size slider",
-            compose.onAllNodesWithText("Block size", substring = true).fetchSemanticsNodes().isEmpty()
+            compose.onAllNodesWithText("Bar size", substring = true).fetchSemanticsNodes().isEmpty()
         )
         assertTrue(
             "advanced mode must show the per-piece size slider",
-            compose.onAllNodesWithText("Piece size", substring = true).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Icon size", substring = true).fetchSemanticsNodes().isNotEmpty()
         )
     }
 
@@ -150,7 +150,7 @@ class IosV3LivePreviewUiTest {
         compose.onNodeWithText("Shade").assertExists().assertIsNotEnabled()
         compose.onNodeWithText("Quick Settings").assertIsEnabled()
         compose.onNodeWithText(
-            "On this phone the shade and Quick Settings share one header - use the Quick Settings controls"
+            "Shade uses the Quick Settings header here."
         ).assertIsDisplayed()
     }
 
@@ -170,7 +170,7 @@ class IosV3LivePreviewUiTest {
         compose.onNodeWithText("Quick Settings").assertIsEnabled()
         assertTrue(
             "the shared-header explanation must only appear when the header is shared",
-            compose.onAllNodesWithText("share one header", substring = true)
+            compose.onAllNodesWithText("Quick Settings header", substring = true)
                 .fetchSemanticsNodes()
                 .isEmpty()
         )
@@ -362,7 +362,7 @@ class IosV3LivePreviewUiTest {
         compose.waitForIdle()
         val localScale = latest!!.iosV3HomeScale
         assertNotEquals("sanity: the home scale moved", 100, localScale)
-        compose.onNodeWithText("Block size: $localScale%").assertExists()
+        compose.onNodeWithText("Bar size: $localScale%").assertExists()
 
         // A late emission from the previous revision: home is still 100.
         compose.runOnIdle { external = external.copy(edgePadding = 40) }
@@ -373,20 +373,20 @@ class IosV3LivePreviewUiTest {
             localScale,
             latest!!.iosV3HomeScale
         )
-        compose.onNodeWithText("Block size: $localScale%").assertExists()
+        compose.onNodeWithText("Bar size: $localScale%").assertExists()
         assertTrue(
             "the preview must keep the local scale instead of the stale 100",
-            compose.onAllNodesWithText("Block size: 100%").fetchSemanticsNodes().isEmpty()
+            compose.onAllNodesWithText("Bar size: 100%").fetchSemanticsNodes().isEmpty()
         )
 
         // The parent echoes the local edit; the guard is released.
         compose.runOnIdle { external = latest!! }
         compose.waitForIdle()
-        compose.onNodeWithText("Block size: $localScale%").assertExists()
+        compose.onNodeWithText("Bar size: $localScale%").assertExists()
 
         // A genuinely newer external revision is adopted, so the guard is not a permanent freeze.
         compose.runOnIdle { external = latest!!.copy(iosV3HomeScale = 120, edgePadding = 60) }
         compose.waitForIdle()
-        compose.onNodeWithText("Block size: 120%").assertExists()
+        compose.onNodeWithText("Bar size: 120%").assertExists()
     }
 }

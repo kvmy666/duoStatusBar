@@ -87,6 +87,7 @@ fun DuoReportScreen(
                 .padding(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            DuoTopLeftMenu()
             Text(stringResource(R.string.report_title), style = MaterialTheme.typography.headlineSmall)
             Text(
                 stringResource(R.string.report_intro),
@@ -249,6 +250,7 @@ fun DuoReportScreen(
             .padding(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        DuoTopLeftMenu()
         Text(stringResource(R.string.report_ticket_created), style = MaterialTheme.typography.headlineSmall)
         // Keep the consent switch at the top of the Report page in the success state too.
         GlassCard(Modifier.fillMaxWidth()) {

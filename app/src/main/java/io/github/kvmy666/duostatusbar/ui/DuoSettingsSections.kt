@@ -19,6 +19,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -27,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -173,11 +175,6 @@ internal fun IosModeSection(
             stringResource(R.string.section_ios),
             stringResource(R.string.settings_ios_mode),
             stringResource(R.string.settings_ios_mode_detail),
-            stringResource(R.string.settings_ios_v3_layout),
-            stringResource(R.string.settings_ios_v3_mode),
-            stringResource(R.string.settings_ios_v3_mode_detail),
-            stringResource(R.string.settings_ios_v3_simple),
-            stringResource(R.string.settings_ios_v3_advanced),
             stringResource(R.string.settings_ios_v3_open_preview),
             stringResource(R.string.settings_ios_v3_open_preview_detail),
             stringResource(R.string.settings_ios_percent_inside),
@@ -225,23 +222,6 @@ internal fun IosModeSection(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            Text(
-                text = stringResource(R.string.settings_ios_v3_layout),
-                style = MaterialTheme.typography.titleSmall
-            )
-            OptionPicker(
-                label = stringResource(R.string.settings_ios_v3_mode),
-                options = listOf(
-                    DuoPrefs.IOS_V3_SIMPLE to stringResource(R.string.settings_ios_v3_simple),
-                    DuoPrefs.IOS_V3_ADVANCED to stringResource(R.string.settings_ios_v3_advanced)
-                ),
-                selectedKey = DuoPrefs.normalizeIosV3Mode(settings.iosV3Mode),
-                enabled = tuning
-            ) { onUpdate(settings.copy(iosV3Mode = it)) }
-            Text(
-                text = stringResource(R.string.settings_ios_v3_mode_detail),
-                style = MaterialTheme.typography.bodySmall
-            )
             OutlinedButton(
                 onClick = { onOpenPreview?.invoke() },
                 enabled = tuning && onOpenPreview != null,
@@ -253,6 +233,7 @@ internal fun IosModeSection(
                 text = stringResource(R.string.settings_ios_v3_open_preview_detail),
                 style = MaterialTheme.typography.bodySmall
             )
+            IosPreviewPane(settings)
             SettingSwitch(
                 label = stringResource(R.string.settings_ios_percent_inside),
                 detail = stringResource(R.string.settings_ios_percent_inside_detail),
@@ -1068,10 +1049,12 @@ internal fun AboutSection(
     onDownload: () -> Unit
 ) {
     val context = LocalContext.current
+    var showLicenses by remember { mutableStateOf(false) }
     if (matches(stringResource(R.string.section_about), stringResource(R.string.settings_status),
             stringResource(R.string.settings_export_log),
             stringResource(R.string.settings_check_updates), stringResource(R.string.settings_donate),
             stringResource(R.string.settings_auto_report),
+            stringResource(R.string.settings_licenses),
             stringResource(R.string.settings_auto_report_detail))
     ) GlassCard(
         shape = RoundedCornerShape(22.dp),
@@ -1148,6 +1131,12 @@ internal fun AboutSection(
                     )
                 }
             }
+            OutlinedButton(
+                onClick = { showLicenses = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(stringResource(R.string.settings_licenses))
+            }
             Button(
                 onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DONATE_URL))) },
                 modifier = Modifier.fillMaxWidth()
@@ -1165,6 +1154,18 @@ internal fun AboutSection(
                 style = MaterialTheme.typography.bodySmall
             )
         }
+    }
+    if (showLicenses) {
+        AlertDialog(
+            onDismissRequest = { showLicenses = false },
+            title = { Text(stringResource(R.string.settings_licenses)) },
+            text = { Text(stringResource(R.string.settings_licenses_detail)) },
+            confirmButton = {
+                TextButton(onClick = { showLicenses = false }) {
+                    Text(stringResource(R.string.settings_licenses_close))
+                }
+            }
+        )
     }
 }
 

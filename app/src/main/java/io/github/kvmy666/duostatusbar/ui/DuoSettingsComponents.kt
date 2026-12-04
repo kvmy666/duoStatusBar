@@ -631,7 +631,14 @@ internal fun LabelledSlider(
                 modifier = Modifier.padding(start = if (preview == null) 0.dp else 12.dp)
             )
         }
-        GlassSlider(value = value, onValueChange = onChange, range = range, steps = steps, enabled = enabled)
+        LiquidGlassSlider(
+            value = value,
+            onValueChange = onChange,
+            range = range,
+            steps = steps,
+            enabled = enabled,
+            contentDescription = label
+        )
     }
 }
 

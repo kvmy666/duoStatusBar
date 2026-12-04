@@ -106,9 +106,9 @@ class HomeSetupGuideTest {
 
     @Test
     fun `the update hint strings name both builds`() {
-        val home = context.getString(R.string.home_update_hint, "2.1.2")
+        val home = context.getString(R.string.home_update_hint)
         assertTrue(home.isNotBlank())
-        assertTrue("home hint does not name the new build: $home", home.contains("2.1.2"))
+        assertTrue("home hint must ask for a restart: $home", home.contains("Restart System UI"))
         assertEquals("Update installed", context.getString(R.string.module_health_restart_title))
         val card = context.getString(R.string.module_health_restart_text, "2.1.1", "2.1.2")
         assertTrue("card text does not name the old build: $card", card.contains("2.1.1"))

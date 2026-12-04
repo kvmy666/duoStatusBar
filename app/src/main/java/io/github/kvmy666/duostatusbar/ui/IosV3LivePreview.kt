@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -388,15 +389,26 @@ internal fun IosV3LivePreviewScreen(
                 color = DuoColors.TextSecondary
             )
         }
-        OptionPicker(
-            label = stringResource(R.string.settings_ios_v3_mode),
-            options = listOf(
-                DuoPrefs.IOS_V3_SIMPLE to stringResource(R.string.settings_ios_v3_simple),
-                DuoPrefs.IOS_V3_ADVANCED to stringResource(R.string.settings_ios_v3_advanced)
-            ),
-            selectedKey = DuoPrefs.normalizeIosV3Mode(liveSettings.iosV3Mode),
-            enabled = true
-        ) { mode -> commit { it.copy(iosV3Mode = mode) } }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.settings_ios_v3_layout),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f)
+            )
+            FilterChip(
+                selected = DuoPrefs.normalizeIosV3Mode(liveSettings.iosV3Mode) == DuoPrefs.IOS_V3_SIMPLE,
+                onClick = { commit { it.copy(iosV3Mode = DuoPrefs.IOS_V3_SIMPLE) } },
+                label = { Text(stringResource(R.string.settings_ios_v3_simple)) }
+            )
+            FilterChip(
+                selected = DuoPrefs.normalizeIosV3Mode(liveSettings.iosV3Mode) == DuoPrefs.IOS_V3_ADVANCED,
+                onClick = { commit { it.copy(iosV3Mode = DuoPrefs.IOS_V3_ADVANCED) } },
+                label = { Text(stringResource(R.string.settings_ios_v3_advanced)) }
+            )
+        }
 
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             PreviewBox(
@@ -769,7 +781,7 @@ private fun PieceGlyph(
 
     AndroidView(
         factory = { context -> IosCanvasView(context, kind).also { it.start() } },
-        update = { it.render(previewVisual(kind)) },
+        update = { it.render(previewVisual(kind, settings.iosPercentInside)) },
         modifier = Modifier
             .size(
                 (glyphWidth(piece) * PREVIEW_GLYPH_SCALE).dp,
@@ -795,7 +807,7 @@ private fun PieceGlyph(
     )
 }
 
-private fun previewVisual(kind: IosIconKind): IosVisual {
+internal fun previewVisual(kind: IosIconKind, percentInside: Boolean = false): IosVisual {
     val tint = 0xFFFFFFFF.toInt()
     return when (kind) {
         IosIconKind.CELL -> IosVisual(
@@ -811,7 +823,8 @@ private fun previewVisual(kind: IosIconKind): IosVisual {
             saver = false,
             plugged = false,
             status = 3,
-            tint = tint
+            tint = tint,
+            percentInside = percentInside
         )
     }
 }

@@ -10,7 +10,6 @@ import io.github.kvmy666.duostatusbar.hook.IosGeometry
 import io.github.kvmy666.duostatusbar.hook.IosLabelGlyphs
 import io.github.kvmy666.duostatusbar.hook.IosMapping
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,7 +23,7 @@ import kotlin.math.floor
 /**
  * Robolectric NATIVE raster of [IosBlockRenderer]: every piece leaves ink in its own ink box, the
  * battery keeps the measured [IosMapping] state colours, the no-service X is drawn only over the
- * affected SIM row, the outside percentage adds digit ink left of the battery and alpha 0 is silent.
+ * affected SIM row, percentage OFF adds no ink left of the battery and alpha 0 is silent.
  *
  * Backgrounds are white; bitmaps stay small (the geometry is ~250x60 at inkPx 40). The shapes and
  * colours are the existing [io.github.kvmy666.duostatusbar.hook.IosGlyphRenderer] output, so this test
@@ -361,15 +360,29 @@ class IosBlockRendererTest {
     }
 
     @Test
-    fun `outside percentage adds digit ink left of the battery`() {
-        val state = state(level = 80)
-        val outside = metrics(state, percentInside = false)
-        val inside = metrics(state, percentInside = true)
-        assertNull(inside.percentRect)
-        val rect = requireNotNull(outside.percentRect)
-        assertEquals("80", outside.percentText)
-        val bitmap = render(state, outside, percentInside = false)
-        assertTrue("percentage box is blank", ink(bitmap, rect) > 20)
+    fun `percentage off draws no level-dependent ink left of the battery`() {
+        val high = state(level = 80)
+        val low = state(level = 20)
+        val highMetrics = metrics(high, percentInside = false)
+        val lowMetrics = metrics(low, percentInside = false)
+        assertEquals(highMetrics.drawWidth, lowMetrics.drawWidth)
+        assertEquals(highMetrics.drawHeight, lowMetrics.drawHeight)
+        val batteryLeft = floor(
+            highMetrics.pieces.first { it.piece == IosV3Piece.BATTERY }.inkRect.left
+        ).toInt().coerceAtLeast(0)
+        val a = render(high, highMetrics, percentInside = false)
+        val b = render(low, lowMetrics, percentInside = false)
+        for (y in 0 until a.height) {
+            for (x in 0 until batteryLeft) {
+                assertEquals(
+                    "pixel ($x,$y) left of the battery depends on the level",
+                    a.getPixel(x, y),
+                    b.getPixel(x, y)
+                )
+            }
+        }
+        a.recycle()
+        b.recycle()
     }
 
     @Test
