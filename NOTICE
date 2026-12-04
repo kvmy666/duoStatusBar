@@ -1,0 +1,20 @@
+Duo Status Bar
+Copyright (C) 2026 Abdulkarim
+
+This product includes software adapted from Kyant0 Backdrop / AndroidLiquidGlass.
+
+  Kyant0 Backdrop / AndroidLiquidGlass
+  Copyright Kyant0
+  https://github.com/Kyant0/AndroidLiquidGlass
+  Licensed under the Apache License, Version 2.0.
+
+  Adapted files (kmp branch):
+    app/src/commonMain/kotlin/com/kyant/backdrop/catalog/components/LiquidSlider.kt
+    app/src/commonMain/kotlin/com/kyant/backdrop/catalog/utils/DampedDragAnimation.kt
+
+  The adapted Kotlin source in this repository carries the same Apache 2.0 header and a list of
+  local changes. The full license text is served in-app from app/src/main/assets/licenses/Apache-2.0.txt
+  and is also available at https://www.apache.org/licenses/LICENSE-2.0
+
+The rest of Duo Status Bar is distributed under the GNU General Public License, version 3; see the
+root LICENSE file.

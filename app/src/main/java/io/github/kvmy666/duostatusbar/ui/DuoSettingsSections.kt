@@ -19,6 +19,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -27,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -1195,10 +1197,12 @@ internal fun AboutSection(
     onDownload: () -> Unit
 ) {
     val context = LocalContext.current
+    var showLicenses by remember { mutableStateOf(false) }
     if (matches(stringResource(R.string.section_about), stringResource(R.string.settings_status),
             stringResource(R.string.settings_export_log),
             stringResource(R.string.settings_check_updates), stringResource(R.string.settings_donate),
             stringResource(R.string.settings_auto_report),
+            stringResource(R.string.settings_licenses),
             stringResource(R.string.settings_auto_report_detail))
     ) GlassCard(
         shape = RoundedCornerShape(22.dp),
@@ -1275,6 +1279,12 @@ internal fun AboutSection(
                     )
                 }
             }
+            OutlinedButton(
+                onClick = { showLicenses = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(stringResource(R.string.settings_licenses))
+            }
             Button(
                 onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DONATE_URL))) },
                 modifier = Modifier.fillMaxWidth()
@@ -1292,6 +1302,18 @@ internal fun AboutSection(
                 style = MaterialTheme.typography.bodySmall
             )
         }
+    }
+    if (showLicenses) {
+        AlertDialog(
+            onDismissRequest = { showLicenses = false },
+            title = { Text(stringResource(R.string.settings_licenses)) },
+            text = { Text(stringResource(R.string.settings_licenses_detail)) },
+            confirmButton = {
+                TextButton(onClick = { showLicenses = false }) {
+                    Text(stringResource(R.string.settings_licenses_close))
+                }
+            }
+        )
     }
 }
 

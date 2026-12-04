@@ -203,6 +203,9 @@
     <string name="settings_donate">Donate</string>
     <string name="settings_log_share_title">Send Duo log</string>
     <string name="settings_version">Duo Status Bar %1$s</string>
+    <string name="settings_licenses">Licenses</string>
+    <string name="settings_licenses_detail">Kyant0 Backdrop / AndroidLiquidGlass, Apache 2.0</string>
+    <string name="settings_licenses_close">Close</string>
     <!-- A test override pins the module to the simple drawing. -->
     <string name="settings_override_title">A test override is on</string>
     <string name="settings_override_message">Test override is on at level %1$d.</string>

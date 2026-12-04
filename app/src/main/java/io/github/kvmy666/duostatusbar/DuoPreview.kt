@@ -59,8 +59,8 @@ import io.github.kvmy666.duostatusbar.hook.DuoMapping
 import io.github.kvmy666.duostatusbar.hook.DuoPart
 import io.github.kvmy666.duostatusbar.hook.DuoVisual
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
-import io.github.kvmy666.duostatusbar.ui.GlassSlider
 import io.github.kvmy666.duostatusbar.ui.GlassSwitch
+import io.github.kvmy666.duostatusbar.ui.LiquidGlassSlider
 import io.github.kvmy666.duostatusbar.ui.demoPhase
 import io.github.kvmy666.duostatusbar.ui.rivePreviewBudget
 import io.github.kvmy666.duostatusbar.ui.shouldUseRivePreview
@@ -831,7 +831,14 @@ private fun LabelledSlider(
 ) {
     Column {
         Text(text = label, style = MaterialTheme.typography.bodySmall)
-        GlassSlider(value = value, onValueChange = onChange, range = range, steps = steps, enabled = enabled)
+        LiquidGlassSlider(
+            value = value,
+            onValueChange = onChange,
+            range = range,
+            steps = steps,
+            enabled = enabled,
+            contentDescription = label
+        )
     }
 }
 
