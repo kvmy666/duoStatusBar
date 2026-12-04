@@ -6,6 +6,7 @@ import android.graphics.SurfaceTexture
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
 import app.rive.runtime.kotlin.RiveAnimationView
@@ -320,6 +321,8 @@ internal class DuoRiveView(
         if (v == lastVisual && part == lastPart) return
         lastVisual = v
         lastPart = part
+        // R36 P0: one timing line per real ring-content change, never per frame (default off).
+        DuoProbe.snapshot(rive as? TextureView)
         targetVisual = v
         pump(target)
     }

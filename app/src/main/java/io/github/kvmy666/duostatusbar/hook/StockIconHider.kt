@@ -144,6 +144,10 @@ internal class StockIconHider(
      * so switching off restores it exactly.
      */
     fun hideKeepLayout(view: View) {
+        // R36 P0: register the battery before the INVISIBLE write so the probe sees the transition.
+        if (DuoProbe.enabled && StockIconKey.kindOf(view) == StockIconKind.BATTERY) {
+            DuoProbe.registerBattery(surface, view)
+        }
         if (view.visibility == View.INVISIBLE) return
         // A tracked view that is visible again was re-shown by the vendor: this hide is a re-assert.
         val reasserted = wasReshown(view)
@@ -274,6 +278,7 @@ internal class StockIconHider(
     ) {
         if (parent !is ViewGroup) return
         for (i in 0 until parent.childCount) {
+            DuoProbe.addWalked(1)
             val child = parent.getChildAt(i)
             // The host resolved this generic Compose view as the icon cluster, so hide it whole even
             // though its class is ignored by the token pass; it keeps its layout like the battery.

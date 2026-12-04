@@ -416,6 +416,14 @@ internal class DuoIconHost(
      * re-adds are part of the loop. While tripped, a newly added icon is left alone.
      */
     fun onStatusIconAdded(view: View) {
+        if (!DuoProbe.enabled) {
+            onStatusIconAddedBody(view)
+            return
+        }
+        DuoProbe.timeHandler("onStatusIconAdded") { onStatusIconAddedBody(view) }
+    }
+
+    private fun onStatusIconAddedBody(view: View) {
         try {
             if (view === element?.ui || view === indicators?.ui ||
                 extras.any { it.element?.ui === view || it.indicators?.ui === view }
@@ -2178,6 +2186,12 @@ internal class DuoIconHost(
                 val liveParent = slot.element?.ui?.parent as? ViewGroup
                 if (liveParent != null) slot.container = liveParent
                 if (battery != null) slot.stockBattery = battery
+                DuoProbe.registerBattery(surfaceForSlot(name).wire, slot.stockBattery)
+                DuoProbe.registerRow(
+                    surfaceForSlot(name).wire,
+                    slot.container ?: target,
+                    slot.element?.ui
+                )
                 applyExtraLayout(slot)
                 syncExtraIndicators(slot)
                 logOnce.once("reuse:$name:${System.identityHashCode(liveParent)}") {
@@ -2247,6 +2261,7 @@ internal class DuoIconHost(
                     "source=${source ?: "generic"}"
             )
         }
+        DuoProbe.registerBattery(surfaceForSlot(name).wire, slot.stockBattery)
         // One size for every bar: reuse the width pinned for the main bar at attach, so the lock screen
         // and the shade header cannot draw the ring at a different size than the home bar (reported: "the
         // icon is bigger on the lock screen"). Falls back to this bar's own measurement only when the main
@@ -2270,6 +2285,7 @@ internal class DuoIconHost(
                 allElements().map { it.ui } + listOfNotNull(indicators?.ui)
             )
             target.addView(candidate.ui)
+            DuoProbe.registerRow(surfaceForSlot(name).wire, target, candidate.ui)
             applyExtraLayout(slot)
             syncExtraIndicators(slot)
             candidate.onReady {
@@ -3807,6 +3823,7 @@ internal class DuoIconHost(
             slot.element = null
             slot.stock.restore()
         } finally {
+            DuoProbe.unregisterRow(slot.container)
             if (element != null) surfaces.releaseElement(surfaceForSlot(slot.name), element)
             extras.remove(slot)
         }
@@ -4079,6 +4096,7 @@ internal class DuoIconHost(
             flowHost = container
             element = candidate
             claimSurface(StatusSurface.HOME, candidate)
+            DuoProbe.registerRow("home", container, candidate.ui)
             container.requestLayout()
             candidate.ui.requestLayout()
             candidate.ui.alpha = if (mainBarVisible) 1f else 0f
@@ -4767,6 +4785,14 @@ internal class DuoIconHost(
      * so the full pass always follows a transition.
      */
     fun reapplyHidingIfNeeded() {
+        if (!DuoProbe.enabled) {
+            reapplyHidingIfNeededBody()
+            return
+        }
+        DuoProbe.timeHandler("reapplyHidingIfNeeded") { reapplyHidingIfNeededBody() }
+    }
+
+    private fun reapplyHidingIfNeededBody() {
         if (!HidePassPolicy.allowsHidePass(elementsHidden, thrashTripped)) return
         val strip = hideStrip ?: host
         val mainNeeded = strip != null && hider.needsReapply(strip)
@@ -5121,6 +5147,7 @@ internal class DuoIconHost(
                     L.i("stock anchor ${anchor.javaClass.simpleName} was re-shown by the ROM - hiding it again")
                 }
             }
+            DuoProbe.registerBattery("home", anchor)
             anchor.visibility = View.INVISIBLE
         } catch (t: Throwable) {
             L.w("anchor hide: ${t.javaClass.simpleName}: ${t.message}")

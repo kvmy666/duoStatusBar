@@ -241,6 +241,7 @@ internal object StockIconKey {
         }
         if (root !is ViewGroup) return
         for (i in 0 until root.childCount) {
+            DuoProbe.addWalked(1)
             walk(root.getChildAt(i), isRoot = false, out = out, counts = counts)
         }
     }
@@ -317,9 +318,11 @@ internal object StockIconKey {
 
     /** `StatusBarIconView.getSlot()`, or the OEM `getSlotTag()`; null when neither exists. */
     private fun slotOf(view: View): String? = try {
+        DuoProbe.addReflection(1)
         view.javaClass.getMethod("getSlot").invoke(view) as? String
     } catch (_: Throwable) {
         try {
+            DuoProbe.addReflection(1)
             view.javaClass.getMethod("getSlotTag").invoke(view) as? String
         } catch (_: Throwable) {
             // The measured dump reports `slotSrc=field`: some bars expose the slot only through the
@@ -334,6 +337,7 @@ internal object StockIconKey {
         var guard = 0
         while (cls != null && guard < 8) {
             try {
+                DuoProbe.addReflection(1)
                 val field = cls.getDeclaredField("mSlot")
                 field.isAccessible = true
                 return field.get(view) as? String

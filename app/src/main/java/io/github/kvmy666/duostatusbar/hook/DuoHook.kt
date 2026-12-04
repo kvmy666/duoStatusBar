@@ -354,6 +354,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private val settingsApply = Runnable {
         val ctx = app ?: return@Runnable
         L.guard("DuoHook settings changed") {
+            // R36 P0: the only other switch read (a settings change), never per frame.
+            DuoProbe.apply(ctx, lp.classLoader)
             // R34/B4: a newer apply owns the decision; a pending live Duo->iOS start must not fire
             // after this read and override it.
             cancelDeferredIosStart()
@@ -1473,6 +1475,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         noteLoadStamp(ctx)
         startHeartbeat(ctx)
         app = ctx
+        // R36 P0: one probe switch read per process start (default off, no behaviour change).
+        DuoProbe.apply(ctx, lp.classLoader)
         // Now that a context exists the SystemUI package can be inspected. Only a successful read that
         // proves a non-MIUI SystemUI may switch a Xiaomi-brand device to AOSP; an unreadable one keeps
         // the old HyperOS/brand behaviour (see [RomMarkers]). One resolver so this cannot drift from the
@@ -2128,6 +2132,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             if (!panelHookInstalled) v3?.tracePullEdge(expanded)
                             handler.postDelayed({ v3Attach() }, SHADE_SETTLE_MS)
                         }
+                        // R36 P0: pull boundaries for the probe (and, at value 3, the hand-off
+                        // experiment) without touching the existing calls when it is off. This runs
+                        // for both modes so isolation is measured whichever one owns the bar.
+                        DuoProbe.onPanel(if (expanded) "panel" else null, if (expanded) 1f else 0f)
                         // A6: the Duo part of this shared registration must not touch the torn-down
                         // Duo host while iOS (or nothing) owns the bar.
                         if (!features.duoRuntime) return@onMain
@@ -2136,14 +2144,18 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 // Entering QS/shade: hold the main copy until the incoming copy is
                                 // opaque. Leaving: onPanelCollapsed() owns the order (slide, latch,
                                 // opaque reveal), so no 267–283 ms blackout can open.
-                                if (expanded) host?.setMainBarVisible(false) else host?.onPanelCollapsed()
+                                if (DuoProbe.handoffOff) {
+                                    DuoProbe.noteHandoffOff()
+                                } else {
+                                    if (expanded) host?.setMainBarVisible(false) else host?.onPanelCollapsed()
+                                }
                                 L.i("shade/QS covered -> $expanded")
                             }
                             // Only the per-panel hook knows whether the content is the QS
                             // or the notification surface. Do not lock ownership to null
                             // when that hook was unavailable.
                             if (!expanded && panelHookInstalled) {
-                                host?.setPanelOwner(null)
+                                if (DuoProbe.handoffOff) DuoProbe.noteHandoffOff() else host?.setPanelOwner(null)
                             }
                         } catch (t: Throwable) {
                             L.w("shade/QS coverage: ${t.javaClass.simpleName}: ${t.message}")
@@ -2250,13 +2262,27 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                     v3?.onPanelState(qsExpanded, notificationExpanded)
                                     handler.postDelayed({ v3Attach() }, SHADE_SETTLE_MS)
                                 }
+                                // R36 P0: pull boundaries from the computed owner/fraction. This runs
+                                // for both modes so isolation is measured whichever one owns the bar.
+                                val owner = when {
+                                    // In full shade QS_PANEL can stay expanded; the
+                                    // notification surface is the visible one then.
+                                    notificationExpanded -> "shade header"
+                                    qsExpanded -> "qs header"
+                                    else -> null
+                                }
+                                DuoProbe.onPanel(owner, fraction)
                                 // A6: this callback is shared; the Duo part runs only while Duo owns
                                 // the bar and never touches a torn-down host.
                                 if (!features.duoRuntime) return@onMain
                                 try {
                                     if (covered != wasCovered) {
                                         if (covered) {
-                                            host?.setMainBarVisible(false)
+                                            if (DuoProbe.handoffOff) {
+                                                DuoProbe.noteHandoffOff()
+                                            } else {
+                                                host?.setMainBarVisible(false)
+                                            }
                                             // The header is not shown until the panel expands, so the
                                             // retry started at boot can be expired already. Treat the
                                             // expansion as a fresh attach event.
@@ -2267,7 +2293,11 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                                 }
                                             }
                                         } else {
-                                            host?.onPanelCollapsed()
+                                            if (DuoProbe.handoffOff) {
+                                                DuoProbe.noteHandoffOff()
+                                            } else {
+                                                host?.onPanelCollapsed()
+                                            }
                                         }
                                     }
                                     // R27-A1: a panel edge can change the shade/QS icon tint. Re-read
@@ -2278,14 +2308,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                         BarTint.reseedRegisteredSurfaces()
                                         monitor?.onBarAppearanceChanged()
                                     }
-                                    val owner = when {
-                                        // In full shade QS_PANEL can stay expanded; the
-                                        // notification surface is the visible one then.
-                                        notificationExpanded -> "shade header"
-                                        qsExpanded -> "qs header"
-                                        else -> null
-                                    }
-                                    host?.setPanelOwner(owner)
+                                    if (DuoProbe.handoffOff) DuoProbe.noteHandoffOff() else host?.setPanelOwner(owner)
                                     val ownerKey = when (owner) {
                                         "shade header" -> "notification"
                                         "qs header" -> "qs"
