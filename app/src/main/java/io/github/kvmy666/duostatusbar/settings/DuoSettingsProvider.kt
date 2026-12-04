@@ -227,13 +227,14 @@ class DuoSettingsProvider : ContentProvider() {
             ),
             DuoPrefs.normalizeDesignStyle(settings.designStyle),
             if (settings.iosMode) 1 else 0,
-            // Deprecated V2 per-icon sliders: placeholder zeros keep every wire position unchanged.
+            // Deprecated V2 per-icon sliders: offsets 0, scales 100 (the old neutral defaults);
+            // placeholders keep every wire position unchanged.
             0,
+            100,
             0,
+            100,
             0,
-            0,
-            0,
-            0,
+            100,
             // Deprecated V2 SIM display placeholder.
             DuoPrefs.SIM_DISPLAY_AUTO,
             if (settings.iosPercentInside) 1 else 0,

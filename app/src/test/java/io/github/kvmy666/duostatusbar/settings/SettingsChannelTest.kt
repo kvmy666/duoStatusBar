@@ -427,9 +427,9 @@ class SettingsChannelTest {
         )
         // Removed V2 slots are placeholder defaults in both orientations.
         assertEquals(0, bridge[89])
-        assertEquals(0, bridge[90])
+        assertEquals(100, bridge[90])
         assertEquals(0, bridge[96])
-        assertEquals(0, bridge[97])
+        assertEquals(100, bridge[97])
         assertEquals(DuoPrefs.SIM_DISPLAY_AUTO, bridge[95])
         assertEquals(DuoPrefs.SIM_DISPLAY_AUTO, bridge[102])
         // Wire metadata is appended after the 107 layout values, in COLUMNS order.
@@ -464,9 +464,9 @@ class SettingsChannelTest {
         val bridge = DuoSettingsProvider.bridgeRowFor(portrait, 42L, landscape)
         // Removed V2 slots carry the documented placeholders and never the removed setting values.
         assertEquals(0, bridge[89])
-        assertEquals(0, bridge[90])
+        assertEquals(100, bridge[90])
         assertEquals(0, bridge[96])
-        assertEquals(0, bridge[97])
+        assertEquals(100, bridge[97])
         assertEquals(DuoPrefs.SIM_DISPLAY_AUTO, bridge[95])
         assertEquals(DuoPrefs.SIM_DISPLAY_AUTO, bridge[102])
         assertEquals(1, bridge[105])

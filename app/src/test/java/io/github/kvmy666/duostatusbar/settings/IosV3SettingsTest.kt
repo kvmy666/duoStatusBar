@@ -85,11 +85,11 @@ class IosV3SettingsTest {
 
         val placeholders = mapOf(
             DuoPrefs.COL_IOS_BATTERY_OFFSET to 0,
-            DuoPrefs.COL_IOS_BATTERY_SCALE to 0,
+            DuoPrefs.COL_IOS_BATTERY_SCALE to 100,
             DuoPrefs.COL_IOS_WIFI_OFFSET to 0,
-            DuoPrefs.COL_IOS_WIFI_SCALE to 0,
+            DuoPrefs.COL_IOS_WIFI_SCALE to 100,
             DuoPrefs.COL_IOS_CELL_OFFSET to 0,
-            DuoPrefs.COL_IOS_CELL_SCALE to 0,
+            DuoPrefs.COL_IOS_CELL_SCALE to 100,
             DuoPrefs.COL_SIM_DISPLAY to DuoPrefs.SIM_DISPLAY_AUTO,
             DuoPrefs.COL_HIDE_EXTRAS to 1,
             DuoPrefs.COL_IOS_V3_BETA to 0
