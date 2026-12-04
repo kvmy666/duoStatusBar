@@ -334,7 +334,7 @@ internal object IosGeometry {
      * Reference strip composition: cell, Wi-Fi, battery at the measured gaps.
      *
      * The two consumers are separate. The Wi-Fi gaps ([CELL_WIFI_GAP], [WIFI_BATTERY_GAP]) drive the
-     * in-app `IosPreview` composition, which uses only those two constants. The label gaps
+     * v3 live preview composition, which uses only those two constants. The label gaps
      * ([CELL_LABEL_GAP], [LABEL_BATTERY_GAP]) drive the R5B 5G evidence strip
      * ([labelBatteryX], [LABEL_BATTERY_X_5G], [LABEL_WIDTH_5G], used by `IosR5LabelStripTest`). The
      * runtime does **not** use [Strip] at all: it gives each glyph its stock icon slot.

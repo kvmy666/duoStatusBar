@@ -823,7 +823,8 @@ internal object CapabilityTable {
             .associate { it.key to it.value.status.name }
 
     /**
-     * The legacy `IosV2Profile` answer for [id]/[piece]. `type` has no table row of its own (it is a
+     * The historical `IosV2Profile` answer for [id]/[piece] (frozen table data, retained for the MERGE
+     * deep-dead-code pass, not called by production). `type` has no table row of its own (it is a
      * placement, not a drawn capability), so it is resolved from the same rule the old profile used:
      * OxygenOS only. An unknown family or piece returns false; it never falls back to AOSP.
      */

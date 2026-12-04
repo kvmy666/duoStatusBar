@@ -70,11 +70,12 @@ internal data class IosV3Metrics(
  * Pure geometry for the v3 iOS block: CELL, then WIFI or a data label, then BATTERY.
  *
  * The order and ratios are the contract's (`.pm/out-r29/contract.md` §Rendering): battery ink = the
- * supplied `inkPx`, cell = `1.033 x`, the Wi-Fi glyph = `0.944 x`; a data-type label follows the V2
- * rule instead ([IosGeometry.DataLabel.CAP_HEIGHT] / [IosGeometry.Battery.BODY_H] = `0.714 x`, the
- * `IosSlotLayout.kt:451-455` label ink) so it is not 32 % larger than V2. Every ink shares one centre
- * line. The gaps are the measured [IosGeometry.Strip] ink gaps scaled by `batteryBodyPx / Battery.BODY_H`, so a
- * comfortable 63 px row / 44.4 px ink at 1272 keeps the reference proportion (`IosSlotLayout.kt:60-71`).
+ * supplied `inkPx`, cell = `1.033 x`, the Wi-Fi glyph = `0.944 x`; a data-type label keeps the
+ * historical V2 measurement instead ([IosGeometry.DataLabel.CAP_HEIGHT] / [IosGeometry.Battery.BODY_H]
+ * = `0.714 x`, the `IosSlotLayout.kt:451-455` label ink) so it is not 32 % larger than V2. Every ink
+ * shares one centre line. The gaps are the measured [IosGeometry.Strip] ink gaps scaled by
+ * `batteryBodyPx / Battery.BODY_H`, so a comfortable 63 px row / 44.4 px ink at 1272 keeps the
+ * historical reference proportion (`IosSlotLayout.kt:60-71`, a historical measurement).
  *
  * Each [IosV3PieceDraw.drawRect] is the real artboard
  * ([IosGlyphRenderer.artboardWidth/Height]) fitted so its `IosGeometry.inkBox` lands on the computed
@@ -160,8 +161,8 @@ internal object IosBlockGeometry {
             else -> null
         }
         val middleIsLabel = middle?.wifiSlot is IosWifiSlot.DataType
-        // V2 data-label rule: the label cap is CAP_HEIGHT / Battery.BODY_H of the base ink, not the
-        // Wi-Fi glyph's 0.944 (IosSlotLayout.kt:451-455). Wi-Fi keeps its own ratio.
+        // Historical V2 data-label measurement: the label cap is CAP_HEIGHT / Battery.BODY_H of the
+        // base ink, not the Wi-Fi glyph's 0.944 (IosSlotLayout.kt:451-455). Wi-Fi keeps its own ratio.
         val middleInkH = if (middleIsLabel) {
             ink * dataLabelRatio() * scaleOf(IosV3Piece.WIFI)
         } else {
@@ -349,8 +350,8 @@ internal object IosBlockGeometry {
     }
 
     /**
-     * V2 data-label ink height as a fraction of the base ink: the label cap over the battery body
-     * (`IosSlotLayout.kt:451-455`, 71.4 / 100 = 0.714). Uses only the existing geometry constants.
+     * Historical V2 data-label ink height as a fraction of the base ink: the label cap over the battery
+     * body (`IosSlotLayout.kt:451-455`, 71.4 / 100 = 0.714). Uses only the existing geometry constants.
      */
     private fun dataLabelRatio(): Float =
         if (IosGeometry.Battery.BODY_H > 0f) {
