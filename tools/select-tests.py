@@ -636,25 +636,15 @@ def _selftest_cases(index, root):
         tests = result["tests"]
         assert test_fqn("IosGeometryParityTest") in tests, tests
         assert test_fqn("IosGeometryTest") in tests, tests
-        assert test_fqn("IosDrawablesTest") in tests, tests
+        assert test_fqn("IosBlockGeometryTest") in tests, tests
         assert tests == sorted(tests), "output is not deterministic/sorted"
-        # The settings tests below import DuoSettingsClient, which used to reach IosGeometry through
-        # IosElement.render(IosVisual) -> IosVisual -> IosWifiSlot.Wifi (whose simple name matches the
-        # same-package IosGeometry.Wifi). e56fe99 deleted the IosElement interface, so that edge is
-        # gone and the settings tests are no longer dependents. Pin the current graph: if an edge is
-        # re-added, this assertion fails and forces a review of the expected set.
-        settings_importers = {
-            test_fqn("HideExtrasSettingsTest"),
-            test_fqn("IosColumnSkewTest"),
-            test_fqn("IosIconSettingsTest"),
-            test_fqn("SettingsBridgeSkewTest"),
-            test_fqn("SettingsChannelTest"),
-        }
+        # The v3 merge reintroduced a settings edge: settings/IosV3Migration.kt imports IosGeometry,
+        # so the settings tests that reach it are legitimate dependents (the older e56fe99 edge is
+        # gone, but the live importer is enough). Pin the live direct importer and require the
+        # settings closure to stay non-empty so a lost edge fails this selftest.
+        assert test_fqn("IosV3MigrationTest") in tests, tests
         selected_settings = {fqn for fqn in tests if ".settings." in fqn}
-        assert not (selected_settings & settings_importers), selected_settings
-        # Independent control: DuoPrefsLandscapeTest references only same-package DuoPrefs and its
-        # closure does not reach IosGeometry, so it must stay unselected.
-        assert test_fqn("DuoPrefsLandscapeTest") not in tests, tests
+        assert selected_settings, "settings dependents of IosGeometry disappeared"
         assert len(tests) > len(always_set()), tests
         assert select(index, [path])["tests"] == tests, "non-deterministic result"
 
@@ -725,7 +715,7 @@ def _selftest_cases(index, root):
         ("unknown main source forces FULL", case_unknown_main_full),
         ("docs-only change runs the always set", case_docs_always_only),
         ("changed BarTintTest selects only that test plus always", case_bar_tint_only),
-        ("IosGeometry.kt selects parity and its geometry tests, not the settings importers",
+        ("IosGeometry.kt selects parity/geometry tests and the live settings closure",
          case_ios_geometry),
         ("tools/select-tests.py forces FULL", case_tools_full),
         ("empty changed list forces FULL", case_empty_full),

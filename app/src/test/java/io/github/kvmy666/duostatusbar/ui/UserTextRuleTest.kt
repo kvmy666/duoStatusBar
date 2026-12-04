@@ -24,8 +24,11 @@ class UserTextRuleTest {
         )
     }
 
-    private fun stringsFile(): File =
-        File(findProjectRoot(), "app/src/main/res/values/strings.xml")
+    // The user-facing report strings live in strings_telegram.xml, so both files are scanned.
+    private val stringFiles = listOf("strings.xml", "strings_telegram.xml")
+
+    private fun stringsFiles(): List<File> =
+        stringFiles.map { File(findProjectRoot(), "app/src/main/res/values/$it") }
 
     private val banned = listOf(
         "v3",
@@ -43,17 +46,18 @@ class UserTextRuleTest {
     // The values may contain entities and escapes; plain text is enough for these checks.
     private val stringRegex = Regex("""<string\s+name="([^"]+)">(.*?)</string>""", RegexOption.DOT_MATCHES_ALL)
 
-    private fun parseValues(): List<Pair<String, String>> {
-        val text = stringsFile().readText(Charsets.UTF_8)
-        return stringRegex.findAll(text).map { match ->
-            match.groupValues[1] to match.groupValues[2]
-        }.toList()
-    }
+    private fun parseValues(): List<Pair<String, String>> =
+        stringsFiles().flatMap { file ->
+            val text = file.readText(Charsets.UTF_8)
+            stringRegex.findAll(text).map { match ->
+                match.groupValues[1] to match.groupValues[2]
+            }
+        }
 
     @Test
     fun `every user-facing string follows the plain-English rule`() {
         val values = parseValues()
-        assertTrue("strings.xml parse looks broken, only ${values.size} values", values.size >= 300)
+        assertTrue("string-file parse looks broken, only ${values.size} values", values.size >= 300)
 
         val failures = mutableListOf<String>()
         for ((name, value) in values) {
@@ -72,7 +76,11 @@ class UserTextRuleTest {
     @Test
     fun `the parser sees the full strings file`() {
         val values = parseValues()
-        assertFalse("strings.xml must not be empty", values.isEmpty())
+        assertFalse("string files must not be empty", values.isEmpty())
         assertTrue("expected at least 300 string values", values.size >= 300)
+        assertTrue(
+            "report_sent_no_ticket from strings_telegram.xml was not parsed",
+            values.any { it.first == "report_sent_no_ticket" }
+        )
     }
 }
