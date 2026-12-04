@@ -128,6 +128,31 @@ class StockIconHiderTest {
         assertEquals(View.VISIBLE, alarm.visibility)
     }
 
+    /**
+     * R32 boundary: [StockIconHider.hideKeepLayout] is deliberately visibility-only, because the iOS
+     * V2 structural battery uses the same hider. Duo's subtree/layout/draw hold is a separate owner
+     * ([DuoStockHold]); this test keeps the two from being confused again.
+     */
+    @Test
+    fun `hideKeepLayout is visibility-only and never claims the Duo subtree hold`() {
+        DuoStockHold.clear()
+        try {
+            val battery = FakeIcon(context, "battery").apply {
+                layoutParams = LinearLayout.LayoutParams(86, 63)
+            }
+            StockIconHider().hideKeepLayout(battery)
+
+            assertEquals(View.INVISIBLE, battery.visibility)
+            assertFalse(
+                "the hider alone must not draw-gate the battery",
+                DuoStockHold.shouldSuppressDraw(battery)
+            )
+            assertFalse(DuoStockHold.holds(battery))
+        } finally {
+            DuoStockHold.clear()
+        }
+    }
+
     @Test
     fun `hide all hides every child except the kept view`() {
         val strip = LinearLayout(context)

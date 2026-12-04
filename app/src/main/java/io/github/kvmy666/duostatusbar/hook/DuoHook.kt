@@ -2390,18 +2390,17 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         if (!features.duoRuntime) return@onMain
                         try {
                             if (changed) {
-                                // Entering QS/shade: hold the main copy until the incoming copy is
-                                // opaque. Leaving: onPanelCollapsed() owns the order (slide, latch,
-                                // opaque reveal), so no 267–283 ms blackout can open.
-                                if (expanded) host?.setMainBarVisible(false) else host?.onPanelCollapsed()
+                                // R32 single owner: when the per-panel fraction callback exists it is
+                                // authoritative, and this aggregate boolean must not hide the home copy
+                                // early (the vendor fake copy is the only ring while the panel slides).
+                                // Only a ROM without that callback falls back to the coarse edges here.
+                                if (!panelHookInstalled) {
+                                    if (expanded) host?.setMainBarVisible(false) else host?.onPanelCollapsed()
+                                }
                                 L.i("shade/QS covered -> $expanded")
                             }
-                            // Only the per-panel hook knows whether the content is the QS
-                            // or the notification surface. Do not lock ownership to null
-                            // when that hook was unavailable.
-                            if (!expanded && panelHookInstalled) {
-                                host?.setPanelOwner(null)
-                            }
+                            // Never settle the owner from the aggregate boolean: on Oplus the per-panel
+                            // callback reports the real fraction and drives the one-ring transition.
                         } catch (t: Throwable) {
                             L.w("shade/QS coverage: ${t.javaClass.simpleName}: ${t.message}")
                         }
@@ -2521,18 +2520,16 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 try {
                                     if (covered != wasCovered) {
                                         if (covered) {
-                                            host?.setMainBarVisible(false)
                                             // The header is not shown until the panel expands, so the
                                             // retry started at boot can be expired already. Treat the
-                                            // expansion as a fresh attach event.
+                                            // expansion as a fresh attach event. Visibility itself is
+                                            // driven below by the fraction (one ring, no cross-fade).
                                             shadeRoot?.let { root ->
                                                 attachExtraBars(root)
                                                 shadeHeader?.let { header ->
                                                     host?.rearmShadeAttach(header, root)
                                                 }
                                             }
-                                        } else {
-                                            host?.onPanelCollapsed()
                                         }
                                     }
                                     // R27-A1: a panel edge can change the shade/QS icon tint. Re-read
@@ -2550,7 +2547,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                         qsExpanded -> "qs header"
                                         else -> null
                                     }
-                                    host?.setPanelOwner(owner)
+                                    // The fraction is the settle signal: target extras stay hidden
+                                    // until it reaches 1.0, so the fake copy is the only ring during
+                                    // the slide and the extra appears once, with no cross-fade.
+                                    host?.setPanelOwner(owner, fraction)
                                     val ownerKey = when (owner) {
                                         "shade header" -> "notification"
                                         "qs header" -> "qs"

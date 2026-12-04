@@ -54,6 +54,13 @@ class VendorLiteralGateTest {
                 scan("DuoHook.kt#v3Root", region, findings)
             }
         }
+        // R32: the new Duo stock-battery hold is decision logic too. It must stay identity/role based
+        // with no vendor literal (DuoIconHost itself keeps prose references to measured ROMs, so only
+        // the new hold file is scanned in full).
+        val duoStockHold = productionDir("hook").resolve("DuoStockHold.kt")
+        if (duoStockHold.isFile) {
+            scan(duoStockHold.name, duoStockHold.readText(), findings)
+        }
 
         if (findings.isNotEmpty()) {
             fail(
