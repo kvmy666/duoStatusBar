@@ -77,9 +77,9 @@ class IosV3LivePreviewUiTest {
             )
         }
 
-        // OptionPicker shows the current choice; open it and pick Advanced.
-        compose.onNodeWithText("Simple").performClick()
-        compose.onNodeWithText("Advanced").performClick()
+        // The editor's layout-mode chips are the only control; both are visible and Advanced is picked directly.
+        compose.onNodeWithText("Simple").assertExists()
+        compose.onNodeWithText("Advanced").assertExists().performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText("Signal - Wi-Fi: measured on device").assertExists()

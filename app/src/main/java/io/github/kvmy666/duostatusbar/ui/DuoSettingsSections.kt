@@ -185,11 +185,6 @@ internal fun IosModeSection(
             stringResource(R.string.section_ios),
             stringResource(R.string.settings_ios_mode),
             stringResource(R.string.settings_ios_mode_detail),
-            stringResource(R.string.settings_ios_v3_layout),
-            stringResource(R.string.settings_ios_v3_mode),
-            stringResource(R.string.settings_ios_v3_mode_detail),
-            stringResource(R.string.settings_ios_v3_simple),
-            stringResource(R.string.settings_ios_v3_advanced),
             stringResource(R.string.settings_ios_v3_open_preview),
             stringResource(R.string.settings_ios_v3_open_preview_detail),
             stringResource(R.string.settings_ios_v3_legacy_note),
@@ -255,23 +250,6 @@ internal fun IosModeSection(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            Text(
-                text = stringResource(R.string.settings_ios_v3_layout),
-                style = MaterialTheme.typography.titleSmall
-            )
-            OptionPicker(
-                label = stringResource(R.string.settings_ios_v3_mode),
-                options = listOf(
-                    DuoPrefs.IOS_V3_SIMPLE to stringResource(R.string.settings_ios_v3_simple),
-                    DuoPrefs.IOS_V3_ADVANCED to stringResource(R.string.settings_ios_v3_advanced)
-                ),
-                selectedKey = DuoPrefs.normalizeIosV3Mode(settings.iosV3Mode),
-                enabled = tuning
-            ) { onUpdate(settings.copy(iosV3Mode = it)) }
-            Text(
-                text = stringResource(R.string.settings_ios_v3_mode_detail),
-                style = MaterialTheme.typography.bodySmall
-            )
             OutlinedButton(
                 onClick = { onOpenPreview?.invoke() },
                 enabled = tuning && onOpenPreview != null,

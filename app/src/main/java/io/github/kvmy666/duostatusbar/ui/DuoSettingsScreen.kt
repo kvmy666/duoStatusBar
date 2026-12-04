@@ -431,6 +431,7 @@ fun DuoSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            DuoTopLeftMenu(modifier = Modifier.padding(end = DuoSpace.xs))
             Box(
                 modifier = Modifier
                     .size(52.dp)

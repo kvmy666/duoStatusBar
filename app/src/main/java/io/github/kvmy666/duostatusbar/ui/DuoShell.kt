@@ -29,13 +29,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -132,27 +127,12 @@ fun DuoShell(
                     onToggleAutoReport = onToggleAutoReport,
                     modifier = Modifier.fillMaxSize()
                 )
-                DuoPage.SETTINGS -> Box(Modifier.fillMaxSize()) {
-                    DuoSettingsScreen(
-                        modifier = Modifier.fillMaxSize(),
-                        showCustomization = false,
-                        autoReport = autoReport,
-                        onToggleAutoReport = onToggleAutoReport
-                    )
-                    IconButton(
-                        onClick = { page = DuoPage.HOME },
-                        modifier = Modifier
-                            .statusBarsPadding()
-                            .padding(DuoSpace.md)
-                            .align(Alignment.TopStart)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.settings_back),
-                            tint = DuoColors.TextPrimary
-                        )
-                    }
-                }
+                DuoPage.SETTINGS -> DuoSettingsScreen(
+                    modifier = Modifier.fillMaxSize(),
+                    showCustomization = false,
+                    autoReport = autoReport,
+                    onToggleAutoReport = onToggleAutoReport
+                )
             }
         }
     }
@@ -606,6 +586,7 @@ fun CustomizationPage() {
             .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        DuoTopLeftMenu()
         Text(
             text = stringResource(R.string.customization_title),
             style = MaterialTheme.typography.headlineLarge,

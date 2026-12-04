@@ -8,8 +8,11 @@ import java.io.File
 
 /**
  * The safe-mode fix: no settings path may restart System UI automatically. LSPosed counts every
- * System UI death as a crash and switches the module to safe mode after four per boot, so the only
- * restart left is the explicit, manually pressed module-health button (which carries a warning).
+ * System UI death as a crash and switches the module to safe mode after four per boot, so only two
+ * explicit, user-confirmed restarts remain:
+ *  1. the manually pressed module-health button (which carries a warning), and
+ *  2. the top-left app menu's confirmed "Restart System UI" item.
+ * Every other path must stay live and never restart.
  */
 class NoAutomaticRestartTest {
 
@@ -61,6 +64,26 @@ class NoAutomaticRestartTest {
         assertTrue(
             "the helper itself stays in this file for the manual button",
             screen.contains("internal fun restartSystemUi(context: Context, reason: String)")
+        )
+    }
+
+    @Test
+    fun `the confirmed app menu is the second manual restart site`() {
+        val menu = read("app/src/main/java/io/github/kvmy666/duostatusbar/ui/DuoTopLeftMenu.kt")
+        val calls = Regex("""restartSystemUi\(\s*context,""").findAll(menu).toList()
+        assertEquals("exactly one confirmed app-menu restart call", 1, calls.size)
+        assertTrue(
+            "the one app-menu call site must use the app-menu reason",
+            menu.contains("restartSystemUi(context, \"app-menu\")")
+        )
+        assertTrue(
+            "the app menu must ask before restarting",
+            menu.contains("AlertDialog")
+        )
+        assertFalse(
+            "the shell must not own a restart path",
+            read("app/src/main/java/io/github/kvmy666/duostatusbar/ui/DuoShell.kt")
+                .contains("restartSystemUi(")
         )
     }
 
