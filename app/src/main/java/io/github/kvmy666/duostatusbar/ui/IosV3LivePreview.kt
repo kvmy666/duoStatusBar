@@ -769,7 +769,7 @@ private fun PieceGlyph(
 
     AndroidView(
         factory = { context -> IosCanvasView(context, kind).also { it.start() } },
-        update = { it.render(previewVisual(kind)) },
+        update = { it.render(previewVisual(kind, settings.iosPercentInside)) },
         modifier = Modifier
             .size(
                 (glyphWidth(piece) * PREVIEW_GLYPH_SCALE).dp,
@@ -795,7 +795,7 @@ private fun PieceGlyph(
     )
 }
 
-private fun previewVisual(kind: IosIconKind): IosVisual {
+internal fun previewVisual(kind: IosIconKind, percentInside: Boolean = false): IosVisual {
     val tint = 0xFFFFFFFF.toInt()
     return when (kind) {
         IosIconKind.CELL -> IosVisual(
@@ -811,7 +811,8 @@ private fun previewVisual(kind: IosIconKind): IosVisual {
             saver = false,
             plugged = false,
             status = 3,
-            tint = tint
+            tint = tint,
+            percentInside = percentInside
         )
     }
 }

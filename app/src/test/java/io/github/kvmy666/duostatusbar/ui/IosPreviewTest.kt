@@ -8,15 +8,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The live preview is data, not a screenshot: pin that it cycles every battery state, both SIM
- * layouts and both bar tints, and that the dual frame matches the owner's dark reference values.
+ * The live preview is data, not a screenshot: pin that it cycles every battery state and both bar
+ * tints as ONE single-SIM row (never the stacked dual block), and that the charging frames match the
+ * owner's reference colours.
  */
 class IosPreviewTest {
 
     @Test
-    fun `preview has twelve frames covering both tints and all battery states`() {
+    fun `preview has six single-row frames covering both tints and all battery states`() {
         val states = iosPreviewStates()
-        assertEquals(12, states.size)
+        assertEquals(6, states.size)
         assertTrue(states.any { it.dark })
         assertTrue(states.any { !it.dark })
         assertEquals(
@@ -25,6 +26,10 @@ class IosPreviewTest {
         )
         val tints = states.map { it.battery.tint }.toSet()
         assertEquals(setOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt()), tints)
+        assertTrue(
+            "the preview must never draw a stacked dual-SIM block",
+            states.none { it.cell.cellMode == IosCellMode.DUAL }
+        )
     }
 
     @Test
@@ -40,24 +45,19 @@ class IosPreviewTest {
     }
 
     @Test
-    fun `both SIM layouts appear and the dual frame matches the reference`() {
-        val states = iosPreviewStates()
-        assertTrue(states.any { it.cell.cellMode == IosCellMode.SINGLE })
-        assertTrue(states.any { it.cell.cellMode == IosCellMode.DUAL })
-        for (state in states) {
-            when (state.cell.cellMode) {
-                IosCellMode.SINGLE -> {
-                    assertEquals(IosCellRole.DATA, state.cell.cellRole)
-                    assertEquals(4f, state.cell.cellBars, 0.0001f)
-                    assertEquals(0f, state.cell.cellDots, 0.0001f)
-                }
-                IosCellMode.DUAL -> {
-                    assertEquals(IosCellRole.BOTH, state.cell.cellRole)
-                    assertEquals(2f, state.cell.cellBars, 0.0001f)
-                    assertEquals(3f, state.cell.cellDots, 0.0001f)
-                }
-            }
+    fun `every frame is one single-SIM data row with four bars and no dots`() {
+        for (state in iosPreviewStates()) {
+            assertEquals(IosCellMode.SINGLE, state.cell.cellMode)
+            assertEquals(IosCellRole.DATA, state.cell.cellRole)
+            assertEquals(4f, state.cell.cellBars, 0.0001f)
+            assertEquals(0f, state.cell.cellDots, 0.0001f)
         }
+    }
+
+    @Test
+    fun `percent setting is carried into every battery frame`() {
+        assertTrue(iosPreviewStates().all { !it.battery.percentInside })
+        assertTrue(iosPreviewStates(percentInside = true).all { it.battery.percentInside })
     }
 
     @Test

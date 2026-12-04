@@ -3,7 +3,6 @@ package io.github.kvmy666.duostatusbar.hook.v3
 import android.graphics.RectF
 import io.github.kvmy666.duostatusbar.hook.IosCellMode
 import io.github.kvmy666.duostatusbar.hook.IosCellRole
-import io.github.kvmy666.duostatusbar.hook.IosDigits
 import io.github.kvmy666.duostatusbar.hook.IosGeometry
 import io.github.kvmy666.duostatusbar.hook.IosGlyphRenderer
 import io.github.kvmy666.duostatusbar.hook.IosIconKind
@@ -54,16 +53,14 @@ internal data class IosV3PieceDraw(
 )
 
 /**
- * The measured block. [percentRect] is non-null only when the percentage is drawn outside the battery;
- * [percentText] is then the 0..100 text. Inside the battery both are null.
+ * The measured block: the three piece rects plus the canvas size they need. The percentage never
+ * reserves extra space; [IosV3BlockRenderer] draws it inside the battery only when the setting is on.
  */
 internal data class IosV3Metrics(
     val pieces: List<IosV3PieceDraw>,
     val drawWidth: Int,
     val drawHeight: Int,
-    val batteryBodyPx: Float,
-    val percentRect: RectF?,
-    val percentText: String?
+    val batteryBodyPx: Float
 )
 
 /**
@@ -82,8 +79,9 @@ internal data class IosV3Metrics(
  * only when it is a glyph the artboard can draw ([IosGeometry.DataLabel.supports]); otherwise the
  * middle piece is omitted with no hole.
  *
- * Percentage outside reserves a digit box left of the battery: cap `0.5 H`, gap `0.25 H`, text
- * [IosDigits] (contract §Rendering). Inside, nothing is reserved and the renderer knocks the digits out.
+ * Percentage inside or off changes only the battery visual: the piece layout is identical in both
+ * cases (no digit box is ever reserved). The renderer knocks the digits out when the setting is on and
+ * draws no number at all when it is off.
  *
  * The canvas origin comes from the **nominal** (offset-free) block, so an advanced dx/dy moves only
  * that piece; every other piece keeps its pixel. A left-to-right pass clamps any overlap back to a 1 px
@@ -194,29 +192,13 @@ internal object IosBlockGeometry {
         }
 
         val batteryInkH = inkHeight(IosV3Piece.BATTERY)
-        val percentText = if (percentInside) null else state.battery.level.coerceIn(0, 100).toString()
-        val percentCap = 0.5f * batteryBodyPx
-        val percentGap = 0.25f * batteryBodyPx
-        val percentWidth = if (percentText != null) digitWidth(percentText, percentCap) else 0f
-        if (percentText != null) cursor += percentWidth + percentGap
         val batteryItem = item(IosV3Piece.BATTERY, IosIconKind.BATTERY, batteryVisual, batteryInkH, cursor)
         items += batteryItem
 
         // Nominal frame: every rect at its un-offset position on one centre line (y = 0). Its bounds set
         // the canvas origin once, so a later per-piece dx/dy cannot move the other pieces.
         val nominal = items.map { buildDraw(it, it.nominalLeft, 0f) }
-        val nominalPercent = if (percentText != null) {
-            val battery = nominal.last()
-            RectF(
-                battery.inkRect.left - percentGap - percentWidth,
-                -percentCap / 2f,
-                battery.inkRect.left - percentGap,
-                percentCap / 2f
-            )
-        } else {
-            null
-        }
-        val nominalBounds = unionBounds(nominal, nominalPercent)
+        val nominalBounds = unionBounds(nominal)
         val shiftX = if (nominalBounds.left.isFinite()) -nominalBounds.left else 0f
         val shiftY = if (nominalBounds.top.isFinite()) -nominalBounds.top else 0f
 
@@ -224,15 +206,10 @@ internal object IosBlockGeometry {
         var previousRight = Float.NEGATIVE_INFINITY
         for (item in items) {
             val (dx, dy) = offsetOf(item.piece)
-            val reserve = if (item.piece == IosV3Piece.BATTERY && percentText != null) {
-                percentWidth + percentGap
-            } else {
-                0f
-            }
             val minLeft = if (previousRight == Float.NEGATIVE_INFINITY) {
                 Float.NEGATIVE_INFINITY
             } else {
-                previousRight + 1f + reserve
+                previousRight + 1f
             }
             val left = max(item.nominalLeft + shiftX + dx, minLeft)
             val draw = buildDraw(item, left, shiftY + dy)
@@ -240,27 +217,13 @@ internal object IosBlockGeometry {
             previousRight = draw.inkRect.right
         }
 
-        val battery = centred.last()
-        val percentRect = if (percentText != null) {
-            val percentTop = battery.inkRect.centerY() - percentCap / 2f
-            RectF(
-                battery.inkRect.left - percentGap - percentWidth,
-                percentTop,
-                battery.inkRect.left - percentGap,
-                percentTop + percentCap
-            )
-        } else {
-            null
-        }
-
         // An advanced negative dx/dy can push a piece past the nominal origin, so the final frame is
-        // translated by one positive shift that contains every draw/ink/percent rect (design §8).
-        val allRects = ArrayList<RectF>(centred.size * 2 + 1)
+        // translated by one positive shift that contains every draw/ink rect (design §8).
+        val allRects = ArrayList<RectF>(centred.size * 2)
         for (draw in centred) {
             allRects += draw.drawRect
             allRects += draw.inkRect
         }
-        percentRect?.let { allRects += it }
         var minLeft = Float.POSITIVE_INFINITY
         var minTop = Float.POSITIVE_INFINITY
         for (rect in allRects) {
@@ -281,7 +244,7 @@ internal object IosBlockGeometry {
         }
         val width = ceil(maxRight).toInt().coerceAtLeast(0)
         val height = ceil(maxBottom).toInt().coerceAtLeast(0)
-        return IosV3Metrics(centred, width, height, batteryBodyPx, percentRect, percentText)
+        return IosV3Metrics(centred, width, height, batteryBodyPx)
     }
 
     private fun item(
@@ -326,7 +289,7 @@ internal object IosBlockGeometry {
         return IosV3PieceDraw(item.piece, item.kind, item.visual, drawRect, inkRect)
     }
 
-    private fun unionBounds(pieces: List<IosV3PieceDraw>, percentRect: RectF?): RectF {
+    private fun unionBounds(pieces: List<IosV3PieceDraw>): RectF {
         val bounds = RectF(
             Float.POSITIVE_INFINITY,
             Float.POSITIVE_INFINITY,
@@ -337,7 +300,6 @@ internal object IosBlockGeometry {
             bounds.union(draw.drawRect)
             bounds.union(draw.inkRect)
         }
-        percentRect?.let { bounds.union(it) }
         return bounds
     }
 
@@ -364,10 +326,4 @@ internal object IosBlockGeometry {
 
     private fun fitScale(inkHeight: Float, inkBoxHeight: Float): Float =
         if (inkHeight > 0f && inkBoxHeight > 0f) inkHeight / inkBoxHeight else 0f
-
-    private fun digitWidth(text: String, capPx: Float): Float {
-        if (text.isEmpty() || capPx <= 0f) return 0f
-        val scale = capPx / IosDigits.CAP_HEIGHT
-        return IosDigits.textInkWidth(text) * scale
-    }
 }

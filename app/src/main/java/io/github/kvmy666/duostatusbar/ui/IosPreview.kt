@@ -35,69 +35,63 @@ import io.github.kvmy666.duostatusbar.hook.IosVisual
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import kotlinx.coroutines.delay
 
-/** One frame of the live preview: both bar tints, both SIM layouts and one battery state. */
+/** One frame of the live preview: one bar tint, one battery state, always one CELL row. */
 internal data class IosPreviewState(
     val dark: Boolean,
-    /** One CELL view: SINGLE bars, or the DUAL `BOTH` stacked block. */
     val cell: IosVisual,
     val wifi: IosVisual,
     val battery: IosVisual
 )
 
 /**
- * Twelve real states (6 battery states x light/dark, alternating 1 SIM / 2 SIM). Pure so the UI test
- * can pin coverage without Compose; the composable only animates the index.
- *
- * The 2-SIM state is one `BOTH` cell view with the reference values (data SIM 2/4 bars, other SIM
- * 3/4 dots); the 1-SIM state is one `DATA` cell view with all four bars.
+ * Six real states (6 battery states, alternating light/dark tints) rendered as ONE row: signal,
+ * Wi-Fi, battery. Pure so the UI test can pin coverage without Compose; the composable only animates
+ * the index. Every frame is a single `DATA` cell with all four bars and no dual-SIM dots.
  */
 internal fun iosPreviewStates(percentInside: Boolean = false): List<IosPreviewState> {
-    val states = ArrayList<IosPreviewState>(12)
+    val states = ArrayList<IosPreviewState>(6)
     for (batteryIndex in 0 until 6) {
-        for (simIndex in 0 until 2) {
-            val dark = (batteryIndex + simIndex) % 2 == 1
-            val tint = if (dark) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
-            val level = when (batteryIndex) {
-                0 -> 100
-                1 -> 15
-                2 -> 60
-                3 -> 60
-                4 -> 60
-                else -> 90
-            }
-            val saver = batteryIndex == 2 || batteryIndex == 4
-            val plugged = batteryIndex >= 3
-            val status = when (batteryIndex) {
-                3, 4 -> 2 // BatteryManager.BATTERY_STATUS_CHARGING
-                5 -> 4    // BATTERY_STATUS_NOT_CHARGING
-                else -> 3 // BATTERY_STATUS_DISCHARGING
-            }
-            val battery = IosMapping.battery(
-                level = level,
-                lowThreshold = 20,
-                saver = saver,
-                plugged = plugged,
-                status = status,
-                tint = tint
-            ).copy(percentInside = percentInside)
-            val dual = simIndex == 1
-            val cell = IosVisual(
-                tint = tint,
-                cellMode = if (dual) IosCellMode.DUAL else IosCellMode.SINGLE,
-                cellRole = if (dual) IosCellRole.BOTH else IosCellRole.DATA,
-                cellBars = if (dual) 2f else 4f,
-                cellDots = if (dual) 3f else 0f
-            )
-            val wifi = IosVisual(tint = tint, wifiLevel = 3f)
-            states.add(
-                IosPreviewState(
-                    dark = dark,
-                    cell = cell,
-                    wifi = wifi,
-                    battery = battery
-                )
-            )
+        val dark = batteryIndex % 2 == 1
+        val tint = if (dark) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+        val level = when (batteryIndex) {
+            0 -> 100
+            1 -> 15
+            2 -> 60
+            3 -> 60
+            4 -> 60
+            else -> 90
         }
+        val saver = batteryIndex == 2 || batteryIndex == 4
+        val plugged = batteryIndex >= 3
+        val status = when (batteryIndex) {
+            3, 4 -> 2 // BatteryManager.BATTERY_STATUS_CHARGING
+            5 -> 4    // BATTERY_STATUS_NOT_CHARGING
+            else -> 3 // BATTERY_STATUS_DISCHARGING
+        }
+        val battery = IosMapping.battery(
+            level = level,
+            lowThreshold = 20,
+            saver = saver,
+            plugged = plugged,
+            status = status,
+            tint = tint
+        ).copy(percentInside = percentInside)
+        val cell = IosVisual(
+            tint = tint,
+            cellMode = IosCellMode.SINGLE,
+            cellRole = IosCellRole.DATA,
+            cellBars = 4f,
+            cellDots = 0f
+        )
+        val wifi = IosVisual(tint = tint, wifiLevel = 3f)
+        states.add(
+            IosPreviewState(
+                dark = dark,
+                cell = cell,
+                wifi = wifi,
+                battery = battery
+            )
+        )
     }
     return states
 }
@@ -106,9 +100,9 @@ internal fun iosPreviewStates(percentInside: Boolean = false): List<IosPreviewSt
  * The live preview in the iOS card.
  *
  * It uses the same [IosCanvasView] (and therefore [IosGeometry]) as the status-bar fallback, so the
- * card shows the real constants without a second native Rive surface in the settings process. One CELL
- * view draws either the single bars or the dual `BOTH` stacked block, exactly as the runtime cluster
- * does; the background alternates light/dark and stays readable in both (m7).
+ * card shows the real constants without a second native Rive surface in the settings process. The row
+ * is exactly signal, Wi-Fi, battery (one single-SIM CELL view); the background alternates light/dark
+ * and stays readable in both (m7).
  */
 @Composable
 internal fun IosPreviewPane(settings: DuoSettings = DuoSettings(), modifier: Modifier = Modifier) {
@@ -138,7 +132,7 @@ internal fun IosPreviewPane(settings: DuoSettings = DuoSettings(), modifier: Mod
         contentAlignment = Alignment.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // One CELL view at the reference scale: single bars, or the dual BOTH stacked block.
+            // One CELL view at the reference scale: the single four-bar row.
             Box(
                 Modifier.size(
                     (IosGeometry.Cell.ARTBOARD_W * scale).dp,
