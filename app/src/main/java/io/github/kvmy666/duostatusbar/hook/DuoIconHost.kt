@@ -25,6 +25,10 @@ import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.hook.surface.surfaceForSlot
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3IgnoredSlots
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3RowDiscovery
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3ViewHider
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 
 /**
@@ -320,11 +324,20 @@ internal object PanelSingleOwner {
     fun rebuildFraction(owner: String?, liveFraction: Float?): Float? =
         if (owner == null) 0f else liveFraction
 
-    /** The visibility of each row surface. A live keyguard row always owns the one ring. */
+    /**
+     * The visibility of each row surface. A live keyguard row always owns the one ring.
+     *
+     * [targetReady] is the R33 one-ring continuity guard: at a settled fraction the outgoing home copy
+     * may only be hidden once the target extra is attached, laid out and ready to draw at alpha 1. If
+     * it is not (the fast-pull window where the QS row exists but has not bound yet), the home copy
+     * stays visible so the frame never draws zero rings. The default keeps the pure policy backwards
+     * compatible for callers that do not have a live target (older tests and the collapse edges).
+     */
     fun visibility(
         mode: PanelMode,
         owner: String?,
-        keyguardOwnsSeat: Boolean
+        keyguardOwnsSeat: Boolean,
+        targetReady: Boolean = true
     ): PanelVisibility {
         if (keyguardOwnsSeat) {
             return PanelVisibility(main = false, qs = false, shade = false, keyguard = true)
@@ -332,12 +345,20 @@ internal object PanelSingleOwner {
         return when (mode) {
             PanelMode.COLLAPSED, PanelMode.EXPANDING ->
                 PanelVisibility(main = true, qs = false, shade = false, keyguard = false)
-            PanelMode.EXPANDED -> PanelVisibility(
-                main = false,
-                qs = owner == "qs header",
-                shade = owner == "shade header",
-                keyguard = false
-            )
+            PanelMode.EXPANDED -> {
+                val ownsTarget = owner == "qs header" || owner == "shade header"
+                if (ownsTarget && !targetReady) {
+                    // Never blank: keep the outgoing home copy until the target can actually draw.
+                    PanelVisibility(main = true, qs = false, shade = false, keyguard = false)
+                } else {
+                    PanelVisibility(
+                        main = false,
+                        qs = owner == "qs header",
+                        shade = owner == "shade header",
+                        keyguard = false
+                    )
+                }
+            }
             PanelMode.COLLAPSING ->
                 PanelVisibility(main = false, qs = false, shade = false, keyguard = false)
         }
@@ -648,6 +669,20 @@ internal class DuoIconHost(
 
     /** The battery currently held for each extra surface name, so a re-inflate swaps it cleanly. */
     private val surfaceStockBatteries = HashMap<String, View>()
+
+    /**
+     * R33: the proven v3 row route for the shade-window rows, one hider per surface. Its ignore list is
+     * applied at birth, independent of VISIBLE/isShown/box-ready, kept for the row's life, reasserted on
+     * a vendor reset and released on teardown. A per-surface hider keeps its own tracked slots so it
+     * never removes a slot another surface (or the v3 engine) added, and can be released alone.
+     */
+    private val rowHiders = HashMap<String, IosV3ViewHider>()
+
+    /** The row that owns each shade-window surface, so a layout pass can reassert without rediscovery. */
+    private val birthRows = LinkedHashMap<String, ViewGroup>()
+
+    /** The v3 surface the row hide was applied for, kept beside [birthRows]. */
+    private val birthRowSurfaces = HashMap<String, IosV3Surface>()
 
     /**
      * The shade/QS cluster the current shade slot draws in. The OnePlus simple-header and split-header
@@ -1119,6 +1154,8 @@ internal class DuoIconHost(
         // SystemUI itself, not here. A failure returns false and leaves the stock header untouched -
         // never a half-attached extra bar (FR-21).
         return try {
+            // R33: create the shade-window row elements (QS root and shade header) from birth first.
+            window?.let { ensureShadeRowsBirth(it) }
             val already = extras.firstOrNull { it.name == "shade header" }
             if (already != null && slotElementAttached(already, already.container)) {
                 holdSurfaceStock("shade header", already.stockContainer ?: already.container, already.stockBattery)
@@ -1136,12 +1173,12 @@ internal class DuoIconHost(
                     "shadeProbe:reResolve:${ShadeProbe.key(cluster)}",
                     "shadeProbe reResolve: visible cluster ${ShadeProbe.describe(cluster)}"
                 )
-                // A tall/narrow cluster is the QS surface, owned by its vendor route; the generic
-                // shade path must not consume the shade slot with it before the shade opens.
+                // R33: a tall/narrow cluster is the QS surface. It must own a persistent element and
+                // its stock hide from birth; skipping it left slow QS with stock icons and no ring.
                 if (cluster.width < cluster.height) {
                     logOnce.once("shadeNarrow:${System.identityHashCode(cluster)}") {
-                        L.i("shade route skipping narrow QS cluster " +
-                            "(${cluster.width}x${cluster.height}) - waiting for the wide shade cluster")
+                        L.i("shade route attaching the narrow QS cluster " +
+                            "(${cluster.width}x${cluster.height}) and waiting for the wide shade cluster")
                     }
                     // The QS surface is defined even when the header route only sees it: this is the
                     // explicit QS root R4/D8 says the old code never had.
@@ -1149,6 +1186,16 @@ internal class DuoIconHost(
                     // R32: the QS root exists here even before the header is ready; hold its battery
                     // from birth regardless of the row's visibility.
                     holdSurfaceStock("qs header", cluster)
+                    // R33: the QS row's Wi-Fi/mobile ignored-slot hide is applied at birth too.
+                    applyRowHide("qs header", cluster)
+                    if (element != null && extras.none { it.name == "qs header" }) {
+                        runCatching {
+                            attachShadeSlot(
+                                cluster, cluster, battery = null, source = "header-qs",
+                                slotName = "qs header", birth = true
+                            )
+                        }
+                    }
                     markSurface("qs header")
                     scheduleShadeRetry(header, window)
                     return false
@@ -1170,6 +1217,8 @@ internal class DuoIconHost(
             // R32: hold the shade header's battery as soon as the header area is resolved. The area
             // (and its row) can still be INVISIBLE/0x0 here; the hold must not wait for the expansion.
             holdSurfaceStock("shade header", area)
+            // R33: the shade row's Wi-Fi/mobile ignored-slot hide is applied at birth too.
+            applyRowHide("shade header", area)
             var previous = extras.firstOrNull { it.name == "shade header" }
             if (previous != null && previous.container === area) {
                 val slot = previous
@@ -1188,12 +1237,12 @@ internal class DuoIconHost(
                     previous = null
                 }
             }
-            // Measured on the CPH2747: `quick_qs_status_icons` is 0x0 until the shade expands. Laying
-            // Duo out there now would leave it invisible while the hide pass removed the stock battery.
-            // The fallback area is gated the same way: wait for the first layout with a real width,
-            // visible, attached and shown, then attach exactly once. The working slot is kept until
-            // this replacement has passed the check.
-            if (!shadeClusterReady(area.width, area.visibility, area.isAttachedToWindow, area.isShown)) {
+            // Measured on the CPH2747: `quick_qs_status_icons` is 0x0 until the shade expands. R33:
+            // the element is created at birth even while the row is hidden; only an actually detached
+            // area defers. The birth attach is independent of VISIBLE/isShown/box-ready.
+            if (!shadeClusterReady(area.width, area.visibility, area.isAttachedToWindow, area.isShown) &&
+                !birthClusterReady(area)
+            ) {
                 ShadeProbe.log(
                     "shadeProbe retry: shade icon area not usable " +
                         "(${ShadeProbe.describe(area)}) - waiting for the shade to expand"
@@ -1201,13 +1250,26 @@ internal class DuoIconHost(
                 scheduleShadeRetry(header, window)
                 return false
             }
-            // The generic route owns the shade header only. A tall/narrow cluster is the QS surface;
-            // attaching it here would consume the shade slot before the wide shade cluster exists.
-            if (area.width < area.height) {
+            // R33: a tall/narrow cluster is the QS surface. It must still get its own persistent
+            // element from birth (the old skip left the QS root to a vendor hook, so slow QS showed
+            // stock icons and no ring). Keep retrying for the wide shade header, but never skip the
+            // QS row.
+            if (area.width in 1 until area.height) {
                 ShadeProbe.log(
                     "shadeProbe generic: header cluster is narrow " +
-                        "(${ShadeProbe.describe(area)}) - waiting for the wide shade cluster"
+                        "(${ShadeProbe.describe(area)}) - attaching the QS row and waiting for the wide shade"
                 )
+                adoptSurfaceRoot(StatusSurface.QS, area, area.isAttachedToWindow)
+                holdSurfaceStock("qs header", area)
+                applyRowHide("qs header", area)
+                if (element != null && extras.none { it.name == "qs header" }) {
+                    runCatching {
+                        attachShadeSlot(
+                            area, header, battery = null, source = "generic-qs",
+                            slotName = "qs header", birth = true
+                        )
+                    }
+                }
                 markSurface("qs header")
                 scheduleShadeRetry(header, window)
                 return false
@@ -1247,7 +1309,7 @@ internal class DuoIconHost(
             // (measured - it is laid out later), and the header is what has a real height to cap against.
             val attached = replaceSlot(previous) {
                 attachExtraView(
-                    "shade header", area, header, center = false, qsCluster = quick
+                    "shade header", area, header, center = false, qsCluster = quick, birth = true
                 )
             }
             if (attached) {
@@ -1273,6 +1335,9 @@ internal class DuoIconHost(
     fun rearmShadeAttach(header: View, window: View?) {
         clearShadeRetry()
         scheduleShadeRetry(header, window)
+        // R33: every open re-runs the birth pass, so a row that was rebuilt while collapsed gets its
+        // element/hide again without waiting for a layout callback.
+        window?.let { ensureShadeRowsBirth(it) }
     }
 
     /**
@@ -1281,6 +1346,8 @@ internal class DuoIconHost(
      * `onInit`, so the cluster is already in the window). Never falls back to the header search here.
      */
     fun attachShadeWindow(window: View): Boolean = try {
+        // R33: the window route runs after the vendor init, so the rows and their hides are born here.
+        ensureShadeRowsBirth(window)
         val cluster = finder.findVisibleShadeArea(window)
         if (cluster == null) {
             ShadeProbe.logOnce(
@@ -1294,6 +1361,112 @@ internal class DuoIconHost(
     } catch (t: Throwable) {
         L.e("shade window attach: ${t.javaClass.simpleName}: ${t.message}")
         false
+    }
+
+    /**
+     * R33 birth pass: every header row in the shade window gets its persistent Duo element and its
+     * stock Wi-Fi/mobile hide-ignore list from birth, independent of VISIBLE/isShown/box-ready.
+     *
+     * Rows are discovered by [IosV3RowDiscovery], which deliberately includes a laid-out but hidden
+     * header (the measured collapsed shade header). Each row is named with the same rule as the live
+     * routes (`isShadeSurface`). An element is created once and kept: an existing live slot is never
+     * dropped, reparented or resized here. The call runs from the existing attach hooks, never from a
+     * layout/draw pass, so it never adds or removes a view inside layout.
+     */
+    internal fun ensureShadeRowsBirth(window: View) {
+        if (element == null) return
+        val rows = try {
+            IosV3RowDiscovery.rows(window)
+        } catch (t: Throwable) {
+            L.w("shade rows: ${t.javaClass.simpleName}: ${t.message}")
+            return
+        }
+        for (node in rows) {
+            runCatching {
+                val row = node.row
+                // The home strip is never a shade-window row; never adopt it as QS/shade.
+                if (row === host || row === hideStrip || row === flowHost) return@runCatching
+                val name = birthRowSlotName(row) ?: return@runCatching
+                if (!surfaceEnabled(name)) return@runCatching
+                // The stock battery hold and the row's Wi-Fi/mobile ignore list are applied before
+                // (and independently of) any element/box decision.
+                holdSurfaceStock(name, row)
+                applyRowHide(name, row)
+                // One element per surface, created once and kept. A live slot is left exactly where it
+                // is; a detached stale slot is dropped by attachShadeSlot's own same-window check and
+                // rebuilt.
+                if (extras.any { it.name == name && slotElementAttached(it, it.container) }) {
+                    return@runCatching
+                }
+                attachShadeSlot(row, row, battery = null, source = "birth", slotName = name, birth = true)
+            }.onFailure {
+                L.w("shade row birth: ${it.javaClass.simpleName}: ${it.message}")
+            }
+        }
+    }
+
+    /**
+     * The surface a birth row belongs to. `header_container` (when the ROM has it) is the measured
+     * shade marker; otherwise the generic dimension rule names a narrow row QS, and a row that *is*
+     * the measured QS cluster is QS. A wide row is the shade header, which is the same fallback the
+     * generic attach path uses, so no vendor literal drives the decision.
+     */
+    internal fun birthRowSlotName(row: ViewGroup): String? {
+        if (isShadeSurface(row, null)) return "shade header"
+        if (finder.isQuickQsCluster(row)) return "qs header"
+        if (row.width in 1 until row.height) return "qs header"
+        if (row.width > 0) return "shade header"
+        return null
+    }
+
+    /**
+     * Applies the v3 row hide for a shade-window row: the row container's own ignored-slot list gets
+     * exactly `wifi,mobile`, independent of visibility, and any visible leaves are also GONE. The row
+     * is remembered for the surface's life so [reassertShadeRows] can answer a vendor reset.
+     */
+    private fun applyRowHide(name: String, row: ViewGroup) {
+        if (!surfaceEnabled(name)) return
+        val surface = when (name) {
+            "qs header" -> IosV3Surface.QS
+            "shade header" -> IosV3Surface.SHADE
+            else -> return
+        }
+        birthRowSurfaces[name] = surface
+        val remembered = birthRows[name]
+        // Keep the row this surface was born on; only replace it when that row left the window (a
+        // vendor re-inflate is a new row life), so a duplicate dead view can never steal the surface.
+        if (remembered == null || remembered === row || !remembered.isAttachedToWindow) {
+            birthRows[name] = row
+        }
+        val hider = rowHiders.getOrPut(name) { IosV3ViewHider() }
+        runCatching { hider.hideRowSlots(surface, row) }
+            .onFailure { L.w("$name row hide: ${it.javaClass.simpleName}: ${it.message}") }
+    }
+
+    /** Re-applies the remembered row ignore lists after a vendor reset (no add/remove, no re-host). */
+    private fun reassertShadeRows() {
+        for ((name, row) in birthRows) {
+            if (extras.none { it.name == name }) continue
+            val surface = birthRowSurfaces[name] ?: continue
+            val hider = rowHiders[name] ?: continue
+            runCatching { hider.hideRowSlots(surface, row) }
+                .onFailure { L.w("$name row reassert: ${it.javaClass.simpleName}: ${it.message}") }
+        }
+    }
+
+    /** Releases one shade-window row hide when its surface is disabled or its slot is dropped. */
+    private fun releaseShadeRow(name: String) {
+        birthRows.remove(name)
+        birthRowSurfaces.remove(name)
+        runCatching { rowHiders.remove(name)?.restoreAll() }
+    }
+
+    /** Releases the shade-window row hides and forgets the rows (teardown / disabled surface). */
+    private fun releaseShadeRows() {
+        for (hider in rowHiders.values) runCatching { hider.restoreAll() }
+        rowHiders.clear()
+        birthRows.clear()
+        birthRowSurfaces.clear()
     }
 
     /**
@@ -1361,7 +1534,12 @@ internal class DuoIconHost(
         appliedPanelMode = mode
         appliedPanelOwner = panelOwner
         val keyguardOwns = keyguardOwnsSeat()
-        val visibility = PanelSingleOwner.visibility(mode, panelOwner, keyguardOwns)
+        val visibility = PanelSingleOwner.visibility(
+            mode,
+            panelOwner,
+            keyguardOwns,
+            targetExtraReady(panelOwner)
+        )
         applyMainVisibility(visibility.main)
         setSurfaceAlpha("qs header", if (visibility.qs) 1f else 0f)
         setSurfaceAlpha("shade header", if (visibility.shade) 1f else 0f)
@@ -1369,6 +1547,29 @@ internal class DuoIconHost(
         // the next lock screen (there is no keyguard-state callback to restore it later).
         val keyguardTarget = keyguardOwns || mode == PanelMode.COLLAPSED || mode == PanelMode.EXPANDING
         setSurfaceAlpha("keyguard bar", if (keyguardTarget) 1f else 0f)
+    }
+
+    /**
+     * R33 one-ring continuity: true only when [name]'s extra element is attached, laid out and ready,
+     * so the same frame can write main alpha 0 and target alpha 1 without a blank (or a cross-fade).
+     *
+     * The element is created at row birth, so a fast pull finds it before the panel settles; until it
+     * binds/lays out this stays false and [PanelSingleOwner.visibility] keeps the outgoing home copy.
+     */
+    private fun targetExtraReady(name: String?): Boolean {
+        if (name == null) return false
+        if (!surfaceEnabled(name)) return false
+        val slot = extras.firstOrNull { it.name == name } ?: return false
+        val element = slot.element ?: return false
+        val ui = element.ui
+        // The element may draw in an overlay parent (slot.container stays the stock strip), so the
+        // readiness test is the view's own box, not a parent identity.
+        return try {
+            element.isReady && ui.isAttachedToWindow && ui.width > 0 && ui.height > 0
+        } catch (t: Throwable) {
+            L.w("target ready: ${t.javaClass.simpleName}: ${t.message}")
+            false
+        }
     }
 
     /** True only when the lock-screen row is live and actually shown; it then owns the one ring. */
@@ -1471,6 +1672,7 @@ internal class DuoIconHost(
                     L.i("${slot.name}: surface disabled - dropping its element and restoring its stock icons")
                 }
                 dropSlot(slot)
+                releaseShadeRow(slot.name)
             } catch (t: Throwable) {
                 L.w("${slot.name} surface setting: ${t.javaClass.simpleName}: ${t.message}")
             }
@@ -1507,7 +1709,12 @@ internal class DuoIconHost(
     /** Alpha a freshly attached row must start with under the current panel owner. */
     private fun initialSurfaceAlpha(name: String): Float {
         if (!panelStateKnown) return 1f
-        val visibility = PanelSingleOwner.visibility(panelMode, panelOwner, keyguardOwnsSeat())
+        val visibility = PanelSingleOwner.visibility(
+            panelMode,
+            panelOwner,
+            keyguardOwnsSeat(),
+            targetExtraReady(name)
+        )
         return when (name) {
             "qs header" -> if (visibility.qs) 1f else 0f
             "shade header" -> if (visibility.shade) 1f else 0f
@@ -1534,6 +1741,8 @@ internal class DuoIconHost(
         val slotName = if (isShadeSurface(cluster, source)) "shade header" else "qs header"
         adoptSurfaceRoot(surfaceForSlot(slotName), cluster, cluster.isAttachedToWindow)
         holdSurfaceStock(slotName, cluster, battery)
+        // R33: the row's Wi-Fi/mobile ignored-slot list is applied from birth, before any box proof.
+        applyRowHide(slotName, cluster)
         val target = finder.usableShadeHost(cluster)
         logOnce.once("shadeRoute:$slotName:${System.identityHashCode(target)}") {
             L.i("shade route slot=$slotName cluster=${cluster.width}x${cluster.height} " +
@@ -1592,9 +1801,10 @@ internal class DuoIconHost(
                 scheduleShadeRetryForCluster(target, battery, source)
                 false
             }
-            // The host can be a wider ancestor while the original cluster is still 0x0. Keep waiting on
-            // the cluster itself, or Duo would be attached (and the stock battery hidden) before layout.
-            !shadeClusterReady(cluster.width, cluster.visibility, cluster.isAttachedToWindow, cluster.isShown) -> {
+            // The host can be a wider ancestor while the original cluster is still 0x0. R33: the
+            // element is born while the row is hidden; only a detached cluster defers.
+            !shadeClusterReady(cluster.width, cluster.visibility, cluster.isAttachedToWindow, cluster.isShown) &&
+                !birthClusterReady(cluster) -> {
                 ShadeProbe.log(
                     "shadeProbe $source: cluster not laid out " +
                         "(${ShadeProbe.describe(cluster)}) - waiting"
@@ -1602,12 +1812,12 @@ internal class DuoIconHost(
                 scheduleShadeRetryForCluster(target, battery, source)
                 false
             }
-            !containerUsable(target) -> {
+            !containerUsable(target, birth = true) -> {
                 ShadeProbe.log("shadeProbe $source: shade target not usable - waiting")
                 scheduleShadeRetryForCluster(target, battery, source)
                 false
             }
-            else -> attachShadeSlot(target, target, battery, source, slotName)
+            else -> attachShadeSlot(target, target, battery, source, slotName, birth = true)
         }
     } catch (t: Throwable) {
         L.e("shade cluster attach: ${t.javaClass.simpleName}: ${t.message}")
@@ -1620,6 +1830,9 @@ internal class DuoIconHost(
         val target = finder.usableShadeHost(cluster)
         val slotName = if (isShadeSurface(cluster, null)) "shade header" else "qs header"
         adoptSurfaceRoot(surfaceForSlot(slotName), cluster, cluster.isAttachedToWindow)
+        // R33: the row hide and battery hold are born before the element/box decision.
+        holdSurfaceStock(slotName, cluster)
+        applyRowHide(slotName, cluster)
         logOnce.once("shadeRoute:generic:${System.identityHashCode(target)}") {
             L.i("shade route slot=$slotName cluster=${cluster.width}x${cluster.height} " +
                 "target=${target.javaClass.name}[${target.width}x${target.height}] source=generic")
@@ -1655,21 +1868,25 @@ internal class DuoIconHost(
             markSurface(slotName)
             return true
         }
-        return attachShadeSlot(target, header, battery = null, source = null, slotName = slotName)
+        return attachShadeSlot(
+            target, header, battery = null, source = null, slotName = slotName, birth = true
+        )
     }
 
     /**
      * The shared shade slot attach. [cap] is what the element's height is capped by (the vendor cluster
      * for the OnePlus routes, the header for the generic fallback) and [battery] is passed only when a
      * hook read it outside the cluster; otherwise it is resolved inside [cluster]. [slotName] is the
-     * owner this route writes to ("qs header" or "shade header").
+     * owner this route writes to ("qs header" or "shade header"). [birth] bypasses the VISIBLE/isShown
+     * gate so the element is created while the row is still hidden.
      */
     private fun attachShadeSlot(
         cluster: ViewGroup,
         cap: View,
         battery: View?,
         source: String?,
-        slotName: String
+        slotName: String,
+        birth: Boolean = false
     ): Boolean {
         if (!surfaceEnabled(slotName)) {
             L.i("$slotName disabled by setting - leaving stock header")
@@ -1682,7 +1899,11 @@ internal class DuoIconHost(
         adoptSurfaceIfMissing(surfaceForSlot(slotName), cluster)
         // R32: hold this surface's battery from birth, not after the box/ready proof.
         holdSurfaceStock(slotName, cluster, battery)
-        if (!shadeClusterReady(cluster.width, cluster.visibility, cluster.isAttachedToWindow, cluster.isShown)) {
+        // R33: the per-row Wi-Fi/mobile ignore list is applied at birth, independent of visibility.
+        applyRowHide(slotName, cluster)
+        if (!shadeClusterReady(cluster.width, cluster.visibility, cluster.isAttachedToWindow, cluster.isShown) &&
+            !(birth && birthClusterReady(cluster))
+        ) {
             ShadeProbe.log(
                 "shadeProbe ${source ?: "shade"}: cluster not laid out " +
                     "(${ShadeProbe.describe(cluster)}) - waiting"
@@ -1724,7 +1945,7 @@ internal class DuoIconHost(
         val capView = (cluster.rootView as? View) ?: cap
         val attached = attachExtraView(
             slotName, cluster, capView, center = false, qsCluster = true,
-            battery = battery, source = source
+            battery = battery, source = source, birth = birth
         )
         if (attached) {
             clearShadeRetry()
@@ -1741,7 +1962,8 @@ internal class DuoIconHost(
         center: Boolean = true,
         qsCluster: Boolean = false,
         battery: View? = null,
-        source: String? = null
+        source: String? = null,
+        birth: Boolean = false
     ): Boolean {
         if (!surfaceEnabled(slotName)) return true
         // R27-A1: the container this slot attaches into is the surface it owns; record and seed it so
@@ -1751,6 +1973,8 @@ internal class DuoIconHost(
         // shade rows can still be hidden here; the hold is keyed on the stock container, never on the
         // element and never on a visibility check.
         holdSurfaceStock(slotName, target, battery)
+        // R33: the same row's Wi-Fi/mobile ignored-slot hide from birth, independent of the element.
+        applyRowHide(slotName, target)
         // The measured QS chain puts the cluster inside a custom `OplusQuickStatusBarHeader`; a
         // foreign child there measured 0 px wide. Draw in the nearest plain frame instead, while the
         // stock icons are still hidden inside the original container.
@@ -1809,7 +2033,7 @@ internal class DuoIconHost(
             attachInto(
                 slotName, elementParent, cap, center, elementRoot = elementParent, stage = stage,
                 logClass = target.javaClass.simpleName, qsCluster = qsCluster,
-                battery = battery, source = source, stockTarget = target
+                battery = battery, source = source, stockTarget = target, birth = birth
             )
         } catch (t: Throwable) {
             L.e("$slotName attach: ${t.javaClass.simpleName}: ${t.message}")
@@ -1836,7 +2060,8 @@ internal class DuoIconHost(
         qsCluster: Boolean = false,
         battery: View? = null,
         source: String? = null,
-        stockTarget: ViewGroup? = null
+        stockTarget: ViewGroup? = null,
+        birth: Boolean = false
     ): Boolean {
         // Reuse a live same-named slot instead of creating a second element/re-adding the view.
         liveSlotFor(name, target)?.let { slot ->
@@ -1894,7 +2119,7 @@ internal class DuoIconHost(
                 return true
             }
         }
-        if (!containerUsable(target) || !containerUsable(stock)) {
+        if (!containerUsable(target, birth) || !containerUsable(stock, birth)) {
             ShadeProbe.log(
                 "shadeProbe attach: $name target not usable " +
                     "(${ShadeProbe.describe(target)} / stock ${ShadeProbe.describe(stock)}) - waiting"
@@ -2015,7 +2240,10 @@ internal class DuoIconHost(
             // lifetime of the window; after one survival window it is removed and stock is restored.
             // The timer is scheduled on the attached parent, not the candidate, because a view that was
             // never attached may never run its own callback.
-            target.postDelayed({
+            // R33: a birth element is intentionally created while its row is hidden/not-yet-laid-out, so
+            // the survival window would remove exactly the persistent row element this change adds. The
+            // row owns its element for the row's life; teardown/dropSlot releases it.
+            if (!birth) target.postDelayed({
                 try {
                     if (slot.element === candidate && extras.contains(slot) &&
                         shouldRemoveUnready(
@@ -2353,6 +2581,47 @@ internal class DuoIconHost(
     }
 
     /**
+     * Test seam: runs the birth row pass against a fake shade window. Production calls it from the
+     * existing shade attach hooks only; it never runs from a layout/draw pass.
+     */
+    internal fun ensureShadeRowsBirthForTest(window: View) {
+        ensureShadeRowsBirth(window)
+    }
+
+    /** Test seam: applies only the per-row Wi-Fi/mobile hide, exactly as a row's birth does. */
+    internal fun hideShadeRowAtBirthForTest(name: String, row: ViewGroup) {
+        applyRowHide(name, row)
+    }
+
+    /** Test seam: reads the ignored-slot list the birth hide put on [row]'s container. */
+    internal fun rowIgnoredSlotsForTest(row: ViewGroup): Set<String>? {
+        val container = IosV3IgnoredSlots.findRowContainer(row) ?: row
+        return IosV3IgnoredSlots.readIgnored(container)
+    }
+
+    /** Test seam: the row remembered for [name] (null until a birth pass saw it). */
+    internal fun birthRowForTest(name: String): ViewGroup? = birthRows[name]
+
+    /** Test seam: the v3 surface the row hide was applied for [name]. */
+    internal fun birthRowSurfaceForTest(name: String): IosV3Surface? = birthRowSurfaces[name]
+
+    /** Test seam: the live extra element for [name], so a test can assert its identity is stable. */
+    internal fun extraElementForTest(name: String): DuoElement? =
+        extras.firstOrNull { it.name == name }?.element
+
+    /** Test seam: the same readiness decision [applyPanelMode] uses for one-ring continuity. */
+    internal fun targetExtraReadyForTest(name: String?): Boolean = targetExtraReady(name)
+
+    /** Test seam: drives the same panel entry the SystemUI callback uses. */
+    internal fun setPanelForTest(owner: String?, fraction: Float) {
+        setPanelOwner(owner, fraction)
+    }
+
+    /** Test seam: the current single-owner visibility, without touching any view. */
+    internal fun panelVisibilityForTest(): PanelVisibility =
+        PanelSingleOwner.visibility(panelMode, panelOwner, keyguardOwnsSeat(), targetExtraReady(panelOwner))
+
+    /**
      * Keeps the hold alive on the row/container after a vendor re-show, a re-inflate or a layout pass.
      * The battery is re-resolved from the same stock container; the Rive view is never touched.
      */
@@ -2368,6 +2637,8 @@ internal class DuoIconHost(
         for (slot in extras.toList()) {
             holdSurfaceStock(slot.name, slot.stockContainer ?: slot.container, slot.stockBattery)
         }
+        // R33: answer a vendor reset of a shade-window row's ignored-slot list without any add/remove.
+        reassertShadeRows()
     }
 
     /**
@@ -3551,10 +3822,18 @@ internal class DuoIconHost(
         }
     }
 
-    /** A container this host may inject into: laid out, shown and in the window. */
-    private fun containerUsable(container: ViewGroup?): Boolean =
-        container != null && container.width > 0 && container.visibility == View.VISIBLE &&
-            container.isAttachedToWindow
+    /**
+     * A container this host may inject into. The normal path needs a laid-out, VISIBLE, attached
+     * container. The birth path only needs it attached: the measured collapsed shade header is laid
+     * out while INVISIBLE, and its element must exist before the panel opens (R33).
+     */
+    private fun containerUsable(container: ViewGroup?, birth: Boolean = false): Boolean =
+        container != null && container.width > 0 && container.isAttachedToWindow &&
+            (birth || container.visibility == View.VISIBLE)
+
+    /** A shade-window row that exists in the window; visibility/isShown/box-ready are not required. */
+    private fun birthClusterReady(container: ViewGroup?): Boolean =
+        container != null && container.isAttachedToWindow
 
     /** True only while the slot's element is still the container's child and attached to a window. */
     private fun slotElementAttached(slot: ExtraBar?, container: ViewGroup?): Boolean {
@@ -4836,6 +5115,9 @@ internal class DuoIconHost(
             }
         }
         extras.clear()
+        // R33: release the shade-window row ignore lists (their own tracked slots only) before the
+        // surface state is forgotten, so a disabled/stopped module leaves the stock rows visible.
+        releaseShadeRows()
         birthStockOwners.clear()
         surfaceStockBatteries.clear()
         surfaces.releaseAllElements()
@@ -4916,7 +5198,11 @@ internal class DuoIconHost(
                 },
                 { slot.stock.restore() }
             )) {
-                is BoxOutcome.Ready -> Unit
+                is BoxOutcome.Ready -> {
+                    // R33: the target just became legal to draw at alpha 1; switch the one ring in the
+                    // same frame as the stock hide (main 0, target 1) even without a new fraction event.
+                    if (panelStateKnown && slot.name == panelOwner) applyPanelMode(panelMode, force = true)
+                }
                 is BoxOutcome.Pending, is BoxOutcome.Position -> continue
                 is BoxOutcome.Failed -> {
                     // Never hide this surface's stock icons behind a view that is not proven.

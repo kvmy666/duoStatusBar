@@ -76,13 +76,15 @@ class IosV3RuntimeTest {
     private class RuntimeWifiView(context: Context) : FrameLayout(context)
 
     private fun stockWifi(inkPx: Int = 38, boxPx: Int = 63): RuntimeWifiView {
+        // R32b: the size owner accepts only drawn alpha ink, so draw the band the icon would show
+        // (a blank bitmap only produced an intrinsic fallback, which must no longer size the block).
+        val bitmap = Bitmap.createBitmap(1, boxPx, Bitmap.Config.ARGB_8888)
+        val top = (boxPx - inkPx) / 2
+        for (y in top until (top + inkPx).coerceAtMost(boxPx)) {
+            bitmap.setPixel(0, y, android.graphics.Color.WHITE)
+        }
         val image = ImageView(context).apply {
-            setImageDrawable(
-                BitmapDrawable(
-                    context.resources,
-                    Bitmap.createBitmap(1, inkPx, Bitmap.Config.ARGB_8888)
-                )
-            )
+            setImageDrawable(BitmapDrawable(context.resources, bitmap))
             layoutParams = FrameLayout.LayoutParams(20, boxPx)
             layout(0, 0, 20, boxPx)
         }

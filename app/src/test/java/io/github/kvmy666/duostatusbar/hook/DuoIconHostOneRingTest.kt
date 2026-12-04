@@ -262,6 +262,74 @@ class DuoIconHostOneRingTest {
         host.teardown()
     }
 
+    @Test
+    fun `a settled panel keeps the outgoing ring until the target can draw`() {
+        var mode = PanelSingleOwner.next(PanelMode.COLLAPSED, "qs header", 0.5f)
+        assertEquals(PanelMode.EXPANDING, mode)
+        mode = PanelSingleOwner.next(mode, "qs header", 1f)
+        assertEquals(PanelMode.EXPANDED, mode)
+
+        // The fast-pull window: the panel says settled but the QS element has not attached/laid out.
+        val notReady = PanelSingleOwner.visibility(
+            mode, "qs header", keyguardOwnsSeat = false, targetReady = false
+        )
+        assertEquals(
+            "the outgoing home copy stays so the frame is never blank",
+            PanelVisibility(main = true, qs = false, shade = false, keyguard = false),
+            notReady
+        )
+        assertEquals("exactly one ring while the target is not ready", 1, notReady.drawing())
+
+        // Once the target can draw at alpha 1 the same settled frame switches to exactly one target.
+        val ready = PanelSingleOwner.visibility(
+            mode, "qs header", keyguardOwnsSeat = false, targetReady = true
+        )
+        assertEquals(
+            PanelVisibility(main = false, qs = true, shade = false, keyguard = false),
+            ready
+        )
+        assertEquals("exactly one target ring", 1, ready.drawing())
+    }
+
+    @Test
+    fun `a fast pull never draws zero or two rings across repeated cycles`() {
+        repeat(20) {
+            var mode = PanelMode.COLLAPSED
+            // The slide: the target is not ready, so the outgoing home copy is the only ring.
+            for (fraction in listOf(0.05f, 0.35f, 0.75f, 1f)) {
+                mode = PanelSingleOwner.next(mode, "qs header", fraction)
+                val before = PanelSingleOwner.visibility(
+                    mode, "qs header", keyguardOwnsSeat = false, targetReady = false
+                )
+                assertEquals("frame must always draw exactly one ring", 1, before.drawing())
+                assertTrue("the outgoing ring is the home copy", before.main)
+                assertFalse(before.qs)
+            }
+            // The target becomes legal in the settle frame: exactly one target, no overlap.
+            mode = PanelSingleOwner.next(mode, "qs header", 1f)
+            val after = PanelSingleOwner.visibility(
+                mode, "qs header", keyguardOwnsSeat = false, targetReady = true
+            )
+            assertEquals(1, after.drawing())
+            assertTrue(after.qs)
+            assertFalse(after.main)
+        }
+    }
+
+    @Test
+    fun `a settled panel with no ready target keeps the main ring on the live host`() {
+        val host = DuoIconHost(context)
+
+        // No QS element exists yet, so the same readiness the panel uses must keep the home copy.
+        host.setPanelForTest("qs header", 1f)
+        val visibility = host.panelVisibilityForTest()
+        assertEquals("the host must never draw zero rings", 1, visibility.drawing())
+        assertTrue("the outgoing home copy is kept", visibility.main)
+        assertFalse("the unready QS row is not shown", visibility.qs)
+
+        host.teardown()
+    }
+
     private fun batteryRow(): FakeStatBatteryMeterView {
         val strip = FrameLayout(context)
         val battery = FakeStatBatteryMeterView(context)

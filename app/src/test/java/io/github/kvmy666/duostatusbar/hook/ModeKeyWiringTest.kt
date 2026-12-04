@@ -74,6 +74,31 @@ class ModeKeyWiringTest {
         assertFalse("the factory registration must not enter a mode", factoryWindow.contains(".enter("))
     }
 
+    @Test
+    fun `a live duo switch defers the ios start past the release`() {
+        val code = duoHookCode()
+        assertTrue(
+            "the live tick must mark a real Duo host before entering IOS",
+            code.contains("deferV3StartForDuoSwitch = host != null")
+        )
+        assertTrue(
+            "the factory must choose the deferred runtime only for that switch",
+            code.contains("if (deferV3StartForDuoSwitch) deferredV3Start(runtime) else runtime")
+        )
+        assertTrue(
+            "the deferred start must be posted on the main handler",
+            code.contains("handler.post(action)")
+        )
+        assertTrue(
+            "a stop between the post and the start must not start a stale runtime",
+            code.contains("ModeKeyController.current() != Mode.IOS || v3 !== runtime")
+        )
+        assertTrue(
+            "a refused post must still run the guarded action",
+            code.contains("if (!runCatching { handler.post(action) }.getOrDefault(false)) action.run()")
+        )
+    }
+
     private fun countOccurrences(text: String, needle: String): Int {
         var count = 0
         var index = text.indexOf(needle)

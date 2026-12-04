@@ -2072,11 +2072,11 @@ internal class IosV3Engine(
      */
     internal fun remeasureStockInk(root: View, battery: View) {
         val ink = runCatching { IosV3Ink.measure(root, battery) }.getOrNull() ?: return
-        // R30 review fix 3: ink() returns an intrinsic/view/leaf fallback when rasterisation fails, so a
-        // rebind after the hide must never replace a good alpha measurement with a box value. Only an
-        // alpha measurement may overwrite an existing cache; a fallback is used only when the cache is
-        // still empty. A null/failed measurement returns above and keeps the cache.
-        if (ink.px > 0 && (ink.source == INK_SOURCE_ALPHA || measuredStockInk == null)) {
+        // R32b: only a drawn alpha measurement may become the size owner. An intrinsic/view/leaf
+        // fallback is exactly the stale box a held or GONE stock node reports (the 97x17 home bar),
+        // so it is never cached; with no alpha ink the resolver returns NONE and the caller keeps
+        // the stock bar instead of drawing a wrong-size block.
+        if (ink.px > 0 && ink.source == INK_SOURCE_ALPHA) {
             measuredStockInk = ink.px
         }
         measuredBoxPx = battery.height.takeIf { it > 0 }
@@ -2171,7 +2171,7 @@ internal class IosV3Engine(
     )
 
     private companion object {
-        /** R30 fix 3: the only ink source that may overwrite an already measured cache. */
+        /** R30 fix 3 / R32b: the only ink source that may become the measurable stock size. */
         const val INK_SOURCE_ALPHA = "alpha"
 
         /** The slots the block replaces; airplane is deliberately absent (system-owned). */

@@ -25,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * Gate 1 real-shape assertions for R31 lane A (brainstorms/2026-12-03-r31 Q2/Q3/Q13).
@@ -42,6 +43,7 @@ import org.robolectric.annotation.Config
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class IosV3RealShapeTest {
 
     private val appContext: Context get() = ApplicationProvider.getApplicationContext()
@@ -163,10 +165,15 @@ class IosV3RealShapeTest {
     }
 
     private fun stockWifi(inkPx: Int = 38, boxPx: Int = 63): View {
+        // R32b: the size owner accepts only drawn alpha ink, so draw the band the icon would show
+        // (a blank bitmap only produced an intrinsic fallback, which must no longer size the block).
+        val bitmap = Bitmap.createBitmap(1, boxPx, Bitmap.Config.ARGB_8888)
+        val top = (boxPx - inkPx) / 2
+        for (y in top until (top + inkPx).coerceAtMost(boxPx)) {
+            bitmap.setPixel(0, y, android.graphics.Color.WHITE)
+        }
         val image = ImageView(viewContext).apply {
-            setImageDrawable(
-                BitmapDrawable(viewContext.resources, Bitmap.createBitmap(1, inkPx, Bitmap.Config.ARGB_8888))
-            )
+            setImageDrawable(BitmapDrawable(viewContext.resources, bitmap))
             id = Ids.WIFI
             layoutParams = FrameLayout.LayoutParams(20, boxPx)
             layout(0, 0, 20, boxPx)

@@ -504,6 +504,59 @@ class ModeKeyTest {
         assertEquals(0, runtime.stops)
     }
 
+    @Test
+    fun `five live duo to ios switches release duo before the ios runtime starts`() {
+        val key = ModeKey()
+        var duoLive = false
+        var cycle = -1
+        var started = 0
+        key.register(
+            Mode.IOS,
+            object : ModeFactory {
+                override fun create(registry: ActiveRegistry): ModeRuntime {
+                    val createdIn = cycle
+                    // The key calls the factory before it publishes the target mode, so the factory
+                    // can see the outgoing owner and decide to defer its first start.
+                    assertEquals(
+                        "cycle $createdIn: create runs while Duo still owns the key",
+                        Mode.DUO,
+                        key.current()
+                    )
+                    return object : ModeRuntime {
+                        override val mode = Mode.IOS
+
+                        override fun start() {
+                            assertFalse(
+                                "cycle $createdIn: the Duo stock must be released before the iOS start",
+                                duoLive
+                            )
+                            started++
+                        }
+
+                        override fun stop() = Unit
+                    }
+                }
+            }
+        )
+
+        repeat(5) { index ->
+            cycle = index
+            duoLive = true
+            key.attachLegacyDuo(stop = { duoLive = false }, proof = { !duoLive })
+            assertEquals("cycle $index: Duo owns the bar", Mode.DUO, key.current())
+
+            val proof = key.enter(Mode.IOS)
+            assertTrue("cycle $index: the iOS runtime must build", proof.built)
+            assertTrue("cycle $index: the legacy Duo stop must run", proof.stopped)
+            assertEquals(Mode.IOS, key.current())
+
+            // leaveV3 path: stop iOS, then the next apply may re-wrap Duo from OFF.
+            assertTrue("cycle $index: leaving iOS stops it", key.enter(Mode.OFF).stopped)
+            assertEquals(Mode.OFF, key.current())
+        }
+        assertEquals(5, started)
+    }
+
     private fun duoHookSource(): File {
         val rel = "src/main/java/io/github/kvmy666/duostatusbar/hook/DuoHook.kt"
         return listOf(File(rel), File("app/$rel"), File("../$rel")).firstOrNull { it.isFile }

@@ -246,6 +246,15 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     @Volatile private var v3: IosV3Runtime? = null
     @Volatile private var v3Settings: ModuleSettings? = null
 
+    /**
+     * R32b: set on the live settings tick immediately before the key enters IOS from a live Duo
+     * owner. The IOS factory then wraps the runtime so its start (which measures the stock ink) runs
+     * after one main-loop turn: Duo's teardown released the stock and queued requestLayout, and
+     * measuring before that layout is what left the home bar at 97x17. Boot/OFF starts leave this
+     * false, so the non-switch 131 path stays synchronous.
+     */
+    @Volatile private var deferV3StartForDuoSwitch = false
+
     /** Re-entrancy guard for the v3 attach pass (the HOME root read adopts the bar and re-enters). */
     @Volatile private var v3AttachRunning = false
 
@@ -415,7 +424,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     // R31d fix 1 review: install before the key starts the runtime so the very first
                     // v3 attach is already covered by the birth signal.
                     installV3BirthWatcher()
-                    val proof = ModeKeyController.enter(Mode.IOS)
+                    // R32b: only a live Duo host needs the release/layout boundary. A boot/OFF start
+                    // has no Duo hold to release and keeps the synchronous 131 path.
+                    deferV3StartForDuoSwitch = host != null
+                    val proof = try {
+                        ModeKeyController.enter(Mode.IOS)
+                    } finally {
+                        deferV3StartForDuoSwitch = false
+                    }
                     if (!proof.built) {
                         // Honest refusal: no block exists, so nothing may claim IOS. The persisted beta
                         // setting stays; only the live owner is stopped and reported as such.
@@ -807,7 +823,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     onPathFailure = { reason -> v3CrashGuard(ctx).notePathFailure(reason) }
                 )
                 v3 = runtime
-                runtime
+                // R32b: post a live Duo -> IOS start one main-loop turn so the stock released by
+                // the Duo teardown is laid out before the size owner measures it. A boot/OFF start
+                // (no live Duo host) keeps the synchronous 131 path.
+                if (deferV3StartForDuoSwitch) deferredV3Start(runtime) else runtime
             })
             Breadcrumb.step("install:begin")
             // Earliest point the app can see: before any hook, Rive or ROM work below.
@@ -905,6 +924,41 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private fun ensureHost(ctx: Context): DuoIconHost {
         host?.let { return it }
         return DuoIconHost(ctx, surfaces).also { host = it }
+    }
+
+    /**
+     * R32b: the Duo -> IOS switch boundary. The key has already stopped the outgoing Duo owner when
+     * the factory runs, so its hold is released and `DuoStockHold.restore` has queued `requestLayout`;
+     * the runtime start (and the stock-ink measure inside its first attach pass) is posted one
+     * main-loop turn later so the restored stock tree can lay out first.
+     *
+     * A start that fails is stopped and the key drops to OFF, then the settings tick reads again; the
+     * normal refusal path commits `stopped`, so a runtime that never proved leaves the stock bar
+     * whole instead of a block claimed by a key that cannot draw it.
+     */
+    private fun deferredV3Start(runtime: IosV3Runtime): ModeRuntime = object : ModeRuntime {
+        override val mode: Mode = Mode.IOS
+
+        override fun start() {
+            val action = object : Runnable {
+                override fun run() {
+                    if (ModeKeyController.current() != Mode.IOS || v3 !== runtime) return
+                    val failure = runCatching { runtime.start() }.exceptionOrNull() ?: return
+                    runCatching { L.w("v3 switch start failed: ${failure.javaClass.simpleName}") }
+                    runCatching { ModeKeyController.enter(Mode.OFF) }
+                    if (v3 === runtime) v3 = null
+                    IosV3Status.active = false
+                    runCatching { settingsApply.run() }
+                }
+            }
+            // A refused post (looper exiting) must not leave the key claiming a runtime that never
+            // started; run the same guarded action inline instead.
+            if (!runCatching { handler.post(action) }.getOrDefault(false)) action.run()
+        }
+
+        override fun stop() {
+            runCatching { runtime.stop() }
+        }
     }
 
     /**
@@ -1846,7 +1900,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         // R31d fix 1 review: the boot path starts the runtime below; install before
                         // that so the first attach already has the birth signal.
                         installV3BirthWatcher()
-                        val proof = ModeKeyController.enter(Mode.IOS)
+                        // R32b: if this boot/retry path still has a live Duo host, use the same
+                        // release/layout boundary as the live switch; otherwise stay synchronous.
+                        deferV3StartForDuoSwitch = host != null
+                        val proof = try {
+                            ModeKeyController.enter(Mode.IOS)
+                        } finally {
+                            deferV3StartForDuoSwitch = false
+                        }
                         if (!proof.built) {
                             // Honest refusal: the beta setting stays persisted, but no live owner may
                             // claim IOS while no block exists.
