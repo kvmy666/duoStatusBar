@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 import org.gradle.api.tasks.testing.Test
 
@@ -15,23 +16,88 @@ val keystoreProperties = Properties().apply {
 }
 
 /**
- * Local secrets from the git-ignored `.env`, or the environment (CI). The Telegram bot token is baked
- * into the APK so the "Collect full log" button can upload the file to the developer's chat in one tap;
- * it is a dedicated bot token that can be revoked, never a personal one.
+ * Local secrets for the relay, never committed. The relay key is the designed client credential: it is
+ * sent as `X-Duo-Key`, and the Worker holds the Telegram bot token as a server secret. The bot token
+ * itself never enters the APK.
+ *
+ * The relay key is resolved from the environment first, then an untracked env file (this worktree's
+ * `.env`, or the main worktree's `.env` when building from a linked worktree), then `local.properties`.
  */
-val localEnv = Properties().apply {
-    val file = rootProject.file(".env")
-    if (file.exists()) {
-        file.readLines()
-            .filter { it.contains("=") && !it.trimStart().startsWith("#") }
-            .forEach { line ->
-                val at = line.indexOf('=')
-                setProperty(line.substring(0, at).trim(), line.substring(at + 1).trim())
-            }
+fun loadEnvFile(file: File, target: Properties) {
+    if (!file.exists() || !file.isFile) return
+    runCatching {
+        file.readLines().forEach { raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) return@forEach
+            val at = line.indexOf('=')
+            if (at <= 0) return@forEach
+            target.setProperty(line.substring(0, at).trim(), line.substring(at + 1).trim())
+        }
     }
 }
 
-fun secret(name: String): String = System.getenv(name) ?: localEnv.getProperty(name) ?: ""
+/** The main worktree root when this is a linked worktree, else null. Every step is guarded. */
+fun mainWorktreeRoot(): File? = runCatching {
+    val dotGit = rootProject.file(".git")
+    if (!dotGit.isFile) return@runCatching null
+    val gitdirLine = dotGit.readLines().firstOrNull { it.startsWith("gitdir:") }
+        ?: return@runCatching null
+    val raw = File(gitdirLine.substringAfter("gitdir:").trim())
+    // A linked worktree can record a relative gitdir; resolve it against this project before walking.
+    val gitdir = if (raw.isAbsolute) raw else rootProject.projectDir.resolve(raw.path)
+    // <main>/.git/worktrees/<name> -> three parents up is <main>.
+    gitdir.parentFile?.parentFile?.parentFile
+}.getOrNull()
+
+/** A label safe to log: the path relative to the project, never the file contents. */
+fun sourceLabel(file: File): String = runCatching {
+    rootProject.projectDir.toPath().relativize(file.toPath()).toString()
+}.getOrDefault(file.name)
+
+// Load every existing candidate, in order: this worktree's .env, the main worktree's .env, then
+// local.properties. Each property is resolved independently, so a worktree .env that only overrides
+// the URL does not hide a key that lives in the main tree.
+val envSources = buildList {
+    val candidates = buildList {
+        add(rootProject.file(".env"))
+        mainWorktreeRoot()?.let { add(File(it, ".env")) }
+    }
+    candidates.filter { it.exists() }.forEach { file ->
+        val properties = Properties().apply { loadEnvFile(file, this) }
+        add(sourceLabel(file) to properties)
+    }
+}
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) runCatching { file.inputStream().use { load(it) } }
+}
+
+/** First non-blank value, trimmed: environment, then each env file in order, then local.properties. */
+fun resolveSecret(name: String): Pair<String, String>? {
+    System.getenv(name)?.trim()?.takeIf { it.isNotBlank() }?.let { return "env" to it }
+    for ((label, properties) in envSources) {
+        properties.getProperty(name)?.trim()?.takeIf { it.isNotBlank() }?.let { return label to it }
+    }
+    localProperties.getProperty(name)?.trim()?.takeIf { it.isNotBlank() }?.let {
+        return "local.properties" to it
+    }
+    return null
+}
+
+val relayKeyEntry = resolveSecret("TELEGRAM_RELAY_KEY")
+val relayKey = relayKeyEntry?.second ?: ""
+val relayKeySource = relayKeyEntry?.first ?: ""
+if (relayKey.isNotBlank()) {
+    logger.lifecycle("telegram relay key: present (source=$relayKeySource)")
+} else {
+    logger.lifecycle("telegram relay key: missing (reports will show not configured)")
+}
+
+val relayUrl = resolveSecret("TELEGRAM_RELAY_URL")?.second ?: ""
+
+/** Quote a value for a Kotlin string literal in the generated BuildConfig. */
+fun kotlinStringLiteral(value: String): String =
+    value.replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
     namespace = "io.github.kvmy666.duostatusbar"
@@ -47,19 +113,16 @@ android {
         targetSdk = 36
         versionCode = 136
         versionName = "2.2.0"
-        // Telegram log delivery. Prefer the relay URL (Worker holds the bot token, so no secret is in the
-        // APK); otherwise fall back to the direct bot token; otherwise the button opens the share sheet.
-        // The relay URL is public (the Worker enforces its own rate limit), so it is baked into every
-        // build by default; `.env`/CI can still override it. Without this, a CI-built APK has no URL and
-        // the report button silently falls back to the share sheet.
+        // Telegram log delivery. The relay URL is public (the Worker enforces its own rate limit), so it
+        // is baked into every build by default; `.env`/CI can still override it. The relay key is the
+        // designed client credential: it is sent as `X-Duo-Key`, and the Worker holds the Telegram bot
+        // token as a server secret. The bot token never enters the APK.
         buildConfigField(
             "String",
             "TELEGRAM_RELAY_URL",
-            "\"${secret("TELEGRAM_RELAY_URL").ifBlank { "https://duo-log-relay.kvmy-duo-logs.workers.dev" }}\""
+            "\"${kotlinStringLiteral(relayUrl.ifBlank { "https://duo-log-relay.kvmy-duo-logs.workers.dev" })}\""
         )
-        buildConfigField("String", "TELEGRAM_BOT_TOKEN", "\"${secret("TELEGRAM_BOT_TOKEN")}\"")
-        buildConfigField("String", "TELEGRAM_RELAY_KEY", "\"${secret("TELEGRAM_RELAY_KEY")}\"")
-        buildConfigField("String", "TELEGRAM_CHAT_ID", "\"${secret("TELEGRAM_CHAT_ID")}\"")
+        buildConfigField("String", "TELEGRAM_RELAY_KEY", "\"${kotlinStringLiteral(relayKey)}\"")
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -132,7 +195,9 @@ android {
 tasks.withType<Test>().configureEach {
     // Unit tests are 99% Robolectric; each worker owns its own JVM/sandbox.
     // 2 workers on a 4-core CI runner, 4 on a 16-core dev machine, never more than 4.
-    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+    // -PduoTestForks=1 is the low-memory gate (same suite, one fork); the default is unchanged.
+    maxParallelForks = (providers.gradleProperty("duoTestForks").orNull?.toIntOrNull()?.coerceIn(1, 4))
+        ?: (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
     maxHeapSize = "1536m"
     // A restored Test result means the tests did not run in this job. Keep compile/assemble
     // cacheable, but never let the build cache stand in for executing the suite.

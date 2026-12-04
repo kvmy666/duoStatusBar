@@ -18,11 +18,10 @@ internal data class IosV3SurfaceStatus(
 /**
  * R29 process-wide v3 state, read by the diagnostics dump without touching an engine or a view.
  *
- * [active] is true only while an [IosV3Runtime] owns the bar; [beta] mirrors the persisted
- * `iosV3Beta` opt-in so a verdict line can say which path produced it. [surfaces] is the last
- * per-surface snapshot published by the runtime after start/attach/stop, so the verdict can report the
- * real v3 surface states instead of the v2 facts. [reset] clears the runtime-scoped [active] flag only:
- * the persisted [beta] opt-in survives a stopped v3 session.
+ * [active] is true only while an [IosV3Runtime] owns the bar; [beta] stays true while a v3 run is
+ * active because v3 is now the only iOS engine (the field keeps the owner-verified dump shape). [surfaces]
+ * is the last per-surface snapshot published by the runtime after start/attach/stop, so the verdict can
+ * report the real v3 surface states. [reset] clears the runtime-scoped [active] flag only.
  */
 internal object IosV3Status {
 

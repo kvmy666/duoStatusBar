@@ -62,8 +62,8 @@ class IosV3PullTraceWiringTest {
         L.clearRecentForTest()
     }
 
-    private fun settings(beta: Boolean = true): ModuleSettings =
-        ModuleSettings.DEFAULT.copy(iosMode = true, iosV3Beta = beta)
+    private fun settings(): ModuleSettings =
+        ModuleSettings.DEFAULT.copy(iosMode = true)
 
     /** A stock Wi-Fi ink source: R31 refuses to attach when no stock ink is measurable. */
     private class RuntimeWifiView(context: Context) : FrameLayout(context)
@@ -127,7 +127,7 @@ class IosV3PullTraceWiringTest {
     }
 
     /** Starts a runtime whose only live surface is a QS root over one real battery row. */
-    private fun startQs(beta: Boolean = true): IosV3Runtime {
+    private fun startQs(): IosV3Runtime {
         val qsRoot = QsRoot(context)
         val qsRow = row()
         qsRoot.addView(qsRow)
@@ -140,8 +140,8 @@ class IosV3PullTraceWiringTest {
             systemUiPackage = "com.android.systemui",
             family = { "oxygenos" },
             rootFor = { surface -> if (surface == IosV3Surface.QS) qsRoot else null },
-            settings = { settings(beta) },
-            beta = { beta },
+            settings = { settings() },
+            beta = { true },
             clockId = 0
         )
         runtime = rt
@@ -153,7 +153,7 @@ class IosV3PullTraceWiringTest {
     @Test
     fun `off costs nothing and records no frame`() {
         PullTrace.resetForTest()
-        val rt = startQs(beta = true)
+        val rt = startQs()
 
         rt.tracePull("qs", 0.25f)
         rt.tracePull("qs", 0.25f)

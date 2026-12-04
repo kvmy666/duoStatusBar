@@ -104,29 +104,29 @@ class AutoReportSettleTest {
     }
 
     @Test
-    fun `ios first draw comes from mapReadyAt or the v2 active line plus home slots`() {
-        val map = AutoReportSettle.facts(
+    fun `ios first draw comes from a v3 attach line or an attached surface roots line`() {
+        val attach = AutoReportSettle.facts(
             "attached=true",
-            "iosMode=true\nmapReadyAt=1234\n" +
+            "iosMode=true\n" +
+                "v3 attach: surface=home creations=1 verdict=ok hide=proven\n" +
                 "ios surface roots: home=attached keyguard=attached shade=missing"
         )
-        assertTrue(map.firstDraw)
-        assertTrue(AutoReportSettle.decide(map).ready)
+        assertTrue(attach.firstDraw)
+        assertTrue(AutoReportSettle.decide(attach).ready)
 
-        val withoutMap = AutoReportSettle.facts(
+        val roots = AutoReportSettle.facts(
             "attached=true",
             "iosMode=true\n" +
                 "ios surface roots: home=attached keyguard=attached shade=missing"
         )
-        assertFalse(withoutMap.firstDraw)
-        assertEquals(SettleReason.FIRST_DRAW_PENDING, AutoReportSettle.decide(withoutMap).reason)
+        assertTrue(roots.firstDraw)
 
-        val v2 = AutoReportSettle.facts(
+        val pending = AutoReportSettle.facts(
             "attached=true",
-            "iosMode=true\niOS v2 active: yes\nslots home: wifi=1\n" +
-                "ios surface roots: home=attached keyguard=attached shade=missing"
+            "iosMode=true\nios surface roots: home=missing keyguard=missing shade=missing"
         )
-        assertTrue(v2.firstDraw)
+        assertFalse(pending.firstDraw)
+        assertEquals(SettleReason.FIRST_DRAW_PENDING, AutoReportSettle.decide(pending).reason)
     }
 
     @Test

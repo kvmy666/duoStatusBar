@@ -328,13 +328,13 @@ class IosDiagFormatTest {
         assertWellFormed(line, 240)
     }
 
-    private fun v2Facts(): IosVerdictFacts = IosVerdictFacts(
+    private fun v3Facts(): IosVerdictFacts = IosVerdictFacts(
         family = "samsung",
-        route = "v2",
+        route = "v3",
         iosRequested = true,
         supportedFamily = true,
         moduleLoaded = true,
-        surfaces = emptyMap(),
+        surfaces = mapOf("home" to "ok", "keyguard" to "ok", "shade" to "ok", "qs" to "na"),
         hide = "proven",
         pieces = listOf(
             IosPieceFact("wifi", 3, 3, true, false, 0, 0),
@@ -348,24 +348,6 @@ class IosDiagFormatTest {
         tint = "ok",
         reason = "none"
     )
-
-    private fun v3Facts(): IosVerdictFacts = v2Facts().copy(
-        route = "v3",
-        surfaces = mapOf("home" to "ok", "keyguard" to "ok", "shade" to "ok", "qs" to "na"),
-        tint = "ok"
-    )
-
-    @Test
-    fun `verdict line v2`() {
-        val result = IosVerdict.evaluate(v2Facts())
-        val expected =
-            "ios verdict: family=samsung route=v2 beta=off v3SharedShadeQs=false device=works " +
-                "surfaces=home:na,keyguard:na,shade:na," +
-                "qs:na hide=proven pieces=wifi:ok,cell:ok,label:ok,battery:ok doubled=none blanks=none " +
-                "readers=wifi:ok,cell:ok,battery:ok,label:ok tint=na reason=none"
-        assertEquals(expected, result.line)
-        assertWellFormed(result.line, 360)
-    }
 
     @Test
     fun `verdict line v3`() {
@@ -381,10 +363,8 @@ class IosDiagFormatTest {
 
     @Test
     fun `verdict line names the beta flag and the shared shade qs flag`() {
-        val off = IosVerdict.evaluate(v2Facts())
-        assertTrue("beta off: ${off.line}", off.line.contains("route=v2 beta=off v3SharedShadeQs=false device="))
-        val on = IosVerdict.evaluate(v3Facts().copy(beta = true))
-        assertTrue("beta on: ${on.line}", on.line.contains("route=v3 beta=on v3SharedShadeQs=false device="))
+        val onboard = IosVerdict.evaluate(v3Facts().copy(beta = true))
+        assertTrue("beta on: ${onboard.line}", onboard.line.contains("route=v3 beta=on v3SharedShadeQs=false device="))
         val shared = IosVerdict.evaluate(v3Facts().copy(beta = true, sharedShadeQs = true))
         assertTrue("shared: ${shared.line}", shared.line.contains("v3SharedShadeQs=true"))
         assertTrue("the field sits before device: ${shared.line}",
@@ -393,14 +373,14 @@ class IosDiagFormatTest {
 
     @Test
     fun `a report taken with no module load is well formed`() {
-        val result = IosVerdict.evaluate(v2Facts().copy(moduleLoaded = false))
+        val result = IosVerdict.evaluate(v3Facts().copy(moduleLoaded = false))
         assertEquals("no_evidence", result.device)
         assertWellFormed(result.line, 320)
     }
 
     @Test
     fun `a Duo mode report renders n a instead of a failed hide`() {
-        val result = IosVerdict.evaluate(v2Facts().copy(iosRequested = false))
+        val result = IosVerdict.evaluate(v3Facts().copy(iosRequested = false))
         val expected =
             "ios verdict: family=samsung route=n/a beta=off v3SharedShadeQs=false device=n/a " +
                 "surfaces=home:na,keyguard:na,shade:na,qs:na hide=n/a pieces=n/a doubled=none blanks=none " +
@@ -412,7 +392,7 @@ class IosDiagFormatTest {
     @Test
     fun `verdict carries the install id and stays bounded`() {
         val install = "12345678-1234-1234-1234-123456789abc"
-        val result = IosVerdict.evaluate(v2Facts().copy(install = install))
+        val result = IosVerdict.evaluate(v3Facts().copy(install = install))
         assertTrue("install must be appended: ${result.line}", result.line.endsWith(" install=$install"))
         assertTrue("verdict must stay <= 400: ${result.line.length}", result.line.length <= 400)
         assertWellFormed(result.line, 400)
@@ -420,7 +400,7 @@ class IosDiagFormatTest {
 
     @Test
     fun `verdict omits a blank install id`() {
-        val result = IosVerdict.evaluate(v2Facts())
+        val result = IosVerdict.evaluate(v3Facts())
         assertFalse("the historical line must not gain install=: ${result.line}",
             result.line.contains("install="))
     }

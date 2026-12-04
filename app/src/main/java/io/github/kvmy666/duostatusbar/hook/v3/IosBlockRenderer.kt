@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.BatteryManager
-import io.github.kvmy666.duostatusbar.hook.IosDigits
 import io.github.kvmy666.duostatusbar.hook.IosGeometry
 import io.github.kvmy666.duostatusbar.hook.IosGlyphRenderer
 import io.github.kvmy666.duostatusbar.hook.IosMapping
@@ -22,8 +21,8 @@ import kotlin.math.roundToInt
  *
  * A SIM that is [IosV3Service.NO_SERVICE] gets a bold two-stroke X inside the cell ink: SIM 1 on the
  * bar row, SIM 2 on the dot row, a single SIM on the whole cell. In-service and unknown rows never get
- * one. Outside the battery, the percentage is drawn from the traced [IosDigits] paths, left-aligned in
- * the reserved box; inside, [IosGlyphRenderer] owns the knockout.
+ * one. The percentage is drawn by [IosGlyphRenderer] inside the battery only when the setting is on;
+ * when it is off no number is drawn anywhere.
  *
  * No frame loop, no font, no bitmap: one pass per explicit draw call. UNVERIFIED: iPhone pixel parity of
  * the composed block (no v3 device capture yet).
@@ -59,7 +58,6 @@ internal object IosBlockRenderer {
             }
         }
 
-        if (!percentInside) drawPercent(canvas, metrics, state.tint, drawAlpha)
         drawNoServiceMarks(canvas, state, metrics, drawAlpha)
     }
 
@@ -89,32 +87,6 @@ internal object IosBlockRenderer {
         return battery.plugged &&
             battery.level < 100 &&
             battery.status != BatteryManager.BATTERY_STATUS_FULL
-    }
-
-    private fun drawPercent(canvas: Canvas, metrics: IosV3Metrics, tint: Int, alpha: Float) {
-        val rect = metrics.percentRect ?: return
-        val text = metrics.percentText ?: return
-        if (rect.width() <= 0f || rect.height() <= 0f) return
-        val scale = rect.height() / IosDigits.CAP_HEIGHT
-        if (scale <= 0f) return
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = tint
-            this.alpha = (Color.alpha(tint) * alpha).roundToInt().coerceIn(0, 255)
-        }
-        val saved = canvas.save()
-        try {
-            canvas.translate(rect.left, rect.top)
-            canvas.scale(scale, scale)
-            var pen = 0f
-            for (ch in text) {
-                val glyph = IosDigits.glyph(ch)
-                canvas.drawPath(IosDigits.buildPath(glyph, pen, 0f), fill)
-                pen += glyph.advance
-            }
-        } finally {
-            canvas.restoreToCount(saved)
-        }
     }
 
     private fun drawNoServiceMarks(

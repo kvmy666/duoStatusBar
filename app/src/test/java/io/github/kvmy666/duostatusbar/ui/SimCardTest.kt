@@ -9,9 +9,8 @@ import org.junit.Test
 /**
  * Pins the SIM card enablement matrix.
  *
- * The SIM card is shared: the iOS SIM display row follows the iOS drawing, while the Duo cellular
- * line and the Wi-Fi dots follow the Duo master switch. The card itself stays reachable whenever
- * either drawing owns the bar, so the iOS display can be chosen with the Duo master switch off.
+ * The SIM card is shared: the Duo cellular line and the Wi-Fi dots follow the Duo master switch. The
+ * card itself stays reachable whenever either drawing owns the bar.
  */
 class SimCardTest {
 
@@ -41,26 +40,6 @@ class SimCardTest {
                 DuoSettings(enabled = false, iosMode = true),
                 iosAvailable = true
             )
-        )
-    }
-
-    @Test
-    fun `ios sim display follows the iOS drawing only`() {
-        assertTrue(
-            "iOS owning the bar enables the SIM display regardless of the Duo switch",
-            iosSimDisplayEnabled(DuoSettings(enabled = false, iosMode = true), iosAvailable = true)
-        )
-        assertTrue(
-            "the Duo master switch does not control the SIM display",
-            iosSimDisplayEnabled(DuoSettings(enabled = true, iosMode = true), iosAvailable = true)
-        )
-        assertFalse(
-            "an off iOS mode leaves the SIM display disabled",
-            iosSimDisplayEnabled(DuoSettings(enabled = true, iosMode = false), iosAvailable = true)
-        )
-        assertFalse(
-            "an unavailable iOS mode cannot own the bar, so the SIM display stays disabled",
-            iosSimDisplayEnabled(DuoSettings(enabled = true, iosMode = true), iosAvailable = false)
         )
     }
 

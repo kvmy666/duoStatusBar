@@ -30,6 +30,10 @@ internal object IosDiagFormat {
     private val READER_LABEL = setOf("stock", "api", "none")
     private val SURFACE_HIDES = setOf("proven", "failed", "stock", "none")
     private val SURFACE_STATES = setOf("ok", "pending", "failed", "unmeasured", "na")
+    /**
+     * Route tokens. This build only emits `v3`/`none`; `v2` is a parser alias so an old dump from the
+     * retired engine still parses (its verdict is degraded, never fabricated as `works`).
+     */
     private val ROUTES = setOf("v2", "v3", "none")
     private val DEVICES = setOf("works", "degraded", "broken", "unsupported", "no_evidence", "n/a")
     private val REGISTRY_OWNERS = setOf("hook", "host")

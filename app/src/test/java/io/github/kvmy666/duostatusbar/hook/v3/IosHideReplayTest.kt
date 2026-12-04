@@ -195,24 +195,6 @@ class IosHideReplayTest {
     }
 
     @Test
-    fun `the R30 beta off fixture keeps the legacy ios hide path exact`() {
-        val text = fixture("v3-beta-off-v2.txt")
-        val legacy = IosHideReplay.parse(text)
-        assertEquals(1, legacy.hides.size)
-        val hide = legacy.hides.single()
-        assertEquals("wifi", hide.piece)
-        assertEquals("home", hide.surface)
-        assertEquals("view", hide.route)
-        assertEquals("proven", hide.state)
-        assertTrue("the verdict stays v2", text.contains("route=v2"))
-
-        val v3 = IosV3ReplayParser.parse(text)
-        assertTrue("beta off emits no v3 hide", v3.hides.isEmpty())
-        assertTrue("beta off emits no v3 attach", v3.attaches.isEmpty())
-        assertV3Rules(v3)
-    }
-
-    @Test
     fun `hide cells from the evidence corpus stay inside the table`() {
         val rootPath = System.getenv("DUO_EVIDENCE_DIR")
         Assume.assumeTrue(

@@ -39,7 +39,7 @@ class ConsentResourcesTest {
         assertEquals("Automatic problem reports", context.getString(R.string.settings_auto_report))
         assertTrue(
             "the question must still say what is collected",
-            context.getString(R.string.consent_question).contains("diagnostic logs")
+            context.getString(R.string.consent_question).contains("logs")
         )
     }
 

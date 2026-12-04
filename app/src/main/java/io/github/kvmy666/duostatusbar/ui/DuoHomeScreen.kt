@@ -86,6 +86,9 @@ fun DuoHomeScreen() {
     ) {
         Spacer(Modifier.height(DuoSpace.xxl))
 
+        DuoTopLeftMenu()
+        Spacer(Modifier.height(DuoSpace.xs))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,

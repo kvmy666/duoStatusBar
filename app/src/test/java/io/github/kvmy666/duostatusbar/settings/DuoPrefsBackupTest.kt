@@ -114,6 +114,48 @@ class DuoPrefsBackupTest {
     }
 
     @Test
+    fun `an old backup with removed V2 keys restores and the keys are ignored`() {
+        val json = """
+            {"schema":"duo-settings/1","version":1,"exportedAt":1,"values":{
+              "enabled":true,
+              "ios_v3_beta":true,
+              "land_ios_v3_beta":true,
+              "ios_battery_offset":12,
+              "ios_battery_scale":130,
+              "land_ios_wifi_offset":-7,
+              "ios_cell_scale":140,
+              "sim_display":"dual",
+              "hide_extras":false
+            }}
+        """.trimIndent()
+
+        val result = DuoPrefs.restoreJson(context, json)
+
+        assertTrue("an old backup must never fail on removed keys", result.success)
+        assertNull(result.error)
+        assertTrue(DuoPrefs.read(context, DuoOrientation.PORTRAIT).enabled)
+        val store = context.getSharedPreferences("duo_settings", Context.MODE_PRIVATE)
+        val removed = listOf(
+            DuoPrefs.COL_IOS_BATTERY_OFFSET, DuoPrefs.COL_IOS_BATTERY_SCALE,
+            DuoPrefs.COL_IOS_WIFI_OFFSET, DuoPrefs.COL_IOS_WIFI_SCALE,
+            DuoPrefs.COL_IOS_CELL_OFFSET, DuoPrefs.COL_IOS_CELL_SCALE,
+            DuoPrefs.COL_SIM_DISPLAY, DuoPrefs.COL_HIDE_EXTRAS, DuoPrefs.COL_IOS_V3_BETA
+        )
+        for (key in removed) {
+            assertFalse("$key must not be restored", store.contains(key))
+            assertFalse(
+                "${DuoPrefs.LAND_PREFIX}$key must not be restored",
+                store.contains(DuoPrefs.LAND_PREFIX + key)
+            )
+        }
+        // A new backup never writes those keys back either.
+        val exported = DuoPrefs.backupJson(context)
+        for (key in removed) {
+            assertFalse("backup must not export $key", exported.contains("\"$key\""))
+        }
+    }
+
+    @Test
     fun `old physical sizes in a backup remain valid and are not reset`() {
         val json = """{"schema":"duo-settings/1","version":1,"exportedAt":1,"values":{"size_percent":200,"land_size_percent":50,"landscape_set":true}}"""
         val result = DuoPrefs.restoreJson(context, json)

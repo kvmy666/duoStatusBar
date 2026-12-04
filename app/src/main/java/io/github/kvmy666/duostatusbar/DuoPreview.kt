@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +41,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -58,9 +61,10 @@ import io.github.kvmy666.duostatusbar.hook.DuoCanvasView
 import io.github.kvmy666.duostatusbar.hook.DuoMapping
 import io.github.kvmy666.duostatusbar.hook.DuoPart
 import io.github.kvmy666.duostatusbar.hook.DuoVisual
+import io.github.kvmy666.duostatusbar.hook.RingGeometry
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
-import io.github.kvmy666.duostatusbar.ui.GlassSlider
 import io.github.kvmy666.duostatusbar.ui.GlassSwitch
+import io.github.kvmy666.duostatusbar.ui.LiquidGlassSlider
 import io.github.kvmy666.duostatusbar.ui.demoPhase
 import io.github.kvmy666.duostatusbar.ui.rivePreviewBudget
 import io.github.kvmy666.duostatusbar.ui.shouldUseRivePreview
@@ -221,11 +225,20 @@ private fun PreviewPane(
     if (!useRive) {
         // No native runtime, no surface, or no budget: draw the same element with the plain Canvas
         // renderer instead of composing a live TextureView (BUG-5/6). Never an empty box.
-        Box(modifier = modifier.alpha(if (active) 1f else 0f)) {
+        Box(
+            modifier = modifier.alpha(if (active) 1f else 0f).padding(8.dp),
+            contentAlignment = Alignment.Center
+        ) {
             CanvasPreview(
                 visual = visual,
                 rawRes = rawRes,
-                modifier = Modifier.fillMaxSize().padding(8.dp),
+                // The Rive path lays the 120:136 artboard with Fit.CONTAIN; keep the fallback on the
+                // same aspect so a wide slot cannot stretch the drawing over the title.
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(RingGeometry.ARTBOARD_SIZE / RingGeometry.ARTBOARD_HEIGHT)
+                    .clipToBounds()
+                    .testTag("duo-preview-canvas"),
                 active = active
             )
         }
@@ -831,7 +844,14 @@ private fun LabelledSlider(
 ) {
     Column {
         Text(text = label, style = MaterialTheme.typography.bodySmall)
-        GlassSlider(value = value, onValueChange = onChange, range = range, steps = steps, enabled = enabled)
+        LiquidGlassSlider(
+            value = value,
+            onValueChange = onChange,
+            range = range,
+            steps = steps,
+            enabled = enabled,
+            contentDescription = label
+        )
     }
 }
 

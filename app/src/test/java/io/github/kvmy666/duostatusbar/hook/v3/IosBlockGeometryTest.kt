@@ -6,7 +6,6 @@ import io.github.kvmy666.duostatusbar.hook.IosGeometry
 import io.github.kvmy666.duostatusbar.hook.IosIconKind
 import io.github.kvmy666.duostatusbar.hook.IosWifiSlot
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -205,32 +204,31 @@ class IosBlockGeometryTest {
     }
 
     @Test
-    fun `percentage inside reserves nothing`() {
-        val m = measure(percentInside = true)
-        assertNull(m.percentRect)
-        assertNull(m.percentText)
+    fun `percent inside and outside produce identical piece layout`() {
+        val on = measure(state(level = 80), percentInside = true)
+        val off = measure(state(level = 80), percentInside = false)
+        assertEquals(on.pieces.map { it.piece }, off.pieces.map { it.piece })
+        assertEquals(on.drawWidth, off.drawWidth)
+        assertEquals(on.drawHeight, off.drawHeight)
+        for (index in on.pieces.indices) {
+            val piece = on.pieces[index].piece
+            assertEquals("drawRect of $piece", on.pieces[index].drawRect, off.pieces[index].drawRect)
+            assertEquals("inkRect of $piece", on.pieces[index].inkRect, off.pieces[index].inkRect)
+        }
+        assertEquals(
+            setOf(IosV3Piece.CELL, IosV3Piece.WIFI, IosV3Piece.BATTERY),
+            on.pieces.map { it.piece }.toSet()
+        )
     }
 
     @Test
-    fun `percentage outside reserves a digit box left of the battery`() {
-        val m = measure(state(level = 80), percentInside = false)
-        assertEquals("80", m.percentText)
-        val rect = requireNotNull(m.percentRect)
-        val battery = m.pieces.first { it.piece == IosV3Piece.BATTERY }.inkRect
-        // Cap 0.5H and gap 0.25H (contract §Rendering).
-        assertEquals(0.5f * 40f, rect.height(), 0.01f)
-        assertEquals(0.25f * 40f, battery.left - rect.right, 0.01f)
-        assertTrue(rect.left >= 0f)
-    }
-
-    @Test
-    fun `outside percentage is vertically centred on the battery ink`() {
-        val m = measure(state(level = 80), inkPx = 40f, percentInside = false)
-        val rect = requireNotNull(m.percentRect)
-        val battery = m.pieces.first { it.piece == IosV3Piece.BATTERY }.inkRect
-        assertEquals(battery.centerY(), rect.centerY(), 0.01f)
-        assertEquals(0.25f * 40f, battery.left - rect.right, 0.01f)
-        assertTrue(rect.right <= battery.left)
+    fun `metrics expose no outside percentage box`() {
+        // OFF must draw no number at all: no percent rect/text survives on the measured block.
+        val fields = IosV3Metrics::class.java.declaredFields.map { it.name }
+        assertTrue(
+            "unexpected percentage fields: $fields",
+            fields.none { it == "percentRect" || it == "percentText" }
+        )
     }
 
     @Test
@@ -320,8 +318,7 @@ class IosBlockGeometryTest {
             listOf(IosV3Piece.CELL, IosV3Piece.WIFI, IosV3Piece.BATTERY),
             m.pieces.map { it.piece }
         )
-        val rects = m.pieces.flatMap { listOf(it.drawRect, it.inkRect) } +
-            listOfNotNull(m.percentRect)
+        val rects = m.pieces.flatMap { listOf(it.drawRect, it.inkRect) }
         for (rect in rects) {
             assertTrue("negative left: ${rect.left}", rect.left >= 0f)
             assertTrue("negative top: ${rect.top}", rect.top >= 0f)

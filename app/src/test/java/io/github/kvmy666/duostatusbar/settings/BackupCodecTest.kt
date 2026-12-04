@@ -152,6 +152,29 @@ class BackupCodecTest {
     }
 
     @Test
+    fun `sanitize drops every removed V2 key in both orientations`() {
+        val removed = listOf(
+            DuoPrefs.COL_IOS_BATTERY_OFFSET,
+            DuoPrefs.COL_IOS_BATTERY_SCALE,
+            DuoPrefs.COL_IOS_WIFI_OFFSET,
+            DuoPrefs.COL_IOS_WIFI_SCALE,
+            DuoPrefs.COL_IOS_CELL_OFFSET,
+            DuoPrefs.COL_IOS_CELL_SCALE,
+            DuoPrefs.COL_SIM_DISPLAY,
+            DuoPrefs.COL_HIDE_EXTRAS,
+            DuoPrefs.COL_IOS_V3_BETA
+        )
+        val input = LinkedHashMap<String, Any?>()
+        input[DuoPrefs.COL_ENABLED] = true
+        for (key in removed) {
+            input[key] = 1
+            input[DuoPrefs.LAND_PREFIX + key] = 1
+        }
+        val out = BackupCodec.sanitize(input)
+        assertEquals(setOf(DuoPrefs.COL_ENABLED), out.keys)
+    }
+
+    @Test
     fun `sanitize never exports the debug pull trace in either orientation`() {
         val input = mapOf<String, Any?>(
             DuoPrefs.COL_V3_PULL_TRACE to true,

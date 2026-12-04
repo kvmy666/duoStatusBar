@@ -9,9 +9,10 @@ import org.junit.Test
 
 /**
  * The pure hide matrix (design.md §3 A.2b:164-198, R30 hide routes). Every family x surface x piece
- * cell exists exactly once, an iOS airplane is always stock (brainstorm conflict 2), OxygenOS stays on
- * the frozen V2 path with beta off, the battery is held at 0x0, and the families whose decoded corpus
- * has the icon-container ignore list route Wi-Fi/mobile through `ignored_slots` with a `view` fallback.
+ * cell exists exactly once, an iOS airplane is always stock (brainstorm conflict 2), OxygenOS is measured
+ * on the same v3 routes as the other families (docs/test-cases.md:190 K-1), the battery is held at 0x0,
+ * and the families whose decoded corpus has the icon-container ignore list route Wi-Fi/mobile through
+ * `ignored_slots` with a `view` fallback.
  */
 class IosHideMatrixTest {
 
@@ -24,7 +25,7 @@ class IosHideMatrixTest {
 
     /** Families whose decoded corpus exposes the icon container's own ignore list. */
     private val ignoredFamilies =
-        listOf("coloros", "samsung", "hyperos", "vivo", "aosp", "flyme")
+        listOf("oxygenos", "coloros", "samsung", "hyperos", "vivo", "aosp", "flyme")
 
     /** Families with no corpus ignore list: the safe view route. */
     private val viewFamilies = listOf("honor", "motorola", "nothing")
@@ -59,20 +60,29 @@ class IosHideMatrixTest {
                 assertEquals("airplane expected on $family/$surface", expected, airplane.expected)
 
                 val battery = IosHideMatrix.expected(family, surface, "battery")!!
-                // OxygenOS is frozen on the v2 path while the beta is off, so even its battery is stock.
-                val expectedBattery = if (family == "oxygenos") "stock" else "hold"
-                assertEquals("battery route on $family/$surface", expectedBattery, battery.route)
+                assertEquals("battery route on $family/$surface", "hold", battery.route)
                 assertEquals("battery fallback on $family/$surface", "none", battery.fallback)
             }
         }
     }
 
     @Test
-    fun `oxygenos home keeps every piece stock because v2 is frozen`() {
-        for (piece in pieces) {
+    fun `oxygenos home uses the v3 routes measured on build 131`() {
+        val expectedRoutes = mapOf(
+            "wifi" to "ignored_slots",
+            "mobile" to "ignored_slots",
+            "data" to "view",
+            "battery" to "hold",
+            "airplane" to "stock"
+        )
+        for ((piece, route) in expectedRoutes) {
             val cell = IosHideMatrix.expected("oxygenos", "home", piece)!!
-            assertEquals("oxygenos/home/$piece", "stock", cell.route)
-            assertEquals("oxygenos/home/$piece", "stock", cell.expected)
+            assertEquals("oxygenos/home/$piece route", route, cell.route)
+            assertEquals(
+                "oxygenos/home/$piece expected",
+                if (piece == "airplane") "stock" else "hidden",
+                cell.expected
+            )
         }
     }
 

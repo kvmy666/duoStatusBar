@@ -142,8 +142,7 @@ class IosReplayCorpusTest {
                 family = family,
                 iosMode = iosMode,
                 hideOtherIcons = true,
-                hiddenStockIcons = "",
-                hideExtras = true
+                hiddenStockIcons = ""
             )
             when (family.trim().lowercase()) {
                 "oxygenos", "oneplus", "oxygen" -> {

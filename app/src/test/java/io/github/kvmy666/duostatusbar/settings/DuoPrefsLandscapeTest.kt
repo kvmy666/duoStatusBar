@@ -15,9 +15,9 @@ import org.robolectric.annotation.Config
  * R4 item 6: a landscape row saved before the appended iOS columns existed must not reset them.
  *
  * The measured settings file had `landscape_set=true` but no `land_ios_*` keys, while portrait held
- * the user's values. Reading the landscape row directly therefore saw iosMode=false and every scale
- * at 100, and the next landscape write persisted those defaults. Missing appended columns now fall
- * back to portrait; legacy columns keep their existing defaults.
+ * the user's values. Reading the landscape row directly therefore saw iosMode=false and the percent
+ * toggle at its default, and the next landscape write persisted those defaults. Missing appended
+ * columns now fall back to portrait; legacy columns keep their existing defaults.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -37,19 +37,13 @@ class DuoPrefsLandscapeTest {
         prefs().edit()
             .putBoolean("landscape_set", true)
             .putBoolean(DuoPrefs.COL_IOS_MODE, true)
-            .putInt(DuoPrefs.COL_IOS_BATTERY_SCALE, 130)
-            .putInt(DuoPrefs.COL_IOS_WIFI_SCALE, 120)
-            .putString(DuoPrefs.COL_SIM_DISPLAY, DuoPrefs.SIM_DISPLAY_DUAL)
-            .putBoolean(DuoPrefs.COL_HIDE_EXTRAS, false)
+            .putBoolean(DuoPrefs.COL_IOS_PERCENT_INSIDE, true)
             .commit()
 
         val read = DuoPrefs.read(context, DuoOrientation.LANDSCAPE)
 
         assertTrue("ios mode is an appended column and must follow portrait", read.iosMode)
-        assertEquals(130, read.iosBatteryScale)
-        assertEquals(120, read.iosWifiScale)
-        assertEquals(DuoPrefs.SIM_DISPLAY_DUAL, read.simDisplay)
-        assertFalse("a missing appended hide-extras column follows portrait", read.hideExtras)
+        assertTrue(read.iosPercentInside)
     }
 
     @Test
@@ -57,17 +51,15 @@ class DuoPrefsLandscapeTest {
         prefs().edit()
             .putBoolean("landscape_set", true)
             .putBoolean(DuoPrefs.COL_IOS_MODE, true)
-            .putInt(DuoPrefs.COL_IOS_BATTERY_SCALE, 130)
-            .putInt(DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_BATTERY_SCALE, 90)
+            .putBoolean(DuoPrefs.COL_IOS_PERCENT_INSIDE, true)
+            .putBoolean(DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_PERCENT_INSIDE, false)
             .putBoolean(DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_MODE, false)
-            .putBoolean(DuoPrefs.LAND_PREFIX + DuoPrefs.COL_HIDE_EXTRAS, false)
             .commit()
 
         val read = DuoPrefs.read(context, DuoOrientation.LANDSCAPE)
 
-        assertEquals(90, read.iosBatteryScale)
         assertEquals(false, read.iosMode)
-        assertFalse(read.hideExtras)
+        assertFalse(read.iosPercentInside)
     }
 
     @Test

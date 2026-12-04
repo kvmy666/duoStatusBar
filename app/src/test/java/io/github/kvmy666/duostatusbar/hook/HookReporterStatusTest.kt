@@ -255,8 +255,8 @@ class HookReporterStatusTest {
         assertTrue("hookCode must stay last: $line", line.endsWith(" · hookCode=${BuildConfig.VERSION_CODE}"))
     }
 
-    // R31: the helper is the only place the active+beta gate lives; a beta-off runtime reports nothing,
-    // even when a stale active flag was left behind by a beta-off settings apply.
+    // R33: v3 is the only engine, so the helper gates on `active` only; the retired beta flag no
+    // longer suppresses an active runtime's shared-shade fact.
     @Test
     fun `the compact shared flag follows the active runtime`() {
         IosV3Status.reset()
@@ -271,10 +271,10 @@ class HookReporterStatusTest {
         IosV3Status.sharedShadeQs = false
         assertEquals("active and not shared must report false", false, compactSharedShadeFlag())
 
-        // Beta was turned off after the settings apply, but the active flag is stale.
+        // The beta flag is irrelevant now: an active v3 runtime still reports its fact.
         IosV3Status.sharedShadeQs = true
         IosV3Status.active = true
         IosV3Status.beta = false
-        assertNull("stale active + beta off must report no flag", compactSharedShadeFlag())
+        assertEquals("active is enough without beta", true, compactSharedShadeFlag())
     }
 }

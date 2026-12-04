@@ -347,7 +347,7 @@ class IosV3RealShapeTest {
                     IosV3Surface.SHADE, IosV3Surface.QS -> window
                 }
             },
-            settings = { ModuleSettings.DEFAULT.copy(iosMode = true, iosV3Beta = true) },
+            settings = { ModuleSettings.DEFAULT.copy(iosMode = true) },
             beta = { true },
             clockId = 0
         )
@@ -410,7 +410,7 @@ class IosV3RealShapeTest {
                     IosV3Surface.SHADE, IosV3Surface.QS -> window
                 }
             },
-            settings = { ModuleSettings.DEFAULT.copy(iosMode = true, iosV3Beta = true) },
+            settings = { ModuleSettings.DEFAULT.copy(iosMode = true) },
             beta = { true },
             clockId = 0
         )

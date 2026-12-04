@@ -11,25 +11,24 @@ internal data class IosV3Capability(
 )
 
 /**
- * The v3 capability table (`.pm/out-r28/attach-points.md` §10 "MasterKey"; `.pm/R28-report.md` "Bottom
- * line"). Every family is `false` in this lane: OxygenOS stays on the frozen v2 image until pixel parity,
- * AOSP 17 still needs the emulator proof, and the rest have no lane proof yet. The table is data; the
- * optional [enabled] override is the only way to turn a family on, and it does not introduce a vendor
- * gate anywhere else.
+ * The v3 capability table. v3 is the only iOS engine now, so every family is served by it: OxygenOS is
+ * the owner-verified build-131 image, the others run the same engine with `unverified` evidence (no
+ * vendor gate anywhere else — the table is data only). The optional [enabled] override is retained for
+ * tests; production calls pass `true`.
  */
 internal object IosV3Capabilities {
 
     val TABLE: List<IosV3Capability> = listOf(
-        IosV3Capability("oxygenos", false, "v2 frozen until image parity"),
-        IosV3Capability("coloros", false, "no lane proof"),
-        IosV3Capability("samsung", false, "no lane proof"),
-        IosV3Capability("hyperos", false, "no lane proof"),
-        IosV3Capability("vivo", false, "no lane proof"),
-        IosV3Capability("honor", false, "no lane proof"),
-        IosV3Capability("motorola", false, "no lane proof"),
-        IosV3Capability("nothing", false, "no lane proof"),
-        IosV3Capability("aosp", false, "A17 emulator proof pending"),
-        IosV3Capability("lineage", false, "no lane proof")
+        IosV3Capability("oxygenos", true, "owner-verified build 131"),
+        IosV3Capability("coloros", true, "v3 only; unverified"),
+        IosV3Capability("samsung", true, "v3 only; unverified"),
+        IosV3Capability("hyperos", true, "v3 only; unverified"),
+        IosV3Capability("vivo", true, "v3 only; unverified"),
+        IosV3Capability("honor", true, "v3 only; unverified"),
+        IosV3Capability("motorola", true, "v3 only; unverified"),
+        IosV3Capability("nothing", true, "v3 only; unverified"),
+        IosV3Capability("aosp", true, "v3 only; unverified"),
+        IosV3Capability("lineage", true, "v3 only; unverified")
     )
 
     private val byFamily: Map<String, IosV3Capability> = TABLE.associateBy { it.family }
@@ -56,10 +55,8 @@ internal object IosV3Capabilities {
     }
 
     /**
-     * Table value unless an explicit override is supplied. The override is the owner's beta opt-in and
-     * therefore wins for any non-blank normalized family, including one with no table row (the beta is
-     * enabled on any family). Only a `null` override consults the table, and an unknown family without
-     * an override stays disabled because there is no row to turn on.
+     * Table value unless an explicit override is supplied. The override wins for any non-blank
+     * normalized family, including one with no table row. Only a `null` override consults the table.
      */
     fun enabled(family: String, override: Boolean? = null): Boolean {
         val normalized = normalize(family)

@@ -24,14 +24,10 @@ internal data class IosHideCell(
 /**
  * The family x surface x piece table behind the hide replay (design.md §3 A.2b).
  *
- * OxygenOS stays on the frozen V2 path with beta off, so every piece is `stock` there. The battery is
- * held at 0x0 (VISIBLE, never GONE) on every family; the data label is a leaf view; Wi-Fi and mobile use
- * the icon container's own ignore list on the families whose decoded corpus has one and falls back
- * to the view route otherwise.
- * Honor/Motorola/Nothing keep the view route. A bare `BlockableLinearLayout` (vivo) and an undecoded One
- * UI 9 tree are not promoted: the view/Compose route stays and the cell is `unverified`. An iOS airplane
- * is always the system's own icon, on every family and surface. Keyguard, shade and QS remain
- * `unverified` everywhere because no report covers them yet.
+ * v3 is the only iOS engine now, so OxygenOS is measured on the same routes as the other families: on
+ * home its Wi-Fi/mobile go through the icon container's ignore list, the battery is held at 0x0, the data
+ * label is a view, and airplane stays the system's own icon. Keyguard, shade and QS remain `unverified`
+ * everywhere because no report covers them yet.
  *
  * Corpus paths below are relative to the read-only `vendor-sysui/` evidence tree, never absolute.
  */
@@ -47,7 +43,7 @@ internal object IosHideMatrix {
 
     /** Families whose decoded corpus exposes the icon container ignore list for Wi-Fi/mobile. */
     private val IGNORED_SLOT_FAMILIES = setOf(
-        "coloros", "samsung", "hyperos", "vivo", "aosp", "flyme"
+        "oxygenos", "coloros", "samsung", "hyperos", "vivo", "aosp", "flyme"
     )
 
     private val corpus = mapOf(
@@ -116,8 +112,8 @@ internal object IosHideMatrix {
         }
 
     private fun routeOf(family: String, piece: String): String = when {
-        // OxygenOS is frozen on the v2 path while the v3 beta is off: every piece stays stock.
-        family == "oxygenos" || piece == "airplane" -> "stock"
+        // An iOS airplane is always the system's own icon, on every family and surface.
+        piece == "airplane" -> "stock"
         piece == "battery" -> "hold"
         piece == "data" -> "view"
         family in IGNORED_SLOT_FAMILIES -> "ignored_slots"
@@ -127,7 +123,7 @@ internal object IosHideMatrix {
     private fun reasonOf(family: String, surface: String): String {
         val path = corpus.getValue(family)
         val detail = when (family) {
-            "oxygenos" -> "v2 freeze (beta off)"
+            "oxygenos" -> "Set/ArrayList mIgnoredSlots + plural add/remove (build 131 measured)"
             "coloros" -> "Set/ArrayList mIgnoredSlots + plural add/remove"
             "samsung" -> "ArrayList mIgnoredSlots + add/remove (One UI 9 not decoded)"
             "hyperos" -> "setIgnoredSlots/Set mIgnoredSlots"

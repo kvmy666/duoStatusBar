@@ -32,6 +32,13 @@ internal object IosGeometry {
 
     const val UNIT_HEIGHT = 100f
 
+    /**
+     * Design unit: the runtime's unit is `screenWidthPx * UNIT_PER_SCREEN_WIDTH / 100` px per design
+     * unit (the battery body target is 44.4 px at a 1272 px screen). The legacy V2 layout owned this
+     * constant; it lives here now so `settings.IosV3Migration` does not depend on the removed engine.
+     */
+    const val UNIT_PER_SCREEN_WIDTH = 0.03489f
+
     /** Battery: solid rounded body, no outline, half-capsule nub, clipped level fill. Artboard `Ios`. */
     object Battery {
         // R9-design.md §Final geometry: body 189.3 x 100, circular radius 28.6.
@@ -327,7 +334,7 @@ internal object IosGeometry {
      * Reference strip composition: cell, Wi-Fi, battery at the measured gaps.
      *
      * The two consumers are separate. The Wi-Fi gaps ([CELL_WIFI_GAP], [WIFI_BATTERY_GAP]) drive the
-     * in-app `IosPreview` composition, which uses only those two constants. The label gaps
+     * v3 live preview composition, which uses only those two constants. The label gaps
      * ([CELL_LABEL_GAP], [LABEL_BATTERY_GAP]) drive the R5B 5G evidence strip
      * ([labelBatteryX], [LABEL_BATTERY_X_5G], [LABEL_WIDTH_5G], used by `IosR5LabelStripTest`). The
      * runtime does **not** use [Strip] at all: it gives each glyph its stock icon slot.

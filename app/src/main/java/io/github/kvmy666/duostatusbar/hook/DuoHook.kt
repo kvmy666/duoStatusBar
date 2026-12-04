@@ -26,7 +26,6 @@ import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.Breadcrumb
 import io.github.kvmy666.duostatusbar.hook.events.flashlightStateFromDispatch
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
-import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
 import io.github.kvmy666.duostatusbar.hook.rom.OplusMarker
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.rom.RomDetection
@@ -41,7 +40,6 @@ import io.github.kvmy666.duostatusbar.hook.v3.IosV3BirthWatcher
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Capabilities
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3CrashGuard
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3HeaderLocator
-import io.github.kvmy666.duostatusbar.hook.v3.IosV3LayoutPass
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
@@ -218,13 +216,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private var app: Context? = null
     private var host: DuoIconHost? = null
 
-    /**
-     * R7 P4: how iOS mode is delivered right now. [IosRoute.V2] is the system-native resource engine
-     * + battery hook; [IosRoute.NONE] is iOS off or an unsupported family (the stock bar is kept).
-     */
-    @Volatile
-    private var iosRoute: IosRoute = IosRoute.NONE
-
     /** R3 A6: the same bound for the plain-Duo extra bars, which had no throttle at all. */
     private var lastDuoExtraAttachAt = 0L
 
@@ -366,10 +357,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 IosAvailability.routeFailed = false
             }
             // C11: a live iOS owner counts as an element for the unreachable keep decision, so an
-            // outage cannot silently release the resource map/battery.
-            val iosLive = IosIconOrder.isActive ||
-                IosResourceEngine.isActive || IosBatteryV2.isActive ||
-                IosMobileTypePlacement.isActive
+            // outage cannot silently release the element.
+            val iosLive = IosV3Status.active ||
+                ModeKeyController.current() == Mode.IOS
             if (snapshot == null && !snap.authoritative) {
                 // Fail off: an unreachable settings provider must not leave the trace recording.
                 PullTrace.enabled = false
@@ -382,43 +372,26 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 reporter.report(ctx, stage, null, features.owner)
                 return@guard
             }
-            // R29: iOS mode + the persisted beta opt-in replaces V2 with the v3 engine on any known
-            // family. Every live settings change (a drag included) takes this branch without restarting
-            // the key or the engines. With the beta off this block is skipped and the V2 path below is
-            // byte-identical.
+            // R33: iOS mode always means the v3 engine. There is no beta opt-in and no V2 fallback:
+            // every live settings change (a drag included) takes this branch without restarting the key
+            // or the engines. A tripped crash guard keeps the stock bar instead of starting V2.
             val iosSettings = snapshot ?: ModuleSettings.DEFAULT
             val next = featureSetFor(snapshot, override, iosReady(iosSettings), false)
-            // R31b fix 4: decide once per process (and re-decide only when the beta flips).
-            // A tripped guard keeps the persisted beta setting but routes this process to the V2 path
-            // below, so the owner still sees a working iOS V2 bar instead of a blank one.
-            val wantsV3 = next.iosRuntime && iosSettings.iosV3Beta
-            // R31b correction: track the beta flag, never the settings revision (DuoPrefs bumps the
-            // revision on every save, so an unrelated change could clear a trip). The guard is called
-            // even when beta is off so an off->on toggle is observable and clears the guard.
-            val guardDecision = beginV3Guard(ctx, iosSettings.iosV3Beta)
-            val v3Allowed = !wantsV3 || guardDecision == Decision.Enabled
-            // R31: the pull trace is only meaningful with the v3 beta; keep it out of the lane-A
-            // runtime branch below so a beta-off apply always turns it off. A tripped guard also turns
-            // it off, because this process is not running v3.
-            PullTrace.enabled = iosSettings.iosV3Beta && iosSettings.v3PullTrace && v3Allowed
+            val v3Wanted = next.iosRuntime
+            // Track the constant engine identity, never the settings revision: DuoPrefs bumps the
+            // revision on every save, so an unrelated change could clear a trip. The guard is always
+            // called with `true` because v3 is now the only iOS path.
+            val guardDecision = beginV3Guard(ctx, true)
+            val v3Allowed = guardDecision == Decision.Enabled
+            PullTrace.enabled = iosSettings.v3PullTrace && v3Allowed
             v3Settings = iosSettings
-            IosV3Status.beta = iosSettings.iosV3Beta && v3Allowed
-            if (wantsV3 && v3Allowed) {
-                // R29: a stale structural hide from an earlier V2/partial state must not block the v3
-                // visible-only finder before the runtime's first attach pass (the runtime starts inside
-                // the key enter below, and that start already attaches).
-                runCatching { IosStructuralBattery.restore() }
+            IosV3Status.beta = v3Allowed
+            if (v3Wanted && v3Allowed) {
                 commitFeatures(stage, snapshot, override, next, snap.revision)
-                logOnce.once("settings-ios-v3-on") { L.i("settings apply: iOS v3 beta on") }
-                // Mutual exclusivity: no V2 owner may survive beside the v3 block. A live drag that
-                // reaches this branch before V2 was ever live must not re-run the teardown and clobber
-                // the recorded route on every tick.
-                if (tearDownV2ForV3(iosLive, iosRoute)) {
-                    stopIosV2Owners()
-                    iosRoute = IosRoute.NONE
-                    IosRouteDiagnostics.update(iosRoute, rom.id)
-                }
+                logOnce.once("settings-ios-v3-on") { L.i("settings apply: iOS v3 on") }
                 IosAvailability.routeFailed = false
+                // Mutual exclusivity (rule 7, A6): no Duo host, monitor, hook or listener survives.
+                stopDuoRuntime()
                 installHooksOnce()
                 if (ModeKeyController.current() != Mode.IOS) {
                     // R31d fix 1 review: install before the key starts the runtime so the very first
@@ -433,8 +406,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         deferV3StartForDuoSwitch = false
                     }
                     if (!proof.built) {
-                        // Honest refusal: no block exists, so nothing may claim IOS. The persisted beta
-                        // setting stays; only the live owner is stopped and reported as such.
+                        // Honest refusal: no block exists, so nothing may claim IOS. Only the live
+                        // owner is stopped and reported as such.
                         v3 = null
                         IosV3Status.active = false
                         logOnce.once("settings-ios-v3-refused") {
@@ -460,71 +433,25 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 return@guard
             }
 
-            // R31b fix 4: the guard refused this process. The guard's `begin` already logged the trip;
-            // this is the one settings-apply line that names the fallback, and it is skipped entirely
-            // for a beta-off apply (wantsV3 is false) so the frozen dump is unchanged.
-            if (wantsV3 && !v3Allowed) {
+            if (v3Wanted) {
+                // The guard refused this process. Keep the stock bar (owner NONE) and report; never
+                // start V2 and never start Duo for a refused iOS request.
                 logOnce.once("settings-ios-v3-guard") {
                     val line = runCatching { v3CrashGuard(ctx).statusLine() }.getOrNull()
                         ?: "v3 guard: tripped reason=unknown"
-                    L.w("settings apply: iOS v3 disabled by guard - using V2 ($line)")
+                    L.w("settings apply: iOS v3 disabled by guard - stock bar kept ($line)")
                 }
-            }
-
-            // Leaving the beta (or iOS mode itself) while the key still reports IOS stops the v3 runtime
-            // and restores the legacy Duo wrapper before the existing V2/Duo/OFF path below.
-            if (ModeKeyController.current() == Mode.IOS) leaveV3()
-
-            if (next.iosRuntime) {
-                commitFeatures(stage, snapshot, override, next, snap.revision)
-                logOnce.once("settings-ios-on") {
-                    L.i("settings apply: iOS mode on - Duo element suppressed")
-                }
-                // Mutual exclusivity (rule 7, A6): no Duo host, monitor, hook or listener survives.
-                stopDuoRuntime()
-                installHooksOnce()
-                val iosSettings = snapshot ?: ModuleSettings.DEFAULT
-                val previousRoute = iosRoute
-                iosRoute = resolveIosRoute(next)
-                reportIosCapability(ctx, iosSettings.revision)
-                if (iosRoute == IosRoute.V2) {
-                    if (activateIosV2(ctx, iosSettings, synchronous = previousRoute != IosRoute.V2)) {
-                        IosBatteryV2.refresh()
-                        applyDuoRegistrations()
-                        settingsRereadAttempt = 0
-                        reportIosCapability(ctx, iosSettings.revision)
-                        reporter.report(ctx, stage, iosSettings, features.owner)
-                        return@guard
-                    }
-                    // Activation left no live map. Name the missing piece, record the failure, then
-                    // fall back to Duo: an unavailable route must never leave the bar ownerless.
-                    logIosV2Unavailable(next)
-                    stopIosV2Owners()
-                    iosRoute = IosRoute.NONE
-                    IosAvailability.routeFailed = true
-                    IosRouteDiagnostics.update(iosRoute, rom.id)
-                    applyDuoRegistrations()
-                    settingsRereadAttempt = 0
-                    reportIosCapability(ctx, iosSettings.revision)
-                    reporter.report(ctx, stage, iosSettings, features.owner)
-                    // Recompute with effective=false -> Duo and attach the host on this same apply.
-                    enable(ctx, attempt = 0)
-                    return@guard
-                }
-                // iOS on but v2 cannot take the bar (uncovered family or missing hook): release any
-                // stale v2 owner, record the failure and fall back to Duo rather than nothing.
-                logIosV2Unavailable(next)
-                stopIosV2Owners()
-                iosRoute = IosRoute.NONE
-                IosAvailability.routeFailed = true
-                IosRouteDiagnostics.update(iosRoute, rom.id)
-                applyDuoRegistrations()
-                settingsRereadAttempt = 0
+                if (ModeKeyController.current() == Mode.IOS) leaveV3()
+                v3 = null
+                IosV3Status.active = false
+                commitFeatures(stage, snapshot, override, next.stopped(), snap.revision)
                 reportIosCapability(ctx, iosSettings.revision)
                 reporter.report(ctx, stage, iosSettings, features.owner)
-                enable(ctx, attempt = 0)
                 return@guard
             }
+
+            // iOS off: stop the v3 runtime if the key still reports IOS, then run the Duo/OFF path.
+            if (ModeKeyController.current() == Mode.IOS) leaveV3()
             // C11: decide the action before touching the live iOS attachment. An unreachable provider
             // reads as DEFAULT (owner NONE), and the old order tore iOS down for that - exactly the
             // "unreachable looks like off" regression.
@@ -803,8 +730,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 stop = { stopDuoRuntime(features.stopped()) },
                 proof = { host == null && monitor == null && !features.duoRuntime }
             )
-            // R29: the production iOS factory is registered, inert at install. It constructs the v3
-            // runtime only when the key actually enters IOS (iOS mode + the beta opt-in).
+            // R33: the production iOS factory is registered, inert at install. It constructs the v3
+            // runtime only when the key actually enters IOS (iOS mode is always the v3 engine).
             ModeKeyController.register(Mode.IOS, ModeFactory { reg ->
                 val ctx = app ?: throw IllegalStateException("v3:no_context")
                 val runtime = IosV3Runtime(
@@ -815,7 +742,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     family = { rom.id },
                     rootFor = { s -> v3Root(s) },
                     settings = { v3Settings },
-                    beta = { v3Settings?.iosV3Beta == true },
+                    // The proof line keeps its `beta=` field for the owner-verified dump shape. v3 is
+                    // the only engine, so it is always on.
+                    beta = { true },
                     clockId = runCatching {
                         RomResources.id(ctx, rom, rom.clockId)
                     }.getOrDefault(0),
@@ -837,25 +766,16 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 noteLoadStamp(loadContext)
             }
             L.i("=== Duo Status Bar ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}) ===")
-            Breadcrumb.step("install:ios-engine")
-            IosResourceEngine.install(lp.classLoader)
-            // R17C: the reload owner is a new diagnostics source; it stays empty for every family
-            // except Samsung, so the OxygenOS output is byte-identical.
-            runCatching {
-                IosStatusIconRefresh.install()
-                IosStatusIconRefresh.bindRoots {
-                    listOfNotNull(statusBarRoot, shadeRoot, shadeHeader, keyguardRoot)
-                }
-            }.onFailure { IosV2Log.failureOnce("duohook.refresh.install", it) }
-            Breadcrumb.step("install:ios-engine-ok")
-            Breadcrumb.step("install:battery")
+            // R33: the V2 resource engine, battery owner, placement binder, order/refresh owners and
+            // their diagnostics sources are gone. v3 installs what it needs when the key enters IOS.
+            Breadcrumb.step("install:ios-engine-skip")
             // R17D: the host classloader is the only place the Oplus SystemUI classes are visible before
             // a context exists. Resolving the marker here makes a realme/OPPO ColorOS SystemUI select
-            // the marker adapter *before* the family-gated iOS battery install, so the iOS route sees the
-            // same family the rest of install uses. The same record is handed to [RomResolver] so every
-            // later context read (hook start, icon host, Diag, iOS report) merges it instead of
-            // contradicting it. OxygenOS ignores markers (its adapter stays byte-identical), and the
-            // existing no-context UNKNOWN fallback above still covers a loader that resolves nothing.
+            // the marker adapter before the rest of install uses the family. The same record is handed
+            // to [RomResolver] so every later context read (hook start, icon host, Diag, iOS report)
+            // merges it instead of contradicting it. OxygenOS ignores markers (its adapter stays
+            // byte-identical), and the existing no-context UNKNOWN fallback above still covers a loader
+            // that resolves nothing.
             val installMarkers = RomMarkers.of(
                 oplusMarker = OplusMarker.detectInClassLoader(lp.classLoader)
             )
@@ -868,25 +788,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 Build.VERSION.SDK_INT,
                 installMarkers
             )
-            // R4: the battery owner and the Oplus placement binder are per-family pieces. A skipped
-            // family logs one `unsupported` line (never on OxygenOS, whose log is frozen) and keeps
-            // the stock piece; the resource engine stays process-wide as before.
-            if (CapabilityTable.legacyGate(rom.id, "battery")) {
-                IosBatteryV2.install(lp.classLoader, rom.id)
-                Breadcrumb.step("install:ios-battery-ok")
-            } else {
-                logIosPieceUnsupported("battery")
-                Breadcrumb.step("install:ios-battery-skip")
-            }
-            if (CapabilityTable.legacyGate(rom.id, "type")) {
-                IosMobileTypePlacement.install(lp.classLoader)
-                Breadcrumb.step("install:ios-placement-ok")
-            } else {
-                logIosPieceUnsupported("placement")
-                Breadcrumb.step("install:ios-placement-skip")
-            }
-            IosDiagnostics.register(IosRouteDiagnostics)
-            Breadcrumb.step("install:ios-diag-ok")
+            Breadcrumb.step("install:family")
             // The window hook goes in *now*, not from Application.onCreate. On HyperOS 16 and One UI the
             // Application is created before LSPosed injects the module, so an Application.onCreate hook
             // fires too late (or never) and the status-bar window - already added - was never seen. The
@@ -910,10 +812,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             bootstrap()
             L.i("install step: bootstrap")
             Breadcrumb.step("install:done")
-            // R6/D13/D14: now that the process-wide engine/battery hooks have had their one install
-            // attempt, record whether iOS is deliverable on this family. `start()` may already have set
-            // it (it runs above when the Application exists); recomputing here covers the late case.
-            IosAvailability.supported = iosDeliverable()
+            // R33: iOS is deliverable on every known family through v3; keep the shared availability
+            // seam supported so the owner decision can never fall back to Duo for an iOS request.
+            IosAvailability.supported = true
             AppContextResolver.resolveAppContext()?.let { reportIosCapability(it) }
             Breadcrumb.step("ios:capability")
             L.i("install step: done")
@@ -1082,29 +983,13 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         null
     }
 
-    // ----------------------------------------------------------------------------- v2 routing
+    // ----------------------------------------------------------------------------- iOS readiness
 
     /**
-     * R6/D13/D14: whether the family and both process-wide hooks make the v2 route deliverable.
-     *
-     * Uses the family's own battery owner ([IosBatteryV2.installedFor]); a foreign hook never counts.
+     * R33: "iOS is available now" for the owner decision. The v3 engine is the only iOS route, so an
+     * explicit iOS request is enough; the runtime itself refuses an unknown/blank family.
      */
-    private fun iosDeliverable(): Boolean =
-        CapabilityTable.legacyGate(rom.id, "engine") &&
-            IosResourceEngine.installed &&
-            IosBatteryV2.installedFor(rom.id)
-
-    /**
-     * R29: "iOS is available now" for the owner decision.
-     *
-     * [IosAvailability] only knows the legacy V2 engine/battery seams, which an AOSP 17 tree does not
-     * have. The v3 beta has its own capability gate (a known family plus the persisted opt-in); it must
-     * not be blocked here by a V2 seam the v3 path never uses, or the v3 branch below is unreachable.
-     */
-    private fun iosReady(settings: ModuleSettings?): Boolean =
-        IosAvailability.effective() ||
-            (settings != null && settings.iosMode && settings.iosV3Beta &&
-                IosV3Capabilities.enabled(rom.id, override = true))
+    private fun iosReady(settings: ModuleSettings?): Boolean = settings?.iosMode == true
 
     /**
      * Writes the live capability report with the real feature owner and route.
@@ -1118,7 +1003,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         featureSet: FeatureSet = features
     ) {
         val rev = revision ?: DuoSettingsClient.lastRead()?.revision ?: -1L
-        IosCapabilityReporter.report(ctx, featureSet, rom.id, iosRoute, rev)
+        IosCapabilityReporter.report(ctx, featureSet, rom.id, rev)
     }
 
     /**
@@ -1190,7 +1075,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         } catch (_: Throwable) {
             // R31b fix 4: a caught throw in the v3 attach path is counted by the crash guard. A
             // single failure is tolerated; once the guard says stop, drop the runtime so the next
-            // settings apply takes the V2 path instead of repeating the crash.
+            // settings apply re-evaluates the guard and keeps the stock bar instead of repeating the
+            // crash.
             val ctx = app
             if (ctx != null) {
                 val stillAllowed = runCatching {
@@ -1201,7 +1087,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     v3 = null
                     IosV3Status.active = false
                     logOnce.once("v3-guard-attach-stop") {
-                        L.w("v3 guard: attach failure stopped the v3 runtime - V2 takes over next apply")
+                        L.w("v3 guard: attach failure stopped the v3 runtime - stock bar kept next apply")
                     }
                 }
             }
@@ -1212,7 +1098,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
 
     /**
      * R29: stops the v3 runtime and restores the legacy Duo ownership wrapper before the existing
-     * V2/Duo/OFF branch runs. Called only when the beta path is left while the key still reports IOS.
+     * Duo/OFF branch runs. Called only when iOS mode is left while the key still reports IOS.
      */
     private fun leaveV3() {
         ModeKeyController.enter(Mode.OFF)
@@ -1225,229 +1111,16 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     }
 
     /**
-     * The one route decision per settings apply (R7 P4). Pure [iosRoute] plus the process-wide hook
-     * flags; the diagnostics line is refreshed from here so a dump always names the live route.
-     */
-    private fun resolveIosRoute(next: FeatureSet): IosRoute {
-        val route = io.github.kvmy666.duostatusbar.hook.iosRoute(
-            next.iosRuntime,
-            rom.id,
-            IosResourceEngine.installed,
-            // R4: the family's own battery owner, never "any battery class was hooked".
-            IosBatteryV2.installedFor(rom.id)
-        )
-        IosRouteDiagnostics.update(route, rom.id)
-        return route
-    }
-
-    /**
-     * Starts the system-native path: the resource map, the battery owner and the OxygenOS placement.
-     *
-     * Requires [iosRoute] to already be [IosRoute.V2] (set by [resolveIosRoute]); anything thrown
-     * deactivates and returns false so the caller can fall back to the host with stock restored.
-     */
-    private fun activateIosV2(ctx: Context, settings: ModuleSettings, synchronous: Boolean): Boolean {
-        if (iosRoute != IosRoute.V2) return false
-        return try {
-            IosResourceEngine.primeTint(ctx, liveStatusBarRoot() ?: statusBarRoot)
-            val engineReady = IosResourceEngine.activate(ctx, rom, settings, synchronous) {
-                IosStatusIconRefresh.request(rom.id)
-            }
-            if (!engineReady) {
-                // R7 P5: no map (async without a previous snapshot, or an empty build) means the caller
-                // must keep the HOST owner; cancel any scheduled build and touch no view.
-                stopIosV2Owners()
-                return false
-            }
-            // R9: the live layout owns the per-icon scale; publish the snapshot before any owner
-            // installs/reapplies so a bind and a slider tick use the same numbers.
-            // R11: the host clock is the one size owner; configure it before the first slot apply
-            // so a bind and a slider tick already read the same cap.
-            IosSlotLayout.configure(RomResources.id(ctx, rom, rom.clockId), rom.systemUiPackage)
-            IosSlotLayout.activate(settings)
-            IosBatteryV2.activate(
-                ctx,
-                rom,
-                settings.iosPercentInside,
-                IosMapping.FALLBACK_LOW_THRESHOLD,
-                settings
-            )
-            IosMobileTypePlacement.activate(
-                if (CapabilityTable.legacyGate(rom.id, "type")) rom.id else null,
-                rom.systemUiPackage
-            )
-            // R8 owners are installed only on the iOS path; a Duo user pays nothing for them. The boot
-            // activate is synchronous (before first inflation), so these hooks are in place before the
-            // first bind; a late V2 switch installs them here and the next bind reconciles.
-            // R4: the stacked-SIM and hide-extras binder hooks are measured Oplus classes only, so they
-            // are installed only on a family that owns them (never on Samsung).
-            val stackedSupported = CapabilityTable.legacyGate(rom.id, "stacked")
-            val extrasSupported = CapabilityTable.legacyGate(rom.id, "extras")
-            if (stackedSupported) IosStackedSim.install(lp.classLoader)
-            if (extrasSupported) IosExtras.install(lp.classLoader, rom.systemUiPackage)
-            // R8: the order path is enabled only on OxygenOS, where the swap is measured. Samsung
-            // exposes the same class names but the permutation is UNVERIFIED there; enabling it could
-            // desynchronise slot/view indices, so every other family keeps stock order (restore is a
-            // no-op when inactive).
-            if (CapabilityTable.legacyGate(rom.id, "order")) {
-                // Repeat the idempotent install in case a previous teardown released the hooks.
-                IosIconOrder.install(lp.classLoader)
-                IosIconOrder.activate()
-            } else {
-                IosIconOrder.restore()
-            }
-            // R4: activate only when the family owns the piece and (for stacked) the binder installed.
-            if (stackedSupported && IosStackedSim.installed) {
-                // A repeat apply must not reset the swap counter, so a live owner takes the settings path.
-                if (IosStackedSim.isActive) {
-                    IosStackedSim.applySettings(settings)
-                } else {
-                    IosStackedSim.activate(ctx, settings)
-                }
-            } else {
-                IosStackedSim.deactivate()
-                if (!stackedSupported) logIosPieceUnsupported("stacked")
-            }
-            if (extrasSupported) {
-                IosExtras.apply(settings.hideExtras)
-            } else {
-                IosExtras.deactivate()
-                logIosPieceUnsupported("extras")
-            }
-            IosDiagnostics.register(IosR8Report)
-            iosRoute = IosRoute.V2
-            // R17C: the first reload pass after the owners are in place; coalesced with the
-            // onPublished request from a synchronous engine build.
-            runCatching { IosStatusIconRefresh.request(rom.id) }
-                .onFailure { IosV2Log.failureOnce("duohook.refresh.activate", it) }
-            // R30 fix 7: a fresh non-Samsung activation (the route was not already V2, e.g. beta off
-            // after v3 stopped) publishes the map but never reloads the leaves bound before it. Repaint
-            // them once; a settings tick and Samsung keep their existing cadence.
-            if (shouldRequestActivation(rom.id, synchronous)) {
-                runCatching { IosStatusIconRefresh.requestActivation(rom.id) }
-                    .onFailure { IosV2Log.failureOnce("duohook.refresh.activation", it) }
-            }
-            Breadcrumb.step("ios:v2-active")
-            // R6/D13/D14: a successful activation clears any earlier route refusal.
-            IosAvailability.routeFailed = false
-            IosRouteDiagnostics.update(iosRoute, rom.id)
-            logOnce.once("ios-v2-active") { L.i("iOS v2 active: family=${rom.id}") }
-            true
-        } catch (t: Throwable) {
-            L.w("iOS v2 activate failed: ${t.javaClass.simpleName}")
-            deactivateIosV2()
-            false
-        }
-    }
-
-    /**
-     * Stops the v2 owners and restores the stock drawables, without touching the route. The caller
-     * decides the route.
-     */
-    private fun stopIosV2Owners() {
-        // R17C: the deactivation is the stock-restore pass; remember whether the engine was live so a
-        // reload runs only for a bar that actually had v2 drawables installed.
-        val engineWasLive = IosResourceEngine.isActive
-        // R9: put every stock LayoutParams/clip flag/scale type back before the drawables are restored.
-        runCatching { IosSlotLayout.restoreAll() }
-            .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.layout", it) }
-        runCatching { IosStackedSim.deactivate() }
-            .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.stacked", it) }
-        runCatching { IosExtras.deactivate() }
-            .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.extras", it) }
-        // Restore the stock order, but do not release: the order hooks are the process-wide owner and
-        // release belongs to the final iOS teardown.
-        runCatching { IosIconOrder.restore() }
-            .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.order", it) }
-        runCatching { IosDiagnostics.unregister(IosR8Report) }
-            .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.r8report", it) }
-        runCatching { IosMobileTypePlacement.deactivate() }
-            .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.placement", it) }
-        runCatching { IosBatteryV2.deactivate() }
-            .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.battery", it) }
-        // L1 merge note: put back any structural Compose battery host the keyguard/shade pass hid.
-        runCatching { IosStructuralBattery.restore() }
-            .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.structuralBattery", it) }
-        runCatching { IosResourceEngine.deactivate() }
-            .onFailure { IosV2Log.failureOnce("duohook.stopIosV2.engine", it) }
-        // R17C: the engine is already inactive here, so the pass reloads the stock drawables the same
-        // way (updateDrawable(true)); only a bar that had v2 drawables asks for it.
-        if (engineWasLive) {
-            runCatching { IosStatusIconRefresh.request(rom.id) }
-                .onFailure { IosV2Log.failureOnce("duohook.refresh.stop", it) }
-        }
-    }
-
-    /**
-     * Leaves iOS mode: stops the v2 owners and records the NONE route.
-     *
-     * [releaseOrder] also releases the process-wide order hooks; only the final iOS teardown may do
-     * that, so an activation failure keeps them installed for the next attempt.
-     */
-    private fun deactivateIosV2(releaseOrder: Boolean = false) {
-        stopIosV2Owners()
-        if (releaseOrder) {
-            runCatching { IosIconOrder.release() }
-                .onFailure { IosV2Log.failureOnce("duohook.deactivate.orderRelease", it) }
-        }
-        iosRoute = IosRoute.NONE
-        // R6/D13/D14: turning iOS off (or a fresh activation, which sets it true again on failure)
-        // clears the route refusal, so the next request is not permanently refused.
-        IosAvailability.routeFailed = false
-        IosRouteDiagnostics.update(iosRoute, rom.id)
-    }
-
-    /**
-     * One line naming why v2 could not take the bar, so a stock bar in iOS mode is diagnosable.
-     * Engine-level failures log their specific class/method/resource from inside the engine.
-     */
-    private fun logIosV2Unavailable(next: FeatureSet) {
-        if (!features.iosRuntime && !next.iosRuntime) return
-        when {
-            !CapabilityTable.legacyGate(rom.id, "engine") ->
-                IosV2Log.branchOnce("ios.route", "v2 missing family=${rom.id} - stock bar kept")
-            !IosResourceEngine.installed ->
-                IosV2Log.branchOnce("ios.route", "v2 missing class=IosResourceEngine - stock bar kept")
-            !IosBatteryV2.installedFor(rom.id) ->
-                // R4: OxygenOS keeps the 2.1.1 string; another family names its own missing owner.
-                IosV2Log.branchOnce("ios.route", IosV2Profile.unavailableBatteryLine(rom.id))
-            else ->
-                IosV2Log.branchOnce(
-                    "ios.route",
-                    "v2 activation refused - stock bar kept (see engine failure lines)"
-                )
-        }
-    }
-
-    /**
-     * R4: one `unsupported` line per skipped owner piece, once per process. Never on OxygenOS: every
-     * gate is true there and its log is frozen, so a skip must not add a line.
-     */
-    private fun logIosPieceUnsupported(piece: String) {
-        if (rom.id == "oxygenos") return
-        IosV2Log.branchOnce(
-            "gate.$piece",
-            "unsupported family=${rom.id} - $piece kept stock"
-        )
-    }
-
-    /** Repaints the live iOS battery owner; v2 has no host and the resource map is already published. */
-    private fun iosRefreshAll() {
-        IosBatteryV2.refresh()
-    }
-
-    /**
-     * Leaves iOS mode: stops the v2 owners and restores every replaced stock drawing.
+     * Leaves iOS mode. The v3 runtime is stopped by [leaveV3]; this only restores the shared shade
+     * listener ownership and reports the destination owner. There is no V2 owner left to restore.
      *
      * [next] is the owner the apply is moving to, so the shared shade listener is removed only when
      * nothing owns the bar afterwards (D).
      */
     private fun iosTeardown(next: FeatureSet = features) {
-        deactivateIosV2(releaseOrder = true)
         if (!keepShadeLayoutListener(next)) detachShadeLayoutListener()
-        // R6/D13/D14: the app must see the route go back to none and the failure flag cleared. Report
-        // the destination owner so the write matches the state the apply is moving to (the commit that
-        // follows is then a no-op for the de-dupe).
+        // The app must see the route go back to none. Report the destination owner so the write matches
+        // the state the apply is moving to (the commit that follows is then a no-op for the de-dupe).
         app?.let { reportIosCapability(it, featureSet = next) }
     }
 
@@ -1551,7 +1224,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 statusBarRoot = found
                 adoptHomeRoot(found)
                 L.i("existing status bar window found: ${found.javaClass.name}")
-                requestIconRefreshIfLive()
                 scheduleAttach(attempt = 0)
                 // Now that a SystemUI-owned context exists, the bootstrap can succeed even when the
                 // ActivityThread lookups did not.
@@ -1584,7 +1256,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             if (found !== cached) {
                 statusBarRoot = found
                 L.i("existing status bar window adopted: ${found.javaClass.name}")
-                requestIconRefreshIfLive()
             }
             return found
         }
@@ -1658,7 +1329,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // provider is a lambda read at post time, so this pass sees it.
         refreshKeyguardRoot(view)
         v3Attach()
-        requestIconRefreshIfLive()
         if (monitor != null) {
             attachExtraBars(view)
         }
@@ -1713,7 +1383,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             if (current != null) {
                 keyguardRoot = null
                 surfaces.release(StatusSurface.KEYGUARD)
-                requestIconRefreshIfLive()
             }
             return
         }
@@ -1724,7 +1393,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         val changed = next !== current
         keyguardRoot = next
         if (changed || adoption.action != SurfaceRegistry.Action.SAME) {
-            requestIconRefreshIfLive()
             host?.resetThrash()
         }
         v3Attach()
@@ -1735,18 +1403,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
 
     /** R27: the hook-owned surface registry snapshot, for the diagnostics dump. */
     internal fun surfaceSnapshotForDiagnostics(): List<SurfaceSnapshot> = surfaces.snapshot()
-
-    /**
-     * R17C: asks for one coalesced Samsung reload pass when the engine is live and a root was just
-     * captured; the roots provider reads the fields at post time, so the pass sees the new tree.
-     */
-    private fun requestIconRefreshIfLive() {
-        try {
-            if (IosResourceEngine.isActive) IosStatusIconRefresh.request(rom.id)
-        } catch (t: Throwable) {
-            IosV2Log.failureOnce("duohook.refresh.root", t)
-        }
-    }
 
     /**
      * Everything that needs a live context. Runs once per process, from whichever of
@@ -1773,7 +1429,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // R6/D13/D14: the family is known now, so the iOS owner decision can stop trusting a saved ON.
         // A new process has not attempted a route yet, so it starts from "not failed".
         IosAvailability.routeFailed = false
-        IosAvailability.supported = iosDeliverable()
+        IosAvailability.supported = true
         L.guard("DuoHook start") {
             // Report even when the module is gated off: the app must still learn the family and the
             // support verdict, otherwise an iOS request on an unsupported UI looks like DISABLED.
@@ -1875,27 +1531,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // Shared boot hooks are installed for both owners; the Duo/iOS-only work is branched.
             installHooksOnce()
             if (features.iosRuntime) {
-                // R29: the persisted beta opt-in routes iOS mode to the v3 engine from boot. With it
-                // off nothing below changes and V2 stays byte-identical.
+                // R33: iOS mode always means the v3 engine from boot. There is no beta opt-in and no
+                // V2 fallback; a tripped crash guard keeps the stock bar instead of starting Duo.
                 val iosSettings = settings ?: ModuleSettings.DEFAULT
                 v3Settings = iosSettings
-                // R31b fix 4: the same process-wide guard decision as the live apply. A tripped guard
-                // keeps the saved beta but routes this boot to the V2 path below. Called even when the
-                // beta is off so the guard observes the off state and a later on toggle clears a trip.
-                val guardDecision = beginV3Guard(ctx, iosSettings.iosV3Beta)
-                val v3Allowed = !iosSettings.iosV3Beta || guardDecision == Decision.Enabled
-                IosV3Status.beta = iosSettings.iosV3Beta && v3Allowed
-                if (iosSettings.iosV3Beta && !v3Allowed) {
-                    logOnce.once("boot-ios-v3-guard") {
-                        val line = runCatching { v3CrashGuard(ctx).statusLine() }.getOrNull()
-                            ?: "v3 guard: tripped reason=unknown"
-                        L.w("boot: iOS v3 disabled by guard - using V2 ($line)")
-                    }
-                }
-                if (iosSettings.iosV3Beta && v3Allowed) {
-                    // R29: drop any stale structural hide before the runtime starts and attaches.
-                    runCatching { IosStructuralBattery.restore() }
-                    installHooksOnce()
+                val guardDecision = beginV3Guard(ctx, true)
+                val v3Allowed = guardDecision == Decision.Enabled
+                IosV3Status.beta = v3Allowed
+                if (v3Allowed) {
                     if (ModeKeyController.current() != Mode.IOS) {
                         // R31d fix 1 review: the boot path starts the runtime below; install before
                         // that so the first attach already has the birth signal.
@@ -1909,8 +1552,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             deferV3StartForDuoSwitch = false
                         }
                         if (!proof.built) {
-                            // Honest refusal: the beta setting stays persisted, but no live owner may
-                            // claim IOS while no block exists.
+                            // Honest refusal: no live owner may claim IOS while no block exists.
                             v3 = null
                             IosV3Status.active = false
                             logOnce.once("boot-ios-v3-refused") {
@@ -1936,31 +1578,22 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     if (v3 != null) scheduleV3Healthy(ctx)
                     return@guard
                 }
-                // R7 P4: the native route is activated synchronously on the boot path so the very
-                // first inflation already sees our map; it installs no host or attach timer.
-                iosRoute = resolveIosRoute(features)
-                reportIosCapability(ctx, iosSettings.revision)
-                if (iosRoute == IosRoute.V2 && activateIosV2(ctx, iosSettings, synchronous = true)) {
-                    applyDuoRegistrations()
-                    reportIosCapability(ctx, iosSettings.revision)
-                    return@guard
+                // Guard refused. Keep the stock bar (owner NONE), never start V2 and never start Duo
+                // for a refused iOS request.
+                logOnce.once("boot-ios-v3-guard") {
+                    val line = runCatching { v3CrashGuard(ctx).statusLine() }.getOrNull()
+                        ?: "v3 guard: tripped reason=unknown"
+                    L.w("boot: iOS v3 disabled by guard - stock bar kept ($line)")
                 }
-                // iOS on but v2 cannot take the bar. Name the missing piece once, record the
-                // failure, then fall through to the Duo path with a recomputed feature set so the
-                // bar keeps an owner instead of staying stock with nothing drawn (D13/D14).
-                logIosV2Unavailable(features)
-                stopIosV2Owners()
-                iosRoute = IosRoute.NONE
-                IosAvailability.routeFailed = true
-                IosRouteDiagnostics.update(iosRoute, rom.id)
-                val fallback =
-                    featureSetFor(iosSettings, override, false, otherOrientationEnabled = false)
-                // Diagnostics-only: the `features:` line must name the Duo stage that is actually
-                // attached, not the stale iOS stage read before the failure. The attach decision
-                // below still uses `features` (unchanged).
-                commitFeatures(DuoGuard.stageOf(fallback), iosSettings, override, fallback, snap.revision)
-                applyDuoRegistrations()
+                if (ModeKeyController.current() == Mode.IOS) leaveV3()
+                v3 = null
+                IosV3Status.active = false
+                val refused =
+                    featureSetFor(settings, override, iosReady(iosSettings), false).stopped()
+                commitFeatures(stage, settings, override, refused, snap.revision)
                 reportIosCapability(ctx, iosSettings.revision)
+                reporter.report(ctx, stage, iosSettings, features.owner)
+                return@guard
             }
             // A: the Duo host is created only when Duo owns the bar. An off orientation keeps no host:
             // the next enable for the on orientation attaches it, so a vendor shade callback can never
@@ -2192,7 +1825,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             statusBarRoot = view
                             adoptHomeRoot(view)
                             L.i("status bar window found: ${view.javaClass.name}")
-                            requestIconRefreshIfLive()
                             scheduleAttach(attempt = 0)
                         }
                         AppContextResolver.TYPE_NOTIFICATION_SHADE -> adoptShadeWindow(view)
@@ -2247,8 +1879,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     // where the module is injected late the Application may never have been captured.
                     val ctx = app ?: root.context
                     if (features.iosRuntime) {
-                        // v2 has no host to attach; the native owners are already in place. With the
-                        // v3 beta on, this is the attach pass that seeds each surface instead.
+                        // v3 has no separate host to attach; the runtime installs what it needs.
+                        // This is the attach pass that seeds each surface instead.
                         attachPending = false
                         v3Attach()
                         return@guard
@@ -2422,13 +2054,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         // both owners; only a real edge does work, so a per-frame drag stays cheap.
                         val changed = shadedOrQsExpanded != expanded
                         shadedOrQsExpanded = expanded
-                        if (changed &&
-                            PanelTransitionAction.IOS_REFRESH in panelTransitionActions(features) &&
-                            iosRoute == IosRoute.V2
-                        ) {
-                            // iOS branch only: repaint the live v2 surfaces. No Duo host access.
-                            iosRefreshAll()
-                        }
                         // R29: the SHADE surface can attach only while its battery host is visible.
                         // On AOSP 17 neither the per-panel hook (PanelType is absent) nor the shade
                         // window's layout listener fires on an expansion, so nothing re-ran the v3
@@ -2555,14 +2180,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 shadedOrQsExpanded = covered
                                 val changed = (wasPanelExpanded != null &&
                                     wasPanelExpanded != expanded) || wasCovered != covered
-                                if (changed &&
-                                    PanelTransitionAction.IOS_REFRESH in panelTransitionActions(features) &&
-                                    iosRoute == IosRoute.V2
-                                ) {
-                                    // iOS branch only (R3 A4/A1): repaint the live v2 surfaces on a real
-                                    // panel edge. No Duo host or monitor work is reached here.
-                                    iosRefreshAll()
-                                }
                                 // R31d fix 1: the shade header can already exist but not be shown at
                                 // its birth, and QS may be the surface that held the aggregate true.
                                 // Each real panel edge retries the v3 attach once after it settles
@@ -2722,33 +2339,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 // freezing the first one (A2); the roots provider reads the field at post time.
                 refreshKeyguardRoot(shade)
                 attachExtraBars(shade)
-                if (ios) {
-                    if (iosStructuralHideApplies(IosV3Status.active)) {
-                        // L1 merge note (report 20261130-010945): the keyguard/shade bar draws its
-                        // stock battery with a structural Compose host that has no View equivalent, so
-                        // iOS had nothing hiding it. Apply to each bar once per pass, deduplicated by
-                        // identity.
-                        val seen = java.util.Collections.newSetFromMap(
-                            java.util.IdentityHashMap<View, Boolean>()
-                        )
-                        for (bar in listOfNotNull(shade, shadeHeader, keyguardRoot)) {
-                            if (seen.add(bar)) IosStructuralBattery.apply(bar, bar.context, rom)
-                        }
-                    } else {
-                        // R29: v3 owns the structural hide. Undo any stale V2 INVISIBLE so the
-                        // visible-only finder can reach the Compose battery host. Idempotent.
-                        // R31 fix 1: the restore mutates visibility/LayoutParams; this listener runs
-                        // inside View.layout, so it must not run there.
-                        runCatching {
-                            IosV3LayoutPass.run("structural_restore", "structural_restore") {
-                                IosStructuralBattery.restore()
-                            }
-                        }
-                    }
-                    // R29: no v3 attach here. This listener fires per shade layout frame, and the
-                    // block is an in-row child that tracks the header during the pull; attach only
-                    // needs the debounced settle below (plus the panel-expand edge).
-                }
                 if (duo) {
                     // R3 A1/A6: every Duo call below is gated on a live host. While iOS owns the bar
                     // the settings apply drops the Duo host, so a torn-down instance is never touched.
@@ -2876,14 +2466,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     L.guard("DuoHook icon added") {
                         // R8: only an add is an arrival; `onViewRemoved` must not masquerade as one.
                         val added = param.method.name == "onViewAdded"
-                        // R3 A3: the container is the object the arrival ran on. Registration is
-                        // additive; the existing host notifications below stay exactly as they were.
-                        val container = param.thisObject as? ViewGroup
-                        // R8: the order owner is notified on every route; it is inert unless it is
-                        // installed and active, so V2 (which now owns the order) is covered too.
-                        if (added && container != null) {
-                            IosIconOrder.onIconAdded(container)
-                        }
                         if (!added) return@guard
                         val child = param.args.firstOrNull() as? View ?: return@guard
                         // A6: feed only the owner that is live. The other mode's fields are null while
@@ -3123,7 +2705,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             ShadeProbe.tree("header (ctor)", view)
                             L.i("shade header view: ${view.javaClass.name}")
                             shadeHeader = view
-                            requestIconRefreshIfLive()
                             if (features.duoRuntime) armShadeHeaderTrigger(view)
                             v3Attach()
                         }
@@ -3154,7 +2735,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 ShadeProbe.tree("header (stub)", view)
                                 L.i("shade header inflated from a stub: ${view.javaClass.name}")
                                 shadeHeader = view
-                                requestIconRefreshIfLive()
                                 if (features.duoRuntime) armShadeHeaderTrigger(view)
                                 v3Attach()
                             }
@@ -3204,37 +2784,3 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
  */
 internal fun keepIosOnUnreachable(owner: BarOwner, action: SettingsApplyAction): Boolean =
     owner == BarOwner.NONE && action == SettingsApplyAction.KEEP_UNREACHABLE
-
-/**
- * R29: whether entering the iOS v3 beta branch must tear down the V2 owners. Only a V2 owner that is
- * actually live (or a stale V2 route) needs the teardown; the beta branch runs on every settings tick,
- * so gating it here keeps a drag before V2 was ever live from resetting the route and diagnostics.
- *
- * Pure, so the branch order is pinned without an Android/SystemUI seam.
- */
-internal fun tearDownV2ForV3(iosLive: Boolean, route: IosRoute): Boolean =
-    iosLive || route == IosRoute.V2
-
-/**
- * R7 P4: the one additive dump line that names the live delivery route.
- *
- * It is a separate [IosDiagnosticSource] so the existing engine/battery lines and their parsers are
- * untouched; the line appears even before the first activation (`route=none family=<rom>`).
- */
-internal object IosRouteDiagnostics : IosDiagnosticSource {
-    @Volatile
-    private var route: IosRoute = IosRoute.NONE
-
-    @Volatile
-    private var family: String = "none"
-
-    fun update(route: IosRoute, family: String) {
-        this.route = route
-        this.family = family.ifBlank { "none" }
-    }
-
-    override fun diagnosticLines(): List<String> =
-        listOf("ios v2 route=${route.name.lowercase()} family=$family")
-
-    internal fun resetForTest() = update(IosRoute.NONE, "none")
-}

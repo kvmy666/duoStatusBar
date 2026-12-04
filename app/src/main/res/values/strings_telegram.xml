@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Report outcome, shown after the send attempt. -->
+    <string name="report_failed_reason">Report saved but upload failed: %1$s.</string>
+    <string name="report_write_failed">Could not save the report. Try again.</string>
+    <string name="report_sent_no_ticket">Report sent, but no ticket number came back.</string>
+    <string name="report_reason_not_configured">sending is not set up</string>
+    <string name="report_reason_rate_limited">wait a minute and try again</string>
+    <string name="report_reason_network">check your connection and try again</string>
+    <string name="report_reason_server">the server refused it, try later</string>
+    <string name="report_reason_no_ticket">no ticket number came back</string>
+    <string name="report_reason_other">try again</string>
+</resources>

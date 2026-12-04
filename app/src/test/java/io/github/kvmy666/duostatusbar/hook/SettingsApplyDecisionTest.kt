@@ -351,14 +351,4 @@ class SettingsApplyDecisionTest {
             )
         )
     }
-
-    // R29: the v3 beta branch runs on every live settings tick. A drag that arrives before any V2
-    // owner exists must not tear V2 down or reset its route; only a live owner or a V2 route does.
-    @Test
-    fun `the v3 beta branch tears v2 down only when it was live or routed`() {
-        assertFalse(tearDownV2ForV3(iosLive = false, route = IosRoute.NONE))
-        assertTrue(tearDownV2ForV3(iosLive = true, route = IosRoute.NONE))
-        assertTrue(tearDownV2ForV3(iosLive = false, route = IosRoute.V2))
-        assertTrue(tearDownV2ForV3(iosLive = true, route = IosRoute.V2))
-    }
 }

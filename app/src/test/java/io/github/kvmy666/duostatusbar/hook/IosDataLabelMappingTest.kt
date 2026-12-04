@@ -60,16 +60,4 @@ class IosDataLabelMappingTest {
         assertTrue("4G+ must render", IosGeometry.DataLabel.supports("4G+"))
         assertTrue("4G+ must have an ink width", IosGeometry.DataLabel.widthOf("4G+")!! > 0f)
     }
-
-    @Test
-    fun `the V2 label table emits the normalized labels`() {
-        val samsung = IosResourceNames.specs("samsung")
-        assertEquals("4G", samsung.first { it.name == "stat_sys_data_connected_lte" }.label)
-        assertEquals("4G", samsung.first { it.name == "ic_lte_mobiledata" }.label)
-        assertEquals("4G+", samsung.first { it.name == "stat_sys_data_connected_lte_plus" }.label)
-        assertEquals("4G+", samsung.first { it.name == "ic_lte_plus_mobiledata" }.label)
-        // Only 4G/5G have a plus glyph; a 3G/H plus keeps its base label.
-        assertEquals("3G", samsung.first { it.name == "stat_sys_data_connected_3g_plus" }.label)
-        assertEquals("3G", samsung.first { it.name == "stat_sys_data_connected_h_plus" }.label)
-    }
 }

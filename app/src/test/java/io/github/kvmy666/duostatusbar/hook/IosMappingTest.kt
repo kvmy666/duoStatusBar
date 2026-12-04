@@ -10,7 +10,7 @@ import org.junit.Test
  * The live iOS state -> visual mapping, tested here rather than on a phone.
  *
  * Every boundary the mapping names is pinned: the low threshold, saver-overrides-low, charging vs
- * plugged-not-charging, the percentage tri-state, and the SIM display string.
+ * plugged-not-charging, and the percentage tri-state.
  */
 class IosMappingTest {
 
@@ -225,15 +225,4 @@ class IosMappingTest {
         assertEquals(0f, low.batteryLevel, 0.0001f)
     }
 
-    // ---------------------------------------------------------------------------- sim display
-
-    @Test
-    fun `sim display string is auto for anything but single or dual`() {
-        assertEquals(IosSimDisplay.SINGLE, IosMapping.simDisplay("single"))
-        assertEquals(IosSimDisplay.SINGLE, IosMapping.simDisplay(" SINGLE "))
-        assertEquals(IosSimDisplay.DUAL, IosMapping.simDisplay("dual"))
-        assertEquals(IosSimDisplay.AUTO, IosMapping.simDisplay("auto"))
-        assertEquals(IosSimDisplay.AUTO, IosMapping.simDisplay("bogus"))
-        assertEquals(IosSimDisplay.AUTO, IosMapping.simDisplay(""))
-    }
 }

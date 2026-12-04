@@ -2,11 +2,8 @@ package io.github.kvmy666.duostatusbar.hook
 
 import android.os.BatteryManager
 
-/** The user's SIM display choice: automatic, force one row, or force the stacked dual block. */
-internal enum class IosSimDisplay { AUTO, SINGLE, DUAL }
-
 /**
- * The live iOS state -> [IosVisual] mapping: the SIM display choice and the battery glyph.
+ * The live iOS state -> [IosVisual] mapping for the battery glyph.
  *
  * Pure and unit-tested (`IosMappingTest`), like [SignalMapping]: the wire from the system readers to the
  * drawing is where a wrong threshold or colour looks like a working bar until someone notices it. The
@@ -16,16 +13,6 @@ internal enum class IosSimDisplay { AUTO, SINGLE, DUAL }
  * the system.
  */
 internal object IosMapping {
-
-    /**
-     * The stored `simDisplay` string; anything unrecognised is [IosSimDisplay.AUTO], so a stale or
-     * missing provider value cannot change the automatic decision.
-     */
-    fun simDisplay(value: String): IosSimDisplay = when (value.trim().lowercase()) {
-        "single" -> IosSimDisplay.SINGLE
-        "dual" -> IosSimDisplay.DUAL
-        else -> IosSimDisplay.AUTO
-    }
 
     /** Apple's published-in-practice low threshold; the fallback when the system value is unreadable. */
     const val FALLBACK_LOW_THRESHOLD = 20

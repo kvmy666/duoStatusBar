@@ -202,36 +202,14 @@ data class DuoSettings(
      */
     val iosMode: Boolean = false,
     /**
-     * iOS icon customisation (issue 7). The offset is a percent of the icon's own drawn width and the
-     * scale is a percent of today's pixels, so 0 / 100 is exactly the current drawing. Appended
-     * columns: an older install reads the defaults and keeps today's pixels.
-     */
-    val iosBatteryOffset: Int = 0,
-    val iosBatteryScale: Int = 100,
-    val iosWifiOffset: Int = 0,
-    val iosWifiScale: Int = 100,
-    val iosCellOffset: Int = 0,
-    val iosCellScale: Int = 100,
-    /**
-     * How the iOS cellular icons treat a dual-SIM phone: `"auto"` follows the device, `"single"`
-     * draws one SIM, `"dual"` draws both. Independent of [simChoice], which picks the line Duo shows.
-     */
-    val simDisplay: String = "auto",
-    /**
-     * Draw the battery percentage inside the iOS battery icon. Off keeps today's battery drawing, so an
-     * older install reads the default and its pixels do not change. Appended after [simDisplay].
+     * Draw the battery percentage inside the iOS battery icon. Off keeps the original battery drawing,
+     * so an older install reads the default and its pixels do not change.
      */
     val iosPercentInside: Boolean = false,
     /**
-     * Hide the iOS extras: the Wi-Fi 6 badge and the data in/out arrows. On is the current iOS drawing,
-     * so an older install reads the default and its pixels do not change. Appended after
-     * [iosPercentInside].
-     */
-    val hideExtras: Boolean = true,
-    /**
      * iOS v3 placement mode: [DuoPrefs.IOS_V3_SIMPLE] draws the battery, Wi-Fi and signal as one block
-     * positioned per surface; [DuoPrefs.IOS_V3_ADVANCED] positions each piece separately. Appended
-     * after [hideExtras]; an older install reads the simple default and keeps today's drawing.
+     * positioned per surface; [DuoPrefs.IOS_V3_ADVANCED] positions each piece separately. An older
+     * install reads the simple default and keeps today's drawing.
      */
     val iosV3Mode: String = DuoPrefs.IOS_V3_SIMPLE,
     /** Per-surface block placement (home, keyguard, shade, Quick Settings), X/Y dp + block size %. */
@@ -258,13 +236,8 @@ data class DuoSettings(
     val iosV3BatteryY: Int = 0,
     val iosV3BatteryScale: Int = 100,
     /**
-     * Opt-in for the iOS v3 (beta) drawing on a family where iOS mode is not reported supported yet.
-     * Appended after [iosV3BatteryScale]; an older install reads the off default and keeps today's bar.
-     */
-    val iosV3Beta: Boolean = false,
-    /**
-     * Debug-only: make the v3 pull trace collect frames. Appended after [iosV3Beta]; an older install
-     * reads the off default, and a backup never restores it (see [BackupCodec]).
+     * Debug-only: make the v3 pull trace collect frames. Appended after the v3 placement columns; an
+     * older install reads the off default, and a backup never restores it (see [BackupCodec]).
      */
     val v3PullTrace: Boolean = false
 ) {
@@ -457,18 +430,22 @@ object DuoPrefs {
     const val COL_DESIGN_STYLE = "design_style"
     /** The iOS 27 status-bar mode; appended after the design style, never reordered. Off by default. */
     const val COL_IOS_MODE = "ios_mode"
-    /** iOS 27 per-icon customisation; appended after the mode so no existing column moves. */
+    /**
+     * Deprecated V2 iOS per-icon slider columns. They stay in [PORTRAIT_COLUMNS] so no wire position
+     * moves; the provider publishes their placeholder defaults and the migration still reads the raw
+     * stored keys. Nothing reads them into [DuoSettings] any more.
+     */
     const val COL_IOS_BATTERY_OFFSET = "ios_battery_offset"
     const val COL_IOS_BATTERY_SCALE = "ios_battery_scale"
     const val COL_IOS_WIFI_OFFSET = "ios_wifi_offset"
     const val COL_IOS_WIFI_SCALE = "ios_wifi_scale"
     const val COL_IOS_CELL_OFFSET = "ios_cell_offset"
     const val COL_IOS_CELL_SCALE = "ios_cell_scale"
-    /** How many SIMs the iOS icons draw; appended last, never reordered. */
+    /** Deprecated V2 SIM display column; the placeholder is "auto" and the migration still reads it. */
     const val COL_SIM_DISPLAY = "sim_display"
     /** Whether the iOS battery draws the percentage inside it; appended in R3, never reordered. */
     const val COL_IOS_PERCENT_INSIDE = "ios_percent_inside"
-    /** Whether the iOS icons hide the Wi-Fi 6 badge and the data arrows; appended in R8, never reordered. */
+    /** Deprecated V2 extra-icon switch; the placeholder is true. */
     const val COL_HIDE_EXTRAS = "hide_extras"
 
     /** iOS v3 placement; appended after [COL_HIDE_EXTRAS] in R29, never reordered. */
@@ -494,7 +471,7 @@ object DuoPrefs {
     const val COL_IOS_V3_BATTERY_X = "ios_v3_battery_x"
     const val COL_IOS_V3_BATTERY_Y = "ios_v3_battery_y"
     const val COL_IOS_V3_BATTERY_SCALE = "ios_v3_battery_scale"
-    /** The iOS v3 beta opt-in; appended after [COL_IOS_V3_BATTERY_SCALE] in R29, never reordered. */
+    /** Deprecated beta opt-in column; the placeholder is false. Kept so no wire position moves. */
     const val COL_IOS_V3_BETA = "ios_v3_beta"
     /** Debug-only v3 pull-trace switch; appended after [COL_IOS_V3_BETA] in R31, never reordered. */
     const val COL_V3_PULL_TRACE = "v3_pull_trace"
@@ -887,21 +864,8 @@ object DuoPrefs {
         downloadProgressEnabled = p.getBoolean(prefix + COL_DOWNLOAD_PROGRESS, true),
         burnInEnabled = p.getBoolean(prefix + COL_BURN_IN, false),
         iosMode = p.getBoolean(key(COL_IOS_MODE), false),
-        iosBatteryOffset = p.getInt(key(COL_IOS_BATTERY_OFFSET), 0)
-            .coerceIn(MIN_ICON_OFFSET, MAX_ICON_OFFSET),
-        iosBatteryScale = p.getInt(key(COL_IOS_BATTERY_SCALE), DEFAULT_ICON_SCALE)
-            .coerceIn(MIN_ICON_SCALE, MAX_ICON_SCALE),
-        iosWifiOffset = p.getInt(key(COL_IOS_WIFI_OFFSET), 0)
-            .coerceIn(MIN_ICON_OFFSET, MAX_ICON_OFFSET),
-        iosWifiScale = p.getInt(key(COL_IOS_WIFI_SCALE), DEFAULT_ICON_SCALE)
-            .coerceIn(MIN_ICON_SCALE, MAX_ICON_SCALE),
-        iosCellOffset = p.getInt(key(COL_IOS_CELL_OFFSET), 0)
-            .coerceIn(MIN_ICON_OFFSET, MAX_ICON_OFFSET),
-        iosCellScale = p.getInt(key(COL_IOS_CELL_SCALE), DEFAULT_ICON_SCALE)
-            .coerceIn(MIN_ICON_SCALE, MAX_ICON_SCALE),
-        simDisplay = normalizeSimDisplay(p.getString(key(COL_SIM_DISPLAY), SIM_DISPLAY_AUTO)),
+        // Deprecated V2 slider columns are deliberately not read; a stored old value is ignored.
         iosPercentInside = p.getBoolean(key(COL_IOS_PERCENT_INSIDE), false),
-        hideExtras = p.getBoolean(key(COL_HIDE_EXTRAS), true),
         iosV3Mode = normalizeIosV3Mode(p.getString(key(COL_IOS_V3_MODE), IOS_V3_SIMPLE)),
         iosV3HomeX = v3Offset(p, key(COL_IOS_V3_HOME_X)),
         iosV3HomeY = v3Offset(p, key(COL_IOS_V3_HOME_Y)),
@@ -924,7 +888,6 @@ object DuoPrefs {
         iosV3BatteryX = v3Offset(p, key(COL_IOS_V3_BATTERY_X)),
         iosV3BatteryY = v3Offset(p, key(COL_IOS_V3_BATTERY_Y)),
         iosV3BatteryScale = v3Scale(p, key(COL_IOS_V3_BATTERY_SCALE)),
-        iosV3Beta = p.getBoolean(key(COL_IOS_V3_BETA), false),
         v3PullTrace = p.getBoolean(key(COL_V3_PULL_TRACE), false)
     )
     }
@@ -979,13 +942,6 @@ object DuoPrefs {
             useRive = effectiveEngine != ENGINE_CANVAS,
             hiddenStockIcons = joinHiddenStockIcons(parseHiddenStockIcons(settings.hiddenStockIcons)),
             designStyle = normalizeDesignStyle(settings.designStyle),
-            iosBatteryOffset = settings.iosBatteryOffset.coerceIn(MIN_ICON_OFFSET, MAX_ICON_OFFSET),
-            iosBatteryScale = settings.iosBatteryScale.coerceIn(MIN_ICON_SCALE, MAX_ICON_SCALE),
-            iosWifiOffset = settings.iosWifiOffset.coerceIn(MIN_ICON_OFFSET, MAX_ICON_OFFSET),
-            iosWifiScale = settings.iosWifiScale.coerceIn(MIN_ICON_SCALE, MAX_ICON_SCALE),
-            iosCellOffset = settings.iosCellOffset.coerceIn(MIN_ICON_OFFSET, MAX_ICON_OFFSET),
-            iosCellScale = settings.iosCellScale.coerceIn(MIN_ICON_SCALE, MAX_ICON_SCALE),
-            simDisplay = normalizeSimDisplay(settings.simDisplay),
             iosV3Mode = normalizeIosV3Mode(settings.iosV3Mode),
             iosV3HomeX = settings.iosV3HomeX.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
             iosV3HomeY = settings.iosV3HomeY.coerceIn(MIN_IOS_V3_OFFSET_DP, MAX_IOS_V3_OFFSET_DP),
@@ -1065,15 +1021,7 @@ object DuoPrefs {
         putString(prefix + COL_HIDDEN_STOCK_ICONS, settings.hiddenStockIcons)
         putString(prefix + COL_DESIGN_STYLE, normalizeDesignStyle(settings.designStyle))
         putBoolean(prefix + COL_IOS_MODE, settings.iosMode)
-        putInt(prefix + COL_IOS_BATTERY_OFFSET, settings.iosBatteryOffset)
-        putInt(prefix + COL_IOS_BATTERY_SCALE, settings.iosBatteryScale)
-        putInt(prefix + COL_IOS_WIFI_OFFSET, settings.iosWifiOffset)
-        putInt(prefix + COL_IOS_WIFI_SCALE, settings.iosWifiScale)
-        putInt(prefix + COL_IOS_CELL_OFFSET, settings.iosCellOffset)
-        putInt(prefix + COL_IOS_CELL_SCALE, settings.iosCellScale)
-        putString(prefix + COL_SIM_DISPLAY, normalizeSimDisplay(settings.simDisplay))
         putBoolean(prefix + COL_IOS_PERCENT_INSIDE, settings.iosPercentInside)
-        putBoolean(prefix + COL_HIDE_EXTRAS, settings.hideExtras)
         putString(prefix + COL_IOS_V3_MODE, normalizeIosV3Mode(settings.iosV3Mode))
         putInt(prefix + COL_IOS_V3_HOME_X, settings.iosV3HomeX)
         putInt(prefix + COL_IOS_V3_HOME_Y, settings.iosV3HomeY)
@@ -1096,7 +1044,6 @@ object DuoPrefs {
         putInt(prefix + COL_IOS_V3_BATTERY_X, settings.iosV3BatteryX)
         putInt(prefix + COL_IOS_V3_BATTERY_Y, settings.iosV3BatteryY)
         putInt(prefix + COL_IOS_V3_BATTERY_SCALE, settings.iosV3BatteryScale)
-        putBoolean(prefix + COL_IOS_V3_BETA, settings.iosV3Beta)
         putBoolean(prefix + COL_V3_PULL_TRACE, settings.v3PullTrace)
     }
 

@@ -1,6 +1,25 @@
+/*
+ * The slider adapts the track/thumb composition and the damped-drag feel from the Kyant0
+ * AndroidLiquidGlass catalog, Apache License 2.0:
+ *   https://github.com/Kyant0/AndroidLiquidGlass (kmp branch)
+ *   app/src/commonMain/kotlin/com/kyant/backdrop/catalog/components/LiquidSlider.kt
+ *   app/src/commonMain/kotlin/com/kyant/backdrop/catalog/utils/DampedDragAnimation.kt
+ * Copyright Kyant0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Changes for this app: the Compose Material 3 slider contract (value/range/steps/enabled and
+ * progress semantics), Duo design tokens, theme-aware frost, the no-backdrop Material fallback and
+ * the no-shader static fallback. The catalog's `didDrag` latch (set once, never reset) is deliberately
+ * not copied.
+ */
 package io.github.kvmy666.duostatusbar.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,17 +31,21 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -32,12 +55,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -47,10 +72,18 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -178,41 +211,153 @@ fun GlassSwitch(
     }
 }
 
+/** Capsule shared by the track and the thumb. */
+private val LiquidSliderCapsule = RoundedCornerShape(percent = 50)
+
+private val LiquidSliderThumbWidth = 40.dp
+private val LiquidSliderThumbHeight = 24.dp
+private val LiquidSliderTrackHeight = 10.dp
+
+/** Which path the slider takes. Pure so the fallback chain is unit-testable. */
+internal enum class LiquidSliderRender { Material, StaticGlass, LiveGlass }
+
+internal fun liquidSliderRender(hasBackdrop: Boolean, liveControls: Boolean): LiquidSliderRender =
+    when {
+        !hasBackdrop -> LiquidSliderRender.Material
+        !liveControls -> LiquidSliderRender.StaticGlass
+        else -> LiquidSliderRender.LiveGlass
+    }
+
 /**
- * The settings slider, with a glass track and a glass thumb. The thumb samples the wallpaper, not the
- * track, so it cannot recurse; the filled part is a wine gradient clipped to the capsule.
+ * The settings slider: a liquid-glass track and a capsule thumb.
+ *
+ * Adapted from the Kyant0 AndroidLiquidGlass catalog (see the file header). The thumb samples the
+ * track recording as well as the wallpaper, so its lens bends the wine fill it slides over. At rest
+ * the thumb is static frost + rim + shadow; blur, lens and the directional highlight exist only while
+ * pressed or dragged, so an idle settings page pays for no shader pass.
+ *
+ * Fallbacks are real paths, not dead branches:
+ *  - no [LocalGlassBackdrop] -> the Material [Slider] (previews, tests, unusual hosts);
+ *  - [GlassQuality.liveControls] false -> the same capsules and colours without a shader.
+ *
+ * Semantics keep [ProgressBarRangeInfo] and, when enabled, [setProgress]. The Material fallback keeps
+ * its own. [contentDescription] is the label supplied by the caller.
  */
 @Composable
-fun GlassSlider(
+fun LiquidGlassSlider(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     steps: Int = 0,
     enabled: Boolean = true,
+    contentDescription: String? = null,
     onValueChange: (Float) -> Unit
 ) {
     val backdrop = LocalGlassBackdrop.current
+    val render = liquidSliderRender(backdrop != null, GlassQuality.liveControls)
+    when (render) {
+        LiquidSliderRender.Material -> {
+            val accessibility = if (contentDescription == null) {
+                Modifier
+            } else {
+                Modifier.semantics { this.contentDescription = contentDescription }
+            }
+            Slider(
+                value = value,
+                onValueChange = onValueChange,
+                valueRange = range,
+                steps = steps,
+                enabled = enabled,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .then(accessibility)
+            )
+        }
+        LiquidSliderRender.StaticGlass,
+        LiquidSliderRender.LiveGlass -> GlassSliderBody(
+            backdrop = backdrop!!,
+            live = render == LiquidSliderRender.LiveGlass,
+            value = value,
+            range = range,
+            steps = steps,
+            enabled = enabled,
+            description = contentDescription,
+            onValueChange = onValueChange
+        )
+    }
+}
+
+@Composable
+private fun GlassSliderBody(
+    backdrop: Backdrop,
+    live: Boolean,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    enabled: Boolean,
+    description: String?,
+    onValueChange: (Float) -> Unit
+) {
     // A pointer gesture keeps the lambda captured when its coroutine started, and the slider is
     // reused by every preview surface with identical keys, so the raw parameter would stay bound to
     // the surface that was selected first. Read the latest callback at gesture time instead.
     val currentOnValueChange by rememberUpdatedState(onValueChange)
-    if (backdrop == null) {
-        // Fallback limitation: the Material Slider keeps its own whole-track drag. Replacing it
-        // with the thumb-only hit target would duplicate the whole glass slider; left as-is only
-        // in the no-backdrop (preview/test) path, which is not the shipped UI.
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range,
-            steps = steps,
-            enabled = enabled
-        )
-        return
-    }
     val density = LocalDensity.current
-    val thumbSize = 28.dp
-    val thumbPx = with(density) { thumbSize.toPx() }
+    val thumbPx = with(density) { LiquidSliderThumbWidth.toPx() }
     val span = (range.endInclusive - range.start).takeIf { it > 0f } ?: 1f
     val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
+    val trackBackdrop = rememberLayerBackdrop()
+    // The thumb samples the finished track, never the layout that contains the thumb.
+    val thumbBackdrop = rememberCombinedBackdrop(backdrop, trackBackdrop)
+    val scope = rememberCoroutineScope()
+    val pressSpec = spring<Float>(dampingRatio = 0.7f, stiffness = 500f)
+    val settleSpec = spring<Float>(
+        dampingRatio = 1f,
+        stiffness = 1000f,
+        visibilityThreshold = 0.0005f
+    )
+
+    var dragging by remember { mutableStateOf(false) }
+    var tapAnimating by remember { mutableStateOf(false) }
+    var dragRaw by remember { mutableFloatStateOf(fraction) }
+    var displayFraction by remember { mutableFloatStateOf(fraction) }
+    val tapFraction = remember { Animatable(fraction) }
+    val press = remember { Animatable(0f) }
+    var jelly by remember { mutableFloatStateOf(0f) }
+    val velocityTracker = remember { VelocityTracker() }
+    val tapJob = remember { mutableStateOf<Job?>(null) }
+
+    val dark = glassNavigationDark()
+    val trackFrost = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+    val trackRim = if (dark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.10f)
+    val thumbRim = if (dark) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.90f)
+    val rimAlpha =
+        if (dark) GlassTokens.NavigationRimAlphaDark else GlassTokens.NavigationRimAlphaLight
+    val accent = Brush.horizontalGradient(
+        listOf(DuoColors.Wine, DuoColors.WineBright, DuoColors.WineMist)
+    )
+
+    // Derived so the press spring invalidates the draw lambdas every frame without recomposing the
+    // whole slider; only the idle/moving edge recomposes.
+    val moving by remember { derivedStateOf { dragging || press.value > 0.01f } }
+    val shown = (if (tapAnimating) tapFraction.value else displayFraction).coerceIn(0f, 1f)
+
+    LaunchedEffect(value, dragging, tapAnimating) {
+        if (!dragging && !tapAnimating) {
+            dragRaw = fraction
+            displayFraction = fraction
+        }
+    }
+
+    fun snapFraction(raw: Float): Float {
+        val coerced = raw.coerceIn(0f, 1f)
+        return if (steps > 0) {
+            val divisions = steps + 1
+            (coerced * divisions).roundToInt().toFloat() / divisions
+        } else {
+            coerced
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -220,98 +365,118 @@ fun GlassSlider(
             .height(48.dp)
             .alpha(if (enabled) 1f else 0.42f)
             .semantics {
+                if (description != null) contentDescription = description
                 progressBarRangeInfo = ProgressBarRangeInfo(value, range, steps)
                 if (enabled) {
                     setProgress { target ->
                         currentOnValueChange(target.coerceIn(range.start, range.endInclusive))
                         true
                     }
+                } else {
+                    disabled()
                 }
             }
     ) {
         val trackWidth = with(density) { maxWidth.toPx() }
-        var dragging by remember { mutableStateOf(false) }
-        var dragFraction by remember { mutableFloatStateOf(fraction) }
-        LaunchedEffect(value) { if (!dragging) dragFraction = ((value - range.start) / span).coerceIn(0f, 1f) }
+        val travel = (trackWidth - thumbPx).coerceAtLeast(1f)
+        val filledWidth = travel * shown
 
-        fun snapFraction(raw: Float): Float {
-            val coerced = raw.coerceIn(0f, 1f)
-            return if (steps > 0) {
-                val divisions = steps + 1
-                (coerced * divisions).roundToInt().toFloat() / divisions
-            } else coerced
-        }
-
-        val displayFraction = if (dragging) snapFraction(dragFraction) else fraction
-        val filledWidth = (trackWidth - thumbPx) * displayFraction
+        // Two capsules: the frosted inactive track and the wine fill. The recording lets the thumb
+        // sample the finished track, so its lens bends both the frost and the fill. Like the catalog,
+        // the track is a static tint (no shader); only the thumb ever runs the live effect chain.
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(10.dp)
+                .height(LiquidSliderTrackHeight)
                 .align(Alignment.CenterStart)
+                .layerBackdrop(trackBackdrop)
         ) {
-            if (GlassQuality.liveControls) {
-                GlassSurface(
-                    backdrop = backdrop,
-                    modifier = Modifier.fillMaxSize(),
-                    shape = CircleShape,
-                    blurRadius = GlassTokens.ControlBlur,
-                    tint = Color.White.copy(alpha = 0.10f)
-                ) {}
-            } else {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF273044).copy(alpha = 0.78f), CircleShape)
-                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                )
-            }
             Box(
                 Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(fraction)
-                    .clip(CircleShape)
+                    .fillMaxSize()
                     .background(
-                        Brush.horizontalGradient(
-                            listOf(Color(0xFF7B1E3A), Color(0xFFC26A8C))
-                        )
+                        Brush.verticalGradient(
+                            listOf(
+                                trackFrost.copy(alpha = (trackFrost.alpha + 0.04f).coerceAtMost(1f)),
+                                trackFrost
+                            )
+                        ),
+                        LiquidSliderCapsule
                     )
+                    .border(0.75.dp, trackRim, LiquidSliderCapsule)
             )
+            if (shown > 0.001f) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(shown)
+                        .clip(LiquidSliderCapsule)
+                        .background(accent)
+                        .border(0.5.dp, Color.White.copy(alpha = 0.16f), LiquidSliderCapsule)
+                )
+            }
         }
+
         val thumb = Modifier
             .offset { IntOffset(filledWidth.roundToInt(), 0) }
-            .size(thumbSize)
+            .size(LiquidSliderThumbWidth, LiquidSliderThumbHeight)
             .align(Alignment.CenterStart)
-            .shadow(5.dp, CircleShape, clip = false)
-        val thumbSurface = if (GlassQuality.liveControls) {
+            .shadow(4.dp, LiquidSliderCapsule, clip = false)
+            .graphicsLayer {
+                val pressScale = 1f + press.value * 0.5f
+                val jellyX = ((jelly / 10f) * 0.75f).coerceIn(-0.2f, 0.2f)
+                val jellyY = ((jelly / 10f) * 0.25f).coerceIn(-0.2f, 0.2f)
+                scaleX = pressScale / (1f - jellyX)
+                scaleY = pressScale * (1f - jellyY)
+            }
+        val thumbSurface = if (live) {
             thumb.drawBackdrop(
-                backdrop = backdrop,
-                shape = { CircleShape },
+                backdrop = thumbBackdrop,
+                shape = { LiquidSliderCapsule },
                 effects = {
-                    colorControls(
-                        brightness = 0.08f,
-                        contrast = 1.08f,
-                        saturation = 1.2f
-                    )
-                    blur((GlassTokens.ThinBlur * GlassQuality.blurScale).toPx())
-                    if (GlassQuality.lensEnabled) lens(
-                        refractionHeight = 5.dp.toPx(),
-                        refractionAmount = 7.dp.toPx(),
-                        depthEffect = true,
-                        chromaticAberration = true
-                    )
+                    if (moving) {
+                        colorControls(brightness = 0.08f, contrast = 1.08f, saturation = 1.2f)
+                        blur(8.dp.toPx() * (1f - press.value).coerceIn(0f, 1f))
+                        if (GlassQuality.lensEnabled) lens(
+                            refractionHeight = 10.dp.toPx() * press.value,
+                            refractionAmount = 14.dp.toPx() * press.value,
+                            depthEffect = true,
+                            chromaticAberration = true
+                        )
+                    }
                 },
+                highlight = if (moving) {
+                    {
+                        Highlight(
+                            width = 0.75.dp,
+                            blurRadius = 0.4.dp,
+                            alpha = rimAlpha * press.value,
+                            style = HighlightStyle.Default(0.5f, 45f, 1f)
+                        )
+                    }
+                } else {
+                    null
+                },
+                shadow = null,
                 onDrawSurface = {
-                    drawRect(Color.White.copy(alpha = 0.82f))
+                    drawRect(Color.White.copy(alpha = if (moving) 0.24f else 0.72f))
                 }
+            ).border(
+                0.75.dp,
+                thumbRim.copy(alpha = if (moving) 0.24f else 0.60f),
+                LiquidSliderCapsule
             )
         } else {
-            thumb.background(
-                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.95f), Color(0xFFD6E0F5))),
-                CircleShape
-            )
+            thumb
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.72f))
+                    ),
+                    LiquidSliderCapsule
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.90f), LiquidSliderCapsule)
         }
-        Box(thumbSurface.border(1.dp, Color.White.copy(alpha = 0.9f), CircleShape))
+        Box(thumbSurface)
 
         // Transparent full-size hit target for tap/drag gestures.
         Box(
@@ -322,29 +487,64 @@ fun GlassSlider(
                     coroutineScope {
                         launch {
                             detectTapGestures { offset ->
-                                val newValue = sliderValueAt(offset.x, trackWidth.roundToInt(), thumbPx, range.start, range.endInclusive, steps)
-                                dragFraction = ((newValue - range.start) / span).coerceIn(0f, 1f)
+                                val newValue = sliderValueAt(
+                                    offset.x,
+                                    trackWidth.roundToInt(),
+                                    thumbPx,
+                                    range.start,
+                                    range.endInclusive,
+                                    steps
+                                )
+                                val target =
+                                    ((newValue - range.start) / span).coerceIn(0f, 1f)
                                 currentOnValueChange(newValue)
+                                tapJob.value?.cancel()
+                                val from = if (tapAnimating) tapFraction.value else displayFraction
+                                tapJob.value = scope.launch {
+                                    tapFraction.snapTo(from)
+                                    tapAnimating = true
+                                    launch { press.animateTo(1f, pressSpec) }
+                                    tapFraction.animateTo(target, settleSpec)
+                                    press.animateTo(0f, pressSpec)
+                                    dragRaw = target
+                                    displayFraction = target
+                                    tapAnimating = false
+                                }
                             }
                         }
                         launch {
                             detectHorizontalDragGestures(
                                 onDragStart = { offset ->
+                                    tapJob.value?.cancel()
+                                    tapJob.value = null
+                                    tapAnimating = false
                                     dragging = true
-                                    val travel = (trackWidth - thumbPx).coerceAtLeast(1f)
-                                    dragFraction = (offset.x / travel).coerceIn(0f, 1f)
-                                    val snapped = snapFraction(dragFraction)
-                                    currentOnValueChange(range.start + snapped * span)
+                                    velocityTracker.resetTracking()
+                                    dragRaw = (offset.x / travel).coerceIn(0f, 1f)
+                                    displayFraction = snapFraction(dragRaw)
+                                    currentOnValueChange(range.start + displayFraction * span)
+                                    scope.launch { press.animateTo(1f, pressSpec) }
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
-                                    val travel = (trackWidth - thumbPx).coerceAtLeast(1f)
-                                    dragFraction = (dragFraction + dragAmount / travel).coerceIn(0f, 1f)
-                                    val snapped = snapFraction(dragFraction)
-                                    currentOnValueChange(range.start + snapped * span)
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    dragRaw = (dragRaw + dragAmount / travel).coerceIn(0f, 1f)
+                                    displayFraction = snapFraction(dragRaw)
+                                    currentOnValueChange(range.start + displayFraction * span)
+                                    jelly = velocityTracker.calculateVelocity().x / travel
                                 },
-                                onDragEnd = { dragging = false },
-                                onDragCancel = { dragging = false }
+                                onDragEnd = {
+                                    dragging = false
+                                    jelly = 0f
+                                    velocityTracker.resetTracking()
+                                    scope.launch { press.animateTo(0f, pressSpec) }
+                                },
+                                onDragCancel = {
+                                    dragging = false
+                                    jelly = 0f
+                                    velocityTracker.resetTracking()
+                                    scope.launch { press.animateTo(0f, pressSpec) }
+                                }
                             )
                         }
                     }

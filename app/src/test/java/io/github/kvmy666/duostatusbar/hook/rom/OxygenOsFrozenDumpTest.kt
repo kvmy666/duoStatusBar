@@ -9,13 +9,14 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * R20 Lane A: OxygenOS M0/M1/M2 must add zero lines to the frozen CPH2747 baseline.
+ * OxygenOS v3 baseline (OOS16, `vendor-sysui/oos16-live`): the measured `v3 hide:`/`v3 attach:` and
+ * `ios verdict:` lines must stay present, and the OxygenOS path must add zero `rom family:`/
+ * `capability:` lines to the dump.
  *
- * The fixture is a short real excerpt of
- * `.pm/evidence/u1129/duo-report-20261127-201948/diagnostics-dump.txt` (CPH2747 2.1.4); its first
- * line names the source path and the copied line ranges. The new `rom family:`/`capability:` logs
- * are suppressed for `oxygenos`, so both stay absent from the baseline and both appear on any other
- * family.
+ * This replaces the old OxygenOS V2 freeze test. Its fixture was a CPH2747 2.1.4 dump carrying `iOS v2
+ * resource map` / `iOS v2 active` / `ios v2 diag:` lines; that V2 dump was retired by owner decision.
+ * The new fixture is a real v3 capture, so the test now locks the v3 tokens and asserts the V2 tokens
+ * are gone.
  */
 class OxygenOsFrozenDumpTest {
 
@@ -24,19 +25,19 @@ class OxygenOsFrozenDumpTest {
     @Before
     fun setUp() {
         CapabilityLog.resetForTest()
-        val stream = javaClass.classLoader?.getResourceAsStream("replay/oxygenos-frozen.txt")
-        assertNotNull("missing fixture: replay/oxygenos-frozen.txt", stream)
+        val stream = javaClass.classLoader?.getResourceAsStream("replay/r30/v3-ignored-hold.txt")
+        assertNotNull("missing fixture: replay/r30/v3-ignored-hold.txt", stream)
         frozen = stream!!.bufferedReader().use { it.readText() }
     }
 
     @Test
-    fun `frozen oxygenos dump keeps the baseline tokens`() {
+    fun `oxygenos v3 dump keeps the measured baseline tokens`() {
         val firstLine = frozen.lineSequence().first()
         assertTrue("the fixture must name its source path", firstLine.startsWith("# source:"))
-        assertTrue(firstLine.contains("diagnostics-dump.txt"))
-        assertTrue("the fixture must name its line ranges", firstLine.contains("lines 9-10"))
+        assertTrue("the fixture must be the OOS16 live capture", firstLine.contains("OOS16"))
+        assertTrue(firstLine.contains("vendor-sysui/oos16-live"))
 
-        // The real dump splits the adapter identity over two lines; both are present verbatim.
+        // The real v3 dump splits the adapter identity over two lines; both are present verbatim.
         assertTrue(frozen.contains("rom adapter:"))
         assertTrue(
             "rom adapter must resolve to oxygenos",
@@ -44,13 +45,18 @@ class OxygenOsFrozenDumpTest {
         )
 
         listOf(
-            "features: owner=ios renderer=none",
-            "iOS v2 resource map: family=oxygenos specs=113 resolved=111",
-            "iOS v2 active: family=oxygenos",
-            "ios v2 diag:"
+            "v3 hide: surface=home piece=wifi route=ignored_slots",
+            "v3 hide: surface=home piece=battery route=hold",
+            "v3 attach: surface=home",
+            "verdict=ok",
+            "ios verdict: family=oxygenos route=v3 device=works"
         ).forEach { token ->
-            assertTrue("missing frozen token: $token", frozen.contains(token))
+            assertTrue("missing v3 baseline token: $token", frozen.contains(token))
         }
+
+        // The V2 freeze dump was retired by owner decision; the fixture must not bring it back.
+        assertFalse("the retired V2 dump must not return", frozen.contains("iOS v2"))
+        assertFalse("the retired V2 dump must not return", frozen.contains("ios v2"))
     }
 
     @Test

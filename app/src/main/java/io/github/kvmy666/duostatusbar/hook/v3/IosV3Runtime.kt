@@ -18,9 +18,8 @@ import io.github.kvmy666.duostatusbar.hook.v3.trace.PullTrace
  * R29 production runtime for the iOS v3 engine.
  *
  * One [IosV3Engine] per surface (HOME, KEYGUARD, SHADE, QS) is created only when the master key enters
- * [Mode.IOS], so the beta-off V2 path never constructs an engine. The capability override is the
- * persisted beta opt-in: with the beta on, a known family is allowed even though the table is frozen
- * off; with it off, the engine is never reached.
+ * [Mode.IOS]; v3 is the only engine. The capability override is the only iOS path: a known family is
+ * allowed even though the table is frozen off; without it, the engine is never reached.
  *
  * The runtime owns no listeners of its own; the engines own the state source/row watcher/hide action.
  * Every surface call is guarded, so a failing vendor tree leaves the stock bar instead of throwing into
@@ -1044,7 +1043,7 @@ internal class IosV3Runtime(
     }
 
     /**
-     * Beta-1 hide action: reports itself available so the engine's hide pass is not failed by a missing
+     * The hide action: reports itself available so the engine's hide pass is not failed by a missing
      * controller, but installs and changes nothing. The in-memory blacklist is deliberately not wired
      * in this beta.
      */

@@ -5,22 +5,22 @@ internal data class IosVerdictResult(val device: String, val reason: String, val
 /**
  * The strict per-device verdict (design.md §13.1, lane brief D2/D13).
  *
- * `works` is true only when the active route's own proofs all pass. V2 is the in-place resource engine:
- * every visible piece resolves on the device's resource table, the battery owner installed with zero
- * failures, readers are live and nothing is doubled or blank. V3 is a measured row: home, keyguard and
+ * `works` is true only when the v3 route's own proofs all pass. V3 is a measured row: home, keyguard and
  * shade (and QS when it is enabled) must be `ok`, the hide proof must be `proven`, every replaced piece
  * must be drawn with its hide proven, readers must be live and a tint must be captured. A V3 report taken
- * on the home bar alone is `degraded (surface_unmeasured)`, never `works`.
+ * on the home bar alone is `degraded (surface_unmeasured)`, never `works`. The retired V2 route has no
+ * evaluator: a dump that carries no v3 proof is degraded, never fabricated as success.
  *
  * Pure Kotlin: it uses only the already-bounded facts, its own closed enums and the formatter, so the
  * module and the report parser compute the same answer.
  */
 internal object IosVerdict {
 
-    private val CORE = listOf("wifi", "cell", "label", "battery")
-
     /** The pieces v3 must draw; the label leaf is optional (an absent label is stock, not a failure). */
     private val V3_REQUIRED = listOf("wifi", "cell", "battery")
+
+    /** The pieces the verdict inspects, in stable order. */
+    private val PIECES = listOf("wifi", "cell", "label", "battery")
 
     fun evaluate(facts: IosVerdictFacts): IosVerdictResult {
         val route = IosDiagFormat.routeToken(facts.route)
@@ -30,9 +30,9 @@ internal object IosVerdict {
             !facts.iosRequested -> result(facts, "n/a", "not_observed")
             !facts.moduleLoaded -> result(facts, "no_evidence", "no_evidence")
             !facts.supportedFamily -> result(facts, "unsupported", "unsupported_family")
-            route == "v2" -> v2(facts)
             route == "v3" -> v3(facts)
-            else -> result(facts, "broken", "source_unavailable")
+            // No v3 route (including a legacy v2 dump): never claim success without v3 proof.
+            else -> result(facts, "degraded", "source_unavailable")
         }
     }
 
@@ -46,34 +46,7 @@ internal object IosVerdict {
     }
 
     private fun pieces(facts: IosVerdictFacts): Map<String, IosPieceFact?> =
-        CORE.associateWith { name -> facts.pieces.firstOrNull { it.piece == name } }
-
-    private fun v2(facts: IosVerdictFacts): IosVerdictResult {
-        // Broken outranks degraded: a doubled/blank piece or a failed hide is never "partly delivered".
-        if (facts.doubled.isNotEmpty()) return result(facts, "broken", "duplicate")
-        if (facts.blanks.isNotEmpty()) return result(facts, "broken", "proof_failed")
-        if (facts.hide == "failed") return result(facts, "broken", "hide_failed")
-
-        val byName = pieces(facts)
-        val battery = byName["battery"]
-        val allDrawn = byName.values.all { piece ->
-            piece != null && piece.visible && piece.resolved == piece.total
-        }
-        val batteryOk = battery != null &&
-            battery.installed && battery.installs > 0 && battery.failures == 0
-        val readersOk = IosDiagFormat.readersOk(facts.readers)
-
-        if (allDrawn && batteryOk && readersOk) return result(facts, "works", "none")
-
-        val pieceStock = byName.values.any { piece ->
-            piece == null || !piece.visible || piece.resolved < piece.total ||
-                (piece.piece == "battery" && (!piece.installed || piece.installs == 0))
-        }
-        if (pieceStock) return result(facts, "degraded", "stock_unreadable")
-        if (battery != null && battery.failures > 0) return result(facts, "degraded", "proof_failed")
-        if (!readersOk) return result(facts, "degraded", "reader_stale")
-        return result(facts, "degraded", "stock_unreadable")
-    }
+        PIECES.associateWith { name -> facts.pieces.firstOrNull { it.piece == name } }
 
     private fun v3(facts: IosVerdictFacts): IosVerdictResult {
         if (facts.doubled.isNotEmpty()) return result(facts, "broken", "duplicate")
