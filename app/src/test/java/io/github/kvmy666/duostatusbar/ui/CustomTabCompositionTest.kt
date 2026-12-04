@@ -158,8 +158,8 @@ class CustomTabCompositionTest {
             "an already-on mode must stay switchable even when the drawing is unavailable",
             iosCardEnabled(DuoSettings(iosMode = true), iosAvailable = false)
         )
-        assertFalse(
-            "without a drawing an off mode cannot be switched on",
+        assertTrue(
+            "an off mode can still be switched on without a drawing",
             iosCardEnabled(DuoSettings(iosMode = false), iosAvailable = false)
         )
     }

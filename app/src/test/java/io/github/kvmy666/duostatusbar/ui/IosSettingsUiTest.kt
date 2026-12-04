@@ -3,7 +3,6 @@ package io.github.kvmy666.duostatusbar.ui
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,13 +34,13 @@ class IosSettingsUiTest {
     }
 
     @Test
-    fun `switching on is refused while the drawing is unavailable`() {
+    fun `switching on applies while the drawing is unavailable`() {
         val before = DuoSettings(enabled = true, iosMode = false)
 
         val result = applyIosModeToggle(before, requested = true, available = false)
 
-        assertSame(before, result)
-        assertFalse(result.iosMode)
+        assertTrue("the switch is never locked out", result.iosMode)
+        assertFalse("iOS mode owns the bar, so Duo is off", result.enabled)
     }
 
     @Test
@@ -62,9 +61,9 @@ class IosSettingsUiTest {
     }
 
     @Test
-    fun `unsupported disables the switch unless the mode is already on`() {
-        assertFalse(
-            "an unsupported, off mode cannot be switched on",
+    fun `the switch is enabled regardless of availability`() {
+        assertTrue(
+            "an unsupported, off mode can still be switched on",
             iosCardEnabled(DuoSettings(iosMode = false), iosAvailable = false)
         )
         assertTrue(
@@ -74,13 +73,13 @@ class IosSettingsUiTest {
     }
 
     @Test
-    fun `requested on while unsupported never turns Duo off`() {
+    fun `requested on while unsupported still applies and turns Duo off`() {
         val before = DuoSettings(enabled = true, iosMode = false)
 
         val result = applyIosModeToggle(before, requested = true, available = false)
 
-        assertSame(before, result)
-        assertTrue("the unavailable route must leave Duo enabled", result.enabled)
+        assertTrue(result.iosMode)
+        assertFalse("the requested iOS mode turns Duo off", result.enabled)
     }
 
     @Test

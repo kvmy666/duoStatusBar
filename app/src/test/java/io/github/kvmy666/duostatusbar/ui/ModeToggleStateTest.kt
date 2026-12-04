@@ -4,7 +4,6 @@ import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -151,12 +150,12 @@ class ModeToggleStateTest {
     }
 
     @Test
-    fun `unavailable ios on is a no-op`() {
+    fun `unavailable ios on still becomes IOS`() {
         val before = fixture(enabled = true, iosMode = false)
 
         val after = applyIosModeToggle(before, requested = true, available = false)
 
-        assertSame(before, after)
+        assertEquals(fixture(enabled = false, iosMode = true), after)
     }
 
     @Test

@@ -77,11 +77,15 @@ internal fun iosOwnsBar(
     iosAvailable: Boolean = iosModeAvailable()
 ): Boolean = settings.iosMode && iosAvailable
 
-/** The iOS switch: available to turn on, or already on so it can be turned off. */
+/**
+ * The iOS card is never locked out: the switch must always be usable so the user can try a mode, even
+ * when the module currently reports the drawing unavailable. The availability only supplies the note.
+ */
+@Suppress("UNUSED_PARAMETER")
 internal fun iosCardEnabled(
     settings: DuoSettings,
     iosAvailable: Boolean = iosModeAvailable()
-): Boolean = iosAvailable || settings.iosMode
+): Boolean = true
 
 /** True when Duo (not an available iOS mode) owns the bar; the master switch and external actions follow it. */
 internal fun duoOwnsBar(
@@ -112,15 +116,15 @@ internal fun iosModeAvailable(supported: Boolean? = null): Boolean = supported ?
 
 /**
  * One mode owns the bar: OFF (both switches off), DUO (master on) or IOS (iOS on, Duo off).
- * While the mode is unavailable the switch cannot be turned on; a refused "on" click returns the exact
- * same instance, so no write happens. Turning iOS off always hands the bar to Duo.
+ * The app never locks the user out: a requested "on" always applies, even while the module reports
+ * the mode unavailable (the card then explains the refusal). Turning iOS off always hands the bar to Duo.
  */
+@Suppress("UNUSED_PARAMETER")
 internal fun applyIosModeToggle(
     settings: DuoSettings,
     requested: Boolean,
     available: Boolean = iosModeAvailable()
 ): DuoSettings = when {
-    requested && !available -> settings
     requested -> settings.copy(iosMode = true, enabled = false)
     else -> settings.copy(iosMode = false, enabled = true)
 }

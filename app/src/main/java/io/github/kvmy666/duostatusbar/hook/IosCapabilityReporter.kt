@@ -29,8 +29,8 @@ internal object IosCapabilityReporter {
 
     /**
      * Builds the report from the live runtime facts. `route` is `v3` exactly while the v3 runtime owns
-     * the bar, `none` otherwise; [supported] is true when iOS actually owns the bar (owner IOS or a live
-     * v3 runtime).
+     * the bar, `none` otherwise; [supported] is the availability seam (deliverability as set from the
+     * family/engine/battery-owner deliverability), never ownership.
      */
     internal fun capabilityFor(
         features: FeatureSet,
@@ -45,7 +45,7 @@ internal object IosCapabilityReporter {
         return IosCapability(
             owner = features.owner.tag,
             family = family,
-            supported = supported ?: (features.owner == BarOwner.IOS || v3Active),
+            supported = supported ?: IosAvailability.effective(),
             route = if (v3Active) IosCapability.ROUTE_V3 else IosCapability.ROUTE_NONE,
             revision = revision,
             pid = pid,

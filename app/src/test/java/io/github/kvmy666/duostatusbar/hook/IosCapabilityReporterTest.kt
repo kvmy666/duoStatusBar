@@ -76,7 +76,8 @@ class IosCapabilityReporterTest {
             at = 10L
         )
         assertEquals(IosCapability.OWNER_DUO, inactive.owner)
-        assertFalse(inactive.supported)
+        // "supported" is deliverability, not ownership: a deliverable family stays supported while Duo owns.
+        assertTrue(inactive.supported)
         assertEquals(IosCapability.ROUTE_NONE, inactive.route)
 
         IosV3Status.active = true
@@ -104,6 +105,45 @@ class IosCapabilityReporterTest {
 
         assertTrue(capability.supported)
         assertEquals(IosCapability.ROUTE_NONE, capability.route)
+    }
+
+    @Test
+    fun `switching ios to duo and back keeps supported on a deliverable device`() {
+        IosAvailability.resetForTest()
+        IosV3Status.reset()
+
+        val ios = IosCapabilityReporter.capabilityFor(features(BarOwner.IOS), "oxygenos", 1L)
+        val duo = IosCapabilityReporter.capabilityFor(features(BarOwner.DUO), "oxygenos", 1L)
+        val back = IosCapabilityReporter.capabilityFor(features(BarOwner.IOS), "oxygenos", 1L)
+
+        assertTrue(ios.supported)
+        assertTrue(duo.supported)
+        assertTrue(back.supported)
+        assertEquals(IosCapability.OWNER_IOS, ios.owner)
+        assertEquals(IosCapability.OWNER_DUO, duo.owner)
+        assertEquals(IosCapability.OWNER_IOS, back.owner)
+    }
+
+    @Test
+    fun `a real refusal reports unsupported while owner and route stay truthful`() {
+        IosAvailability.supported = false
+        IosV3Status.active = true
+
+        val refused = IosCapabilityReporter.capabilityFor(features(BarOwner.IOS), "oxygenos", 9L)
+
+        assertFalse(refused.supported)
+        assertEquals(IosCapability.OWNER_IOS, refused.owner)
+        assertEquals(IosCapability.ROUTE_V3, refused.route)
+    }
+
+    @Test
+    fun `an unknown family follows the availability seam`() {
+        val unknown = IosCapabilityReporter.capabilityFor(features(BarOwner.DUO), "", 1L)
+        assertTrue(unknown.supported)
+
+        IosAvailability.supported = false
+        val refused = IosCapabilityReporter.capabilityFor(features(BarOwner.DUO), "", 1L)
+        assertFalse(refused.supported)
     }
 
     @Test
@@ -139,7 +179,7 @@ class IosCapabilityReporterTest {
         assertEquals("aosp", parsed.family)
         assertEquals(IosCapability.ROUTE_NONE, parsed.route)
         assertEquals(3L, parsed.revision)
-        assertFalse(parsed.supported)
+        assertTrue(parsed.supported)
 
         // Overwrite with a marker: a second identical report must be a no-op (the marker survives).
         Settings.Global.putString(context.contentResolver, IosCapability.KEY, "marker")
