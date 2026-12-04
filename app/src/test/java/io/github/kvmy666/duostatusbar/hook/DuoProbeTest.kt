@@ -195,6 +195,24 @@ class DuoProbeTest {
     }
 
     @Test
+    fun `an off-on apply inside one process keeps the process budget`() {
+        val fake = FakeInstaller()
+        DuoProbe.setInstallerForTest { fake }
+        setProbe(1)
+        repeat(5) { DuoProbe.emitForTest("line") }
+        assertEquals(5, DuoProbe.emittedForTest())
+
+        setProbe(0)
+        setProbe(1)
+
+        assertEquals(
+            "the process budget must not reset on an off->on apply",
+            5,
+            DuoProbe.emittedForTest()
+        )
+    }
+
+    @Test
     fun `the isolation line takes the reserved last slot of the pull`() {
         val fake = FakeInstaller()
         DuoProbe.setInstallerForTest { fake }

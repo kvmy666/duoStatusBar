@@ -240,8 +240,9 @@ internal object StockIconKey {
             if (root !is ViewGroup) return
         }
         if (root !is ViewGroup) return
+        val probeOn = DuoProbe.enabled
         for (i in 0 until root.childCount) {
-            DuoProbe.addWalked(1)
+            if (probeOn) DuoProbe.addWalked(1)
             walk(root.getChildAt(i), isRoot = false, out = out, counts = counts)
         }
     }

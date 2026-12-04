@@ -277,8 +277,9 @@ internal class StockIconHider(
         counts: MutableMap<String, Int>
     ) {
         if (parent !is ViewGroup) return
+        val probeOn = DuoProbe.enabled
         for (i in 0 until parent.childCount) {
-            DuoProbe.addWalked(1)
+            if (probeOn) DuoProbe.addWalked(1)
             val child = parent.getChildAt(i)
             // The host resolved this generic Compose view as the icon cluster, so hide it whole even
             // though its class is ignored by the token pass; it keeps its layout like the battery.

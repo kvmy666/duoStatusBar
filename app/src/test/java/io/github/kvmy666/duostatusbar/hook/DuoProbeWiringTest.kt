@@ -80,4 +80,29 @@ class DuoProbeWiringTest {
         assertTrue(hider.contains("DuoProbe.registerBattery("))
         assertTrue(hider.contains("DuoProbe.addWalked("))
     }
+
+    @Test
+    fun `showSurfaceOwner keeps every row at alpha 1 when the hand-off is off`() {
+        val host = code("DuoIconHost.kt")
+        val start = host.indexOf("fun showSurfaceOwner()")
+        assertTrue("showSurfaceOwner must exist", start >= 0)
+        val body = host.substring(start, minOf(host.length, start + 400))
+        assertTrue(
+            "showSurfaceOwner must return early at hand-off value 3",
+            body.contains("if (DuoProbe.handoffOff) return")
+        )
+    }
+
+    @Test
+    fun `the coverage callback only feeds the probe when the per-panel hook is absent`() {
+        val hook = code("DuoHook.kt")
+        val call = "DuoProbe.onPanel(if (expanded) \"panel\""
+        val index = hook.indexOf(call)
+        assertTrue("the coverage path must still feed the probe", index >= 0)
+        val before = hook.substring(maxOf(0, index - 120), index)
+        assertTrue(
+            "the coverage onPanel call must be gated on !panelHookInstalled",
+            before.contains("if (!panelHookInstalled)")
+        )
+    }
 }

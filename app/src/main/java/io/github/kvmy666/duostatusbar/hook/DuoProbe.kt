@@ -40,6 +40,9 @@ internal object DuoProbe {
     private const val MAX_PER_PROCESS = 2000
     private const val SLOW_HANDLER_MS = 8.0
 
+    /** Prefix of the real hook installer class and its anonymous hook objects. */
+    private const val PROBE_HOOKS_PREFIX = "io.github.kvmy666.duostatusbar.hook.XposedProbeHooks"
+
     /** True while [KEY] is 1 or 3. Read once per start / settings apply, never per frame. */
     @Volatile
     var enabled: Boolean = false
@@ -127,29 +130,28 @@ internal object DuoProbe {
 
     private val stateLock = Any()
 
+    /** Serialises the two budget claims so a rejected line never spends one of the budgets. */
+    private val budgetLock = Any()
+
     /** Emits one probe line, subject to the process/pull budgets. */
     private fun emit(msg: String, isolation: Boolean = false, fullPullCap: Boolean = false) {
         if (!enabled) return
-        if (pullActive) {
-            val cap = when {
-                isolation -> MAX_PER_PULL
-                // Normal lines leave the last slot for the isolation line; emitForTest exercises the
-                // full pull budget so the cap itself is testable.
-                fullPullCap -> MAX_PER_PULL
-                else -> MAX_PER_PULL - 1
-            }
-            if (!claim(pullLines, cap)) return
+        val cap = when {
+            isolation -> MAX_PER_PULL
+            // Normal lines leave the last slot for the isolation line; emitForTest exercises the
+            // full pull budget so the cap itself is testable.
+            fullPullCap -> MAX_PER_PULL
+            else -> MAX_PER_PULL - 1
         }
-        if (!claim(processLines, MAX_PER_PROCESS)) return
+        // Claim both budgets together: a line that cannot be emitted must not consume either slot
+        // (the process cap otherwise leaked the reserved isolation slot of the pull).
+        synchronized(budgetLock) {
+            if (processLines.get() >= MAX_PER_PROCESS) return
+            if (pullActive && pullLines.get() >= cap) return
+            processLines.incrementAndGet()
+            if (pullActive) pullLines.incrementAndGet()
+        }
         L.i("DuoProbe " + msg)
-    }
-
-    private fun claim(counter: AtomicInteger, cap: Int): Boolean {
-        while (true) {
-            val current = counter.get()
-            if (current >= cap) return false
-            if (counter.compareAndSet(current, current + 1)) return true
-        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -413,6 +415,9 @@ internal object DuoProbe {
         val name = frame.className
         val probeName = DuoProbe::class.java.name
         if (name == probeName || name.startsWith("$probeName$")) return false
+        // The real hook installer (and its anonymous hook objects) sit between the probe and the
+        // caller; leaving them in makes every `by=` signature start with the same shim frames.
+        if (name.startsWith(PROBE_HOOKS_PREFIX)) return false
         return frameworkPrefixes.none { name.startsWith(it) }
     }
 
@@ -573,8 +578,8 @@ internal object DuoProbe {
         pullActive = false
         stopFrameLoop()
         handoffLogged = false
-        pullLines.set(0)
-        processLines.set(0)
+        // The process budget deliberately survives an off apply: an off->on re-apply inside one
+        // process must keep the 2000-line cap. Only resetForTest clears it.
         synchronized(stateLock) {
             for ((view, entry) in batteries) {
                 try {
@@ -600,6 +605,8 @@ internal object DuoProbe {
         handoffOff = false
         nanoClock = { System.nanoTime() }
         clearProbeState()
+        processLines.set(0)
+        pullLines.set(0)
     }
 
     internal fun setInstallerForTest(factory: (() -> ProbeHookInstaller)?) {

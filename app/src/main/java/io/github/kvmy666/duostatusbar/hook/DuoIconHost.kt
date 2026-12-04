@@ -1737,6 +1737,8 @@ internal class DuoIconHost(
 
     /** Reveals exactly the current owner (QS or shade); the other copy is always hidden. */
     fun showSurfaceOwner() {
+        // U4 value 3: every row keeps alpha 1 as born; the hand-off experiment owns the alpha.
+        if (DuoProbe.handoffOff) return
         val owner = displaySurfaceOwner()
         val qs = owner == "qs header" && settings.showInQs
         val shade = owner == "shade header" && settings.showInShade
@@ -2712,6 +2714,7 @@ internal class DuoIconHost(
             } catch (t: Throwable) {
                 L.w("adopt live slot stock: ${t.javaClass.simpleName}: ${t.message}")
             }
+            DuoProbe.registerRow(surfaceForSlot(slot.name).wire, slot.container ?: stock, slot.element?.ui)
         }
         markSurface(slot.name)
     }

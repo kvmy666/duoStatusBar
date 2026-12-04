@@ -2134,8 +2134,12 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         }
                         // R36 P0: pull boundaries for the probe (and, at value 3, the hand-off
                         // experiment) without touching the existing calls when it is off. This runs
-                        // for both modes so isolation is measured whichever one owns the bar.
-                        DuoProbe.onPanel(if (expanded) "panel" else null, if (expanded) 1f else 0f)
+                        // for both modes so isolation is measured whichever one owns the bar. Only
+                        // the coverage path feeds the probe when the per-panel hook is absent; when
+                        // both fire, one physical pull must not be ended here and restarted there.
+                        if (!panelHookInstalled) {
+                            DuoProbe.onPanel(if (expanded) "panel" else null, if (expanded) 1f else 0f)
+                        }
                         // A6: the Duo part of this shared registration must not touch the torn-down
                         // Duo host while iOS (or nothing) owns the bar.
                         if (!features.duoRuntime) return@onMain
