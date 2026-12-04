@@ -133,6 +133,29 @@ object RingGeometry {
     )
 
     /**
+     * Classic ("single") layout, from `rive/duo/scene_old.rml`.
+     *
+     * The classic scene is not the dual ring with one side removed: it has ONE bottom arc of four
+     * 11-unit dots (`scene_old.rml:801-821`) and no mirrored pair or battery line. The ring is two
+     * trimmed track halves plus two trimmed fills (`scene_old.rml:178-227`) anchored at
+     * [LEFT_START] (0.6631) and [RIGHT_START] (0.0990), each 0.2379 long.
+     */
+    const val CLASSIC_DOT_DIAMETER = 11f
+    const val CLASSIC_DOT_RADIUS = CLASSIC_DOT_DIAMETER / 2f
+
+    /** Four bottom-arc dot centres, index 0 = left/bottom to index 3 = right/bottom (`scene_old.rml:801-821`). */
+    val CLASSIC_CELL_DOT_POSITIONS = arrayOf(
+        floatArrayOf(-27f, 42.7f),
+        floatArrayOf(-9.5f, 49.7f),
+        floatArrayOf(8.5f, 50.2f),
+        floatArrayOf(26f, 44.3f)
+    )
+
+    /** The classic scene's single centre-crescent seat (`scene_old.rml:1028`), ring-centre relative. */
+    const val CLASSIC_CENTER_MOON_X = -0.5f
+    const val CLASSIC_CENTER_MOON_Y = 46.725f
+
+    /**
      * The battery line: ring radius, 9.4-unit stroke, bottom span 136.7deg..222.9deg clockwise
      * (trim 0.3798..0.6193, 86.2deg). The reference draws this full arc at 80/49/19 alike; the
      * percentage carries the level and the `tint` colour binding carries charging/saver/critical.

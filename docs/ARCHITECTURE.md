@@ -332,11 +332,11 @@ Draws the same element from the same snapshot and geometry:
 - Scale `width / RingGeometry.ARTBOARD_SIZE` (120); ring centre `height * 77.5 / 136` (`DuoCanvasView.kt:178-181`).
 - Battery track and level line from `batteryLineStart` to `BATTERY_LINE_END`; no hard-coded full circle (**M13**) (`DuoCanvasView.kt:196-225`).
 - Download wash with the same caps/offsets (solid or `LinearGradient`) (`:226-276`).
-- DND crescent, Wi-Fi dot + arcs, 8 cell dots + moons + centre moon, network text, bolt and percent (`:278-390`).
+- DND crescent, Wi-Fi dot + arcs, signal dots + moons + centre moon, network text, bolt and percent; the dots are design-specific (dual: 8 mirrored, classic: 4 bottom) (`:278-390`).
 - Event art only for alarm/flashlight/screenshot (`:184-190,486-553`).
 - Angle convention: Canvas 0° = 3 o'clock; Rive trim 0 = 12 o'clock, so arcs add 270° (`:36,579`).
 
-The fallback receives the same design style (`DuoCanvasView.kt:38-44`): in Classic it draws single-side dots and moons (`:305-321`), and `DuoIconHost.kt` wires the style through at `:3055,3147`.
+The fallback branches on the design style (`DuoCanvasView.kt:38-44`): Classic draws the two trimmed ring halves from `scene_old.rml:178-227`, its four bottom dots (`scene_old.rml:801-821`) and centre moon at `(-0.5, 46.725)` (`scene_old.rml:1028`); dual keeps the battery line (`scene.rml:176-196`) and eight mirrored dots (`scene.rml:783-804,1015-1035`). `DuoIconHost.kt` wires the style through at `:3055,3147`.
 
 It deliberately does not own Rive's arrival/depart, bolt flight, middle-slot morph or the airplane glyph (`DuoCanvasView.kt:28-34`). It does own the dot→moon fill (`DotMoonMotion.kt:24-66`), the charging settle pulse and a 500 ms flashlight ramp (`DuoCanvasView.kt:437-457,486-553`). `onDraw` catches everything and draws nothing rather than throwing every frame (`:164-171`). Every occupant the Rive path draws must exist here (**C9**, plus **M13** for the track).
 
@@ -348,7 +348,7 @@ It deliberately does not own Rive's arrival/depart, bolt flight, middle-slot mor
 | Seat | Main ring is right-seated by default (`rightSeat = true`); `0` = physical right edge; the Camera/lock ring is a separate centered mode | `DuoIconHost.kt:2245`; lock/Camera `:2338-2341`; `SlotGeometry.kt:176-220` |
 | QS seat | `anchorOnBattery(..., alignEnd = true)`; the stock battery subtree is held `INVISIBLE` at birth with its size pinned, so the ring keeps the pre-hold frame | `DuoIconHost.anchorOnBattery`; `DuoStockHold` |
 | Shade header | The shade header uses `place(...)` with the `rightSeat = true` branch so it sits on the physical right like the main bar, with no shade-only clamp ("v89 seat" is the registry label, **M19**) | `DuoIconHost.kt:1913-1919`; `agent/AGENTS-V2.md:327` |
-| Ring | Artboard 120 wide, height 136 (`ARTBOARD_SIZE + PERCENT_LIFT`), radius 51.5, stroke 8; dots at 115.5°/91.15°/67.4°/44.2° (documented on `CELL_DOT_POSITIONS`; the duplicate `CELL_DOT_ANGLES` constant was removed in the dead-code pass) | `RingGeometry.kt:95,174,98-133` |
+| Ring | Artboard 120 wide, height 136 (`ARTBOARD_SIZE + PERCENT_LIFT`), radius 51.5, stroke 8; dual dots at 115.5°/91.15°/67.4°/44.2° (`CELL_DOT_POSITIONS`), classic four bottom dots at `(-27,42.7)…(26,44.3)` (`CLASSIC_CELL_DOT_POSITIONS`, `scene_old.rml:801-821`); centre moon `(0,33)` dual / `(-0.5,46.725)` classic (`scene.rml:1241`, `scene_old.rml:1028`) | `RingGeometry.kt:95,174,98-158` |
 | Battery line | `start = 0.6193 - (0.6193 - 0.3798) * level/100`; empty at 0 %, full at 100 % (**M21**) | `RingGeometry.kt:140-157` |
 | Invert seats | `middleY=-43.35`, `middleScale=0.55`; bolt offset `49.5` when inverted (**M23**) | `RingGeometry.kt:163-165`; `DuoVisual.kt:28-38`; `DuoCanvasView.kt:450` |
 | Burn-in | 1 px left shift on odd wall-clock hours; no timer | `BurnIn.kt:16-17` |

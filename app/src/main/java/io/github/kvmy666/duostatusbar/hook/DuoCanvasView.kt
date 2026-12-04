@@ -190,40 +190,86 @@ internal class DuoCanvasView(
         val drawEvent = drawIndicators && visual.eventVisible && hasEventArt
         val drawMiddle = drawIndicators && !drawEvent
 
-        // The static ring's battery: a gray track for the full bottom span, then the white level line
-        // on top from the level-derived start to the fixed end. Download wash keeps its old ring path
-        // and paint order until P3 re-authors it.
+        // The ring itself differs by design. Classic is two trimmed half-arcs (track then fill) from
+        // `scene_old.rml:178-227`; dual is the battery line from `scene.rml:176-196`. Drawing the
+        // dual line for classic (or dropping one side of its dots) invents a design that does not
+        // exist. Download wash stays common and is painted after the ring either way.
         if (drawRing) {
-            val lineRadius = RingGeometry.BATTERY_LINE_RADIUS * scale
+            val lineRadius = RingGeometry.RING_RADIUS * scale
             arcBounds.set(cx - lineRadius, cy - lineRadius, cx + lineRadius, cy + lineRadius)
-            // Gray track first: full span BATTERY_LINE_START..BATTERY_LINE_END at trackOpacity.
-            ring.strokeWidth = RingGeometry.BATTERY_LINE_STROKE * scale
-            ring.color = withAlpha(visual.fgColor, visual.trackOpacity)
-            ring.shader = null
-            ring.alpha = 255
-            canvas.drawArc(
-                arcBounds,
-                TRIM_ORIGIN + 360f * RingGeometry.BATTERY_LINE_START,
-                RingGeometry.BATTERY_LINE_SWEEP_DEG,
-                false,
-                ring
-            )
-            // White level line on top, from the level-derived start to the fixed end.
-            ring.strokeWidth = RingGeometry.BATTERY_LINE_STROKE * scale
-            ring.color = visual.tint
-            ring.shader = null
-            ring.alpha = 255
-            // The battery line's start follows the level (see RingGeometry.batteryLineStart): it runs
-            // from a moving start to the fixed end BATTERY_LINE_END (0.6193), growing from left to right.
-            // At 0 % the sweep is zero (empty); at 100 % it is the full 86.2 deg.
-            canvas.drawArc(
-                arcBounds,
-                TRIM_ORIGIN + 360f * visual.batteryLineStart,
-                (RingGeometry.BATTERY_LINE_END - visual.batteryLineStart) * 360f,
-                false,
-                ring
-            )
-            // Download wash, on top of the battery line, from the same caps. Opacity 0 draws nothing.
+            if (classic) {
+                // Track halves: left 0.6631, right 0.0990, each 0.2379 long with the percentage gap
+                // open; the gap-close/length rules come from RingGeometry.leftArc/rightArc.
+                ring.strokeWidth = RingGeometry.RING_STROKE * scale
+                ring.color = withAlpha(visual.fgColor, visual.trackOpacity)
+                ring.shader = null
+                ring.alpha = 255
+                canvas.drawArc(
+                    arcBounds,
+                    TRIM_ORIGIN + 360f * RingGeometry.LEFT_START,
+                    visual.leftArc * 360f,
+                    false,
+                    ring
+                )
+                canvas.drawArc(
+                    arcBounds,
+                    TRIM_ORIGIN + 360f * RingGeometry.RIGHT_START,
+                    visual.rightArc * 360f,
+                    false,
+                    ring
+                )
+                // Fill halves, same starts, sized by the level trims, in the tint colour.
+                ring.color = visual.tint
+                val leftFill = visual.trimLeftEnd * 360f
+                if (leftFill > MIN_SWEEP) {
+                    canvas.drawArc(
+                        arcBounds,
+                        TRIM_ORIGIN + 360f * RingGeometry.LEFT_START,
+                        leftFill,
+                        false,
+                        ring
+                    )
+                }
+                val rightFill = visual.trimRightEnd * 360f
+                if (rightFill > MIN_SWEEP) {
+                    canvas.drawArc(
+                        arcBounds,
+                        TRIM_ORIGIN + 360f * RingGeometry.RIGHT_START,
+                        rightFill,
+                        false,
+                        ring
+                    )
+                }
+            } else {
+                // Gray track first: full span BATTERY_LINE_START..BATTERY_LINE_END at trackOpacity.
+                ring.strokeWidth = RingGeometry.BATTERY_LINE_STROKE * scale
+                ring.color = withAlpha(visual.fgColor, visual.trackOpacity)
+                ring.shader = null
+                ring.alpha = 255
+                canvas.drawArc(
+                    arcBounds,
+                    TRIM_ORIGIN + 360f * RingGeometry.BATTERY_LINE_START,
+                    RingGeometry.BATTERY_LINE_SWEEP_DEG,
+                    false,
+                    ring
+                )
+                // White level line on top, from the level-derived start to the fixed end.
+                ring.strokeWidth = RingGeometry.BATTERY_LINE_STROKE * scale
+                ring.color = visual.tint
+                ring.shader = null
+                ring.alpha = 255
+                // The battery line's start follows the level (see RingGeometry.batteryLineStart): it
+                // runs from a moving start to the fixed end BATTERY_LINE_END (0.6193), growing from
+                // left to right. At 0 % the sweep is zero (empty); at 100 % it is the full 86.2 deg.
+                canvas.drawArc(
+                    arcBounds,
+                    TRIM_ORIGIN + 360f * visual.batteryLineStart,
+                    (RingGeometry.BATTERY_LINE_END - visual.batteryLineStart) * 360f,
+                    false,
+                    ring
+                )
+            }
+            // Download wash, on top of the ring, from the same caps. Opacity 0 draws nothing.
             if (visual.downloadOpacity > 0.01f) {
                 ring.strokeWidth = RingGeometry.RING_STROKE * scale
                 val gradient = visual.downloadGradient
@@ -292,49 +338,75 @@ internal class DuoCanvasView(
             drawWifi(canvas, cx, cy, scale)
         }
 
-        // Eight signal dots, four per side: indices 0..3 are cell1..cell4 (weakest bottom ->
-        // strongest top) on the right, then the same four mirrored on the left, from the shared
-        // RingGeometry table the Rive scene is authored from. The left deliberately reads the same
-        // opacities as the right (SIM1 right / SIM2 left is UNVERIFIED until the owner confirms it).
-        // Gray circles come first, then the white crescents that fill them; a strong bar's circle
-        // opacity falls as its moon grows. They belong to the ring, so a split layout keeps them.
+        // Signal dots belong to the ring, so a split layout keeps them. The two designs use
+        // different tables: classic has ONE bottom arc of four dots (`scene_old.rml:801-821`);
+        // dual has four on the right plus their mirror (`scene.rml:783-804,1015-1035`). Gray circles
+        // come first, then the white crescents that fill them; a strong bar's circle opacity falls
+        // as its moon grows. Both designs use the Rive-bound moon scale, which DuoBinder writes as
+        // DotMoonMotion.DOT_SCALE for either scene.
         if (drawRing) {
             val cells = floatArrayOf(
                 visual.cell1Opacity, visual.cell2Opacity, visual.cell3Opacity, visual.cell4Opacity
             )
-            val sides = if (classic) intArrayOf(1) else intArrayOf(1, -1)
-            for (side in sides) {
+            val moons = floatArrayOf(
+                visual.moon1Opacity, visual.moon2Opacity, visual.moon3Opacity, visual.moon4Opacity
+            )
+            if (classic) {
                 for (i in cells.indices) {
                     if (cells[i] <= 0f) continue
                     moonPaint.color = withAlpha(visual.fgColor, cells[i])
                     canvas.drawCircle(
-                        cx + side * RingGeometry.CELL_DOT_POSITIONS[i][0] * scale,
-                        cy + RingGeometry.CELL_DOT_POSITIONS[i][1] * scale,
-                        RingGeometry.DOT_RADIUS * scale,
+                        cx + RingGeometry.CLASSIC_CELL_DOT_POSITIONS[i][0] * scale,
+                        cy + RingGeometry.CLASSIC_CELL_DOT_POSITIONS[i][1] * scale,
+                        RingGeometry.CLASSIC_DOT_RADIUS * scale,
                         moonPaint
                     )
                 }
-            }
-            val moons = floatArrayOf(
-                visual.moon1Opacity, visual.moon2Opacity, visual.moon3Opacity, visual.moon4Opacity
-            )
-            for (side in sides) {
                 for (i in moons.indices) {
                     if (moons[i] <= 0f) continue
                     drawMoon(
                         canvas,
-                        cx + side * RingGeometry.CELL_DOT_POSITIONS[i][0] * scale,
-                        cy + RingGeometry.CELL_DOT_POSITIONS[i][1] * scale,
+                        cx + RingGeometry.CLASSIC_CELL_DOT_POSITIONS[i][0] * scale,
+                        cy + RingGeometry.CLASSIC_CELL_DOT_POSITIONS[i][1] * scale,
                         scale * DotMoonMotion.DOT_SCALE * moons[i],
                         moons[i]
                     )
                 }
+            } else {
+                for (side in intArrayOf(1, -1)) {
+                    for (i in cells.indices) {
+                        if (cells[i] <= 0f) continue
+                        moonPaint.color = withAlpha(visual.fgColor, cells[i])
+                        canvas.drawCircle(
+                            cx + side * RingGeometry.CELL_DOT_POSITIONS[i][0] * scale,
+                            cy + RingGeometry.CELL_DOT_POSITIONS[i][1] * scale,
+                            RingGeometry.DOT_RADIUS * scale,
+                            moonPaint
+                        )
+                    }
+                }
+                for (side in intArrayOf(1, -1)) {
+                    for (i in moons.indices) {
+                        if (moons[i] <= 0f) continue
+                        drawMoon(
+                            canvas,
+                            cx + side * RingGeometry.CELL_DOT_POSITIONS[i][0] * scale,
+                            cy + RingGeometry.CELL_DOT_POSITIONS[i][1] * scale,
+                            scale * DotMoonMotion.DOT_SCALE * moons[i],
+                            moons[i]
+                        )
+                    }
+                }
             }
             if (visual.centerMoonOpacity > 0f) {
+                val centerX =
+                    if (classic) RingGeometry.CLASSIC_CENTER_MOON_X else DotMoonMotion.CENTER_X
+                val centerY =
+                    if (classic) RingGeometry.CLASSIC_CENTER_MOON_Y else DotMoonMotion.CENTER_Y
                 drawMoon(
                     canvas,
-                    cx + DotMoonMotion.CENTER_X * scale,
-                    cy + DotMoonMotion.CENTER_Y * scale,
+                    cx + centerX * scale,
+                    cy + centerY * scale,
                     scale * DotMoonMotion.DOT_SCALE * visual.centerMoonOpacity,
                     visual.centerMoonOpacity
                 )
