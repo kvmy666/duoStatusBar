@@ -203,7 +203,7 @@ internal class DuoCanvasView(
                 ring.strokeWidth = RingGeometry.RING_STROKE * scale
                 ring.color = withAlpha(visual.fgColor, visual.trackOpacity)
                 ring.shader = null
-                ring.alpha = 255
+                // Keep withAlpha()'s track alpha; ring.alpha = 255 would make the track opaque.
                 canvas.drawArc(
                     arcBounds,
                     TRIM_ORIGIN + 360f * RingGeometry.LEFT_START,
@@ -245,7 +245,7 @@ internal class DuoCanvasView(
                 ring.strokeWidth = RingGeometry.BATTERY_LINE_STROKE * scale
                 ring.color = withAlpha(visual.fgColor, visual.trackOpacity)
                 ring.shader = null
-                ring.alpha = 255
+                // Keep withAlpha()'s track alpha; ring.alpha = 255 would make the track opaque.
                 canvas.drawArc(
                     arcBounds,
                     TRIM_ORIGIN + 360f * RingGeometry.BATTERY_LINE_START,
