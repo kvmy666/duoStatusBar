@@ -54,8 +54,14 @@ class ModeKeyWiringTest {
             window.contains("DuoRoots(")
         )
         assertTrue(
-            "P2c adopts the HOME and KEYGUARD surfaces",
-            window.contains("surfaces = setOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD)")
+            "P2d adopts the HOME, KEYGUARD, SHADE and QS surfaces",
+            window.contains("surfaces = setOf(") &&
+                listOf(
+                    "IosV3Surface.HOME",
+                    "IosV3Surface.KEYGUARD",
+                    "IosV3Surface.SHADE",
+                    "IosV3Surface.QS"
+                ).all { window.contains(it) }
         )
     }
 

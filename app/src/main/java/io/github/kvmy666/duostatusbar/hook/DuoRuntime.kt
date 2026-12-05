@@ -14,6 +14,7 @@ import io.github.kvmy666.duostatusbar.hook.v3.HostGateRuntime
 import io.github.kvmy666.duostatusbar.hook.v3.HostPlacement
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3BirthWatcher
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3IgnoredSlots
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3NodeNames
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3RowDiscovery
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
@@ -31,19 +32,22 @@ internal data class DuoRoots(
 )
 
 /**
- * The R1 Canvas Duo runtime on the iOS v3 host model (R36b-P2b: HOME, R36b-P2c: + KEYGUARD).
+ * The R1 Canvas Duo runtime on the iOS v3 host model (R36b-P2b: HOME, P2c: + KEYGUARD, P2d: + SHADE/QS).
  *
  * It adopts each stock battery row as a host, registers it in its own [HostGateRegistry], hides the
  * row's Wi-Fi/cell slots through the container's own ignore list and paints [DuoCanvasRing] into the
- * host canvas. The stock battery is never hidden: it *is* the host.
+ * host canvas. The stock battery is never hidden: it *is* the host. The shade window can hold two real
+ * `quick_qs_status_icons` rows (plus a third that can be 0x0); discovery refuses a 0x0 row and adopts
+ * each real row once, so two hosts, never one shared host.
  *
  * One [DuoState] per runtime holds the shared visual; every row's [DuoHostRenderer] reads it, so the
- * rows cannot drift (F8). The existing [DuoStateMonitor] stays the platform/event source and feeds
+ * rows cannot drift (F8/T2). The existing [DuoStateMonitor] stays the platform/event source and feeds
  * that state through [DuoState.adopt]. There is no Rive in this phase.
  *
  * D1-A: one volatile `panelOpen` flag; only the home host stops drawing while the panel is not fully
- * closed. The keyguard host draws at rest (R36b-P2c) and its ancestors' clip bounds are extended by
- * [DuoClipLedger] so the ring ink is never cut by the vendor header (design §12 D2).
+ * closed. The keyguard, shade and QS hosts draw at rest and while the panel moves; the vendor keeps
+ * their alpha. [DuoClipLedger] extends the ancestors' clip bounds (design §12 D2) and forces the
+ * overlapping-rendering alpha clip off on the host ancestors while the ink overflows (F2).
  */
 internal class DuoRuntime(
     private val context: Context,
@@ -108,6 +112,12 @@ internal class DuoRuntime(
     @Volatile
     private var started = false
 
+    /** Test seams: the panel callback must not run an attach pass or register a host. */
+    @Volatile
+    private var attachPasses = 0
+    @Volatile
+    private var adoptCalls = 0
+
     /**
      * D1-A: the panel is moving or open. False means fully closed (the home host draws). One owner,
      * one volatile flag; every other row keeps drawing normally.
@@ -157,6 +167,9 @@ internal class DuoRuntime(
             gate.markInstalledForTest()
             clips.markHookActiveForTest()
         }
+        // F2 (P2d, owner-approved option 1): while a registered host's ink overflows an ancestor,
+        // force that ancestor's overlapping rendering off and restore its effective value on leave.
+        clips.enableOverlap()
         try {
             HostGateRuntime.activate(gate)
             // HEAD's watcher is gated on IosV3Status.active, so it is inert in Duo mode; the start
@@ -245,6 +258,7 @@ internal class DuoRuntime(
     private fun attachNow() {
         if (!started) return
         if (!gate.available()) return
+        attachPasses++
         try {
             val discovered = discoverRows()
             if (discovered.isEmpty() && rows.isEmpty()) return
@@ -276,7 +290,8 @@ internal class DuoRuntime(
         val out = ArrayList<Candidate>()
         val seen = IdentityHashMap<View, Boolean>()
         val seenRoots = IdentityHashMap<View, Boolean>()
-        // Only read the roots the phase enabled: P2c reads home + the keyguard tree, never shade/QS.
+        // Read only the roots the phase enabled. SHADE and QS share one shade window, so the second
+        // surface hits the seen-root guard instead of walking the same tree twice.
         for (surface in surfaces) {
             val root = when (surface) {
                 IosV3Surface.HOME -> roots.home()
@@ -288,7 +303,35 @@ internal class DuoRuntime(
                 if (seen.put(node.view, true) == null) out += Candidate(node, surfaceName(surface))
             }
         }
-        return out
+        return filterSurfaces(out)
+    }
+
+    /**
+     * `showInShade`/`showInQs` only select the shade-window rows; HOME and KEYGUARD are not surfaces
+     * the user can switch off. Both defaults keep every row (today's behaviour). With exactly one
+     * surface enabled, a row is filtered only when its own ancestry proves the role; an unproven row
+     * keeps the conservative "adopt every shade-root row" path and logs once (archive behaviour).
+     */
+    private fun filterSurfaces(discovered: List<Candidate>): List<Candidate> {
+        if (discovered.none { it.surface == "shade" }) return discovered
+        val shadeOn = settings.showInShade
+        val qsOn = settings.showInQs
+        if (shadeOn && qsOn) return discovered
+        if (!shadeOn && !qsOn) return discovered.filterNot { it.surface == "shade" }
+        val wanted = if (qsOn) DuoSurfaceRoles.QS else DuoSurfaceRoles.SHADE
+        val roles = IdentityHashMap<View, String?>()
+        for (candidate in discovered) {
+            if (candidate.surface == "shade") {
+                roles[candidate.node.row] = DuoSurfaceRoles.of(candidate.node.row)
+            }
+        }
+        if (roles.values.any { it == null }) {
+            logOnce.once("duo-surfaces-unverified") { L.i("duo surfaces partial=unverified") }
+            return discovered
+        }
+        return discovered.filter {
+            it.surface != "shade" || roles[it.node.row] == wanted
+        }
     }
 
     private fun surfaceName(surface: IosV3Surface): String = when (surface) {
@@ -361,6 +404,7 @@ internal class DuoRuntime(
             renderer.close()
             return
         }
+        adoptCalls++
         row.tint = renderer.tint
         rows += row
         adopted[host] = row
@@ -871,6 +915,18 @@ internal class DuoRuntime(
 
     internal fun panelOpenForTest(): Boolean = panelOpen
 
+    /** Number of attach passes (each is one discovery walk) since the runtime was built. */
+    internal fun attachPassesForTest(): Int = attachPasses
+
+    /** Number of successful host registrations since the runtime was built. */
+    internal fun adoptCallsForTest(): Int = adoptCalls
+
+    /** Test seam: zero the O(1) panel counters right before a panel-callback assertion. */
+    internal fun resetPanelCountersForTest() {
+        attachPasses = 0
+        adoptCalls = 0
+    }
+
     internal fun gateForTest(): HostGateRegistry = gate
 
     internal fun clipsForTest(): DuoClipLedger = clips
@@ -920,6 +976,41 @@ internal class DuoRuntime(
     internal fun diagnosticsLine(): String =
         "duo runtime rows=${rows.size} side=$sidePx height=$heightPx " +
             "gate=${gate.count()} gateEmpty=${gate.isEmpty()} registryEmpty=${registry.empty}"
+}
+
+/**
+ * The shade window can hold both the QS header row and the combined-shade header row. Their role is
+ * proven only from the row's own ancestry using the same generic id/type names v3 already resolves;
+ * an unproven row is never assigned a role. On the measured OOS 16 tree both real rows are
+ * `quick_qs_status_icons` instances (QS); the combined-shade instance was 0x0 and is never adopted.
+ */
+internal object DuoSurfaceRoles {
+
+    const val QS = "qs"
+    const val SHADE = "shade"
+
+    fun of(row: View): String? {
+        var node: View? = row
+        var depth = 0
+        while (node != null && depth++ < 32) {
+            val id = IosV3NodeNames.idName(node)
+            val type = IosV3NodeNames.typeName(node)
+            if (id.contains("quick_qs_status_icons", ignoreCase = true) ||
+                type.contains("QuickStatusBarHeader", ignoreCase = true)
+            ) {
+                return QS
+            }
+            if (id.contains("shade_header_system_icons", ignoreCase = true) ||
+                id.contains("split_shade_status_bar", ignoreCase = true) ||
+                id.contains("hover_system_icons", ignoreCase = true) ||
+                type.contains("ShadeHeader", ignoreCase = true)
+            ) {
+                return SHADE
+            }
+            node = node.parent as? View
+        }
+        return null
+    }
 }
 
 /** Pure split/ring hit test in host-local coordinates, the same geometry 140's views used. */

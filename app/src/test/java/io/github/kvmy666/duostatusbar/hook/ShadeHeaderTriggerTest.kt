@@ -94,13 +94,17 @@ class ShadeHeaderTriggerTest {
     fun `panel expansion re-arms the shade attach`() {
         val hook = sourceCode("DuoHook.kt")
         assertTrue(
-            "the covered branch must attach the extra bars",
+            "the covered branch must still attach the extra bars for a live legacy host",
             hook.contains("shadeRoot?.let { root ->") &&
                 hook.contains("attachExtraBars(root)")
         )
         assertTrue(
             "the covered branch must reset the bounded retry (A logcat-shade-attached.txt:501-523)",
-            hook.contains("host?.rearmShadeAttach(header, root)")
+            hook.contains("legacyHost.rearmShadeAttach(header, root)")
+        )
+        assertTrue(
+            "P2d: the Duo branch itself is one O(1) panel flag callback",
+            hook.contains("duoRuntime?.onPanelOpen(covered)")
         )
         assertTrue(
             "the captured header must use the readiness trigger",

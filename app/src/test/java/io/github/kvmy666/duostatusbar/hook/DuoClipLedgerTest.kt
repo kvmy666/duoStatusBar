@@ -193,6 +193,77 @@ class DuoClipLedgerTest {
     }
 
     @Test
+    fun `F2 forces overlapping rendering off for an overflowing ancestor and restores it`() {
+        val (header, _, host) = headerWithHost(Rect(0, 0, 1272, 141), rowTop = 30)
+        header.forceHasOverlappingRendering(true)
+        val other = FrameLayout(context)
+        other.forceHasOverlappingRendering(true)
+        other.layout(0, 0, 1272, 141)
+        val ledger = DuoClipLedger()
+        ledger.markHookActiveForTest()
+        ledger.enableOverlap()
+
+        ledger.acquire(host, 107, 121)
+
+        assertFalse(
+            "an overflowing registered ancestor opts out of the alpha bounds clip",
+            header.hasOverlappingRendering
+        )
+        assertTrue("an unregistered ancestor is never touched", other.hasOverlappingRendering)
+
+        ledger.release(host)
+
+        assertTrue("the effective value is restored verbatim", header.hasOverlappingRendering)
+        assertTrue(other.hasOverlappingRendering)
+    }
+
+    @Test
+    fun `F2 leaves a fitting host's ancestor overlap flag alone`() {
+        val header = FrameLayout(context)
+        header.forceHasOverlappingRendering(true)
+        val row = FrameLayout(context)
+        val host = View(context)
+        header.addView(row)
+        row.addView(host)
+        header.layout(0, 0, 1272, 400)
+        row.layout(0, 30, 1272, 151)
+        host.layout(0, 0, 107, 121)
+        val ledger = DuoClipLedger()
+        ledger.markHookActiveForTest()
+        ledger.enableOverlap()
+
+        ledger.acquire(host, 107, 121)
+        assertTrue("no overflow -> no write", header.hasOverlappingRendering)
+
+        ledger.release(host)
+        assertTrue(header.hasOverlappingRendering)
+    }
+
+    @Test
+    fun `F2 and D2 coexist on the same registered ancestor`() {
+        val (header, _, host) = headerWithHost(Rect(0, 0, 1272, 141), rowTop = 30)
+        header.forceHasOverlappingRendering(true)
+        val ledger = DuoClipLedger()
+        ledger.markHookActiveForTest()
+        ledger.enableOverlap()
+
+        ledger.acquire(host, 107, 121)
+        assertEquals("D2 still extends the vendor clip", Rect(0, 0, 1272, 149), header.clipBounds)
+        assertFalse("F2 still forces overlap off", header.hasOverlappingRendering)
+
+        val vendor = Rect(0, 0, 1272, 120)
+        assertEquals(
+            "a live vendor clip update is still extended while F2 is on",
+            Rect(0, 0, 1272, 149),
+            ledger.onVendorSetClipBounds(header, vendor)
+        )
+
+        ledger.release(host)
+        assertEquals("D2 restores the vendor's last original rect", Rect(0, 0, 1272, 120), header.clipBounds)
+        assertTrue("F2 restores the saved overlap flag", header.hasOverlappingRendering)
+    }
+
+    @Test
     fun `without the hook active no clip is written`() {
         val (header, _, host) = headerWithHost(Rect(0, 0, 1272, 141))
         val ledger = DuoClipLedger()

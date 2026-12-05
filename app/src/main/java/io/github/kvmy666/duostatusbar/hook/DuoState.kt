@@ -91,6 +91,15 @@ internal class DuoState(
     @Volatile
     private var visual: DuoVisual
 
+    /**
+     * Test-only read accounting for the O(1) panel proof. Off in production, so the hot-path read
+     * stays one volatile load plus one predictable branch.
+     */
+    @Volatile
+    internal var countCurrentVisualReadsForTest = false
+    @Volatile
+    internal var currentVisualReadsForTest = 0
+
     private val subscribers = CopyOnWriteArrayList<Subscriber>()
     private val loggedFacts = HashSet<String>()
 
@@ -104,7 +113,10 @@ internal class DuoState(
     }
 
     /** The current shared visual. Hot path: one volatile read, no work. */
-    fun currentVisual(): DuoVisual = visual
+    fun currentVisual(): DuoVisual {
+        if (countCurrentVisualReadsForTest) currentVisualReadsForTest++
+        return visual
+    }
 
     /**
      * Seeds the sticky battery (M7) and the initial device state, registers the receiver, then emits

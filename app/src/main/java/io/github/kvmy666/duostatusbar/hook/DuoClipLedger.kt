@@ -51,8 +51,9 @@ internal object DuoClipExtension {
  *
  * The hook is created only by [DuoRuntime], so iOS never registers or writes here.
  *
- * The overlapping-rendering force (R36-P2f F2) is present but disabled here: P2b only owns the
- * ancestor clip flags, and the hidden `getHasOverlappingRendering` write is deferred to P2d.
+ * The overlapping-rendering force (R36-P2f F2, owner-approved P2c §2.4 option 1) is enabled by
+ * [DuoRuntime] from P2d: while a registered host's ink overflows an ancestor, that ancestor's
+ * effective `hasOverlappingRendering` is saved and forced off, then restored on release/leave.
  */
 internal class DuoClipLedger {
 
@@ -94,7 +95,7 @@ internal class DuoClipLedger {
     @Volatile
     private var hookActive = false
 
-    /** R36-P2f F2 is P2d work; P2b leaves the vendor overlap flag untouched. */
+    /** R36-P2f F2: enabled by the runtime from P2d; every other caller leaves the flag untouched. */
     @Volatile
     private var overlapEnabled = false
 

@@ -887,8 +887,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     ),
                     settingsProvider = { lastDuoSettings ?: ModuleSettings.DEFAULT },
                     featuresProvider = { features },
-                    // R36b-P2b home + R36b-P2c keyguard: the same host route on both surfaces.
-                    surfaces = setOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD)
+                    // R36b-P2b home + P2c keyguard + P2d shade/QS: the same host route on every
+                    // surface; showInShade/showInQs select the shade-window rows at discovery time.
+                    surfaces = setOf(
+                        IosV3Surface.HOME,
+                        IosV3Surface.KEYGUARD,
+                        IosV3Surface.SHADE,
+                        IosV3Surface.QS
+                    )
                 )
                 duoRuntime = runtime
                 runtime
@@ -2353,14 +2359,18 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 try {
                                     if (covered != wasCovered) {
                                         // D1-A: one volatile flag; only the home host stops drawing.
+                                        // P2d: the panel callback is O(1) for Duo; discovery and host
+                                        // registration only ever run through attach passes.
                                         duoRuntime?.onPanelOpen(covered)
-                                        if (covered) {
-                                            // Legacy extra-bar attach stays reachable until P2e; the
-                                            // runtime owns HOME and the host is null, so it is a no-op.
+                                        // Legacy extra-bar attach stays reachable until P2e. The runtime
+                                        // owns every surface and `host` is null, so skip the whole
+                                        // per-expansion attach/hide path instead of calling a no-op.
+                                        val legacyHost = host
+                                        if (covered && legacyHost != null) {
                                             shadeRoot?.let { root ->
                                                 attachExtraBars(root)
                                                 shadeHeader?.let { header ->
-                                                    host?.rearmShadeAttach(header, root)
+                                                    legacyHost.rearmShadeAttach(header, root)
                                                 }
                                             }
                                         }

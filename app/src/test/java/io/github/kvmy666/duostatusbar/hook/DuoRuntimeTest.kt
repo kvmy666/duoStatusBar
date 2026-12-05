@@ -9,13 +9,17 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.hook.v3.BatteryMeterView
+import io.github.kvmy666.duostatusbar.hook.v3.FixedResourcesContext
 import io.github.kvmy666.duostatusbar.hook.v3.HostGateRuntime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3IgnoredSlots
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3RowDiscovery
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
+import io.github.kvmy666.duostatusbar.hook.v3.NamedResources
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -96,6 +100,19 @@ class DuoRuntimeTest {
     private class Tree(
         val window: FrameLayout,
         val rows: List<Row>
+    )
+
+    /**
+     * The OOS 16 shade window: two real `quick_qs_status_icons` rows (the QS simple header 22x112 and
+     * the expanded QS header 268x63) plus the combined-shade row that measured 0x0. The role ids are
+     * synthetic but resolve to the same generic entry names [DuoSurfaceRoles] reads.
+     */
+    private class ShadeTree(
+        val window: FrameLayout,
+        val simple: Row,
+        val expanded: Row,
+        val zero: Row?,
+        val shadeRole: Row?
     )
 
     /**
@@ -182,6 +199,98 @@ class DuoRuntimeTest {
         return Tree(window, built)
     }
 
+    // --------------------------------------------------------------------------- shade/QS tree
+
+    private companion object {
+        const val QS_ROW_ID = 0x7f0f0201
+        const val SHADE_ROW_ID = 0x7f0f0202
+    }
+
+    private fun namedShadeContext(): Context {
+        val resources = NamedResources(
+            context.resources,
+            mapOf(
+                QS_ROW_ID to "quick_qs_status_icons",
+                SHADE_ROW_ID to "shade_header_system_icons"
+            )
+        )
+        return FixedResourcesContext(context, resources)
+    }
+
+    private fun shadeRow(
+        ctx: Context,
+        rowId: Int,
+        batteryFactory: (Context) -> View = { BatteryMeterView(it) }
+    ): Row {
+        val row = FrameLayout(ctx).apply { id = rowId }
+        val container = FakeStatusIconContainer(ctx)
+        val battery = batteryFactory(ctx)
+        val wifi = SlotView(ctx, "wifi")
+        val mobile = SlotView(ctx, "mobile")
+        container.addView(wifi)
+        container.addView(mobile)
+        row.addView(container)
+        row.addView(battery)
+        return Row(row, container, battery)
+    }
+
+    /**
+     * Lays the row out first and its children last: a `FrameLayout` re-layout with never-measured
+     * children would put them back at 0x0, so the measured child boxes must be the final writes.
+     */
+    private fun layoutShadeRow(
+        entry: Row,
+        width: Int,
+        height: Int,
+        batteryLeft: Int,
+        batteryRight: Int,
+        x: Int = 0,
+        y: Int = 0
+    ) {
+        entry.row.layout(x, y, x + width, y + height)
+        entry.container.layout(0, 0, minOf(width, 22), height)
+        if (entry.container.childCount > 0) entry.container.getChildAt(0).layout(0, 0, 4, 4)
+        if (entry.container.childCount > 1) entry.container.getChildAt(1).layout(0, 0, 4, 4)
+        entry.battery.layout(batteryLeft, 0, batteryRight, height)
+    }
+
+    private fun shadeTree(
+        includeZero: Boolean = true,
+        includeShadeRole: Boolean = false,
+        batteryFactory: (Context) -> View = { BatteryMeterView(it) }
+    ): ShadeTree {
+        val ctx = namedShadeContext()
+        val window = FrameLayout(context)
+        val simple = shadeRow(ctx, QS_ROW_ID, batteryFactory)
+        val expanded = shadeRow(ctx, QS_ROW_ID, batteryFactory)
+        val zero = if (includeZero) shadeRow(ctx, QS_ROW_ID, batteryFactory) else null
+        val shadeRole = if (includeShadeRole) shadeRow(ctx, SHADE_ROW_ID, batteryFactory) else null
+        zero?.let { window.addView(it.row) }
+        shadeRole?.let { window.addView(it.row) }
+        window.addView(simple.row)
+        window.addView(expanded.row)
+        window.layout(0, 0, 1272, 2772)
+        layoutShadeRow(simple, 22, 112, 0, 22, x = 1096)
+        layoutShadeRow(expanded, 268, 63, 172, 268, x = 748)
+        zero?.let { layoutShadeRow(it, 0, 0, 0, 0) }
+        shadeRole?.let { layoutShadeRow(it, 268, 63, 172, 268, y = 200) }
+        return ShadeTree(window, simple, expanded, zero, shadeRole)
+    }
+
+    /** The parent-offset walk from [ancestor] to [child], the same sum the runtime uses. */
+    private fun offsetIn(ancestor: View, child: View): IntArray {
+        var x = 0
+        var y = 0
+        var current: View = child
+        while (current !== ancestor) {
+            val parent = current.parent as? View ?: return intArrayOf(Int.MIN_VALUE, Int.MIN_VALUE)
+            x += current.left - parent.scrollX
+            y += current.top - parent.scrollY
+            current = parent
+        }
+        return intArrayOf(x, y)
+    }
+
     private fun settings() = ModuleSettings.DEFAULT.copy(
         enabled = true,
         sizePercent = 135,
@@ -204,6 +313,7 @@ class DuoRuntimeTest {
     private fun runtime(
         home: Tree,
         keyguard: KeyguardTree? = null,
+        shade: ShadeTree? = null,
         settingsOverride: ModuleSettings = settings(),
         startMonitor: Boolean = false,
         surfaces: Set<IosV3Surface> = setOf(IosV3Surface.HOME)
@@ -216,6 +326,7 @@ class DuoRuntimeTest {
             roots = DuoRoots(
                 home = { home.window },
                 keyguard = { keyguard?.header },
+                shade = { shade?.window },
                 bar = { home.window }
             ),
             settingsProvider = { settingsOverride },
@@ -748,6 +859,285 @@ class DuoRuntimeTest {
         } finally {
             duo.stop()
         }
+    }
+
+    // --------------------------------------------------------------------------- P2d shade/QS
+
+    private val shadeSurfaces = setOf(
+        IosV3Surface.HOME,
+        IosV3Surface.KEYGUARD,
+        IosV3Surface.SHADE,
+        IosV3Surface.QS
+    )
+
+    @Test
+    fun `shade real layout adopts one host per QS row at the row end and keeps the row intact`() {
+        val home = tree()
+        val shade = shadeTree()
+        val (duo, _) = runtime(home = home, shade = shade, surfaces = shadeSurfaces)
+        try {
+            duo.start()
+            // Home plus the two real quick_qs rows; the measured 0x0 combined-shade row is refused.
+            assertEquals("one host per real row", 3, duo.rowCountForTest())
+            assertTrue(duo.gateForTest().isHost(shade.simple.battery))
+            assertTrue(duo.gateForTest().isHost(shade.expanded.battery))
+            assertFalse(
+                "a 0x0 row is never adopted",
+                duo.gateForTest().isHost(shade.zero!!.battery)
+            )
+            assertFalse(
+                "a row whose battery stayed 0x0 is not in the host set",
+                duo.hostsForTest().contains(shade.zero.battery)
+            )
+
+            assertEquals("the QS simple row keeps its measured width", 22, shade.simple.row.width)
+            assertEquals("the QS expanded row keeps its measured width", 268, shade.expanded.row.width)
+            assertEquals(107, duo.gateForTest().spec(shade.simple.battery)!!.width)
+            assertEquals(121, duo.gateForTest().spec(shade.simple.battery)!!.height)
+
+            val simpleEdges =
+                duo.gateForTest().rewriteLayout(shade.simple.battery, 0, 0, 22, 112)
+            assertNotNull(simpleEdges)
+            assertEquals("host box at the row end", 22, simpleEdges!![2])
+            assertEquals("ring anchor is the battery's own end edge", shade.simple.battery.right, simpleEdges[2])
+            assertEquals("the 140 side grows left of the row end", 22 - 107, simpleEdges[0])
+            assertEquals("the host is vertically centred", (112 - 121) / 2, simpleEdges[1])
+            assertTrue("the host may overflow the 112 px row (R-CLIP)", simpleEdges[3] > 112)
+
+            val expandedEdges =
+                duo.gateForTest().rewriteLayout(shade.expanded.battery, 172, 0, 268, 63)
+            assertNotNull(expandedEdges)
+            assertEquals("host box at the expanded row end", 268, expandedEdges!![2])
+            assertEquals(
+                "the expanded battery is already at the row end",
+                shade.expanded.battery.right,
+                expandedEdges[2]
+            )
+            assertEquals(268 - 107, expandedEdges[0])
+            assertEquals((63 - 121) / 2, expandedEdges[1])
+
+            assertTrue(
+                "wifi/mobile go through each row's own ignored slots",
+                shade.simple.container.mIgnoredSlots.containsAll(listOf("wifi", "mobile"))
+            )
+            assertTrue(shade.expanded.container.mIgnoredSlots.containsAll(listOf("wifi", "mobile")))
+            assertEquals("the stock battery is never hidden", View.VISIBLE, shade.simple.battery.visibility)
+            assertEquals(View.VISIBLE, shade.expanded.battery.visibility)
+
+            duo.render(visual(), { BarTint.WHITE })
+            assertTrue("the simple QS host draws", pixels(duo, shade.simple.battery) > 0)
+            assertTrue("the expanded QS host draws", pixels(duo, shade.expanded.battery) > 0)
+            assertEquals("exactly one ring draw per host", 1, duo.gateForTest().drawCalls(shade.simple.battery))
+            assertEquals(1, duo.gateForTest().drawCalls(shade.expanded.battery))
+
+            // The host lives inside the row: translating the row moves the host by the same delta,
+            // and a re-attach never creates a second host/ring for that row.
+            val before = offsetIn(shade.window, shade.expanded.battery)
+            shade.expanded.row.offsetLeftAndRight(40)
+            shade.expanded.row.offsetTopAndBottom(9)
+            val after = offsetIn(shade.window, shade.expanded.battery)
+            assertEquals("the host follows the row horizontally", before[0] + 40, after[0])
+            assertEquals("the host follows the row vertically", before[1] + 9, after[1])
+            val rowsBefore = duo.rowCountForTest()
+            val adoptedBefore = duo.adoptCallsForTest()
+            duo.attachNowForTest()
+            assertEquals("a moved row keeps its one host", rowsBefore, duo.rowCountForTest())
+            assertEquals("a moved row is not re-adopted", adoptedBefore, duo.adoptCallsForTest())
+            assertEquals(3, duo.gateForTest().count())
+        } finally {
+            duo.stop()
+        }
+        assertEquals(listOf("alarm_clock"), shade.simple.container.mIgnoredSlots)
+        assertEquals(listOf("alarm_clock"), shade.expanded.container.mIgnoredSlots)
+    }
+
+    @Test
+    fun `two quick_qs instances get distinct hosts and the 0x0 third row is refused`() {
+        val home = tree()
+        val shade = shadeTree()
+        val (duo, _) = runtime(home = home, shade = shade, surfaces = shadeSurfaces)
+        try {
+            duo.start()
+            val hosts = duo.hostsForTest()
+            assertEquals(3, hosts.size)
+            assertNotSame(
+                "the two quick_qs instances are never one shared host",
+                shade.simple.battery,
+                shade.expanded.battery
+            )
+            val simpleRenderer = duo.gateForTest().spec(shade.simple.battery)!!.renderer
+            val expandedRenderer = duo.gateForTest().spec(shade.expanded.battery)!!.renderer
+            assertNotSame(
+                "each row owns its renderer (no shared registry identity)",
+                simpleRenderer,
+                expandedRenderer
+            )
+            assertEquals(3, hosts.toSet().size)
+            assertFalse(hosts.contains(shade.zero!!.battery))
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `one DuoState reaches home keyguard shade and QS rows`() {
+        val home = tree()
+        val kg = keyguardTree()
+        val shade = shadeTree()
+        val (duo, _) = runtime(
+            home = home,
+            keyguard = kg,
+            shade = shade,
+            surfaces = shadeSurfaces
+        )
+        try {
+            duo.start()
+            assertEquals("home + keyguard + two real shade rows", 4, duo.rowCountForTest())
+            val state = duo.stateForTest()
+            val renderers = duo.renderersForTest()
+            assertEquals(4, renderers.size)
+            renderers.forEach { renderer ->
+                assertSame("every row reads the runtime's one DuoState", state, renderer.stateForTest)
+            }
+
+            duo.render(visual(level = 55), { BarTint.WHITE })
+            val first = renderers[0].visualForTest
+            renderers.forEach { renderer ->
+                assertSame("one state change reaches every row as one instance", first, renderer.visualForTest)
+            }
+            assertSame("that instance is the state's current visual", state.currentVisual(), first)
+
+            assertTrue(pixels(duo, home.rows[0].battery) > 0)
+            assertTrue(pixels(duo, kg.battery) > 0)
+            assertTrue(pixels(duo, shade.simple.battery) > 0)
+            assertTrue(pixels(duo, shade.expanded.battery) > 0)
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `the panel callback is O(1) and only the home row stops drawing`() {
+        val home = tree(batteryFactory = { CountingBatteryMeterView(it) })
+        val shade = shadeTree(batteryFactory = { CountingBatteryMeterView(it) })
+        val (duo, _) = runtime(home = home, shade = shade, surfaces = shadeSurfaces)
+        val homeBattery = home.rows[0].battery as CountingBatteryMeterView
+        val simpleBattery = shade.simple.battery as CountingBatteryMeterView
+        val expandedBattery = shade.expanded.battery as CountingBatteryMeterView
+        try {
+            duo.start()
+            duo.resetPanelCountersForTest()
+            IosV3RowDiscovery.resetWalkCountForTest()
+            val state = duo.stateForTest()
+            state.currentVisualReadsForTest = 0
+            state.countCurrentVisualReadsForTest = true
+            homeBattery.invalidations = 0
+            simpleBattery.invalidations = 0
+            expandedBattery.invalidations = 0
+
+            repeat(50) { duo.onPanelOpen(true) }
+            assertTrue(duo.panelOpenForTest())
+            assertEquals("one invalidate on the open edge", 1, homeBattery.invalidations)
+            assertEquals("the QS rows are never invalidated by the panel flag", 0, simpleBattery.invalidations)
+            assertEquals(0, expandedBattery.invalidations)
+            assertEquals("no discovery walk", 0, IosV3RowDiscovery.walkCountForTest())
+            assertEquals("no attach pass", 0, duo.attachPassesForTest())
+            assertEquals("no gate registration/adoption", 0, duo.adoptCallsForTest())
+            assertEquals("no state read", 0, state.currentVisualReadsForTest)
+
+            repeat(50) { duo.onPanelOpen(false) }
+            assertFalse(duo.panelOpenForTest())
+            assertEquals("one more invalidate on the close edge", 2, homeBattery.invalidations)
+            assertEquals(0, simpleBattery.invalidations)
+            assertEquals(0, expandedBattery.invalidations)
+            assertEquals(0, IosV3RowDiscovery.walkCountForTest())
+            assertEquals(0, duo.attachPassesForTest())
+            assertEquals(0, duo.adoptCallsForTest())
+            assertEquals(0, state.currentVisualReadsForTest)
+
+            // Home skips while the panel is open; the shade/QS rows keep drawing.
+            duo.onPanelOpen(true)
+            duo.render(visual(), { BarTint.WHITE })
+            assertEquals("home draws nothing while the panel is open", 0, pixels(duo, homeBattery))
+            assertTrue("a shade row keeps drawing", pixels(duo, simpleBattery) > 0)
+            assertTrue("the other shade row keeps drawing", pixels(duo, expandedBattery) > 0)
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `showInQs only adopts the proven QS rows and showInShade alone keeps the shade row`() {
+        val home = tree()
+        val shade = shadeTree(includeZero = false, includeShadeRole = true)
+        val (duo, _) = runtime(
+            home = home,
+            shade = shade,
+            surfaces = shadeSurfaces,
+            settingsOverride = settings().copy(showInQs = false, showInShade = true)
+        )
+        try {
+            duo.start()
+            assertEquals("home + the one proven shade row", 2, duo.rowCountForTest())
+            assertTrue(duo.gateForTest().isHost(shade.shadeRole!!.battery))
+            assertFalse("the QS rows are filtered out", duo.gateForTest().isHost(shade.simple.battery))
+            assertFalse(duo.gateForTest().isHost(shade.expanded.battery))
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `an unproven shade role keeps every row (archive fallback)`() {
+        val home = tree()
+        val shade = shadeTree(includeZero = false)
+        // A row whose ancestry proves nothing: its id resolves to no known role.
+        val unknownContext = namedShadeContext()
+        val unknown = shadeRow(unknownContext, 0x7f0f0299)
+        shade.window.addView(unknown.row)
+        layoutShadeRow(unknown, 100, 50, 40, 100, y = 400)
+        val (duo, _) = runtime(
+            home = home,
+            shade = shade,
+            surfaces = shadeSurfaces,
+            settingsOverride = settings().copy(showInQs = true, showInShade = false)
+        )
+        try {
+            duo.start()
+            assertEquals("home + all three shade-window rows", 4, duo.rowCountForTest())
+            assertTrue(duo.gateForTest().isHost(shade.simple.battery))
+            assertTrue(duo.gateForTest().isHost(shade.expanded.battery))
+            assertTrue(duo.gateForTest().isHost(unknown.battery))
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `F2 overlap force is active for an overflowing host and restored on stop`() {
+        val home = tree()
+        val kg = keyguardTree()
+        // Make the vendor's effective value explicit so the restore is observable.
+        kg.header.forceHasOverlappingRendering(true)
+        assertTrue(kg.header.hasOverlappingRendering)
+        val (duo, _) = runtime(
+            home = home,
+            keyguard = kg,
+            surfaces = setOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD)
+        )
+        try {
+            duo.start()
+            assertFalse(
+                "the overflowing keyguard header opts out of the alpha bounds clip (F2)",
+                kg.header.hasOverlappingRendering
+            )
+        } finally {
+            duo.stop()
+        }
+        assertTrue(
+            "the effective value is restored verbatim on stop",
+            kg.header.hasOverlappingRendering
+        )
     }
 
     // --------------------------------------------------------------------------- teardown
