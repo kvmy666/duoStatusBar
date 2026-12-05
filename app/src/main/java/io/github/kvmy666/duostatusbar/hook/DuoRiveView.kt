@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.TextureView
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import app.rive.runtime.kotlin.RiveAnimationView
 import app.rive.runtime.kotlin.core.Alignment
@@ -17,12 +18,34 @@ import app.rive.runtime.kotlin.core.Loop
 import app.rive.runtime.kotlin.core.RendererType
 import app.rive.runtime.kotlin.core.ViewModelInstance
 import app.rive.runtime.kotlin.renderers.Renderer
+import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.R
 import io.github.kvmy666.duostatusbar.RiveInit
 import io.github.kvmy666.duostatusbar.DeviceFacts
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import java.util.concurrent.atomic.AtomicBoolean
+
+
+/** Gives an injected view a stable, non-NO_ID id exactly once, before it is added to a parent. */
+internal fun ensureInjectedViewId(view: View, parent: ViewGroup?) {
+    if (view.id == View.NO_ID) view.id = View.generateViewId()
+    if (!BuildConfig.DEBUG || parent == null) return
+    // The measured crash was ConstraintSet.clone() refusing a child with NO_ID. The assignment above
+    // prevents it; this detector reports the remaining unsafe case (a duplicate id in the same parent)
+    // without changing the injected hierarchy.
+    if (view.id == View.NO_ID) {
+        L.w("injected view has NO_ID in ${parent.javaClass.simpleName}")
+        return
+    }
+    for (i in 0 until parent.childCount) {
+        val sibling = parent.getChildAt(i)
+        if (sibling !== view && sibling.id == view.id) {
+            L.w("injected view shares id ${view.id} in ${parent.javaClass.simpleName}")
+            return
+        }
+    }
+}
 
 /** The raw drawing for [designStyle]; an unknown value keeps the classic drawing. Pure and testable. */
 internal fun rawResourceFor(designStyle: String?): Int =
@@ -637,7 +660,7 @@ internal object RiveBindReport {
      * a failure must not vanish merely because another bar starts its own attempt: the keyguard bar's
      * Rive attempt used to hide the main bar's failure, so `fallbackReportText` lost the reason. A new
      * attempt therefore carries the live failure into its generation; a new failure overwrites it, a
-     * successful bind calls [clear], and [DuoIconHost.teardown] drops it when the runtime stops. The
+     * successful bind calls [clear], and the runtime teardown drops it when it stops. The
      * stage gate ([lastForStage]) still hides it below `DuoGuard.RIVE`, so the DNY-NX9 stage=0 dump
      * stays clean.
      */

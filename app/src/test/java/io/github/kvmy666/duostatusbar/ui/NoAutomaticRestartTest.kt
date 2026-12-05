@@ -34,7 +34,7 @@ class NoAutomaticRestartTest {
         "app/src/main/java/io/github/kvmy666/duostatusbar/ui/DuoShell.kt",
         "app/src/main/java/io/github/kvmy666/duostatusbar/ui/DuoSettingsSections.kt",
         "app/src/main/java/io/github/kvmy666/duostatusbar/hook/DuoHook.kt",
-        "app/src/main/java/io/github/kvmy666/duostatusbar/hook/DuoIconHost.kt",
+        "app/src/main/java/io/github/kvmy666/duostatusbar/hook/DuoRuntime.kt",
         "app/src/main/java/io/github/kvmy666/duostatusbar/hook/DuoStateMonitor.kt"
     )
 

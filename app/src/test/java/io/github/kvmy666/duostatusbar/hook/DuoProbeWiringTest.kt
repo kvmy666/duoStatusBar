@@ -5,8 +5,10 @@ import org.junit.Test
 import java.io.File
 
 /**
- * R36 P0 source pins: the probe must be wired from the real lifecycle and hot paths, and the panel
- * hand-off experiment must be reachable without changing the default path.
+ * R36 P0/P2e source pins: the probe is wired from the real lifecycle and hot paths. P2e removed the
+ * legacy injected host, so the battery probe now reports the host gate's own draws
+ * ([io.github.kvmy666.duostatusbar.hook.v3.HostGateRegistry.drawCalls]/`lastDrawSize`) on a real state
+ * change, never the stock battery's visibility.
  */
 class DuoProbeWiringTest {
 
@@ -54,18 +56,16 @@ class DuoProbeWiringTest {
             "both panel paths must call onPanel",
             hook.countOf("DuoProbe.onPanel(") >= 2
         )
-        // The legacy hand-off experiment still lives in the legacy host until P2e.
-        assertTrue("the hand-off experiment stays reachable", code("DuoProbe.kt").contains("noteHandoffOff"))
     }
 
     @Test
-    fun `the icon host is timed and its battery and rows are registered`() {
-        val host = code("DuoIconHost.kt")
-        assertTrue(host.contains("DuoProbe.timeHandler(\"onStatusIconAdded\")"))
-        assertTrue(host.contains("DuoProbe.timeHandler(\"reapplyHidingIfNeeded\")"))
-        assertTrue(host.contains("DuoProbe.registerBattery("))
-        assertTrue(host.contains("DuoProbe.registerRow("))
-        assertTrue(host.contains("DuoProbe.unregisterRow("))
+    fun `the runtime registers rows and reports the host gate draws`() {
+        val runtime = code("DuoRuntime.kt")
+        assertTrue(runtime.contains("DuoProbe.registerRow("))
+        assertTrue(runtime.contains("DuoProbe.unregisterRow("))
+        assertTrue("the battery probe uses the host draw counters", runtime.contains("DuoProbe.batteryHost("))
+        assertTrue(runtime.contains("gate.drawCalls(host)"))
+        assertTrue(runtime.contains("gate.lastDrawSize(host)"))
     }
 
     @Test
@@ -79,22 +79,6 @@ class DuoProbeWiringTest {
         val key = code("StockIconKey.kt")
         assertTrue(key.contains("DuoProbe.addReflection("))
         assertTrue(key.contains("DuoProbe.addWalked("))
-
-        val hider = code("StockIconHider.kt")
-        assertTrue(hider.contains("DuoProbe.registerBattery("))
-        assertTrue(hider.contains("DuoProbe.addWalked("))
-    }
-
-    @Test
-    fun `showSurfaceOwner keeps every row at alpha 1 when the hand-off is off`() {
-        val host = code("DuoIconHost.kt")
-        val start = host.indexOf("fun showSurfaceOwner()")
-        assertTrue("showSurfaceOwner must exist", start >= 0)
-        val body = host.substring(start, minOf(host.length, start + 400))
-        assertTrue(
-            "showSurfaceOwner must return early at hand-off value 3",
-            body.contains("if (DuoProbe.handoffOff) return")
-        )
     }
 
     @Test

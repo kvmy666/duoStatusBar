@@ -11,10 +11,10 @@ import java.io.File
  * Report 20261130-122727 measured the main `system_icons` bar black and the keyguard
  * `system_icons_container` bar white in the same process, with two Duo elements. One `DuoVisual`
  * built from an ownerless colour painted both the same; the monitor must pass each element's own view
- * to [BarTint.fgColor] and let [DuoIconHost.render] re-tint per element.
+ * to [BarTint.fgColor] and let [DuoStateHost.render] re-tint per element.
  *
- * A source-level check: constructing [DuoStateMonitor] needs the full SystemUI-sized [DuoIconHost],
- * so the body only runs inside System UI.
+ * A source-level check: constructing [DuoStateMonitor] needs the full SystemUI-sized runtime, so the
+ * body only runs inside System UI.
  */
 class DuoStateMonitorTintTest {
 

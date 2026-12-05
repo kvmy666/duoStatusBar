@@ -155,35 +155,4 @@ class RiveBindReportTest {
         assertEquals("box", RiveBindReport.lastForStage(2)?.reason)
         assertEquals("box", RiveBindReport.reasonForStage(2))
     }
-
-    @Test
-    fun `the host begins an attempt only before building the Rive view and clears on teardown`() {
-        val code = hostSource()
-        val riveElement = code.substring(
-            code.indexOf("private fun riveElement("),
-            code.indexOf("DuoRiveView(context, part, appliedDesignStyle)")
-        )
-        assertTrue(
-            "riveElement must start an attempt before constructing the Rive view",
-            riveElement.contains("RiveBindReport.beginAttempt()")
-        )
-
-        val teardownStart = code.indexOf("fun teardown(")
-        val nextFun = Regex("""\n    (?:private |internal |public |override )?fun """)
-            .find(code, teardownStart + 1)
-            ?: throw AssertionError("no function after teardown")
-        val teardown = code.substring(teardownStart, nextFun.range.first)
-        assertTrue(
-            "teardown must clear a stopped runtime's failure",
-            teardown.contains("RiveBindReport.clear()")
-        )
-    }
-
-    /** Reads DuoIconHost.kt from the test working directory (the app module) or its parents. */
-    private fun hostSource(): String {
-        val rel = "src/main/java/io/github/kvmy666/duostatusbar/hook/DuoIconHost.kt"
-        val file = listOf(File(rel), File("app/$rel"), File("../$rel")).firstOrNull { it.isFile }
-            ?: throw AssertionError("DuoIconHost.kt not found from ${File(".").absolutePath}")
-        return file.readText()
-    }
 }

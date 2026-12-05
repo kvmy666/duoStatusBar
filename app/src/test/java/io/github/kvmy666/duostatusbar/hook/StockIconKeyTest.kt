@@ -15,9 +15,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * A4: the stable key and the read-only inventory are what the settings list and the hiding pass
- * both rely on, so the resolution order, the occurrence suffix and the ignore rules are pinned here.
- * A drift between this inventory and [StockIconHider] would hide the wrong icon for a stored key.
+ * A4: the stable key and the read-only inventory are what the settings list relies on, so the
+ * resolution order, the occurrence suffix and the ignore rules are pinned here. The container hide
+ * route stores the same `slot:` key, so a drift would hide the wrong icon for a selected key.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -243,18 +243,13 @@ class StockIconKeyTest {
     }
 
     @Test
-    fun `the inventory key is the key the hider records`() {
+    fun `the inventory key is the slot the container ignore route uses`() {
         val strip = LinearLayout(context)
         val plane = FieldSlotIcon(context)
         strip.addView(plane)
 
         val inventoryKey = StockIconKey.inventory(strip).single().key
         assertEquals("slot:airplane", inventoryKey)
-
-        val hider = StockIconHider(surface = "home")
-        hider.hideReplaced(strip, keep = null, owned = setOf(StockIconKind.AIRPLANE))
-
-        assertEquals(View.GONE, plane.visibility)
-        assertEquals(inventoryKey, hider.diagnosticsSnapshot().single().slot)
+        assertEquals("airplane", inventoryKey.substringAfter(':'))
     }
 }

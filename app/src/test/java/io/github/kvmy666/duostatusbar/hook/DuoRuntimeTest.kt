@@ -51,6 +51,7 @@ class DuoRuntimeTest {
     fun setUp() {
         HostGateRuntime.resetForTest()
         IosV3IgnoredSlots.resetReflectionCacheForTest()
+        DuoIgnoredSlots.resetReflectionCacheForTest()
         DuoProbe.resetForTest()
         BarTint.reset()
     }
@@ -59,6 +60,7 @@ class DuoRuntimeTest {
     fun tearDown() {
         HostGateRuntime.resetForTest()
         IosV3IgnoredSlots.resetReflectionCacheForTest()
+        DuoIgnoredSlots.resetReflectionCacheForTest()
         DuoProbe.resetForTest()
         BarTint.reset()
     }

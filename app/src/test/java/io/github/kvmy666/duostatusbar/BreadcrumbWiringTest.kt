@@ -106,7 +106,6 @@ class BreadcrumbWiringTest {
     @Test
     fun `every startup step literal is wired in the hook sources`() {
         val hook = read("app/src/main/java/io/github/kvmy666/duostatusbar/hook/DuoHook.kt")
-        val host = read("app/src/main/java/io/github/kvmy666/duostatusbar/hook/DuoIconHost.kt")
         // R33: the v2 engine/battery/placement/diag install stages are gone; iOS is always v3 and
         // installs its owners when the master key enters IOS. Check the v3 install literals instead.
         listOf(
@@ -125,23 +124,6 @@ class BreadcrumbWiringTest {
             assertTrue(
                 "DuoHook.kt is missing Breadcrumb.step(\"$it\")",
                 hook.contains("Breadcrumb.step(\"$it\")")
-            )
-        }
-        listOf(
-            "attach:begin",
-            "attach:host",
-            "attach:create",
-            "attach:ready",
-            "rive:created",
-            "rive:failed",
-            "render:canvas",
-            "rive:start",
-            "rive:bind",
-            "attach:failed"
-        ).forEach {
-            assertTrue(
-                "DuoIconHost.kt is missing Breadcrumb.step(\"$it\")",
-                host.contains("Breadcrumb.step(\"$it\")")
             )
         }
     }

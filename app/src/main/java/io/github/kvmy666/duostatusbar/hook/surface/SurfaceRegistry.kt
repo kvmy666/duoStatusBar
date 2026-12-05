@@ -8,7 +8,7 @@ import java.util.EnumMap
  * Evidence for four independent surfaces in one process: report 20261130-122727 measured the main
  * `system_icons` strip, the keyguard `system_icons_container` and the shade header
  * `shade_header_system_icons` (`diagnostics-dump.txt:123-130,364-388,478-502`); the QS cluster is the
- * fourth surface the existing route names "qs header" (`DuoIconHost.shadeSlotName`). The shade window is
+ * fourth surface the existing route names "qs header". The shade window is
  * the container the keyguard and shade surfaces live in, not a surface of its own.
  *
  * [wire] is the token used by diagnostics (`ios surface roots: home=... keyguard=... shade=... qs=...`).

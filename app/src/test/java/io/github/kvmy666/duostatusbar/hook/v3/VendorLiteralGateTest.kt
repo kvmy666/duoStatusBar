@@ -54,12 +54,12 @@ class VendorLiteralGateTest {
                 scan("DuoHook.kt#v3Root", region, findings)
             }
         }
-        // R32: the new Duo stock-battery hold is decision logic too. It must stay identity/role based
-        // with no vendor literal (DuoIconHost itself keeps prose references to measured ROMs, so only
-        // the new hold file is scanned in full).
-        val duoStockHold = productionDir("hook").resolve("DuoStockHold.kt")
-        if (duoStockHold.isFile) {
-            scan(duoStockHold.name, duoStockHold.readText(), findings)
+        // R32/R36b: the Duo runtime side is decision logic too and must stay identity/role based with
+        // no vendor literal. The legacy injected host is deleted in P2e; these are the files that
+        // replaced it.
+        for (name in duoDecisionFiles) {
+            val duo = productionDir("hook").resolve(name)
+            if (duo.isFile) scan(duo.name, duo.readText(), findings)
         }
 
         if (findings.isNotEmpty()) {
@@ -112,17 +112,23 @@ class VendorLiteralGateTest {
         relative.startsWith("rom/") || relative in allowedVendorFiles
 
     private val allowedVendorFiles = setOf(
-        "OnePlusShadeHooks.kt",
         "IconContainerHooks.kt",
         "Diag.kt",
-        // Real SystemUI class names handed to the shade hooks (see the task's shade-source carve-out).
-        "DuoIconHost.kt",
         // The Application.onCreate hook list names a real SystemUI application class. DuoHook is owned
         // elsewhere; the existing v3Root/DuoStockHold tests still guard its classification decisions.
         "DuoHook.kt",
         // v3 measured evidence tables; the existing test already excludes their family tokens.
         "v3/IosHideMatrix.kt",
         "v3/IosV3Capability.kt"
+    )
+
+    /** The Duo decision/state files; the first test scans each in full for the vendor id/class gate. */
+    private val duoDecisionFiles = listOf(
+        "DuoStockHold.kt",
+        "DuoRuntime.kt",
+        "DuoClipLedger.kt",
+        "DuoStateHost.kt",
+        "DuoIgnoredSlots.kt"
     )
 
     private val vendorTokens = listOf(

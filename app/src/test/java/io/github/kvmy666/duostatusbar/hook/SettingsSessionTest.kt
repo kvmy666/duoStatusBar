@@ -591,8 +591,7 @@ class SettingsSessionTest {
     }
 
     @Test
-    fun `refreshSettings keeps the applied settings for a LAST_GOOD or NONE snapshot`() {
-        val host = DuoIconHost(context)
+    fun `a LAST_GOOD or NONE snapshot keeps the applied settings`() {
         val appliedSettings = enabled(revision = 11L)
         val providerSnap = DuoGuard.resolveSnapshot(
             previous = null,
@@ -601,7 +600,7 @@ class SettingsSessionTest {
             fromBridge = false,
             iosAvailable = false
         )
-        assertEquals(appliedSettings, host.refreshSettings(snapshot = providerSnap))
+        assertEquals(appliedSettings, providerSnap.settings)
 
         val lastGood = DuoGuard.resolveSnapshot(
             previous = providerSnap,
@@ -611,9 +610,8 @@ class SettingsSessionTest {
             iosAvailable = false
         )
         assertEquals(SettingsSource.LAST_GOOD, lastGood.source)
-        val refreshed = host.refreshSettings(snapshot = lastGood)
-        assertEquals(appliedSettings, refreshed)
-        assertNotEquals("a LAST_GOOD snapshot must not reset the element to DEFAULT", ModuleSettings.DEFAULT, refreshed)
+        assertEquals("a LAST_GOOD snapshot keeps the applied settings", appliedSettings, lastGood.settings)
+        assertNotEquals("a LAST_GOOD snapshot must not reset to DEFAULT", ModuleSettings.DEFAULT, lastGood.settings)
 
         val none = DuoGuard.resolveSnapshot(
             previous = null,
@@ -623,7 +621,11 @@ class SettingsSessionTest {
             iosAvailable = false
         )
         assertEquals(SettingsSource.NONE, none.source)
-        assertEquals(appliedSettings, host.refreshSettings(snapshot = none))
+        assertEquals(
+            "a NONE snapshot keeps the settings already in force",
+            appliedSettings,
+            DuoGuard.resolveRefresh(appliedSettings, none)
+        )
     }
 
     @Test

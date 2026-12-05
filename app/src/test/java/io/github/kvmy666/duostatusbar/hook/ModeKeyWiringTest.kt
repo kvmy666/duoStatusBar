@@ -95,7 +95,7 @@ class ModeKeyWiringTest {
         assertTrue(
             "the live switch must remember the Duo owner before the teardown",
             code.contains(
-                "val wasDuo = duoRuntime?.duo != null || host?.duo != null || " +
+                "val wasDuo = duoRuntime?.duo != null || " +
                     "ModeKeyController.current() == Mode.DUO"
             )
         )

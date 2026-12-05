@@ -559,16 +559,6 @@ class DuoMappingTest {
     }
 
     @Test
-    fun `edge spacing can give the whole slot back`() {
-        assertEquals(0, edgeInsetPx(80, 100))
-        assertEquals(-40, edgeInsetPx(80, 50))
-        assertEquals(-80, edgeInsetPx(80, 0))
-        assertEquals(-83, edgeInsetPx(83, 0))
-        assertEquals(0, edgeInsetPx(0, 0))
-        assertEquals(0, edgeInsetPx(80, 250))
-    }
-
-    @Test
     fun `the classic drawing is optically scaled to the new ring size`() {
         assertEquals(0.9286f, DuoPrefs.OLD_OPTICAL_SCALE, 0f)
         assertEquals(0.9286f, opticalScaleFor(DuoPrefs.DESIGN_OLD), 0f)
@@ -590,23 +580,6 @@ class DuoMappingTest {
         // 4.5 design units of the 120-wide artboard sit outside the ring's ink, on each side.
         assertEquals(3, RingGeometry.outerSlackPx(80))
         assertEquals(0, RingGeometry.outerSlackPx(0))
-    }
-
-    @Test
-    fun `a locked ring is centered on the status bar and the slider nudges it`() {
-        val centered = lockedTranslationX(0, 1272, 0, 0, 80, 0f)
-        assertEquals(1272 / 2f - 40f, centered, 0.01f)
-        assertEquals(centered + 12f, lockedTranslationX(0, 1272, 0, 0, 80, 12f), 0.01f)
-        // A parent that is inset from the bar, with its own padding, still lands on the bar's center.
-        assertEquals(456f, lockedTranslationX(10, 1000, 10, 4, 80, 0f), 0.01f)
-    }
-
-    @Test
-    fun `a locked ring's center is the vertical center of the status bar`() {
-        val side = 120
-        val y = lockedTranslationY(0, 141, 0, 0, side)
-        val ringCenter = y + (RingGeometry.elementHeightPx(side) - side / 2f)
-        assertEquals(70.5f, ringCenter, 0.01f)
     }
 
     @Test

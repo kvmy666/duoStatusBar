@@ -9,9 +9,9 @@ import java.io.File
  * R34/B2: the structural battery host is not part of the restored 2.0.2 hide path.
  *
  * The structural (Compose sibling) battery route was added after 2.0.2 by `8b99c5e` (ledger §3 #114,
- * ContainerFinder = RESTORE-TO-102). 2.0.2 hides the stock battery with the role-based
- * `findBattery`/`findShadeBattery` plus `hideKeepLayout`, so `ContainerFinder.findBatteryHost` is
- * gone and [DuoIconHost] must not depend on it.
+ * ContainerFinder = RESTORE-TO-102). 2.0.2 uses the role-based `findBattery`/`findShadeBattery`, so
+ * `ContainerFinder.findBatteryHost` is gone. The Duo legacy host that used it is deleted in P2e; this
+ * pins the kept finder.
  */
 class StructuralBatteryTest {
 
@@ -22,11 +22,9 @@ class StructuralBatteryTest {
     }
 
     @Test
-    fun `the structural battery host is gone from the finder and the host`() {
+    fun `the structural battery host is gone from the finder`() {
         val finder = file("src/main/java/io/github/kvmy666/duostatusbar/hook/ContainerFinder.kt")
-        val host = file("src/main/java/io/github/kvmy666/duostatusbar/hook/DuoIconHost.kt")
         assertFalse("findBatteryHost is a post-2.0.2 route (ledger §3 #114)", finder.contains("findBatteryHost"))
-        assertFalse("the Duo host must not call findBatteryHost (ledger §3 #114)", host.contains("findBatteryHost"))
     }
 
     @Test
@@ -34,7 +32,5 @@ class StructuralBatteryTest {
         val finder = file("src/main/java/io/github/kvmy666/duostatusbar/hook/ContainerFinder.kt")
         assertTrue(finder.contains("fun findBattery("))
         assertTrue(finder.contains("fun findShadeBattery("))
-        val host = file("src/main/java/io/github/kvmy666/duostatusbar/hook/DuoIconHost.kt")
-        assertTrue(host.contains("finder.findShadeBattery("))
     }
 }

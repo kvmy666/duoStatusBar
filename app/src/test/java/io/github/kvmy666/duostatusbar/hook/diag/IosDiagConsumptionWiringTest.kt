@@ -54,9 +54,8 @@ class IosDiagConsumptionWiringTest {
         val code = source("DuoHook.kt")
         assertTrue("the direct keyguard root is passed",
             code.contains("keyguardRootForDiagnostics()"))
-        assertTrue("the hide ledger is passed", code.contains("hideFactsForDiagnostics()"))
+        assertTrue("the runtime hide facts are passed", code.contains("duoRuntime?.hideFacts()"))
         assertTrue("the hook registry is passed", code.contains("surfaceSnapshotForDiagnostics()"))
-        assertTrue("the host registry is passed", code.contains("host?.surfaceSnapshotForDiagnostics()"))
     }
 
     /** Reads a source file under `hook/` with line comments stripped, so a comment cannot satisfy it. */

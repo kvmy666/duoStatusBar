@@ -7,8 +7,8 @@ import org.junit.Test
 
 /**
  * R3A A6: the QS and shade surfaces are optional. Turning one off must drop its live slot, and the
- * drop path restores that surface's stock icons (`DuoIconHost.dropSlot` calls `slot.stock.restore()`).
- * The rules live in [desiredSurfaces]/[surfacesToDrop], which the host and this test share.
+ * drop path restores that surface's stock icons through the runtime's own row release. The rules live
+ * in [desiredSurfaces]/[surfacesToDrop], which the runtime and this test share.
  */
 class SurfaceFeatureTest {
 

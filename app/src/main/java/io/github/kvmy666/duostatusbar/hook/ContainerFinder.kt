@@ -12,7 +12,7 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomResources
  * Resolves the status-bar icon strip and the container the element is injected into from the view tree.
  *
  * Stateless: it only reads the tree and the ROM adapter. All attach/hide/overlay state stays in
- * [DuoIconHost]; this only answers "which view" questions.
+ * the Duo runtime; this only answers "which view" questions.
  */
 internal class ContainerFinder(
     private val context: Context,
@@ -336,7 +336,7 @@ internal class ContainerFinder(
      * Selection order was measured on the CPH2747 (2026-10-27): the real cluster is
      * `quick_qs_status_icons`, a 386 px `ConstraintLayout` once the shade expands. It is chosen even
      * while it is still 0x0, because the header is built before it is laid out and
-     * [DuoIconHost.attachShadeHeader] retries on the next layout pass. The old order picked the inner
+     * The shade attach retries on the next layout pass. The old order picked the inner
      * `icons` wrapper (0x0) because it was found through `statusIcons`, so Duo was drawn into an
      * invisible view and the stock battery stayed on screen. `shade_header_system_icons` and
      * `parent(statusIcons)` remain fallbacks for ROMs that do not have the QS cluster.

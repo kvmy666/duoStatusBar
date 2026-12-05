@@ -3,6 +3,18 @@ package io.github.kvmy666.duostatusbar.hook
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 
 /**
+ * The optical scale for [designStyle]. The classic drawing is 112 px where the new one is 104 px, so
+ * it is drawn at [DuoPrefs.OLD_OPTICAL_SCALE] to keep the same on-screen ring size. An unknown value
+ * keeps the classic scale, matching [DuoPrefs.normalizeDesignStyle].
+ */
+internal fun opticalScaleFor(designStyle: String?): Float =
+    if (DuoPrefs.normalizeDesignStyle(designStyle) == DuoPrefs.DESIGN_OLD) {
+        DuoPrefs.OLD_OPTICAL_SCALE
+    } else {
+        1f
+    }
+
+/**
  * The pure seat/size maths design §4 and §11 fix for the Duo host, with the §12 clip consequence
  * documented but deliberately not applied here.
  *
@@ -52,7 +64,7 @@ internal object DuoSeat {
      * The element's side in px: the slot base scaled by the setting and the design's optical scale,
      * capped only by the status-bar window height when one is given.
      *
-     * Formula from `SlotGeometry.sidePx`: `(base * pct / 100 * opticalScaleFor(style)).toInt()`,
+     * Formula from the 140 size rule: `(base * pct / 100 * opticalScaleFor(style)).toInt()`,
      * floored at 1. `barHeightCapPx <= 0` means "no window cap" so a row's own height can never
      * shrink the ring (design §12 R-CLIP).
      */

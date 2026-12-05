@@ -70,7 +70,7 @@ internal class DuoRuntime(
     private val density: Float get() = context.resources.displayMetrics.density
 
     internal val gate = HostGateRegistry()
-    private val ignored = IosV3IgnoredSlots()
+    private val ignored = DuoIgnoredSlots()
     private val clips = DuoClipLedger()
 
     private val rows = ArrayList<DuoRow>()
@@ -144,6 +144,7 @@ internal class DuoRuntime(
         visual = stepped
         state.adopt(stepped)
         invalidateAll()
+        reportHostDraws()
         if (painter.isAnimating()) scheduleTick()
     }
 
@@ -381,7 +382,7 @@ internal class DuoRuntime(
     private fun recomputeSize() {
         if (sizeBasePx <= 0) return
         // roots.bar() is the 141 px status-bar window on OOS (inventory §C), not the 63 px icon row;
-        // this cap is the existing 140 SlotGeometry.sidePx rule and must not be reduced to the row.
+        // this cap is the existing 140 side rule and must not be reduced to the row.
         val cap = (roots.bar()?.height ?: 0).takeIf { it > 0 }
             ?: (roots.home()?.height ?: 0)
         sidePx = DuoSeat.sidePx(sizeBasePx, settings.sizePercent, settings.designStyle, cap)
@@ -414,6 +415,7 @@ internal class DuoRuntime(
         DuoProbe.registerRow(candidate.surface, container ?: node.row, host)
         applyRowGeometry(row)
         host.invalidate()
+        reportHostDraws()
         ensureMonitor()
     }
 
@@ -518,6 +520,7 @@ internal class DuoRuntime(
             row.renderer.panelOpen = open
             row.host.invalidate()
         }
+        if (!open) reportHostDraws()
     }
 
     fun onTintChanged() {
@@ -547,6 +550,7 @@ internal class DuoRuntime(
         // One state instance, one visual, every row: the row renderers get this exact frame.
         state.adopt(stepped)
         invalidateAll()
+        reportHostDraws()
         if (painter.isAnimating()) scheduleTick()
     }
 
@@ -572,6 +576,19 @@ internal class DuoRuntime(
 
     private fun invalidateAll() {
         for (row in rows) row.host.invalidate()
+    }
+
+    /**
+     * P2e: reports what the gate actually drew, on a real state change (never per frame). Probe off is
+     * one volatile read; the line itself is rate-limited to one per row per process/pull and cites
+     * [HostGateRegistry.drawCalls]/[HostGateRegistry.lastDrawSize], never the stock battery's visibility.
+     */
+    private fun reportHostDraws() {
+        if (!DuoProbe.enabled) return
+        for (row in rows) {
+            val host = row.host
+            DuoProbe.batteryHost(row.surface, host, gate.drawCalls(host), gate.lastDrawSize(host))
+        }
     }
 
     // Hot path: settingsProvider is a cached-field read in production, not a binder call.
@@ -772,8 +789,9 @@ internal class DuoRuntime(
     // ------------------------------------------------------------------------------- hiding/clip
 
     /**
-     * P2b hides exactly Wi-Fi and cell through the row container's own ignore list. The stock battery
-     * is the host and is never touched. P2e extends this to the user's hidden slots.
+     * R-HIDE: hides Wi-Fi and cell plus the user's `slot:` keys through the row container's own ignore
+     * list. The stock battery is the host and is never hidden; airplane is refused. `id:`/`class:`
+     * keys have no generic container route and are logged once.
      */
     private fun applyHiding(row: DuoRow) {
         val container = row.container ?: run {
@@ -781,9 +799,39 @@ internal class DuoRuntime(
             row.hideResult = null
             return
         }
-        val wanted = listOf("wifi", "mobile")
-        row.hideSlots = wanted
-        row.hideResult = ignored.apply(container, wanted)
+        val wanted = LinkedHashSet<String>()
+        wanted += "wifi"
+        wanted += "mobile"
+        val parsed = DuoHideSlots.parse(settings.hiddenStockIcons)
+        if (parsed.unsupported) {
+            logOnce.once("duo-hide-unsupported") {
+                L.i("duo hide: id:/class: keys are unsupported by the icon container; skipped")
+            }
+        }
+        wanted += parsed.slots
+        if (settings.hideOtherIcons) wanted += DuoHideSlots.scan(container)
+        // The container can belong to the host or an ancestor, so its subtree may include the host's
+        // own battery slot. Never hide the host: drop every slot read from the host/ancestors (and
+        // the battery names) before applying the ignore list.
+        wanted.removeAll(hostAncestorSlots(row))
+        wanted.remove("airplane")
+        row.hideSlots = wanted.toList()
+        row.hideResult = ignored.apply(container, row.hideSlots)
+    }
+
+    /** Slots on the host and its ancestors up to its row; explicit battery names are always excluded. */
+    private fun hostAncestorSlots(row: DuoRow): Set<String> {
+        val out = HashSet<String>()
+        var node: View? = row.host
+        var guard = 0
+        while (node != null && guard++ < 256) {
+            IosV3IgnoredSlots.readSlot(node)?.let { out += it }
+            if (node === row.row) break
+            node = node.parent as? View
+        }
+        out += "battery"
+        out += "batteryRemainingIcon"
+        return out
     }
 
     private val logOnce = LogOnce()
@@ -862,7 +910,7 @@ internal class DuoRuntime(
             floatArrayOf(lockDx + (if (this === homeRow) burnInShift else 0f), lockDy)
 
         var hideSlots: List<String> = emptyList()
-        var hideResult: IosV3IgnoredSlots.Result? = null
+        var hideResult: DuoIgnoredSlots.Result? = null
     }
 
     private inner class HomeElement(private val duoRow: DuoRow) : DuoElement {
@@ -970,8 +1018,31 @@ internal class DuoRuntime(
     internal fun hideSlotsForTest(host: View): List<String> =
         rows.firstOrNull { it.host === host }?.hideSlots ?: emptyList()
 
-    internal fun hideResultForTest(host: View): IosV3IgnoredSlots.Result? =
+    internal fun hideResultForTest(host: View): DuoIgnoredSlots.Result? =
         rows.firstOrNull { it.host === host }?.hideResult
+
+    /**
+     * The gated `ios hide` dump's recorded facts: the ignored slots this runtime actually added. The
+     * old injected-view reassert/culprit ledger is gone, so `reasserts` stays 0 and `culprit` `none`.
+     */
+    internal fun hideFacts(): List<HideSlotFact> {
+        val out = ArrayList<HideSlotFact>()
+        for (row in rows) {
+            val result = row.hideResult ?: continue
+            for (slot in result.addedSlots) {
+                out += HideSlotFact(
+                    surface = row.surface,
+                    slot = "slot:$slot",
+                    mode = "gone",
+                    applied = result.applied,
+                    reasserts = 0,
+                    culprit = "none",
+                    atMs = 0L
+                )
+            }
+        }
+        return out
+    }
 
     internal fun diagnosticsLine(): String =
         "duo runtime rows=${rows.size} side=$sidePx height=$heightPx " +

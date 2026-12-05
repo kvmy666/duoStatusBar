@@ -182,6 +182,7 @@ internal object DuoProbe {
             // A pull is a fresh evidence window: the first frame logs the current draw/row tuple.
             batteries.values.forEach { it.lastDraw = null }
             rows.values.forEach { it.lastTuple = null }
+            reportedHostDraws.clear()
         }
         startFrameLoop()
     }
@@ -584,6 +585,9 @@ internal object DuoProbe {
     /** One clipped draw per role, so a repeated identical line is never emitted. */
     private val hostDrawClips = HashMap<String, String>()
 
+    /** Rows whose host draw was already reported in this process/pull window. */
+    private val reportedHostDraws = HashSet<String>()
+
     /** Reused only while the probe is on; host draws run on the main thread. */
     private val hostDrawRect = Rect()
 
@@ -607,6 +611,22 @@ internal object DuoProbe {
             depth++
         }
         emit("clip host=$role chain=$chain")
+    }
+
+    /**
+     * P2e: reports the host's own draws instead of the stock battery's visibility. The runtime calls
+     * this on a real state change (never per frame); probe off returns before allocating. One line per
+     * row per process/pull, with the gate's draw count and last draw size.
+     */
+    fun batteryHost(role: String, host: View, drawCalls: Int, lastDrawSize: IntArray?) {
+        if (!enabled) return
+        if (drawCalls <= 0 || lastDrawSize == null) return
+        val first = synchronized(stateLock) { reportedHostDraws.add(role) }
+        if (!first) return
+        emit(
+            "battery row=$role draw=$drawCalls " +
+                "lastPx=${lastDrawSize[0]}x${lastDrawSize[1]} host=${idToken(host)}"
+        )
     }
 
     /** Logs a host draw whose canvas clip is smaller than the ring box, only when the line changes. */
@@ -762,6 +782,7 @@ internal object DuoProbe {
             callerSignatures.clear()
             isolationCounts.clear()
             hostDrawClips.clear()
+            reportedHostDraws.clear()
             clipExtLines.clear()
             lastPanelHome = null
             lastVisualToken = null
@@ -811,6 +832,13 @@ internal object DuoProbe {
     internal fun registerRowForTest(role: String, container: View?, element: View?) =
         registerRow(role, container, element)
 
+    internal fun batteryHostForTest(
+        role: String,
+        host: View,
+        drawCalls: Int,
+        lastDrawSize: IntArray?
+    ) = batteryHost(role, host, drawCalls, lastDrawSize)
+
     internal fun setNanoClockForTest(clock: () -> Long) {
         nanoClock = clock
     }
@@ -822,7 +850,6 @@ internal object DuoProbe {
  */
 private class XposedProbeHooks : DuoProbe.ProbeHookInstaller {
 
-    private val DUO_HOST = "io.github.kvmy666.duostatusbar.hook.DuoIconHost"
     private val IOS_RUNTIME = "io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime"
     private val IOS_VIEW_HIDER = "io.github.kvmy666.duostatusbar.hook.v3.IosV3ViewHider"
 
@@ -833,7 +860,6 @@ private class XposedProbeHooks : DuoProbe.ProbeHookInstaller {
         unhooks.clear()
         missingLogged.clear()
         val specs = listOf(
-            HookSpec("duo", DUO_HOST, listOf("onStatusIconAdded", "setPanelOwner", "reapplyHidingIfNeeded")),
             HookSpec("ios", IOS_RUNTIME, listOf("attachPass", "onPanelState")),
             HookSpec("ios", IOS_VIEW_HIDER, listOf("rowHideIsCurrent"))
         )

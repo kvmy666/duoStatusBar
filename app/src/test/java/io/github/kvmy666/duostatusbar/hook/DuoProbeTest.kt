@@ -130,6 +130,7 @@ class DuoProbeTest {
         DuoProbe.onBatteryPropertyForTest(view)
         DuoProbe.onBatteryBoundsForTest(view)
         DuoProbe.sampleFrameForTest()
+        DuoProbe.batteryHostForTest("home", view, 1, intArrayOf(107, 121))
         DuoProbe.timeHandler("off") { }
         DuoProbe.onPanel("panel", 1f)
         DuoProbe.onPanel(null, 0f)
@@ -351,6 +352,41 @@ class DuoProbeTest {
         val text = text()
         assertTrue(text.contains("DuoProbe slow handler=t ms="))
         assertTrue(text.contains("views=3 reflection=2"))
+    }
+
+    @Test
+    fun `host draw line reports the gate count and size once per row per window`() {
+        val fake = FakeInstaller()
+        DuoProbe.setInstallerForTest { fake }
+        setProbe(1)
+        val host = View(context)
+
+        DuoProbe.batteryHostForTest("home", host, 1, intArrayOf(107, 121))
+        val first = text()
+        assertTrue(first.contains("DuoProbe battery row=home draw=1"))
+        assertTrue(first.contains("lastPx=107x121 host=0x"))
+
+        DuoProbe.batteryHostForTest("home", host, 2, intArrayOf(107, 121))
+        assertEquals("a later frame is not another line", 1, probeLines())
+
+        DuoProbe.batteryHostForTest("keyguard", host, 1, intArrayOf(107, 121))
+        assertTrue("a second row reports too", text().contains("DuoProbe battery row=keyguard draw=1"))
+    }
+
+    @Test
+    fun `host draw line needs a real draw and is probe off free`() {
+        val fake = FakeInstaller()
+        DuoProbe.setInstallerForTest { fake }
+        val host = View(context)
+
+        setProbe(0)
+        DuoProbe.batteryHostForTest("home", host, 1, intArrayOf(107, 121))
+        assertEquals("probe off emits nothing", 0, probeLines())
+
+        setProbe(1)
+        L.clearRecentForTest()
+        DuoProbe.batteryHostForTest("home", host, 0, null)
+        assertEquals("no registered draw, no line", 0, probeLines())
     }
 
     @Test
