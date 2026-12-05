@@ -1,6 +1,7 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.graphics.Canvas
+import io.github.kvmy666.duostatusbar.hook.v3.HostRenderer
 
 /**
  * One row's renderer: it holds the latest [DuoVisual] and the row's tint, and paints them with the
@@ -17,7 +18,7 @@ internal class DuoHostRenderer(
     private val state: DuoState,
     initialTint: Int = BarTint.WHITE,
     private val tintPicker: (Array<Any?>) -> Int = BarTint::pickTint,
-) : DuoHostRendererContract, DuoState.Subscriber, AutoCloseable {
+) : HostRenderer, DuoState.Subscriber, AutoCloseable {
 
     @Volatile
     private var cachedVisual: DuoVisual = state.currentVisual()

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.hook.v3.HostRenderer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -223,7 +224,7 @@ class DuoHostRendererTest {
     @Test
     fun `draw is only the ring and implements the contract`() {
         val code = code("DuoHostRenderer.kt")
-        assertTrue(DuoHostRendererContract::class.java.isAssignableFrom(DuoHostRenderer::class.java))
+        assertTrue(HostRenderer::class.java.isAssignableFrom(DuoHostRenderer::class.java))
         val body = functionBody(code, "override fun draw(")
         assertTrue(
             "draw must be exactly one ring.draw with the cached values",
