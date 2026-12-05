@@ -413,6 +413,20 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // may only ask for another owner. `next` is the frozen owner's set (or the provisional
             // derived set while the process has no authoritative answer yet).
             val next = frozenFeatures(snap, snapshot)
+            // Kill switch (settings/DuoPrefs.kt:27-29): `duo_statusbar_stage 0` is the safety exception
+            // and tears a live Duo/iOS runtime down now. It is not an app mode change, so it does not
+            // wait for a restart; the override 1/2 force-on and app mode changes stay frozen (pending).
+            if (snap.source == SettingsSource.ADB_OVERRIDE && snap.override == DuoGuard.OFF) {
+                // frozenFeatures already forced the owner; repeat the idempotent force so this kill
+                // branch owns its own state and cannot leave a pending request behind.
+                modeFreeze.force(BarOwner.NONE)
+                if (ModeKeyController.current() == Mode.IOS) leaveV3()
+                commitFeatures(stage, snapshot, override, next, snap.revision)
+                stopDuoRuntime()
+                applyDuoRegistrations()
+                reporter.report(ctx, stage, snapshot, features.owner)
+                return@guard
+            }
             if (modePending != null && modeFreeze.current() == BarOwner.NONE) {
                 // Nothing is installed in a frozen-off process: report the pending request and keep
                 // the stock bar instead of starting the requested runtime.
@@ -993,6 +1007,13 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private fun frozenFeatures(snap: SettingsSnapshot, settings: ModuleSettings?): FeatureSet {
         val override = snap.override
         val iosDrawingReady = iosReady(settings ?: ModuleSettings.DEFAULT)
+        // Kill switch (settings/DuoPrefs.kt:27-29): `duo_statusbar_stage 0` must switch the module off
+        // immediately, regardless of what the app says. The app mode freeze does not apply to it.
+        if (snap.source == SettingsSource.ADB_OVERRIDE && snap.override == DuoGuard.OFF) {
+            modeFreeze.force(BarOwner.NONE)
+            modePending = null
+            return featureSetForFrozen(settings, override, iosDrawingReady, BarOwner.NONE)
+        }
         val derived = featureSetFor(settings, override, iosDrawingReady, false)
         val decision = modeFreeze.decide(derived.owner, snap.authoritative, snap.revision)
         modePending = decision.pending

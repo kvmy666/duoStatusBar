@@ -9,7 +9,8 @@ package io.github.kvmy666.duostatusbar.hook
  * authoritative read that derives a different owner is remembered as pending, purely so the app can say
  * "restart to apply"; the runtime stays on the frozen owner. That pending request survives a
  * non-authoritative read, so an outage cannot make the app's restart notice disappear; only an
- * authoritative read clears it (back to the frozen owner) or replaces it with another request.
+ * authoritative read (back to the frozen owner) or the developer kill switch ([force]) clears it, or
+ * another authoritative request replaces it.
  *
  * Pure Kotlin (no Android) so the freeze rules are unit-tested without a device.
  */
@@ -22,9 +23,6 @@ internal class ModeFreeze {
 
     /** The revision of the pending request, used to log it once per distinct revision. */
     private var pendingRevision: Long? = null
-
-    /** The revision whose pending line was already written. */
-    private var lastLoggedRevision: Long? = null
 
     /** The frozen owner, or null while the process has not read an authoritative answer yet. */
     @Synchronized
@@ -92,7 +90,6 @@ internal class ModeFreeze {
         val logPending = pendingRevision != revision
         pending = requested
         pendingRevision = revision
-        if (logPending) lastLoggedRevision = revision
         return ModeDecision(
             frozen = current,
             requested = requested,
@@ -102,13 +99,25 @@ internal class ModeFreeze {
         )
     }
 
+    /**
+     * Developer-override escape hatch: forces the frozen owner and drops any pending app request.
+     *
+     * Only [DuoHook]'s `duo_statusbar_stage 0` kill-switch branch may call this. App mode changes must
+     * stay pending until a restart; the adb override is the one safety exception (DuoPrefs.kt:27-29).
+     */
+    @Synchronized
+    fun force(owner: BarOwner) {
+        frozen = owner
+        pending = null
+        pendingRevision = null
+    }
+
     /** Clears all state so a test starts from a clean freeze. */
     @Synchronized
     fun resetForTest() {
         frozen = null
         pending = null
         pendingRevision = null
-        lastLoggedRevision = null
     }
 
     companion object {

@@ -157,6 +157,45 @@ class ModeFreezeTest {
     }
 
     @Test
+    fun `force off overrides a frozen duo and clears pending`() {
+        freeze.decide(BarOwner.DUO, authoritative = true, revision = 1L)
+        freeze.decide(BarOwner.IOS, authoritative = true, revision = 2L)
+
+        freeze.force(BarOwner.NONE)
+        assertEquals(BarOwner.NONE, freeze.current())
+
+        val outage = freeze.decide(BarOwner.IOS, authoritative = false, revision = 3L)
+        assertEquals(BarOwner.NONE, outage.frozen)
+        assertNull("force must drop the pending app request", outage.pending)
+    }
+
+    @Test
+    fun `an authoritative read after force off becomes pending not a new freeze`() {
+        freeze.decide(BarOwner.DUO, authoritative = true, revision = 1L)
+        freeze.force(BarOwner.NONE)
+
+        val requested = freeze.decide(BarOwner.DUO, authoritative = true, revision = 2L)
+        assertEquals(BarOwner.NONE, requested.frozen)
+        assertEquals(BarOwner.DUO, requested.pending)
+        assertFalse(requested.firstFreeze)
+        assertTrue(requested.logPending)
+        assertEquals(BarOwner.NONE, freeze.current())
+    }
+
+    @Test
+    fun `force is idempotent`() {
+        freeze.decide(BarOwner.DUO, authoritative = true, revision = 1L)
+        freeze.force(BarOwner.NONE)
+        freeze.force(BarOwner.NONE)
+        assertEquals(BarOwner.NONE, freeze.current())
+
+        val repeated = freeze.decide(BarOwner.NONE, authoritative = true, revision = 2L)
+        assertEquals(BarOwner.NONE, repeated.frozen)
+        assertNull(repeated.pending)
+        assertFalse(repeated.firstFreeze)
+    }
+
+    @Test
     fun `reset clears the frozen owner, pending request and pending log`() {
         freeze.decide(BarOwner.DUO, authoritative = true, revision = 1L)
         freeze.decide(BarOwner.IOS, authoritative = true, revision = 2L)
