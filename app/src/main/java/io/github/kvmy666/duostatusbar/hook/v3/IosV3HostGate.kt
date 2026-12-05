@@ -2,19 +2,12 @@ package io.github.kvmy666.duostatusbar.hook.v3
 
 import android.graphics.Canvas
 import android.view.View
-import android.view.ViewGroup
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedHelpers
-import io.github.kvmy666.duostatusbar.L
-import java.util.Collections
-import java.util.WeakHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * R31g host-in-battery gate: the adopted stock battery view is the **host**; its parent, constraints,
- * LayoutParams, position and the vendor's fake copies stay untouched.
+ * R31g iOS host-in-battery gate. This is now the thin compatibility facade over one
+ * [HostGateRegistry]; the process hooks and the per-mode pointer live in [HostGateRuntime].
  *
- * For exactly the registered identities:
+ * The semantics are unchanged:
  *
  * - `measure(int,int)` before: set the measured size to the block size and skip the original measure.
  *   The size is never 0 (a 0 would mean `MATCH_CONSTRAINT` in a `ConstraintLayout`).
@@ -23,29 +16,22 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   host's own transforms/animations still apply.
  * - `draw(Canvas)` before: skip the stock battery (and its children) and draw [Spec.renderer] directly
  *   into the host canvas at the block size. The parent's transform/alpha applies to that canvas.
- * - `ViewGroup.dispatchDraw(Canvas)` before: the same draw for a WILL_NOT_DRAW host. A vendor battery
- *   is a `ViewGroup`; when the hardware renderer skips `View.draw` (the `PFLAG_SKIP_DRAW` path) the
- *   children are dispatched through `ViewGroup.dispatchDraw` and the `View.draw` hook never runs. This
- *   hook is what turns the historically blank host into the block. Register also clears WILL_NOT_DRAW
- *   for the hosted lifetime so the normal `View.draw` chain runs; `unregister`/`clear` restore the
- *   exact saved flag, because it is the vendor's own drawing property.
+ * - `ViewGroup.dispatchDraw(Canvas)` before: the same draw for a WILL_NOT_DRAW host. Register also
+ *   clears WILL_NOT_DRAW for the hosted lifetime; `unregister`/`clear` restore the exact saved flag.
  *
  * The identity set is weak; the per-frame predicate reads a volatile snapshot. [install] is
  * idempotent and fail-silent: one `L.w` line names a failed install and the module keeps working with
  * the stock bar. There is no vendor/class gate: only the exact registered views are hosts.
  *
- * The [Spec.renderer] must already carry its current block (the engine calls
- * [IosBlockView.setBlock] before the draw pass). [drawHost] measures/lays the renderer out offscreen
- * on every size change; it never inserts the renderer into a view tree and never writes LayoutParams.
- * It stays pure (no counters); the hooks call [drawViaHook], which records the real draw.
+ * iOS calls [activate] before any registration (from `IosV3Runtime.start`). A direct [register] while
+ * no mode is active publishes this facade's registry (test/legacy compatibility).
  */
 internal object IosV3HostGate {
 
-    private const val VIEW_CLASS = "android.view.View"
-    private const val VIEW_GROUP_CLASS = "android.view.ViewGroup"
-
     /** The label used when a caller (a test seam) does not name the surface. */
     private const val DEFAULT_LABEL = "-"
+
+    private val iosGate = HostGateRegistry()
 
     data class Spec(
         val view: View,
@@ -55,45 +41,10 @@ internal object IosV3HostGate {
     )
 
     /**
-     * The map value deliberately does not reference the weak key: a `WeakHashMap<View, Spec>` would
-     * keep its own key alive through `Spec.view`. The public [spec] builds the data object on demand.
-     */
-    private class Entry(
-        val renderer: IosBlockView,
-        @Volatile var width: Int,
-        @Volatile var height: Int,
-        @Volatile var label: String,
-        /** The vendor's own WILL_NOT_DRAW value, restored exactly on unregister/clear. */
-        val savedWillNotDraw: Boolean,
-        @Volatile var stockEnd: Int? = null,
-        @Volatile var drawCalls: Int = 0,
-        @Volatile var lastDrawWidth: Int = 0,
-        @Volatile var lastDrawHeight: Int = 0,
-        @Volatile var drawLogged: Boolean = false
-    )
-
-    private val entries: MutableMap<View, Entry> =
-        Collections.synchronizedMap(WeakHashMap<View, Entry>())
-
-    @Volatile
-    private var snapshot: Set<View> = emptySet()
-
-    @Volatile
-    private var attempted: Boolean = false
-
-    @Volatile
-    private var installed: Boolean = false
-
-    /** One-shot: a failing size write must not flood the log on every frame. */
-    private val measureFailureLogged = AtomicBoolean(false)
-
-    /** One-shot: a host registered while the gate is unavailable must name the reason once. */
-    private val unavailableLogged = AtomicBoolean(false)
-
-    /**
-     * Registers [view] as a host. Returns false, without an entry, when the gate did not install: the
-     * caller must then leave the stock bar whole instead of hiding children under an un-hooked view.
-     * The warning is emitted once (`v3 host: unavailable`), never per frame.
+     * Registers [view] as an iOS host. Returns false, without an entry, when the gate did not install:
+     * the caller must then leave the stock bar whole instead of hiding children under an un-hooked
+     * view. A direct registration with no active mode publishes [iosGate], so legacy/test callers keep
+     * working without an explicit [activate].
      */
     fun register(
         view: View,
@@ -102,27 +53,11 @@ internal object IosV3HostGate {
         height: Int,
         label: String = DEFAULT_LABEL
     ): Boolean {
-        if (!installed) {
-            if (unavailableLogged.compareAndSet(false, true)) {
-                runCatching { L.w("v3 host: unavailable") }
-            }
-            return false
+        val registered = iosGate.register(view, renderer, width, height, label)
+        if (registered && HostGateRuntime.active == null) {
+            HostGateRuntime.activate(iosGate)
         }
-        synchronized(entries) {
-            // A re-register of the same host keeps the original vendor flag; replacing an entry that
-            // already cleared WILL_NOT_DRAW must not save `false` as the value to restore.
-            val savedWillNotDraw = entries[view]?.savedWillNotDraw ?: view.willNotDraw()
-            entries[view] = Entry(
-                renderer,
-                width.coerceAtLeast(1),
-                height.coerceAtLeast(1),
-                label,
-                savedWillNotDraw
-            )
-            snapshot = entries.keys.toSet()
-            runCatching { view.setWillNotDraw(false) }
-        }
-        return true
+        return registered
     }
 
     /**
@@ -130,259 +65,78 @@ internal object IosV3HostGate {
      * captured stock end edge.
      */
     fun update(view: View, width: Int, height: Int, label: String? = null) {
-        synchronized(entries) {
-            val entry = entries[view] ?: return
-            entry.width = width.coerceAtLeast(1)
-            entry.height = height.coerceAtLeast(1)
-            if (label != null) entry.label = label
-        }
+        iosGate.update(view, width, height, label)
     }
 
     fun unregister(view: View) {
-        val removed = synchronized(entries) {
-            val previous = entries.remove(view)
-            snapshot = entries.keys.toSet()
-            previous
-        }
-        // Restore the vendor's drawing property exactly; this is never our state to keep.
-        if (removed != null) runCatching { view.setWillNotDraw(removed.savedWillNotDraw) }
+        iosGate.unregister(view)
     }
 
     /** Test isolation: forget every host, restore its WILL_NOT_DRAW and reset the install state. */
     fun clear() {
-        val restore = synchronized(entries) {
-            val values = entries.map { it.key to it.value.savedWillNotDraw }
-            entries.clear()
-            snapshot = emptySet()
-            values
-        }
-        restore.forEach { (view, flag) -> runCatching { view.setWillNotDraw(flag) } }
-        attempted = false
-        installed = false
-        unavailableLogged.set(false)
+        iosGate.clear()
+        HostGateRuntime.resetForTest()
     }
 
     /** The number of real host draws recorded through a hook for [view] (0 for a non-host). */
-    fun drawCalls(view: View): Int = synchronized(entries) { entries[view]?.drawCalls ?: 0 }
+    fun drawCalls(view: View): Int = iosGate.drawCalls(view)
 
     /** The last real host draw size `[width, height]`, or null before the first draw. */
-    fun lastDrawSize(view: View): IntArray? = synchronized(entries) {
-        val entry = entries[view] ?: return null
-        if (entry.drawCalls <= 0) null else intArrayOf(entry.lastDrawWidth, entry.lastDrawHeight)
+    fun lastDrawSize(view: View): IntArray? = iosGate.lastDrawSize(view)
+
+    fun spec(view: View): Spec? {
+        val spec = iosGate.spec(view) ?: return null
+        val renderer = spec.renderer as? IosBlockView ?: return null
+        return Spec(spec.view, renderer, spec.width, spec.height)
     }
 
-    fun spec(view: View): Spec? = synchronized(entries) {
-        entries[view]?.let { Spec(view, it.renderer, it.width, it.height) }
-    }
-
-    fun isHost(view: View): Boolean = snapshot.contains(view)
+    fun isHost(view: View): Boolean = iosGate.isHost(view)
 
     /** The parent's stock right edge captured by the last layout rewrite, or null before one. */
-    fun stockEnd(view: View): Int? = synchronized(entries) { entries[view]?.stockEnd }
+    fun stockEnd(view: View): Int? = iosGate.stockEnd(view)
 
-    /**
-     * Pure measure policy shared by the Xposed hook and the in-process test fake: the block size, or
-     * null for a non-host. Registered sizes are coerced to at least 1, so this never returns 0.
-     */
-    fun measureSize(view: View): IntArray? {
-        if (!snapshot.contains(view)) return null
-        val spec = spec(view) ?: return null
-        return intArrayOf(spec.width, spec.height)
-    }
+    /** Pure measure policy: the block size, or null for a non-host. */
+    fun measureSize(view: View): IntArray? = iosGate.measureSize(view)
 
-    /**
-     * Pure layout policy: rewrites `(l,t,r,b)` to `(r-width, t + (b-t-height)/2, r, newTop+height)` so
-     * the stock end edge is preserved and the host grows to the left. Returns null for a non-host.
-     */
+    /** Pure layout policy: keeps the stock end edge and centres vertically. Null for a non-host. */
     fun rewriteLayout(view: View, left: Int, top: Int, right: Int, bottom: Int): IntArray? =
-        synchronized(entries) {
-            val entry = entries[view] ?: return null
-            entry.stockEnd = right
-            val width = entry.width
-            val height = entry.height
-            val newTop = top + (bottom - top - height) / 2
-            intArrayOf(right - width, newTop, right, newTop + height)
-        }
+        iosGate.rewriteLayout(view, left, top, right, bottom)
 
-    /**
-     * Pure draw policy: skips the stock view and draws the renderer into [canvas]. Returns false for a
-     * non-host (stock draw stays) or when the offscreen measure/layout fails. It intentionally does not
-     * touch the draw counter, so policy tests remain pure; the hooks use [drawViaHook].
-     */
-    fun drawHost(view: View, canvas: Canvas): Boolean {
-        val spec = spec(view) ?: return false
-        val renderer = spec.renderer
-        val prepared = runCatching {
-            if (renderer.measuredWidth != spec.width || renderer.measuredHeight != spec.height) {
-                renderer.measure(exactly(spec.width), exactly(spec.height))
-            }
-            if (renderer.width != spec.width || renderer.height != spec.height) {
-                renderer.layout(0, 0, spec.width, spec.height)
-            }
-        }.isSuccess
-        if (!prepared) return false
-        renderer.renderDirect(canvas, spec.width, spec.height)
-        return true
-    }
+    /** Pure draw policy; [drawViaHook] records the real draw. */
+    fun drawHost(view: View, canvas: Canvas): Boolean = iosGate.drawHost(view, canvas)
 
-    /**
-     * Draws the host and records that a real draw happened. The `View.draw` and
-     * `ViewGroup.dispatchDraw` hooks and the in-process test doubles that mirror them call this, so
-     * `drawCalls` is evidence of an actual draw, never of registration. The first successful draw per
-     * registration emits exactly one `v3 host draw:` line.
-     */
-    fun drawViaHook(view: View, canvas: Canvas): Boolean {
-        val handled = runCatching { drawHost(view, canvas) }.getOrDefault(false)
-        if (handled) recordDraw(view)
-        return handled
-    }
-
-    private fun recordDraw(view: View) {
-        val line = synchronized(entries) {
-            val entry = entries[view] ?: return
-            entry.drawCalls += 1
-            entry.lastDrawWidth = entry.width
-            entry.lastDrawHeight = entry.height
-            if (entry.drawCalls == 1 && !entry.drawLogged) {
-                entry.drawLogged = true
-                "v3 host draw: surface=${entry.label} calls=1 " +
-                    "lastPx=${entry.lastDrawWidth}x${entry.lastDrawHeight}"
-            } else {
-                null
-            }
-        }
-        if (line != null) runCatching { L.i(line) }
-    }
+    /** Draws the host and records that a real draw happened. */
+    fun drawViaHook(view: View, canvas: Canvas): Boolean = iosGate.drawViaHook(view, canvas)
 
     /** True when all four hooks installed in this process. */
-    fun installedForTest(): Boolean = installed
+    fun installedForTest(): Boolean = iosGate.installedForTest()
 
     /**
-     * Exercises the policy without Xposed; [clear] resets it. Marking also consumes the install attempt
-     * so a later [install] under Robolectric cannot overwrite the seam with a failed Xposed attempt
-     * (engine tests mark in setup and then call `start()`).
+     * Exercises the policy without Xposed; [clear] resets it. Marking also consumes the install
+     * attempt so a later [install] under Robolectric cannot overwrite the seam with a failed Xposed
+     * attempt (engine tests mark in setup and then call `start()`).
      */
     fun markInstalledForTest() {
-        attempted = true
-        installed = true
+        HostGateRuntime.markInstalledForTest()
+        iosGate.markInstalledForTest()
     }
 
     /**
-     * Installs the measure, layout, draw and ViewGroup.dispatchDraw hooks once. They are one unit: a
-     * failure removes whatever installed and leaves the stock bar, with exactly one warning naming the
-     * failure class. The dispatchDraw hook is the path a WILL_NOT_DRAW ViewGroup host actually uses.
+     * Installs the measure, layout, draw and ViewGroup.dispatchDraw hooks once through
+     * [HostGateRuntime]. They are one unit: a failure removes whatever installed and leaves the stock
+     * bar, with exactly one warning naming the failure class.
      */
-    @Synchronized
     fun install(classLoader: ClassLoader) {
-        if (attempted) return
-        attempted = true
-        val unhooks = ArrayList<XC_MethodHook.Unhook>(4)
-        try {
-            unhooks += XposedHelpers.findAndHookMethod(
-                VIEW_CLASS,
-                classLoader,
-                "measure",
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                measureHook()
-            )
-            unhooks += XposedHelpers.findAndHookMethod(
-                VIEW_CLASS,
-                classLoader,
-                "layout",
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                layoutHook()
-            )
-            unhooks += XposedHelpers.findAndHookMethod(
-                VIEW_CLASS,
-                classLoader,
-                "draw",
-                Canvas::class.java,
-                drawHook()
-            )
-            unhooks += XposedHelpers.findAndHookMethod(
-                VIEW_GROUP_CLASS,
-                classLoader,
-                "dispatchDraw",
-                Canvas::class.java,
-                dispatchHook()
-            )
-            installed = true
-        } catch (t: Throwable) {
-            installed = false
-            unhooks.forEach { runCatching { it.unhook() } }
-            runCatching { L.w("v3 host gate: install failed ${t.javaClass.simpleName}") }
-        }
+        HostGateRuntime.install(classLoader)
     }
 
-    private fun measureHook(): XC_MethodHook = object : XC_MethodHook() {
-        override fun beforeHookedMethod(param: MethodHookParam) {
-            val view = param.thisObject as? View ?: return
-            val size = measureSize(view) ?: return
-            val applied = runCatching {
-                XposedHelpers.callMethod(view, "setMeasuredDimension", size[0], size[1])
-            }
-            if (applied.isFailure) {
-                // Let the original measure run: a failed size write must not skip measure or leave a
-                // host whose measured size the proof would then read as a false success.
-                if (measureFailureLogged.compareAndSet(false, true)) {
-                    runCatching {
-                        L.w(
-                            "v3 host gate: setMeasuredDimension failed " +
-                                "${applied.exceptionOrNull()?.javaClass?.simpleName}"
-                        )
-                    }
-                }
-                return
-            }
-            // Skip the original measure so the parent's measure pass cannot restore a size.
-            param.result = null
-        }
+    /** Points the process hooks at this iOS registry; called by `IosV3Runtime.start`. */
+    fun activate() {
+        HostGateRuntime.activate(iosGate)
     }
 
-    private fun layoutHook(): XC_MethodHook = object : XC_MethodHook() {
-        override fun beforeHookedMethod(param: MethodHookParam) {
-            val view = param.thisObject as? View ?: return
-            val args = param.args
-            if (args.size < 4) return
-            val left = args[0] as? Int ?: return
-            val top = args[1] as? Int ?: return
-            val right = args[2] as? Int ?: return
-            val bottom = args[3] as? Int ?: return
-            val edges = rewriteLayout(view, left, top, right, bottom) ?: return
-            args[0] = edges[0]
-            args[1] = edges[1]
-            args[2] = edges[2]
-            args[3] = edges[3]
-        }
+    /** Leaves iOS only if this registry is still the active one; called by `IosV3Runtime.stop`. */
+    fun deactivate() {
+        HostGateRuntime.deactivate(iosGate)
     }
-
-    private fun drawHook(): XC_MethodHook = object : XC_MethodHook() {
-        override fun beforeHookedMethod(param: MethodHookParam) {
-            val view = param.thisObject as? View ?: return
-            val canvas = param.args.getOrNull(0) as? Canvas ?: return
-            val handled = drawViaHook(view, canvas)
-            if (handled) param.result = null
-        }
-    }
-
-    /**
-     * The WILL_NOT_DRAW ViewGroup path: the renderer would otherwise never run because the hardware
-     * renderer jumps straight to `ViewGroup.dispatchDraw`. Skipping the original with `result = null`
-     * also skips the stock children, exactly like the `View.draw` hook.
-     */
-    private fun dispatchHook(): XC_MethodHook = object : XC_MethodHook() {
-        override fun beforeHookedMethod(param: MethodHookParam) {
-            val view = param.thisObject as? ViewGroup ?: return
-            val canvas = param.args.getOrNull(0) as? Canvas ?: return
-            val handled = drawViaHook(view, canvas)
-            if (handled) param.result = null
-        }
-    }
-
-    private fun exactly(size: Int): Int =
-        View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
 }

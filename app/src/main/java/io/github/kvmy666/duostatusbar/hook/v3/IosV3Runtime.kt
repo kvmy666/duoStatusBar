@@ -136,6 +136,9 @@ internal class IosV3Runtime(
     @Synchronized
     override fun start() {
         if (started) return
+        // The process hooks dispatch through the active registry; iOS owns it before any engine
+        // registers a host, and each engine's idempotent install happens inside its start().
+        IosV3HostGate.activate()
         // A fresh run must not inherit a previous runtime's merged read.
         IosV3SharedState.reset()
         val created = LinkedHashMap<IosV3Surface, IosV3Engine>(SURFACES.size)
@@ -171,6 +174,8 @@ internal class IosV3Runtime(
         for (engine in engines.values) runCatching { engine.stop() }
         for (engine in extraEngines) runCatching { engine.stop() }
         extraEngines.clear()
+        // The engines have unregistered their hosts; leave the mode pointer for a later mode.
+        IosV3HostGate.deactivate()
         // A restart must not reuse the previous run's signal/Wi-Fi/battery read.
         IosV3SharedState.reset()
         // Publish the stopped state before dropping the engines so the last status is not a stale attach.

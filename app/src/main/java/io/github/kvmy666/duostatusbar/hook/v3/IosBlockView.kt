@@ -29,7 +29,7 @@ import io.github.kvmy666.duostatusbar.hook.IosMapping
  * description is [IosV3Accessibility.combined] (SIM 1/SIM 2 names, never a number). UNVERIFIED: no v3
  * device capture yet; the composed block's iPhone parity is unproven.
  */
-internal class IosBlockView(context: Context) : View(context) {
+internal class IosBlockView(context: Context) : View(context), HostRenderer {
 
     private var state: IosV3BlockState? = null
     private var metrics: IosV3Metrics? = null
@@ -113,12 +113,12 @@ internal class IosBlockView(context: Context) : View(context) {
      * bypassing both the cache and the attached-view draw path.
      *
      * The host battery view is never attached to this view, so it is measured/laid out offscreen by
-     * [IosV3HostGate] and this method is called from the host's `View.draw` intercept. The renderer
+     * [HostGateRegistry] and this method is called from the host's `View.draw` intercept. The renderer
      * draws through the vector path (no bitmap blit), so an ancestor scale/alpha on the host canvas is
      * applied by the host itself and cannot blur a cached raster. The clip keeps the block inside the
      * exact host box. It writes no layout params and inserts nothing into the tree (AGENTS C2).
      */
-    fun renderDirect(canvas: Canvas, width: Int, height: Int) {
+    override fun draw(canvas: Canvas, width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
         val currentState = state ?: return
         val currentMetrics = metrics ?: return
@@ -136,6 +136,9 @@ internal class IosBlockView(context: Context) : View(context) {
             canvas.restoreToCount(saved)
         }
     }
+
+    /** Compatibility alias for callers/tests that still use the pre-registry name. */
+    fun renderDirect(canvas: Canvas, width: Int, height: Int) = draw(canvas, width, height)
 
     /** True when this view or any ancestor is scaled away from 1:1, where a bitmap blit would blur. */
     private fun isScaledForDraw(): Boolean {
