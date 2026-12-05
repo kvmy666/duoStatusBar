@@ -217,4 +217,20 @@ object RingGeometry {
      * then sticks out above the ring, which is where the percentage is drawn.
      */
     fun ringAnchorShiftY(side: Int): Float = -(PERCENT_LIFT / 2f) * (side / ARTBOARD_SIZE)
+
+    /**
+     * The ring's ink box in host-local pixels for a [width] × [height] host, translated by [dx]/[dy].
+     *
+     * The path radius plus half the stroke is the furthest ink from the artboard centre; the centre
+     * sits at `(width/2, height*RING_CENTER_Y/ARTBOARD_HEIGHT)`. Used by the Duo clip ledger (D2) to
+     * grow a vendor clip rect to the ink, never past it. Deliberately independent of the Canvas
+     * drawing helpers so a clip change cannot silently make the ledger agree with itself.
+     */
+    fun inkBoxPx(width: Int, height: Int, dx: Float = 0f, dy: Float = 0f): FloatArray {
+        val scale = width / ARTBOARD_SIZE
+        val r = RING_INK_RADIUS * scale
+        val cx = width / 2f + dx
+        val cy = height * RING_CENTER_Y / ARTBOARD_HEIGHT + dy
+        return floatArrayOf(cx - r, cy - r, cx + r, cy + r)
+    }
 }

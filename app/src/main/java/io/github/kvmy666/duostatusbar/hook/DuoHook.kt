@@ -227,6 +227,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private var app: Context? = null
     private var host: DuoIconHost? = null
 
+    /**
+     * R36b-P2b: the Duo runtime that owns the bar while [Mode.DUO] is current. It replaces the legacy
+     * per-surface [DuoIconHost] attach; [host] stays null and is torn down until P2e deletes the legacy
+     * code. [lastDuoSettings] is the last settings snapshot the factory/settings path handed it.
+     */
+    private var duoRuntime: DuoRuntime? = null
+    private var lastDuoSettings: ModuleSettings? = null
+
     /** R3 A6: the same bound for the plain-Duo extra bars, which had no throttle at all. */
     private var lastDuoExtraAttachAt = 0L
 
@@ -320,7 +328,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     /** Sends status and the one-shot diagnostic dump to the app. */
     private val reporter = HookReporter(
         { statusBarRoot },
-        { host?.duo },
+        { duoRuntime?.duo ?: host?.duo },
         // The shade/keyguard window and the shade header are separate windows the status-bar dump never
         // reaches; their tree is what shows where the shade element actually sits (Issue #1).
         { listOf("shade window" to shadeRoot, "shade header" to shadeHeader) },
@@ -401,7 +409,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 // the fast budget is used, exactly like the old KEEP/WAIT split; without one the slow
                 // boot re-read is used.
                 if (applySavedSize) orientationPending.set(true)
-                if (host?.duo != null || iosLive) scheduleSettingsReread() else scheduleGateRetry(ctx)
+                if (duoRuntime?.duo != null || host?.duo != null || iosLive) scheduleSettingsReread() else scheduleGateRetry(ctx)
                 reporter.report(ctx, stage, null, features.owner)
                 return@guard
             }
@@ -449,7 +457,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 // R34/B4: capture the live Duo owner before stopDuoRuntime() drops it. Only the late
                 // first transition after an unreachable boot needs the release-before-measure
                 // deferral; a boot/OFF start has no prior Duo owner and stays synchronous.
-                val wasDuo = host?.duo != null || ModeKeyController.current() == Mode.DUO
+                val wasDuo = duoRuntime?.duo != null || host?.duo != null || ModeKeyController.current() == Mode.DUO
                 // Mutual exclusivity (rule 7, A6): no Duo host, monitor, hook or listener survives.
                 stopDuoRuntime()
                 installHooksOnce()
@@ -534,7 +542,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 snap.source == SettingsSource.BRIDGE,
                 // BUG D: only a real Duo element counts. A live iOS host made this true, so switching
                 // iOS off for Duo read as REFRESH and the never-recreated Duo host stayed absent.
-                host?.duo != null,
+                duoRuntime?.duo != null || host?.duo != null,
                 iosLive,
                 snap.authoritative
             )
@@ -604,13 +612,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 reporter.report(ctx, stage, settings, features.owner)
                 return@guard
             }
-            // BUG D: a REFRESH with no Duo host at all must attach one instead of poking a null monitor.
-            if (host == null) {
+            // BUG D: a REFRESH with no Duo runtime at all must build one instead of poking a null monitor.
+            if (duoRuntime == null) {
                 if (iosLive) {
                     logOnce.once("mode-ios-duo-reattach") {
-                        L.i("mode ios -> duo: attaching the Duo host")
+                        L.i("mode ios -> duo: attaching the Duo runtime")
                     }
                 }
+                lastDuoSettings = settings
                 enable(ctx, attempt = 0)
                 reporter.report(ctx, stage, settings, features.owner)
                 return@guard
@@ -688,8 +697,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             host?.setPanelOwner(if (qsExpanded) "qs header" else "shade header")
                         }
                     }
-                    monitor?.apply(features)
-                    monitor?.refresh()
+                    val duoSettings = settings ?: lastDuoSettings ?: ModuleSettings.DEFAULT
+                    lastDuoSettings = duoSettings
+                    duoRuntime?.onSettingsChanged(duoSettings)
+                    duoRuntime?.requestAttach()
                     applyDuoRegistrations()
                 }
                 SettingsApplyAction.KEEP_UNREACHABLE -> Unit
@@ -860,11 +871,27 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 L.i("install already ran on this host - skipping duplicate call")
                 return@guard
             }
-            // R29 master key: registered, inert while mode=DUO; v3 attach lane owns enter(IOS).
-            ModeKeyController.attachLegacyDuo(
-                stop = { stopDuoRuntime(features.stopped()) },
-                proof = { host == null && monitor == null && !features.duoRuntime }
-            )
+            // R36b-P2b master key: Mode.DUO owns a real host-based runtime, built only on enter(DUO).
+            // The factory is inert at install; iOS keeps its own factory below unchanged.
+            ModeKeyController.register(Mode.DUO, ModeFactory { reg ->
+                val ctx = app ?: throw IllegalStateException("duo:no_context")
+                val runtime = DuoRuntime(
+                    context = ctx,
+                    classLoader = lp.classLoader,
+                    registry = reg,
+                    roots = DuoRoots(
+                        home = { statusBarRoot },
+                        keyguard = { keyguardRoot },
+                        shade = { shadeRoot },
+                        bar = { statusBarRoot }
+                    ),
+                    settingsProvider = { lastDuoSettings ?: ModuleSettings.DEFAULT },
+                    featuresProvider = { features },
+                    surfaces = setOf(IosV3Surface.HOME)
+                )
+                duoRuntime = runtime
+                runtime
+            })
             // R33: the production iOS factory is registered, inert at install. It constructs the v3
             // runtime only when the key actually enters IOS (iOS mode is always the v3 engine).
             ModeKeyController.register(Mode.IOS, ModeFactory { reg ->
@@ -1046,6 +1073,15 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      */
     private fun stopDuoRuntime(next: FeatureSet = features) {
         features = next
+        // R36b-P2b: the key owns the runtime. Entering OFF runs its one stop (which releases every
+        // label); a runtime without the key is stopped directly. The legacy host/monitor lines below
+        // stay until P2e, when the old fields are deleted.
+        if (ModeKeyController.current() == Mode.DUO) {
+            ModeKeyController.enter(Mode.OFF)
+        } else {
+            duoRuntime?.stop()
+        }
+        duoRuntime = null
         // R34 fix C: a queued birth attach belongs to the runtime being stopped; never let it run.
         handler.removeCallbacks(birthAttachRunnable)
         // A pending unreachable-provider re-read belongs to the runtime being stopped; a later owner or a
@@ -1226,10 +1262,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         handler.removeCallbacks(birthAttachRunnable)
         IosV3Status.reset()
         v3 = null
-        ModeKeyController.attachLegacyDuo(
-            stop = { stopDuoRuntime(features.stopped()) },
-            proof = { host == null && monitor == null && !features.duoRuntime }
-        )
+        // R36b-P2b: no legacy Duo wrapper to restore; the next Duo enable enters the DUO factory.
+        duoRuntime = null
     }
 
     /** Installs the boot hook set once per process. Shared by the Duo and iOS enable paths. */
@@ -1248,7 +1282,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // is registered here once, not cleared on a Duo teardown: install runs once per process, so a
         // later iOS -> Duo switch still has the listener and redraws on the next real transition.
         BarTint.setSettledListener {
-            if (features.duoRuntime) monitor?.onBarAppearanceChanged()
+            if (features.duoRuntime) duoRuntime?.onBarAppearanceChanged()
             if (IosV3Status.active) v3?.refreshTints()
         }
         // The settings receiver is already registered in start(), before this gate, so a restart
@@ -1396,6 +1430,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 )
             }
             host?.resetThrash()
+            if (features.duoRuntime) duoRuntime?.requestAttach()
             v3Attach()
             return true
         }
@@ -1438,6 +1473,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // Resolve the keyguard strip now and ask for a reload after the field is set: the roots
         // provider is a lambda read at post time, so this pass sees it.
         refreshKeyguardRoot(view)
+        if (features.duoRuntime) duoRuntime?.requestAttach()
         v3Attach()
         if (monitor != null) {
             attachExtraBars(view)
@@ -1706,10 +1742,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 reporter.report(ctx, stage, iosSettings, features.owner)
                 return@guard
             }
-            // A: the Duo host is created only when Duo owns the bar. An off orientation keeps no host:
-            // the next enable for the on orientation attaches it, so a vendor shade callback can never
-            // reach Duo work while Duo is off.
-            if (shouldCreateDuoHost(features)) ensureHost(ctx)
+            // R36b-P2b: entering Mode.DUO (inside scheduleAttach) builds the runtime. An off
+            // orientation keeps no runtime; the next enable for the on orientation attaches it.
             // The window may already have been captured by the early addView hook; attach now.
             if (!features.duoRuntime) {
                 L.i("this orientation is off - waiting to apply the other orientation")
@@ -2001,44 +2035,39 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         attachPending = false
                         return@guard
                     }
-                    // One session supplies both the attach gate and the post-attach features, so the
-                    // monitor and the registrations cannot disagree with what was actually attached.
+                    // One session supplies both the attach gate and the post-attach features. R36b-P2b:
+                    // the key builds the host runtime; the provider snapshot is pinned as the settings
+                    // source before enter(DUO) so the factory's first start reads it.
                     val snap = DuoGuard(ctx).session(IosAvailability.effective())
-                    val attached = ensureHost(ctx).attach(root, snap)
-                    if (attached) {
-                        attachPending = false
-                        // attach() applied this same snapshot; reuse it for the monitor and the
-                        // Duo-only registrations instead of performing another provider read. R36b-P1:
-                        // a boot re-read must not change the owner frozen at the first authoritative
-                        // read, so the commit goes through the same freeze helper.
-                        val next = frozenFeatures(snap, snap.settings)
-                        commitFeatures(snap.stage, snap.settings, snap.override, next, snap.revision)
-                        if (monitor == null) {
-                            monitor = DuoStateMonitor(ctx, host!!).also { it.start(features) }
-                        } else {
-                            monitor?.apply(features)
-                        }
-                        // Installs the Duo-only layout listener and touch hook through the same diff.
-                        applyDuoRegistrations()
-                        // R4/A2: this used to be a process-lifetime latch, so the second attach after a
-                        // rotation skipped the extras and the new bar stayed stock. The host reuses a
-                        // live slot and drops a stale one, so re-running the pass is idempotent.
-                        val shadeWindow = shadeRoot
-                        ShadeProbe.logOnce(
-                            "shadeProbe:scheduleAttach:shadeRoot:${shadeWindow != null}",
-                            "shade window=${ShadeProbe.describe(shadeWindow)}"
-                        )
-                        shadeWindow?.let { shade -> attachExtraBars(shade) }
-                        host?.setMainBarVisible(!shadedOrQsExpanded)
-                        if (qsExpanded || notificationExpanded) {
-                            host?.setPanelOwner(if (qsExpanded) "qs header" else "shade header")
-                        }
-                        L.i("Duo attached on attempt $attempt")
-                        reporter.report(ctx, snap.stage, null, features.owner)
+                    lastDuoSettings = snap.settings ?: lastDuoSettings ?: ModuleSettings.DEFAULT
+                    val proof = if (ModeKeyController.current() == Mode.DUO) {
+                        null
                     } else {
-                        // Keeps attachPending true: the next callback is still a pending attach.
-                        scheduleAttach(attempt + 1)
+                        ModeKeyController.enter(Mode.DUO)
                     }
+                    if (proof != null && !proof.built) {
+                        // Honest refusal: the factory/start failed, so keep the stock bar and retry
+                        // inside the existing bounded attach budget.
+                        duoRuntime = null
+                        scheduleAttach(attempt + 1)
+                        return@guard
+                    }
+                    val runtime = duoRuntime
+                    if (runtime == null) {
+                        attachPending = false
+                        return@guard
+                    }
+                    attachPending = false
+                    // R36b-P1: a boot re-read must not change the owner frozen at the first
+                    // authoritative read, so the commit goes through the same freeze helper.
+                    val next = frozenFeatures(snap, snap.settings)
+                    commitFeatures(snap.stage, snap.settings, snap.override, next, snap.revision)
+                    runtime.onSettingsChanged(lastDuoSettings!!)
+                    runtime.requestAttach()
+                    // Installs the Duo-only layout listener and touch hook through the same diff.
+                    applyDuoRegistrations()
+                    L.i("Duo attached on attempt $attempt")
+                    reporter.report(ctx, snap.stage, null, features.owner)
                 } catch (t: Throwable) {
                     // A crashing step must not leave the status claiming `attached=pending` forever:
                     // clear it, then let L.guard log the failure as before.
@@ -2080,7 +2109,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 if (!features.duoRuntime) return
                 try {
                     val event = param.args.getOrNull(0) as? android.view.MotionEvent ?: return
-                    host?.handleElementTouch(event)
+                    duoRuntime?.handleTouch(event, statusBarRoot)
                 } catch (t: Throwable) {
                     L.w("element touch: ${t.javaClass.simpleName}: ${t.message}")
                 }
@@ -2198,21 +2227,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         if (!features.duoRuntime) return@onMain
                         try {
                             if (changed) {
-                                // Entering QS/shade: hold the main copy until the incoming copy is
-                                // opaque. Leaving: onPanelCollapsed() owns the order (slide, latch,
-                                // opaque reveal), so no 267–283 ms blackout can open.
-                                if (DuoProbe.handoffOff) {
-                                    DuoProbe.noteHandoffOff()
-                                } else {
-                                    if (expanded) host?.setMainBarVisible(false) else host?.onPanelCollapsed()
-                                }
+                                // D1-A: one volatile flag; only the home host stops drawing.
+                                duoRuntime?.onPanelOpen(expanded)
                                 L.i("shade/QS covered -> $expanded")
-                            }
-                            // Only the per-panel hook knows whether the content is the QS
-                            // or the notification surface. Do not lock ownership to null
-                            // when that hook was unavailable.
-                            if (!expanded && panelHookInstalled) {
-                                if (DuoProbe.handoffOff) DuoProbe.noteHandoffOff() else host?.setPanelOwner(null)
                             }
                         } catch (t: Throwable) {
                             L.w("shade/QS coverage: ${t.javaClass.simpleName}: ${t.message}")
@@ -2334,38 +2351,23 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 if (!features.duoRuntime) return@onMain
                                 try {
                                     if (covered != wasCovered) {
+                                        // D1-A: one volatile flag; only the home host stops drawing.
+                                        duoRuntime?.onPanelOpen(covered)
                                         if (covered) {
-                                            if (DuoProbe.handoffOff) {
-                                                DuoProbe.noteHandoffOff()
-                                            } else {
-                                                host?.setMainBarVisible(false)
-                                            }
-                                            // The header is not shown until the panel expands, so the
-                                            // retry started at boot can be expired already. Treat the
-                                            // expansion as a fresh attach event.
+                                            // Legacy extra-bar attach stays reachable until P2e; the
+                                            // runtime owns HOME and the host is null, so it is a no-op.
                                             shadeRoot?.let { root ->
                                                 attachExtraBars(root)
                                                 shadeHeader?.let { header ->
                                                     host?.rearmShadeAttach(header, root)
                                                 }
                                             }
-                                        } else {
-                                            if (DuoProbe.handoffOff) {
-                                                DuoProbe.noteHandoffOff()
-                                            } else {
-                                                host?.onPanelCollapsed()
-                                            }
                                         }
-                                    }
-                                    // R27-A1: a panel edge can change the shade/QS icon tint. Re-read
-                                    // every registered surface and redraw, so the home element follows
-                                    // even when the callback landed on another icon copy. Once per
-                                    // edge, never per frame.
-                                    if (covered != wasCovered) {
+                                        // R27-A1: a panel edge can change the shade/QS icon tint. Re-read
+                                        // every registered surface and redraw, once per edge.
                                         BarTint.reseedRegisteredSurfaces()
-                                        monitor?.onBarAppearanceChanged()
+                                        duoRuntime?.onBarAppearanceChanged()
                                     }
-                                    if (DuoProbe.handoffOff) DuoProbe.noteHandoffOff() else host?.setPanelOwner(owner)
                                     val ownerKey = when (owner) {
                                         "shade header" -> "notification"
                                         "qs header" -> "qs"
@@ -2567,7 +2569,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // R27-A1: only a just-attached extra surface can carry a different tint from home.
             if (host.extraSlotKey() != surfacesBefore) {
                 host.reseedSurfaceTints()
-                monitor?.onBarAppearanceChanged()
+                duoRuntime?.onBarAppearanceChanged()
             }
             return
         }
@@ -2591,7 +2593,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // attach actually created/adopted a surface (or on the panel edge in onPanelExpansionChanged).
         if (host.extraSlotKey() != surfacesBefore) {
             host.reseedSurfaceTints()
-            monitor?.onBarAppearanceChanged()
+            duoRuntime?.onBarAppearanceChanged()
         }
     }
 
@@ -2689,7 +2691,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         if (color != 0 &&
                             BarTint.update(color, param.thisObject, observation = observation)
                         ) {
-                            if (features.duoRuntime) monitor?.onBarAppearanceChanged()
+                            if (features.duoRuntime) duoRuntime?.onBarAppearanceChanged()
                         }
                     } catch (t: Throwable) {
                         L.w("bar tint: ${t.javaClass.simpleName}: ${t.message}")
@@ -2722,7 +2724,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         what,
                         param.args.getOrNull(1) as? Boolean ?: false
                     ) ?: return
-                    onMain { monitor?.onFlashlightChanged(state) }
+                    onMain { duoRuntime?.onFlashlightChanged(state) }
                 }
             }
         )
@@ -2741,7 +2743,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         val hooks = XposedBridge.hookAllMethods(cls, "executeScreenshotsAsync", object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 if (!features.duoRuntime) return
-                monitor?.onScreenshot()
+                duoRuntime?.onScreenshot()
             }
         })
         if (hooks.isEmpty()) return@installGuarded null
@@ -2775,7 +2777,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         if (!features.duoRuntime) return
                         if (param.args.firstOrNull() == true) {
                             L.i("keyguard authenticated -> unlock event")
-                            monitor?.onUnlock()
+                            duoRuntime?.onUnlock()
                         }
                     }
                 }
@@ -2789,7 +2791,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         if (!features.duoRuntime) return
                         L.i("keyguard faded away -> unlock fallback")
-                        monitor?.onUnlock()
+                        duoRuntime?.onUnlock()
                     }
                 }
             )

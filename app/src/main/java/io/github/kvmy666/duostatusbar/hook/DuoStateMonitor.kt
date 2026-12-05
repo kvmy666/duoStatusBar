@@ -34,7 +34,8 @@ import io.github.kvmy666.duostatusbar.settings.DuoPrefs
  * events are broadcasts; Wi-Fi and cellular are read through [SystemReaders]. Nothing polls, and no
  * hook name is guessed (FR-26); if a read fails the element keeps its last value (FR-21).
  */
-internal class DuoStateMonitor(private val context: Context, private val host: DuoIconHost) {
+internal class DuoStateMonitor(private val context: Context, private val host: DuoStateHost) :
+    DuoMonitorControl {
 
     private var level = 100
     /** What the ring is actually drawn at; it chases [level] so the fill animates instead of jumping. */
@@ -355,7 +356,7 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
      * Starts the monitor for exactly [features]. Kept for the boot/attach path; a live apply uses
      * [apply] so only the changed actions are re-registered.
      */
-    fun start(features: FeatureSet) {
+    override fun start(features: FeatureSet) {
         val previous = this.features
         this.features = features
         reconcile(previous, initial = true)
@@ -365,7 +366,7 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
      * Applies a new feature snapshot live. Turning the last Duo feature off unregisters the receiver
      * entirely; turning one on registers exactly the actions [monitorActions] names for it.
      */
-    fun apply(features: FeatureSet) {
+    override fun apply(features: FeatureSet) {
         val previous = this.features
         this.features = features
         reconcile(previous, initial = false)
@@ -446,7 +447,7 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
         }
     }
 
-    fun stop() {
+    override fun stop() {
         if (!registered) {
             registeredActions = emptyList()
             return
@@ -532,11 +533,11 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
      * from the `StatusBarIconView` hook; the redraw is deduplicated downstream, so the several calls a
      * light/dark transition makes cost nothing.
      */
-    fun onBarAppearanceChanged() {
+    override fun onBarAppearanceChanged() {
         render()
     }
 
-    fun onFlashlightChanged(enabled: Boolean) {
+    override fun onFlashlightChanged(enabled: Boolean) {
         val before = liveEvents.active
         if (enabled) liveEvents.offer(FLASHLIGHT, source = "FlashlightControllerImpl") else liveEvents.end(FLASHLIGHT)
         if (before?.type != liveEvents.active?.type) L.i("live event -> ${liveEvents.active?.type ?: "none"}")
@@ -547,7 +548,7 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
      * The user actually unlocked the phone (not an AOD blink). Start with the closed lock, then let
      * EventUnlock open the shackle over one second; the source timer returns the middle slot to Wi-Fi.
      */
-    fun onUnlock() {
+    override fun onUnlock() {
         val before = liveEvents.active
         L.i("unlock received enabled=${host.eventEnabled(LiveEventType.UNLOCK)} active=${before?.type}")
         val event = liveEvents.offer(LiveEventType.UNLOCK, source = "ACTION_USER_PRESENT")
@@ -585,7 +586,7 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
      * A screenshot request reached the SystemUI executor. This is a transient event (one second by
      * default); the source is the shared executor, which covers hardware keys, QS and assistant.
      */
-    fun onScreenshot(source: String = "TakeScreenshotExecutorImpl") {
+    override fun onScreenshot(source: String) {
         val now = System.currentTimeMillis()
         if (now - lastScreenshotAt < 1_500L) {
             L.i("screenshot deduped source=$source")

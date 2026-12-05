@@ -20,6 +20,34 @@ internal interface HostRenderer {
 }
 
 /**
+ * Optional per-host layout policy. The default ([HostPlacements.IOS], used when none is registered)
+ * is the historical iOS formula: keep the parent's stock right edge and grow left, vertically centred.
+ * A mode that needs a different anchor (Duo's row-end + `offsetX` seat) registers its own policy, so
+ * the iOS registrations stay byte-identical.
+ */
+internal fun interface HostPlacement {
+    /** Recomputes the host bounds `(l,t,r,b)` for the vendor's `(left,top,right,bottom)`. */
+    fun edges(
+        host: View,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+        width: Int,
+        height: Int
+    ): IntArray
+}
+
+internal object HostPlacements {
+
+    /** The exact historical formula: `(r-width, t+(b-t-height)/2, r, newTop+height)`. */
+    val IOS = HostPlacement { _, _, top, right, bottom, width, height ->
+        val newTop = top + (bottom - top - height) / 2
+        intArrayOf(right - width, newTop, right, newTop + height)
+    }
+}
+
+/**
  * Host-in-battery gate, now one instance per mode. The adopted stock battery view is the **host**; its
  * parent, constraints, LayoutParams, position and the vendor's fake copies stay untouched.
  *
@@ -73,6 +101,8 @@ internal class HostGateRegistry {
         @Volatile var label: String,
         /** The vendor's own WILL_NOT_DRAW value, restored exactly on unregister/clear. */
         val savedWillNotDraw: Boolean,
+        /** Optional non-iOS anchor; null keeps [HostPlacements.IOS]. */
+        val placement: HostPlacement? = null,
         @Volatile var stockEnd: Int? = null,
         @Volatile var drawCalls: Int = 0,
         @Volatile var lastDrawWidth: Int = 0,
@@ -109,7 +139,8 @@ internal class HostGateRegistry {
         renderer: HostRenderer,
         width: Int,
         height: Int,
-        label: String = DEFAULT_LABEL
+        label: String = DEFAULT_LABEL,
+        placement: HostPlacement? = null
     ): Boolean {
         if (!available()) {
             if (unavailableLogged.compareAndSet(false, true)) {
@@ -126,7 +157,8 @@ internal class HostGateRegistry {
                 width.coerceAtLeast(1),
                 height.coerceAtLeast(1),
                 label,
-                savedWillNotDraw
+                savedWillNotDraw,
+                placement = placement ?: entries[view]?.placement
             )
             snapshot = entries.keys.toSet()
             runCatching { view.setWillNotDraw(false) }
@@ -186,6 +218,12 @@ internal class HostGateRegistry {
 
     fun isHost(view: View): Boolean = snapshot.contains(view)
 
+    /** The number of registered hosts. Additive diagnostics/teardown seam. */
+    fun count(): Int = synchronized(entries) { entries.size }
+
+    /** True when no host is registered. Additive diagnostics/teardown seam. */
+    fun isEmpty(): Boolean = synchronized(entries) { entries.isEmpty() }
+
     /** The parent's stock right edge captured by the last layout rewrite, or null before one. */
     fun stockEnd(view: View): Int? = synchronized(entries) { entries[view]?.stockEnd }
 
@@ -201,9 +239,9 @@ internal class HostGateRegistry {
     }
 
     /**
-     * Pure layout policy: rewrites `(l,t,r,b)` to `(r-width, t + (b-t-height)/2, r, newTop+height)` so
-     * the stock end edge is preserved and the host grows to the left. Returns null for a non-host; the
-     * volatile identity check returns before the lock.
+     * Pure layout policy: rewrites `(l,t,r,b)` using the registered [HostPlacement] (or the exact
+     * historical iOS formula when none was registered). Returns null for a non-host; the volatile
+     * identity check returns before the lock.
      */
     fun rewriteLayout(view: View, left: Int, top: Int, right: Int, bottom: Int): IntArray? {
         if (!snapshot.contains(view)) return null
@@ -212,8 +250,8 @@ internal class HostGateRegistry {
             entry.stockEnd = right
             val width = entry.width
             val height = entry.height
-            val newTop = top + (bottom - top - height) / 2
-            intArrayOf(right - width, newTop, right, newTop + height)
+            val placement = entry.placement ?: HostPlacements.IOS
+            placement.edges(view, left, top, right, bottom, width, height)
         }
     }
 

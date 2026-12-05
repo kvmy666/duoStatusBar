@@ -171,6 +171,27 @@ internal class DuoState(
         publish(force = true)
     }
 
+    /**
+     * Replaces the shared visual with a frame produced elsewhere (the runtime's animated step) and
+     * fans that exact instance out to every subscriber. The runtime's renderer path uses this so all
+     * rows read one state instance and one visual; [deliveriesEnabled] is honoured, exactly like
+     * [publish]. Additive: it does not touch the platform reads.
+     */
+    fun adopt(visual: DuoVisual) {
+        this.visual = visual
+        if (!deliveriesEnabled) return
+        for (subscriber in subscribers) {
+            try {
+                subscriber.onState(visual)
+            } catch (t: Throwable) {
+                logOnce(
+                    "subscriber-adopt",
+                    "duo state: subscriber failed: ${t.javaClass.simpleName}: ${t.message}"
+                )
+            }
+        }
+    }
+
     // ---- test seams: drive the state without a real telephony stack -------------------------------
     // These publish synchronously through publish(), so they expect the main thread - the same thread
     // the broadcast receiver and start()/stop() run on. refresh() and every apply* are in that group.

@@ -227,8 +227,12 @@ class DuoHostRendererTest {
         assertTrue(HostRenderer::class.java.isAssignableFrom(DuoHostRenderer::class.java))
         val body = functionBody(code, "override fun draw(")
         assertTrue(
-            "draw must be exactly one ring.draw with the cached values",
-            body.contains("ring.draw(canvas, width, height, cachedVisual, cachedTint)")
+            "draw must paint the ring with the cached visual and tint (single ALL pass)",
+            body.contains("painter.draw(canvas, width, height, visual, color, DuoPart.ALL")
+        )
+        assertTrue(
+            "the split path paints exactly two passes (RING + INDICATORS)",
+            body.contains("DuoPart.RING") && body.contains("DuoPart.INDICATORS")
         )
         assertFalse("draw must not call BarTint", body.contains("BarTint."))
         assertFalse("draw must not reflect", body.contains("java.lang.reflect"))

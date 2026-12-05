@@ -15,7 +15,6 @@ import java.io.File
 class ModeKeyWiringTest {
 
     private val register = "ModeKeyController.register(Mode.IOS"
-    private val legacy = "ModeKeyController.attachLegacyDuo("
 
     @Test
     fun `the ios factory is registered exactly once inside install after the install claim`() {
@@ -35,20 +34,28 @@ class ModeKeyWiringTest {
     }
 
     @Test
-    fun `the install site keeps one legacy duo wrap before the ios factory`() {
+    fun `the install site registers one Duo runtime factory before the ios factory`() {
         val code = duoHookCode()
         val claimAt = code.indexOf("installEntered.compareAndSet")
         val registerAt = code.indexOf(register)
         val window = code.substring(claimAt, registerAt)
 
-        assertEquals("the install site wraps the legacy Duo owner once", 1, countOccurrences(window, legacy))
-        assertTrue(
-            "the stop must cache the stopped feature set",
-            window.contains("stop = { stopDuoRuntime(features.stopped()) }")
+        assertEquals(
+            "the install site registers the Duo runtime factory once",
+            1,
+            countOccurrences(window, "ModeKeyController.register(Mode.DUO")
         )
         assertTrue(
-            "the proof must confirm host, monitor and the Duo feature are gone",
-            window.contains("proof = { host == null && monitor == null && !features.duoRuntime }")
+            "the factory constructs the host runtime",
+            window.contains("DuoRuntime(")
+        )
+        assertTrue(
+            "the Duo roots cover home/keyguard/shade/bar",
+            window.contains("DuoRoots(")
+        )
+        assertTrue(
+            "P2b adopts the HOME surface only",
+            window.contains("surfaces = setOf(IosV3Surface.HOME)")
         )
     }
 
@@ -81,7 +88,10 @@ class ModeKeyWiringTest {
         val code = duoHookCode()
         assertTrue(
             "the live switch must remember the Duo owner before the teardown",
-            code.contains("val wasDuo = host?.duo != null || ModeKeyController.current() == Mode.DUO")
+            code.contains(
+                "val wasDuo = duoRuntime?.duo != null || host?.duo != null || " +
+                    "ModeKeyController.current() == Mode.DUO"
+            )
         )
         assertTrue(
             "the deferred start must wait for a pre-draw",

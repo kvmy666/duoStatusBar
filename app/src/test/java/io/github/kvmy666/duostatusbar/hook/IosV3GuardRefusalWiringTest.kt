@@ -33,8 +33,8 @@ class IosV3GuardRefusalWiringTest {
         assertTrue("hookFlashlight must exist", start >= 0)
         val block = code.substring(start, nextFunction(code, start))
         assertTrue(
-            "the flashlight callback must run monitor state changes through onMain:\n$block",
-            block.contains("onMain { monitor?.onFlashlightChanged(state) }")
+            "the flashlight callback must run runtime state changes through onMain:\n$block",
+            block.contains("onMain { duoRuntime?.onFlashlightChanged(state) }")
         )
     }
 

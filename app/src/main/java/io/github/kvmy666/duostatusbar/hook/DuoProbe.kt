@@ -1,11 +1,14 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Rect
 import android.os.Looper
 import android.provider.Settings
 import android.view.Choreographer
 import android.view.TextureView
 import android.view.View
+import android.view.ViewGroup
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
@@ -13,6 +16,7 @@ import io.github.kvmy666.duostatusbar.L
 import java.util.IdentityHashMap
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 
 /**
  * R36 P0 diagnostics. **Default off, no behaviour change when off.**
@@ -571,6 +575,172 @@ internal object DuoProbe {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // R36-P2: host draw / clip / panel / visual diagnostics. Read-only, probe=1 only.
+    // Each entry point early-returns on [enabled] before allocating, so probe off is zero cost.
+    // ---------------------------------------------------------------------------------------------
+
+    private const val MAX_CHAIN = 64
+
+    /** One clipped draw per role, so a repeated identical line is never emitted. */
+    private val hostDrawClips = HashMap<String, String>()
+
+    /** Reused only while the probe is on; host draws run on the main thread. */
+    private val hostDrawRect = Rect()
+
+    /** Emits the host's clip chain once per registration: host first, then ancestors (cap 64). */
+    fun clip(role: String, host: View) {
+        if (!enabled) return
+        val chain = StringBuilder()
+        var view: View? = host
+        var depth = 0
+        while (view != null && depth < MAX_CHAIN) {
+            if (depth > 0) chain.append(',')
+            val name = view.javaClass.simpleName?.takeIf { it.isNotEmpty() } ?: "View"
+            val group = view as? ViewGroup
+            val cb = view.clipBounds?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "null"
+            chain.append(name)
+                .append(':').append(group?.clipChildren ?: false)
+                .append('/').append(group?.clipToPadding ?: false)
+                .append('/').append(cb)
+                .append('/').append(view.clipToOutline)
+            view = view.parent as? View
+            depth++
+        }
+        emit("clip host=$role chain=$chain")
+    }
+
+    /** Logs a host draw whose canvas clip is smaller than the ring box, only when the line changes. */
+    fun hostdraw(role: String, canvas: Canvas, width: Int, height: Int) {
+        if (!enabled) return
+        canvas.getClipBounds(hostDrawRect)
+        noteHostDraw(
+            role,
+            hostDrawRect.left,
+            hostDrawRect.top,
+            hostDrawRect.right,
+            hostDrawRect.bottom,
+            width,
+            height
+        )
+    }
+
+    internal fun emitHostDrawForTest(
+        role: String,
+        l: Int,
+        t: Int,
+        r: Int,
+        b: Int,
+        width: Int,
+        height: Int
+    ) {
+        if (!enabled) return
+        noteHostDraw(role, l, t, r, b, width, height)
+    }
+
+    private fun noteHostDraw(role: String, l: Int, t: Int, r: Int, b: Int, width: Int, height: Int) {
+        val clipped = l > 0 || t > 0 || r < width || b < height
+        val clipToken = "$l,$t,$r,$b"
+        val line = synchronized(stateLock) {
+            if (clipped) {
+                if (hostDrawClips[role] == clipToken) {
+                    null
+                } else {
+                    hostDrawClips[role] = clipToken
+                    "hostdraw role=$role foreign=1 clip=$clipToken"
+                }
+            } else {
+                if (hostDrawClips.remove(role) == null) {
+                    null
+                } else {
+                    "hostdraw role=$role foreign=0 clip=$clipToken"
+                }
+            }
+        }
+        line?.let { emit(it) }
+    }
+
+    /** Last panel-home decision; a repeat emits nothing. Guarded by [stateLock]. */
+    private var lastPanelHome: Boolean? = null
+
+    /** Last clip-extension token per ancestor view. Guarded by [stateLock]. */
+    private val clipExtLines = IdentityHashMap<View, String>()
+
+    /**
+     * D1-A: the home draw decision, once per change. `open` means the panel is moving or open and the
+     * home host draws nothing; closed means it draws. Early-returns before allocating when off.
+     */
+    fun panelHome(open: Boolean) {
+        if (!enabled) return
+        val line = synchronized(stateLock) {
+            if (lastPanelHome == open) {
+                null
+            } else {
+                lastPanelHome = open
+                if (open) "panel home=skip" else "panel home=draw"
+            }
+        }
+        line?.let { emit(it) }
+    }
+
+    /**
+     * D2: one clip-bounds extension per ancestor view and rect pair. Emitted only when the ledger
+     * actually changes the vendor clip. Early-returns before building tokens when off.
+     */
+    fun clipext(view: View, from: Rect, to: Rect) {
+        if (!enabled) return
+        val fromToken = "${from.left},${from.top},${from.right},${from.bottom}"
+        val toToken = "${to.left},${to.top},${to.right},${to.bottom}"
+        val line = synchronized(stateLock) {
+            val token = "$fromToken->$toToken"
+            if (clipExtLines[view] == token) {
+                null
+            } else {
+                clipExtLines[view] = token
+                val name = view.javaClass.simpleName?.takeIf { it.isNotEmpty() } ?: "View"
+                "clipext view=$name from=$fromToken to=$toToken"
+            }
+        }
+        line?.let { emit(it) }
+    }
+
+    /** R36-P2f F2 (P2d): an ancestor was newly forced to non-overlapping rendering. */
+    fun overlap(view: View, saved: Boolean) {
+        if (!enabled) return
+        val name = view.javaClass.simpleName?.takeIf { it.isNotEmpty() } ?: "View"
+        emit("overlap view=$name saved=$saved")
+    }
+
+    /** The last visual line; a repeated identical render emits nothing. Guarded by [stateLock]. */
+    private var lastVisualToken: String? = null
+
+    /**
+     * Logs the single visual the monitor applied: `visual level=.. trimL=.. trimR=.. rows=..`, once per
+     * real change. Only a frame whose trims have reached the level's target trims is a real state
+     * change; in-flight fill frames return before building the line.
+     */
+    fun visual(level: Int, trimL: Float, trimR: Float, leftArc: Float, rightArc: Float, rows: Int) {
+        if (!enabled) return
+        val closed = rightArc <= 0f
+        val l = level.coerceIn(0, 100)
+        val targetL = if (closed) leftArc * l / 100f else leftArc * l.coerceAtMost(50) / 50f
+        val targetR = if (closed) 0f else rightArc * (l.coerceIn(50, 100) - 50) / 50f
+        if (abs(trimL - targetL) > 5e-4f || abs(trimR - targetR) > 5e-4f) return
+        val line = "visual level=$level trimL=${formatTrim(trimL)} " +
+            "trimR=${formatTrim(trimR)} rows=$rows"
+        val changed = synchronized(stateLock) {
+            if (lastVisualToken == line) {
+                false
+            } else {
+                lastVisualToken = line
+                true
+            }
+        }
+        if (changed) emit(line)
+    }
+
+    private fun formatTrim(value: Float): String = String.format(Locale.US, "%.4f", value)
+
+    // ---------------------------------------------------------------------------------------------
     // Teardown / test seams
     // ---------------------------------------------------------------------------------------------
 
@@ -591,6 +761,10 @@ internal object DuoProbe {
             rows.clear()
             callerSignatures.clear()
             isolationCounts.clear()
+            hostDrawClips.clear()
+            clipExtLines.clear()
+            lastPanelHome = null
+            lastVisualToken = null
         }
     }
 

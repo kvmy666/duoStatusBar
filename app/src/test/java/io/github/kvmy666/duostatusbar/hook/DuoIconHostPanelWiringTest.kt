@@ -80,11 +80,14 @@ class DuoIconHostPanelWiringTest {
     }
 
     @Test
-    fun `the hook settles the owner from the aggregate panel edges like 2_0_2`() {
+    fun `the hook feeds D1-A from the aggregate panel edges`() {
         val code = hook()
-        assertTrue("the 2.0.2 owner call must be one-arg", code.contains("host?.setPanelOwner(owner)"))
-        assertFalse("the R32 fraction callback must not return", code.contains("setPanelOwner(owner, fraction)"))
-        assertTrue(code.contains("host?.setMainBarVisible(false)"))
-        assertTrue(code.contains("host?.onPanelCollapsed()"))
+        // R36b-P2b: the Duo panel path is one volatile flag; the vendor owns visibility/alpha.
+        assertTrue(
+            "both panel paths must feed the D1-A flag",
+            code.split("duoRuntime?.onPanelOpen(").size - 1 >= 2
+        )
+        assertFalse("no R32 fraction callback may return", code.contains("setPanelOwner(owner, fraction)"))
+        assertTrue("the pull boundaries stay reachable", code.contains("DuoProbe.onPanel("))
     }
 }

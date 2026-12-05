@@ -1,30 +1,55 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.graphics.Canvas
+import android.os.SystemClock
 import io.github.kvmy666.duostatusbar.hook.v3.HostRenderer
 
 /**
  * One row's renderer: it holds the latest [DuoVisual] and the row's tint, and paints them with the
- * shared [DuoCanvasRing]. It is the per-row half of design §2; wiring it into a host is the integration
- * job, not this lane.
+ * shared [DuoCanvasRing]. It is the per-row half of design §2.
  *
- * [draw] is O(1) and does exactly one [DuoCanvasRing.draw] with cached values: no allocation, no
+ * [draw] is O(1) and does at most two [DuoCanvasRing.draw] calls with cached values: no allocation, no
  * reflection, no [BarTint] call, no state read, no logging. A real state change arrives through
- * [onState], and the row tint through [onTint] (M17: an intensity int is not a colour). A raw hook
- * callback is only ever *resolved* by [resolveTint]; it never commits on its own.
+ * [onState], the row tint through [onTint] (M17: an intensity int is not a colour), and the row's
+ * lock/burn-in/split/skip geometry through [configure]/[panelOpen]. A raw hook callback is only ever
+ * *resolved* by [resolveTint]; it never commits on its own.
  */
 internal class DuoHostRenderer(
-    private val ring: DuoCanvasRing,
+    initialRing: DuoCanvasRing,
     private val state: DuoState,
     initialTint: Int = BarTint.WHITE,
+    /** D1-A: only the home host skips while the panel moves. */
+    private val skipWhilePanelOpen: Boolean = false,
     private val tintPicker: (Array<Any?>) -> Int = BarTint::pickTint,
 ) : HostRenderer, DuoState.Subscriber, AutoCloseable {
+
+    /** The painter can be swapped when the design style changes; a volatile read per draw. */
+    @Volatile
+    private var ring: DuoCanvasRing = initialRing
 
     @Volatile
     private var cachedVisual: DuoVisual = state.currentVisual()
 
     @Volatile
     private var cachedTint: Int = initialTint
+
+    /** D1-A: true while the panel is not fully closed; only a skip row stops drawing. */
+    @Volatile
+    var panelOpen: Boolean = false
+
+    /** The lock/burn-in drawing translation inside the host canvas. */
+    @Volatile
+    private var dx: Float = 0f
+
+    @Volatile
+    private var dy: Float = 0f
+
+    /** Split drawing: RING + INDICATORS in the same canvas, the indicators shifted by [indicatorShift]. */
+    @Volatile
+    private var split: Boolean = false
+
+    @Volatile
+    private var indicatorShift: Float = 0f
 
     private val subscription: AutoCloseable = state.subscribe(this)
 
@@ -33,6 +58,28 @@ internal class DuoHostRenderer(
 
     /** The row colour currently used for drawing; diagnostics/tests read it. */
     val tint: Int get() = cachedTint
+
+    /** The visual this renderer would draw; diagnostics/tests read it. */
+    internal val visualForTest: DuoVisual get() = cachedVisual
+
+    /** The shared state this renderer reads; a runtime test proves every row uses one instance. */
+    internal val stateForTest: DuoState get() = state
+
+    /** True when this row is the panel-skip host (home). */
+    internal val skipsForPanelForTest: Boolean get() = skipWhilePanelOpen
+
+    /** Installs the per-row drawing geometry; called on adopt/settings/lock/burn-in changes only. */
+    fun configure(dx: Float, dy: Float, split: Boolean, indicatorShift: Float) {
+        this.dx = dx
+        this.dy = dy
+        this.split = split
+        this.indicatorShift = indicatorShift
+    }
+
+    /** Swaps the painter after a design-style change. */
+    fun setRing(next: DuoCanvasRing) {
+        ring = next
+    }
 
     override fun onState(visual: DuoVisual) {
         cachedVisual = visual
@@ -43,10 +90,6 @@ internal class DuoHostRenderer(
      * touching [cachedTint]. This is the M17 selection only: [BarTint.pickTint] ignores an intensity
      * int, 0 means "no opaque colour" and stays 0 so the caller keeps the previous tint, and an
      * opaque theme ARGB is reduced by [BarTint.monochrome] exactly as [onTint] will store it.
-     *
-     * A raw `onDarkChanged` burst must never be committed directly: the archive stores the
-     * stabiliser's black/white (`DuoRuntime.kt:622-623,650-653,1018`), not each callback. Keeping the
-     * selection pure makes an accidental raw commit impossible.
      */
     fun resolveTint(arguments: Array<Any?>): Int {
         val picked = tintPicker(arguments)
@@ -56,16 +99,34 @@ internal class DuoHostRenderer(
     /**
      * Commits [color] as the row tint. This is the only path that changes [cachedTint]; a raw hook
      * callback must be resolved first and passed through the stabiliser. Callers pass the stabilised
-     * value the archive stores: `BarTint.fgColor(context, host)` (`DuoRuntime.kt:622-623`) or the
-     * colour [BarTint.update] actually committed (`:650-653`); the ring is then drawn with
-     * `visual.copy(fgColor = duoRow.tint)` (`:1018`). 0 keeps the previous tint.
+     * value the archive stores: `BarTint.fgColor(context, host)`. 0 keeps the previous tint.
      */
     fun onTint(color: Int) {
         if (color != 0) cachedTint = BarTint.monochrome(color)
     }
 
     override fun draw(canvas: Canvas, width: Int, height: Int) {
-        ring.draw(canvas, width, height, cachedVisual, cachedTint)
+        if (panelOpen && skipWhilePanelOpen) return
+        val painter = ring
+        val visual = cachedVisual
+        val color = cachedTint
+        val now = SystemClock.uptimeMillis()
+        if (split) {
+            painter.draw(canvas, width, height, visual, color, DuoPart.RING, now, dx, dy)
+            painter.draw(
+                canvas,
+                width,
+                height,
+                visual,
+                color,
+                DuoPart.INDICATORS,
+                now,
+                dx + indicatorShift,
+                dy
+            )
+        } else {
+            painter.draw(canvas, width, height, visual, color, DuoPart.ALL, now, dx, dy)
+        }
     }
 
     override fun close() {

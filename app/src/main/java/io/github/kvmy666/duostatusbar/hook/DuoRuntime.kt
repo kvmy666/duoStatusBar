@@ -1,0 +1,944 @@
+package io.github.kvmy666.duostatusbar.hook
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.events.LiveEventType
+import io.github.kvmy666.duostatusbar.hook.v3.HostGateRegistry
+import io.github.kvmy666.duostatusbar.hook.v3.HostGateRuntime
+import io.github.kvmy666.duostatusbar.hook.v3.HostPlacement
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3BirthWatcher
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3IgnoredSlots
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3RowDiscovery
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
+import io.github.kvmy666.duostatusbar.settings.DuoPrefs
+import java.util.IdentityHashMap
+
+/**
+ * The roots the Duo runtime discovers rows in. [bar] is the status-bar window root: the size owner is
+ * capped by its height and the locked seat is computed inside it. It defaults to the home root.
+ */
+internal data class DuoRoots(
+    val home: () -> View?,
+    val keyguard: () -> View? = { null },
+    val shade: () -> View? = { null },
+    val bar: () -> View? = { home() }
+)
+
+/**
+ * The R1 Canvas Duo runtime on the iOS v3 host model (R36b-P2b: HOME only).
+ *
+ * It adopts each stock battery row as a host, registers it in its own [HostGateRegistry], hides the
+ * row's Wi-Fi/cell slots through the container's own ignore list and paints [DuoCanvasRing] into the
+ * host canvas. The stock battery is never hidden: it *is* the host.
+ *
+ * One [DuoState] per runtime holds the shared visual; every row's [DuoHostRenderer] reads it, so the
+ * rows cannot drift (F8). The existing [DuoStateMonitor] stays the platform/event source and feeds
+ * that state through [DuoState.adopt]. There is no Rive in this phase.
+ *
+ * D1-A: one volatile `panelOpen` flag; only the home host stops drawing while the panel is not fully
+ * closed. The keyguard/shade/QS surfaces stay stock until P2c/P2d (the constructor surface mask).
+ */
+internal class DuoRuntime(
+    private val context: Context,
+    private val classLoader: ClassLoader,
+    private val registry: ActiveRegistry,
+    private val roots: DuoRoots,
+    private val settingsProvider: () -> ModuleSettings,
+    private val featuresProvider: () -> FeatureSet,
+    private val surfaces: Set<IosV3Surface> = setOf(IosV3Surface.HOME),
+    private val onPathFailure: (String) -> Unit = {},
+    private val installHooks: Boolean = true,
+    private val startMonitor: Boolean = true,
+    private val monitorFactory: (Context, DuoStateHost) -> DuoMonitorControl =
+        { c, h -> DuoStateMonitor(c, h) },
+) : ModeRuntime, DuoStateHost {
+
+    override val mode: Mode = Mode.DUO
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val density: Float get() = context.resources.displayMetrics.density
+
+    internal val gate = HostGateRegistry()
+    private val ignored = IosV3IgnoredSlots()
+    private val clips = DuoClipLedger()
+
+    private val rows = ArrayList<DuoRow>()
+    private val adopted: MutableMap<View, DuoRow> = IdentityHashMap()
+
+    private var settings: ModuleSettings =
+        runCatching { settingsProvider() }.getOrNull() ?: ModuleSettings.DEFAULT
+
+    /** The one shared visual state; every row's renderer subscribes to exactly this instance. */
+    private val state = DuoState(context)
+
+    /** The size owner: the home battery's width at its first adoption, before any hide runs. */
+    private var sizeBasePx = 0
+
+    /**
+     * True only once [sizeBasePx] came from a home row. A provisional base from another surface never
+     * spends the owner: the first home row recomputes once.
+     */
+    private var sizeOwnerIsHome = false
+    private var sidePx = 0
+    private var heightPx = 0
+
+    @Volatile
+    private var painter = DuoCanvasRing(settings.designStyle == DuoPrefs.DESIGN_OLD)
+    private var painterClassic = settings.designStyle == DuoPrefs.DESIGN_OLD
+
+    @Volatile
+    private var baseVisual: DuoVisual = defaultVisual()
+    @Volatile
+    private var visual: DuoVisual = baseVisual
+
+    @Volatile
+    private var burnInShift = 0f
+    private var burnInHourOverride: Long? = null
+    @Volatile
+    private var tickScheduled = false
+    @Volatile
+    private var attachQueued = false
+    @Volatile
+    private var started = false
+
+    /**
+     * D1-A: the panel is moving or open. False means fully closed (the home host draws). One owner,
+     * one volatile flag; every other row keeps drawing normally.
+     */
+    @Volatile
+    private var panelOpen = false
+
+    private var monitor: DuoMonitorControl? = null
+    private var monitorStarted = false
+
+    private var removal: (() -> Unit)? = null
+    private var clipHookRemoval: (() -> Unit)? = null
+    private val ringGestures = ElementGestures(context) { handleDownloadRingTap() }
+    private val indicatorGestures = ElementGestures(context)
+    private var downloadTapActive = false
+    private var onDownloadRingTap: (() -> Unit)? = null
+    private var touchRow: DuoRow? = null
+    private var touchPart: DuoPart? = null
+
+    private val tickRunnable = Runnable {
+        tickScheduled = false
+        if (!started || !anyHostShown()) return@Runnable
+        val stepped = painter.step(baseVisual, DuoPart.ALL, SystemClock.uptimeMillis())
+        visual = stepped
+        state.adopt(stepped)
+        invalidateAll()
+        if (painter.isAnimating()) scheduleTick()
+    }
+
+    private val lockRunnable = Runnable { computeLock() }
+
+    private val attachRunnable = Runnable {
+        attachQueued = false
+        if (started) attachNow()
+    }
+
+    // ------------------------------------------------------------------------------- lifecycle
+
+    @Synchronized
+    override fun start() {
+        if (started) return
+        if (installHooks) {
+            HostGateRuntime.install(classLoader)
+            clipHookRemoval = clips.install(classLoader)
+        } else {
+            HostGateRuntime.markInstalledForTest()
+            gate.markInstalledForTest()
+            clips.markHookActiveForTest()
+        }
+        try {
+            HostGateRuntime.activate(gate)
+            // HEAD's watcher is gated on IosV3Status.active, so it is inert in Duo mode; the start
+            // attach below and the DuoHook row triggers cover HOME. It is still installed so a later
+            // phase can reuse the one process hook without touching iOS.
+            if (installHooks) IosV3BirthWatcher.install(classLoader) { requestAttach() }
+            removal = registry.register("duo-runtime")
+            settings = currentSettings()
+            painterClassic = settings.designStyle == DuoPrefs.DESIGN_OLD
+            painter = DuoCanvasRing(painterClassic)
+            started = true
+        } catch (t: Throwable) {
+            removal?.invoke()
+            removal = null
+            clipHookRemoval?.invoke()
+            clipHookRemoval = null
+            gate.clear()
+            if (!installHooks) HostGateRuntime.resetForTest() else HostGateRuntime.deactivate(gate)
+            throw t
+        }
+        installGestures()
+        logOnce.once("duo-renderer") { L.i("duo renderer=canvas reason=p2_no_rive") }
+        attachNow()
+    }
+
+    @Synchronized
+    override fun stop() {
+        if (!started && removal == null && rows.isEmpty() && monitor == null) return
+        started = false
+        panelOpen = false
+        monitor?.stop()
+        monitor = null
+        monitorStarted = false
+
+        val hostsAtStop = rows.size
+        val gateBefore = gate.count()
+        for (row in rows) {
+            row.renderer.close()
+            row.container?.let { ignored.release(it) }
+            DuoProbe.unregisterRow(row.container ?: row.row)
+            clips.release(row.host)
+            gate.unregister(row.host)
+        }
+        val gateAfterUnregister = gate.count()
+        rows.clear()
+        adopted.clear()
+        clips.clear()
+        clips.uninstall()
+        clipHookRemoval = null
+
+        state.stop()
+        gate.clear()
+        HostGateRuntime.deactivate(gate)
+        if (!installHooks) HostGateRuntime.resetForTest()
+        handler.removeCallbacks(attachRunnable)
+        handler.removeCallbacks(tickRunnable)
+        handler.removeCallbacks(lockRunnable)
+        attachQueued = false
+        tickScheduled = false
+        touchRow = null
+        touchPart = null
+        removal?.invoke()
+        removal = null
+        val gateCount = gate.count()
+        val gateEmpty = gate.isEmpty()
+        val registryEmpty = registry.empty
+        L.i(
+            "duo teardown hosts=$hostsAtStop gateBefore=$gateBefore " +
+                "gateAfterUnregister=$gateAfterUnregister gate=$gateCount " +
+                "gateEmpty=$gateEmpty registryEmpty=$registryEmpty"
+        )
+    }
+
+    /** One coalesced main-loop attach pass; never runs tree work inside layout/draw. */
+    fun requestAttach() {
+        if (!started) return
+        synchronized(this) {
+            if (attachQueued) return
+            attachQueued = true
+        }
+        handler.post(attachRunnable)
+    }
+
+    // ------------------------------------------------------------------------------- attach
+
+    private fun attachNow() {
+        if (!started) return
+        if (!gate.available()) return
+        try {
+            val discovered = discoverRows()
+            if (discovered.isEmpty() && rows.isEmpty()) return
+            captureSizeOwner(discovered)
+            for (candidate in discovered) {
+                val host = candidate.node.view
+                if (adopted.containsKey(host) || gate.isHost(host)) continue
+                adopt(candidate)
+            }
+            dropStale(discovered)
+            if (rows.isNotEmpty()) {
+                installGestures()
+                handler.removeCallbacks(lockRunnable)
+                handler.post(lockRunnable)
+            }
+            ensureMonitor()
+        } catch (t: Throwable) {
+            onPathFailure(t.javaClass.simpleName)
+            L.w("duo attach: ${t.javaClass.simpleName}: ${t.message}")
+        }
+    }
+
+    private data class Candidate(
+        val node: io.github.kvmy666.duostatusbar.hook.v3.IosV3BatteryNode,
+        val surface: String
+    )
+
+    private fun discoverRows(): List<Candidate> {
+        val out = ArrayList<Candidate>()
+        val seen = IdentityHashMap<View, Boolean>()
+        val seenRoots = IdentityHashMap<View, Boolean>()
+        // Only read the roots the phase enabled: P2b never touches the keyguard/shade trees.
+        for (surface in surfaces) {
+            val root = when (surface) {
+                IosV3Surface.HOME -> roots.home()
+                IosV3Surface.KEYGUARD -> roots.keyguard()
+                IosV3Surface.SHADE, IosV3Surface.QS -> roots.shade()
+            }
+            if (root == null || seenRoots.put(root, true) != null) continue
+            for (node in IosV3RowDiscovery.rows(root)) {
+                if (seen.put(node.view, true) == null) out += Candidate(node, surfaceName(surface))
+            }
+        }
+        return out
+    }
+
+    private fun surfaceName(surface: IosV3Surface): String = when (surface) {
+        IosV3Surface.HOME -> "home"
+        IosV3Surface.KEYGUARD -> "keyguard"
+        IosV3Surface.SHADE, IosV3Surface.QS -> "shade"
+    }
+
+    /**
+     * Pins the size owner from a **home** row. A first attach without home takes only a provisional
+     * base from the first discovered row; when a home row appears the size is recomputed once and
+     * every adopted host is resized.
+     */
+    private fun captureSizeOwner(discovered: List<Candidate>) {
+        val home = discovered.firstOrNull { it.surface == "home" }
+        if (home != null) {
+            if (sizeOwnerIsHome) return
+            val base = home.node.view.width.takeIf { it > 0 } ?: home.node.row.width
+            if (base <= 0) return
+            val previous = sidePx
+            sizeBasePx = base
+            sizeOwnerIsHome = true
+            recomputeSize()
+            if (sidePx != previous) resizeAdoptedRows()
+            return
+        }
+        if (sizeBasePx > 0) return
+        val provisional = discovered.firstOrNull() ?: return
+        val base = provisional.node.view.width.takeIf { it > 0 } ?: provisional.node.row.width
+        if (base <= 0) return
+        sizeBasePx = base
+        sizeOwnerIsHome = false
+        recomputeSize()
+    }
+
+    /** Applies a size that arrived after hosts were adopted; one requestLayout per host. */
+    private fun resizeAdoptedRows() {
+        for (row in rows) {
+            gate.update(row.host, sidePx, heightPx, "duo-${row.surface}")
+            clips.update(row.host, sidePx.coerceAtLeast(1), heightPx.coerceAtLeast(1))
+            row.host.requestLayout()
+        }
+        handler.removeCallbacks(lockRunnable)
+        handler.post(lockRunnable)
+    }
+
+    private fun recomputeSize() {
+        if (sizeBasePx <= 0) return
+        // roots.bar() is the 141 px status-bar window on OOS (inventory §C), not the 63 px icon row;
+        // this cap is the existing 140 SlotGeometry.sidePx rule and must not be reduced to the row.
+        val cap = (roots.bar()?.height ?: 0).takeIf { it > 0 }
+            ?: (roots.home()?.height ?: 0)
+        sidePx = DuoSeat.sidePx(sizeBasePx, settings.sizePercent, settings.designStyle, cap)
+        heightPx = DuoSeat.heightPx(sidePx)
+    }
+
+    private fun adopt(candidate: Candidate) {
+        val node = candidate.node
+        val host = node.view
+        if (sidePx <= 0) return
+        val container = IosV3IgnoredSlots.findRowContainer(node.row)
+        val renderer = DuoHostRenderer(
+            initialRing = painter,
+            state = state,
+            initialTint = BarTint.fgColor(context, host),
+            skipWhilePanelOpen = candidate.surface == "home"
+        )
+        val row = DuoRow(host, node.row, container, candidate.surface, renderer)
+        if (!gate.register(host, renderer, sidePx, heightPx, "duo-${candidate.surface}", duoPlacement())) {
+            renderer.close()
+            return
+        }
+        row.tint = renderer.tint
+        rows += row
+        adopted[host] = row
+        applyHiding(row)
+        clips.acquire(host, sidePx.coerceAtLeast(1), heightPx.coerceAtLeast(1)) { row.inkTranslation() }
+        DuoProbe.clip(candidate.surface, host)
+        DuoProbe.registerRow(candidate.surface, container ?: node.row, host)
+        applyRowGeometry(row)
+        host.invalidate()
+        ensureMonitor()
+    }
+
+    private fun dropStale(discovered: List<Candidate>) {
+        val live = IdentityHashMap<View, Boolean>()
+        for (candidate in discovered) live[candidate.node.view] = true
+        val stale = rows.filter { !live.containsKey(it.host) }
+        for (row in stale) {
+            row.renderer.close()
+            row.container?.let { ignored.release(it) }
+            DuoProbe.unregisterRow(row.container ?: row.row)
+            clips.release(row.host)
+            gate.unregister(row.host)
+            rows.remove(row)
+            adopted.remove(row.host)
+        }
+        if (rows.none { it === homeRow }) {
+            touchRow = null
+            touchPart = null
+        }
+    }
+
+    private fun duoPlacement(): HostPlacement = HostPlacement { host, _, top, right, bottom, width, height ->
+        // R-SEAT: the row end is the anchor (the stock battery edge is only the fallback), nudged by
+        // offsetX. [DuoSeat] is the single source of this box; the gate's registered width/height are
+        // kept for the bar-height cap.
+        val parentWidth = (host.parent as? View)?.width?.takeIf { it > 0 } ?: right
+        val rowHeight = (bottom - top).takeIf { it > 0 } ?: height
+        val seat = DuoSeat.hostBox(parentWidth, rowHeight, sizeBasePx, seatSettings(), density)
+        val end = seat.right
+        val centredTop = top + (rowHeight - height) / 2
+        intArrayOf(end - width, centredTop, end, centredTop + height)
+    }
+
+    private fun seatSettings(): DuoSeat.Settings = DuoSeat.Settings(
+        sizePercent = settings.sizePercent,
+        designStyle = settings.designStyle,
+        offsetX = settings.offsetX,
+        splitIndicators = settings.splitIndicators,
+        indicatorsOffsetX = settings.indicatorsOffsetX,
+        lockRing = settings.lockRing,
+        burnInEnabled = settings.burnInEnabled
+    )
+
+    private fun ensureMonitor() {
+        if (!startMonitor || monitor != null) return
+        val home = homeRow ?: return
+        val created = monitorFactory(context, this)
+        monitor = created
+        monitorStarted = true
+        runCatching { created.start(featuresProvider()) }
+            .onFailure { L.w("duo monitor: ${it.javaClass.simpleName}: ${it.message}") }
+    }
+
+    // ------------------------------------------------------------------------------- settings
+
+    /** Applies a settings snapshot once: size, gestures, hiding, lock seat. No new host is created. */
+    internal fun onSettingsChanged(next: ModuleSettings) {
+        val previous = settings
+        settings = next
+        val classic = next.designStyle == DuoPrefs.DESIGN_OLD
+        if (classic != painterClassic) {
+            painterClassic = classic
+            painter = DuoCanvasRing(classic)
+            for (row in rows) row.renderer.setRing(painter)
+        }
+        if (sizeBasePx > 0) {
+            recomputeSize()
+            for (row in rows) {
+                gate.update(row.host, sidePx, heightPx, "duo-${row.surface}")
+                clips.update(row.host, sidePx.coerceAtLeast(1), heightPx.coerceAtLeast(1))
+                row.host.requestLayout()
+            }
+        }
+        installGestures()
+        if (previous.hiddenStockIcons != next.hiddenStockIcons ||
+            previous.hideOtherIcons != next.hideOtherIcons
+        ) {
+            for (row in rows) {
+                row.container?.let { ignored.release(it) }
+                applyHiding(row)
+            }
+        }
+        handler.removeCallbacks(lockRunnable)
+        handler.post(lockRunnable)
+        for (row in rows) applyRowGeometry(row)
+        invalidateAll()
+        runCatching { monitor?.apply(featuresProvider()) }
+    }
+
+    /**
+     * D1-A: the panel moved. Only the home host draws nothing while the panel is not fully closed;
+     * other rows keep drawing and the vendor keeps their alpha. The compare-and-set is O(1) and
+     * repeated callbacks never invalidate.
+     */
+    fun onPanelOpen(open: Boolean) {
+        if (panelOpen == open) return
+        panelOpen = open
+        DuoProbe.panelHome(open)
+        for (row in rows) {
+            if (!row.skipWhilePanelOpen) continue
+            row.renderer.panelOpen = open
+            row.host.invalidate()
+        }
+    }
+
+    fun onTintChanged() {
+        for (row in rows) updateTint(row, BarTint.fgColor(context, row.host))
+    }
+
+    // ------------------------------------------------------------------------------- state/render
+
+    override fun render(v: DuoVisual, fgFor: ((DuoElement) -> Int)?) {
+        if (DuoProbe.enabled) {
+            DuoProbe.visual(
+                v.percentText.toIntOrNull() ?: 0,
+                v.trimLeftEnd,
+                v.trimRightEnd,
+                v.leftArc,
+                v.rightArc,
+                rows.size
+            )
+        }
+        baseVisual = v
+        for (row in rows) {
+            val tint = fgFor?.invoke(row.element) ?: BarTint.fgColor(context, row.host)
+            updateTint(row, tint)
+        }
+        val stepped = painter.step(v, DuoPart.ALL, SystemClock.uptimeMillis())
+        visual = stepped
+        // One state instance, one visual, every row: the row renderers get this exact frame.
+        state.adopt(stepped)
+        invalidateAll()
+        if (painter.isAnimating()) scheduleTick()
+    }
+
+    private fun updateTint(row: DuoRow, tint: Int) {
+        if (row.tint == tint) return
+        row.tint = tint
+        row.renderer.onTint(tint)
+        row.host.invalidate()
+    }
+
+    private fun scheduleTick() {
+        if (tickScheduled) return
+        // Screen off or a hidden row: stop the animation tick and let the next real state render
+        // restart it. This is not a poll; a stopped tick stays stopped until that render.
+        if (!anyHostShown()) return
+        tickScheduled = true
+        handler.postDelayed(tickRunnable, 16L)
+    }
+
+    /** True when at least one adopted host is visible; a hidden/off-screen row never keeps ticking. */
+    private fun anyHostShown(): Boolean =
+        rows.any { runCatching { it.host.isShown }.getOrDefault(false) }
+
+    private fun invalidateAll() {
+        for (row in rows) row.host.invalidate()
+    }
+
+    // Hot path: settingsProvider is a cached-field read in production, not a binder call.
+    override fun eventEnabled(type: LiveEventType): Boolean {
+        val bit = when (type) {
+            LiveEventType.ALARM -> DuoPrefs.EVENT_ALARM
+            LiveEventType.FLASHLIGHT -> DuoPrefs.EVENT_FLASHLIGHT
+            LiveEventType.SCREENSHOT -> DuoPrefs.EVENT_SCREENSHOT
+            LiveEventType.MIC -> DuoPrefs.EVENT_MIC
+            LiveEventType.LOCATION -> DuoPrefs.EVENT_LOCATION
+            LiveEventType.VOLUME -> DuoPrefs.EVENT_VOLUME
+            LiveEventType.UNLOCK -> DuoPrefs.EVENT_UNLOCK
+            LiveEventType.CALL -> DuoPrefs.EVENT_CALL
+        }
+        return DuoPrefs.eventEnabled(currentSettings().eventMask, bit)
+    }
+
+    override fun setElementsVisible(visible: Boolean) {
+        // The vendor owns visibility: the host is the stock battery, not an injected view.
+    }
+
+    override fun refreshBurnIn() {
+        burnInShift = burnInShiftPx(
+            currentSettings().burnInEnabled,
+            burnInHourOverride ?: (System.currentTimeMillis() / BURN_IN_HOUR_MS)
+        )
+        for (row in rows) applyRowGeometry(row)
+        invalidateAll()
+    }
+
+    override fun shakeAll() {
+        // No Rive in P2; vendor animation is not ours.
+    }
+
+    override fun setDownloadTap(active: Boolean, onTap: () -> Unit) {
+        onDownloadRingTap = onTap
+        if (downloadTapActive == active) return
+        downloadTapActive = active
+        installGestures()
+    }
+
+    override fun revealAll(ms: Int) {
+        // No Rive in P2.
+    }
+
+    override fun resetThrash() {
+        // The host path has no stock-hold backoff.
+    }
+
+    override fun reapplyHiding() {
+        DuoProbe.noteEntry("duo", "reapplyHiding")
+        for (row in rows) applyHiding(row)
+    }
+
+    // ------------------------------------------------------------------------------- live events
+
+    fun onBarAppearanceChanged() {
+        monitor?.onBarAppearanceChanged()
+    }
+
+    fun onFlashlightChanged(enabled: Boolean) {
+        monitor?.onFlashlightChanged(enabled)
+    }
+
+    fun onUnlock() {
+        monitor?.onUnlock()
+    }
+
+    fun onScreenshot(source: String = "TakeScreenshotExecutorImpl") {
+        monitor?.onScreenshot(source)
+    }
+
+    override val duo: DuoElement? get() = homeRow?.element
+
+    override fun tintProbeFor(element: DuoElement): View? {
+        for (row in rows) if (row.element === element) return row.host
+        return null
+    }
+
+    // ------------------------------------------------------------------------------- getters
+
+    private fun currentSettings(): ModuleSettings =
+        runCatching { settingsProvider() }.getOrNull() ?: settings
+
+    override val burnInEnabled: Boolean get() = currentSettings().burnInEnabled
+    override val downloadProgressEnabled: Boolean get() = currentSettings().downloadProgressEnabled
+    override val arrivalEnabled: Boolean
+        get() = currentSettings().animationsEnabled && currentSettings().arrivalEnabled
+    override val revealMs: Int get() = currentSettings().revealMs
+    override val departureEnabled: Boolean
+        get() = currentSettings().animationsEnabled && currentSettings().departureEnabled
+    override val middleSlot: String get() = currentSettings().middleSlot
+    override val animationsEnabled: Boolean get() = currentSettings().animationsEnabled
+    override val iconColor: String get() = currentSettings().iconColor
+    override val simChoice: String get() = currentSettings().simChoice
+    override val showChargingBolt: Boolean get() = currentSettings().showChargingBolt
+    override val showPercent: Boolean get() = currentSettings().showPercent
+    override val percentHeight: Int get() = currentSettings().percentHeight
+    override val showAirplane: Boolean get() = currentSettings().showAirplane
+    override val showDnd: Boolean get() = currentSettings().showDnd
+    override val showWifiGlyph: Boolean get() = currentSettings().showWifiGlyph
+    override val showCellDots: Boolean get() = currentSettings().showCellDots
+    override val wifiDots: Boolean get() = currentSettings().wifiDots
+    override val dndMode: String get() = currentSettings().dndMode
+    override val chargingEnabled: Boolean
+        get() = currentSettings().animationsEnabled && currentSettings().chargingEnabled
+
+    // ------------------------------------------------------------------------------- touch
+
+    /** Feeds a bar-root touch to the adopted row under it. Returns true when the gesture consumed it. */
+    fun handleTouch(event: MotionEvent, barRoot: View?): Boolean {
+        DuoProbe.noteEntry("duo", "handleTouch")
+        if (rows.isEmpty()) return false
+        val down = event.actionMasked == MotionEvent.ACTION_DOWN
+        val row: DuoRow
+        val part: DuoPart
+        if (down) {
+            val hit = rowAt(event, barRoot) ?: return false
+            row = hit.first
+            part = hit.second
+            touchRow = row
+            touchPart = part
+        } else {
+            row = touchRow ?: return false
+            part = touchPart ?: return false
+        }
+        val gestures = if (part == DuoPart.INDICATORS) indicatorGestures else ringGestures
+        val consumed = gestures.handle(event, listOf(row.host))
+        if (event.actionMasked == MotionEvent.ACTION_UP ||
+            event.actionMasked == MotionEvent.ACTION_CANCEL
+        ) {
+            touchRow = null
+            touchPart = null
+        }
+        return consumed
+    }
+
+    private fun rowAt(event: MotionEvent, barRoot: View?): Pair<DuoRow, DuoPart>? {
+        for (row in rows) {
+            val point = localPoint(event, row.host, barRoot)
+            // The host is drawn at the lock seat plus the home burn-in shift; the hit test must
+            // subtract the same shift or a tap on the drawn ring lands a pixel off.
+            val burn = if (row === homeRow) burnInShift else 0f
+            val x = point[0] - row.lockDx - burn
+            val y = point[1] - row.lockDy
+            if (x < 0f || x > row.host.width || y < 0f || y > row.host.height) continue
+            val split = settings.splitIndicators
+            val shift = if (split) DuoSeat.partShift(DuoPart.INDICATORS, seatSettings(), density) else 0f
+            val part = DuoHitRegion.hit(x, y, row.host.width, row.host.height, split, shift)
+                ?: continue
+            return row to part
+        }
+        return null
+    }
+
+    private fun localPoint(event: MotionEvent, host: View, barRoot: View?): FloatArray {
+        val location = IntArray(2)
+        runCatching { host.getLocationOnScreen(location) }
+        var x = event.rawX - location[0]
+        var y = event.rawY - location[1]
+        if (location[0] == 0 && location[1] == 0 && barRoot != null && barRoot !== host) {
+            val barLocation = IntArray(2)
+            runCatching { barRoot.getLocationOnScreen(barLocation) }
+            val offset = IntArray(2)
+            runCatching { host.getLocationInWindow(offset) }
+            val barOffset = IntArray(2)
+            runCatching { barRoot.getLocationInWindow(barOffset) }
+            x = event.rawX - barLocation[0] - (offset[0] - barOffset[0])
+            y = event.rawY - barLocation[1] - (offset[1] - barOffset[1])
+        }
+        return floatArrayOf(x, y)
+    }
+
+    private fun handleDownloadRingTap(): Boolean {
+        if (!downloadTapActive) return false
+        onDownloadRingTap?.invoke() ?: return false
+        return true
+    }
+
+    private fun installGestures() {
+        for (row in rows) {
+            ringGestures.install(
+                row.host,
+                settings.tapAction,
+                settings.doubleTapAction,
+                settings.longPressAction,
+                downloadTapActive
+            )
+            indicatorGestures.install(
+                row.host,
+                settings.indicatorsTapAction,
+                settings.indicatorsDoubleTapAction,
+                settings.indicatorsLongPressAction
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------------------- hiding/clip
+
+    /**
+     * P2b hides exactly Wi-Fi and cell through the row container's own ignore list. The stock battery
+     * is the host and is never touched. P2e extends this to the user's hidden slots.
+     */
+    private fun applyHiding(row: DuoRow) {
+        val container = row.container ?: run {
+            row.hideSlots = emptyList()
+            row.hideResult = null
+            return
+        }
+        val wanted = listOf("wifi", "mobile")
+        row.hideSlots = wanted
+        row.hideResult = ignored.apply(container, wanted)
+    }
+
+    private val logOnce = LogOnce()
+
+    private fun computeLock() {
+        val home = homeRow ?: return
+        if (!settings.lockRing) {
+            home.lockDx = 0f
+            home.lockDy = 0f
+            applyRowGeometry(home)
+            return
+        }
+        val bar = roots.bar() ?: return
+        if (bar.width <= 0) return
+        val offset = offsetIn(bar, home.host) ?: return
+        // The parent's padding is part of the bar coordinate the 140 formula subtracts; passing it in
+        // the host coordinate keeps [DuoSeat.lockTranslation] padding-free and identical to 140.
+        val lock = DuoSeat.lockTranslation(
+            bar.width,
+            bar.height,
+            offset[0] + bar.paddingLeft,
+            offset[1] + bar.paddingTop,
+            sidePx,
+            seatSettings(),
+            density
+        )
+        home.lockDx = lock[0]
+        home.lockDy = lock[1]
+        applyRowGeometry(home)
+    }
+
+    private fun applyRowGeometry(row: DuoRow) {
+        val burn = if (row === homeRow) burnInShift else 0f
+        val split = settings.splitIndicators
+        val shift = if (split) DuoSeat.partShift(DuoPart.INDICATORS, seatSettings(), density) else 0f
+        row.renderer.configure(row.lockDx + burn, row.lockDy, split, shift)
+        row.renderer.panelOpen = panelOpen
+    }
+
+    private fun offsetIn(ancestor: View, child: View): IntArray? {
+        var x = 0
+        var y = 0
+        var current: View = child
+        var guard = 0
+        while (current !== ancestor) {
+            if (guard++ > 512) return null
+            val parent = current.parent as? View ?: return null
+            x += current.left - parent.scrollX
+            y += current.top - parent.scrollY
+            current = parent
+        }
+        return intArrayOf(x, y)
+    }
+
+    // ------------------------------------------------------------------------------- rows/renderer
+
+    /** Lock/monitor/burn-in belong to the home row only; another surface never stands in for it. */
+    private val homeRow: DuoRow? get() = rows.firstOrNull { it.surface == "home" }
+
+    private inner class DuoRow(
+        val host: View,
+        val row: ViewGroup,
+        val container: ViewGroup?,
+        val surface: String,
+        val renderer: DuoHostRenderer
+    ) {
+        val element = HomeElement(this)
+        /** D1-A: only the home host is skipped while the panel moves. */
+        val skipWhilePanelOpen = surface == "home"
+        @Volatile var tint: Int = BarTint.WHITE
+        @Volatile var lockDx: Float = 0f
+        @Volatile var lockDy: Float = 0f
+
+        /** The ring's drawing translation inside the host, for the D2 ink box (burn-in included). */
+        fun inkTranslation(): FloatArray =
+            floatArrayOf(lockDx + (if (this === homeRow) burnInShift else 0f), lockDy)
+
+        var hideSlots: List<String> = emptyList()
+        var hideResult: IosV3IgnoredSlots.Result? = null
+    }
+
+    private inner class HomeElement(private val duoRow: DuoRow) : DuoElement {
+        override val ui: View get() = duoRow.host
+        override var part: DuoPart = DuoPart.ALL
+        override val rendererName: String = "Canvas"
+        override val isReady: Boolean = true
+        override fun start(): Boolean = true
+        override fun onReady(action: () -> Unit) = action()
+        override fun onFailed(action: () -> Unit) {}
+        override fun render(v: DuoVisual) {}
+        override fun setRenderActive(active: Boolean) {}
+        override fun reveal(ms: Int) {}
+        override fun teardown() {}
+    }
+
+    private fun defaultVisual(): DuoVisual = DuoMapping.visual(
+        level = 100,
+        charging = false,
+        saver = false,
+        showPercent = true,
+        wifiLevel = 0,
+        cellLevel = 0,
+        airplane = false,
+        fgColor = BarTint.WHITE,
+        middleSlot = DuoPrefs.MIDDLE_SLOT_AUTO
+    )
+
+    // ------------------------------------------------------------------------------- test seams
+
+    internal fun attachNowForTest(): Int {
+        attachNow()
+        computeLock()
+        return rows.size
+    }
+
+    /** Recomputes the lock drawing offset synchronously after a manual test layout. */
+    internal fun recomputeLockForTest() {
+        computeLock()
+    }
+
+    /** Orientation is a real layout change: re-derive the lock seat once, no per-frame work. */
+    internal fun onOrientationChanged() {
+        handler.removeCallbacks(lockRunnable)
+        handler.post(lockRunnable)
+        invalidateAll()
+    }
+
+    internal fun rowCountForTest(): Int = rows.size
+
+    internal fun panelOpenForTest(): Boolean = panelOpen
+
+    internal fun gateForTest(): HostGateRegistry = gate
+
+    internal fun hostsForTest(): List<View> = rows.map { it.host }
+
+    internal fun renderersForTest(): List<DuoHostRenderer> = rows.map { it.renderer }
+
+    internal fun stateForTest(): DuoState = state
+
+    internal fun lockForTest(host: View): FloatArray? =
+        rows.firstOrNull { it.host === host }?.let { floatArrayOf(it.lockDx, it.lockDy) }
+
+    /** Test seam: the row surface and part a bar touch maps to, using the production hit maths. */
+    internal fun hitForTest(event: MotionEvent, barRoot: View?): Pair<String, DuoPart>? =
+        rowAt(event, barRoot)?.let { (row, part) -> row.surface to part }
+
+    internal fun indicatorShiftForTest(): Float =
+        if (settings.splitIndicators) {
+            DuoSeat.partShift(DuoPart.INDICATORS, seatSettings(), density)
+        } else {
+            0f
+        }
+
+    internal fun sizeBaseForTest(): Int = sizeBasePx
+
+    internal fun sizeOwnerIsHomeForTest(): Boolean = sizeOwnerIsHome
+
+    internal fun sideForTest(): Int = sidePx
+
+    internal fun burnedInForTest(): Float = burnInShift
+
+    internal fun setBurnInHourForTest(hour: Long) {
+        burnInHourOverride = hour
+    }
+
+    internal fun rowTintForTest(host: View): Int? = rows.firstOrNull { it.host === host }?.tint
+
+    internal fun monitorStartedForTest(): Boolean = monitorStarted
+
+    internal fun hideSlotsForTest(host: View): List<String> =
+        rows.firstOrNull { it.host === host }?.hideSlots ?: emptyList()
+
+    internal fun hideResultForTest(host: View): IosV3IgnoredSlots.Result? =
+        rows.firstOrNull { it.host === host }?.hideResult
+
+    internal fun diagnosticsLine(): String =
+        "duo runtime rows=${rows.size} side=$sidePx height=$heightPx " +
+            "gate=${gate.count()} gateEmpty=${gate.isEmpty()} registryEmpty=${registry.empty}"
+}
+
+/** Pure split/ring hit test in host-local coordinates, the same geometry 140's views used. */
+internal object DuoHitRegion {
+
+    fun ring(x: Float, y: Float, width: Int, height: Int): Boolean =
+        ElementHitGeometry.ring(x, y, width, height)
+
+    fun indicators(x: Float, y: Float, width: Int, height: Int, offsetPx: Float): Boolean =
+        ElementHitGeometry.indicators(x - offsetPx, y, width, height)
+
+    /** Split checks INDICATORS first, exactly like 140's overlapping views. */
+    fun hit(
+        x: Float,
+        y: Float,
+        width: Int,
+        height: Int,
+        split: Boolean,
+        indicatorsOffsetPx: Float
+    ): DuoPart? {
+        if (split && indicators(x, y, width, height, indicatorsOffsetPx)) return DuoPart.INDICATORS
+        if (ring(x, y, width, height)) return DuoPart.RING
+        return null
+    }
+}

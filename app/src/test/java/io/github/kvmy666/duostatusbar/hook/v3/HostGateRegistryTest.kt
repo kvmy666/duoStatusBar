@@ -124,4 +124,38 @@ class HostGateRegistryTest {
         assertEquals("the renderer is never called", 0, renderer.calls)
         assertEquals("no draw is recorded", 0, registry.drawCalls(hostA))
     }
+
+    @Test
+    fun `a registration without a placement keeps the historical ios layout formula`() {
+        // Host B is registered with no HostPlacement, exactly like every iOS registration.
+        assertTrue(registry.register(hostB, renderer, width = 230, height = 41, label = "home"))
+        val edges = HostGateRuntime.layoutForTest(hostB, 0, 10, 500, 92)
+            ?: throw AssertionError("a registered host must rewrite its layout")
+        // (r-width, t+(b-t-height)/2, r, newTop+height) = (270, 10+20, 500, 71)
+        assertArrayEquals(intArrayOf(270, 30, 500, 71), edges)
+    }
+
+    @Test
+    fun `a custom placement anchors the host where the mode asks`() {
+        // The Duo seat: the row end is the parent width plus an offset, not the stock right edge.
+        val duoPlacement = HostPlacement { _, _, top, _, bottom, width, height ->
+            val end = 640
+            val centredTop = top + (bottom - top - height) / 2
+            intArrayOf(end - width, centredTop, end, centredTop + height)
+        }
+        assertTrue(
+            registry.register(
+                hostB,
+                renderer,
+                width = 230,
+                height = 41,
+                label = "duo-home",
+                placement = duoPlacement
+            )
+        )
+        val edges = HostGateRuntime.layoutForTest(hostB, 0, 10, 500, 92)
+            ?: throw AssertionError("a registered host must rewrite its layout")
+        assertArrayEquals(intArrayOf(410, 30, 640, 71), edges)
+        assertEquals("the vendor end edge is still captured", 500, registry.stockEnd(hostB))
+    }
 }

@@ -44,14 +44,18 @@ class DuoProbeWiringTest {
     }
 
     @Test
-    fun `both panel paths gate the hand-off on the probe flag and feed pull boundaries`() {
+    fun `both panel paths feed D1-A and the pull boundaries`() {
         val hook = code("DuoHook.kt")
-        assertTrue("the panel hand-off gate must be checked", hook.contains("DuoProbe.handoffOff"))
+        assertTrue(
+            "both panel paths must feed the D1-A flag",
+            hook.countOf("duoRuntime?.onPanelOpen(") >= 2
+        )
         assertTrue(
             "both panel paths must call onPanel",
             hook.countOf("DuoProbe.onPanel(") >= 2
         )
-        assertTrue("the hand-off experiment must be logged", hook.contains("DuoProbe.noteHandoffOff()"))
+        // The legacy hand-off experiment still lives in the legacy host until P2e.
+        assertTrue("the hand-off experiment stays reachable", code("DuoProbe.kt").contains("noteHandoffOff"))
     }
 
     @Test
