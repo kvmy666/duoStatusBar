@@ -3,6 +3,7 @@ package io.github.kvmy666.duostatusbar.hook
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -10,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.hook.v3.BatteryMeterView
 import io.github.kvmy666.duostatusbar.hook.v3.HostGateRuntime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3IgnoredSlots
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -96,6 +98,55 @@ class DuoRuntimeTest {
         val rows: List<Row>
     )
 
+    /**
+     * The OOS 16 keyguard tree shape (P2c report §3.1): the header is the clip owner and the row is the
+     * end-side icon strip, exactly as the phone laid it out.
+     *
+     * `KeyguardStatusBarView 0,0..1272,141` -> `status_bar_content_container` -> `status_icon_area`
+     * `688,43..1185,137` -> `KeyguardEndSideContentLayout 390,0..497,94` -> `system_icons 0,0..107,94`
+     * with the measured `keyguard_StatBatteryMeterView 0,-13..107,108` (107x121, right edge at the row
+     * end; P2c report §3.1 and the phone tree it quotes).
+     */
+    private class KeyguardTree(
+        val header: FrameLayout,
+        val content: FrameLayout,
+        val area: FrameLayout,
+        val endSide: FrameLayout,
+        val container: FakeStatusIconContainer,
+        val battery: View
+    )
+
+    private fun keyguardTree(
+        headerClip: Rect? = Rect(0, 0, 1272, 141),
+        batteryFactory: (Context) -> View = { BatteryMeterView(it) }
+    ): KeyguardTree {
+        val header = FrameLayout(context)
+        header.clipBounds = headerClip
+        val content = FrameLayout(context)
+        val area = FrameLayout(context)
+        val endSide = FrameLayout(context)
+        val container = FakeStatusIconContainer(context)
+        val battery = batteryFactory(context)
+        val wifi = SlotView(context, "wifi")
+        val mobile = SlotView(context, "mobile")
+        header.addView(content)
+        content.addView(area)
+        area.addView(endSide)
+        endSide.addView(container)
+        container.addView(wifi)
+        container.addView(mobile)
+        container.addView(battery)
+        header.layout(0, 0, 1272, 141)
+        content.layout(0, 0, 1272, 141)
+        area.layout(688, 43, 1185, 137)
+        endSide.layout(390, 0, 497, 94)
+        container.layout(0, 0, 107, 94)
+        wifi.layout(0, 0, 8, 8)
+        mobile.layout(0, 0, 8, 8)
+        battery.layout(0, -13, 107, 108)
+        return KeyguardTree(header, content, area, endSide, container, battery)
+    }
+
     private fun row(
         width: Int = 195,
         height: Int = 63,
@@ -152,18 +203,24 @@ class DuoRuntimeTest {
 
     private fun runtime(
         home: Tree,
+        keyguard: KeyguardTree? = null,
         settingsOverride: ModuleSettings = settings(),
-        startMonitor: Boolean = false
+        startMonitor: Boolean = false,
+        surfaces: Set<IosV3Surface> = setOf(IosV3Surface.HOME)
     ): Pair<DuoRuntime, ActiveRegistry> {
         val registry = ActiveRegistry()
         val created = DuoRuntime(
             context = context,
             classLoader = context.classLoader,
             registry = registry,
-            roots = DuoRoots(home = { home.window }, bar = { home.window }),
+            roots = DuoRoots(
+                home = { home.window },
+                keyguard = { keyguard?.header },
+                bar = { home.window }
+            ),
             settingsProvider = { settingsOverride },
             featuresProvider = { features() },
-            surfaces = setOf(io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface.HOME),
+            surfaces = surfaces,
             installHooks = false,
             startMonitor = startMonitor
         )
@@ -551,6 +608,146 @@ class DuoRuntimeTest {
         assertTrue("the runtime released every label", off.leftovers.isEmpty())
         assertTrue("stop releases the gate", built!!.gateForTest().isEmpty())
         assertTrue(built!!.diagnosticsLine().contains("registryEmpty=true"))
+    }
+
+    // --------------------------------------------------------------------------- P2c keyguard + D2
+
+    private fun keyguardRuntime(
+        home: Tree,
+        keyguard: KeyguardTree,
+        settingsOverride: ModuleSettings = settings()
+    ): Pair<DuoRuntime, ActiveRegistry> = runtime(
+        home = home,
+        keyguard = keyguard,
+        settingsOverride = settingsOverride,
+        surfaces = setOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD)
+    )
+
+    @Test
+    fun `keyguard real layout adopts one host at the row end and leaves the stock row intact`() {
+        val home = tree()
+        val kg = keyguardTree()
+        val (duo, _) = keyguardRuntime(home, kg)
+        try {
+            duo.start()
+            assertEquals("one host per surface row (home + keyguard)", 2, duo.rowCountForTest())
+            assertTrue(duo.gateForTest().isHost(kg.battery))
+            val spec = duo.gateForTest().spec(kg.battery)
+            assertNotNull(spec)
+            assertEquals(107, spec!!.width)
+            assertEquals(121, spec.height)
+            assertEquals("the keyguard row keeps its stock width", 107, kg.container.width)
+            assertTrue(
+                "wifi/mobile go through the row container's own ignored slots",
+                kg.container.mIgnoredSlots.containsAll(listOf("wifi", "mobile"))
+            )
+            assertEquals("the stock keyguard battery is never hidden", View.VISIBLE, kg.battery.visibility)
+
+            val edges = duo.gateForTest().rewriteLayout(kg.battery, 0, -13, 107, 108)
+            assertNotNull(edges)
+            assertEquals("host box left", 0, edges!![0])
+            assertEquals("host box keeps the measured top", -13, edges[1])
+            assertEquals("host box right edge is the row end", 107, edges[2])
+            assertEquals("host box bottom", 108, edges[3])
+
+            duo.render(visual(), { BarTint.WHITE })
+            assertTrue("keyguard host draws at rest", pixels(duo, kg.battery) > 0)
+        } finally {
+            duo.stop()
+        }
+        assertEquals(
+            "release restores exactly the vendor ignore list",
+            listOf("alarm_clock"),
+            kg.container.mIgnoredSlots
+        )
+    }
+
+    @Test
+    fun `D2 extends the keyguard header clip to the ring ink and restores the vendor rect`() {
+        val home = tree()
+        val kg = keyguardTree()
+        val (duo, _) = keyguardRuntime(home, kg)
+        try {
+            duo.start()
+            // The measured host sits at header y 43 + (-13) = 30; ink bottom 118.4397 + 30 -> 149.
+            assertEquals(
+                "registration extends the 141 px vendor header to the 149 px ink bottom",
+                Rect(0, 0, 1272, 149),
+                kg.header.clipBounds
+            )
+            assertEquals("the vendor top edge is kept", 0, kg.header.clipBounds!!.top)
+
+            // The vendor re-applies its own rect on every layout; the before-hook extends the copy.
+            val vendor = Rect(0, 0, 1272, 120)
+            assertEquals(
+                "a live vendor update is extended from the vendor original",
+                Rect(0, 0, 1272, 149),
+                duo.clipsForTest().onVendorSetClipBounds(kg.header, vendor)
+            )
+
+            val unrelated = FrameLayout(context)
+            unrelated.clipBounds = Rect(1, 1, 5, 5)
+            assertNull(
+                "an unregistered view is never touched (identity-scoped hook)",
+                duo.clipsForTest().onVendorSetClipBounds(unrelated, Rect(0, 0, 9, 9))
+            )
+            assertEquals(Rect(1, 1, 5, 5), unrelated.clipBounds)
+        } finally {
+            duo.stop()
+        }
+        assertEquals(
+            "release restores the vendor's last ORIGINAL rect, unmodified",
+            Rect(0, 0, 1272, 120),
+            kg.header.clipBounds
+        )
+    }
+
+    @Test
+    fun `D1-A draws the keyguard at rest while only home skips and home resumes after close`() {
+        val home = tree()
+        val kg = keyguardTree()
+        val (duo, _) = keyguardRuntime(home, kg)
+        try {
+            duo.start()
+            duo.render(visual(), { BarTint.WHITE })
+            assertTrue("home draws at rest", pixels(duo, home.rows[0].battery) > 0)
+            assertTrue("keyguard draws on the lock screen", pixels(duo, kg.battery) > 0)
+
+            duo.onPanelOpen(true)
+            assertEquals(
+                "only home skips while the panel moves",
+                0,
+                pixels(duo, home.rows[0].battery)
+            )
+            assertTrue(
+                "the keyguard host keeps drawing while the panel is open",
+                pixels(duo, kg.battery) > 0
+            )
+
+            duo.onPanelOpen(false)
+            assertTrue("home draws again after close/unlock", pixels(duo, home.rows[0].battery) > 0)
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `an unlock event keeps the keyguard host and the home size owner`() {
+        val home = tree()
+        val kg = keyguardTree()
+        val (duo, _) = keyguardRuntime(home, kg)
+        try {
+            duo.start()
+            assertTrue("home is the size owner", duo.sizeOwnerIsHomeForTest())
+            assertEquals(2, duo.rowCountForTest())
+            duo.onUnlock()
+            assertEquals("unlock never unregisters the keyguard host", 2, duo.attachNowForTest())
+            assertTrue(duo.gateForTest().isHost(kg.battery))
+            assertTrue("home stays the size owner", duo.sizeOwnerIsHomeForTest())
+            assertEquals(86, duo.sizeBaseForTest())
+        } finally {
+            duo.stop()
+        }
     }
 
     // --------------------------------------------------------------------------- teardown

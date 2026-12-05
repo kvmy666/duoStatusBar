@@ -31,7 +31,7 @@ internal data class DuoRoots(
 )
 
 /**
- * The R1 Canvas Duo runtime on the iOS v3 host model (R36b-P2b: HOME only).
+ * The R1 Canvas Duo runtime on the iOS v3 host model (R36b-P2b: HOME, R36b-P2c: + KEYGUARD).
  *
  * It adopts each stock battery row as a host, registers it in its own [HostGateRegistry], hides the
  * row's Wi-Fi/cell slots through the container's own ignore list and paints [DuoCanvasRing] into the
@@ -42,7 +42,8 @@ internal data class DuoRoots(
  * that state through [DuoState.adopt]. There is no Rive in this phase.
  *
  * D1-A: one volatile `panelOpen` flag; only the home host stops drawing while the panel is not fully
- * closed. The keyguard/shade/QS surfaces stay stock until P2c/P2d (the constructor surface mask).
+ * closed. The keyguard host draws at rest (R36b-P2c) and its ancestors' clip bounds are extended by
+ * [DuoClipLedger] so the ring ink is never cut by the vendor header (design §12 D2).
  */
 internal class DuoRuntime(
     private val context: Context,
@@ -275,7 +276,7 @@ internal class DuoRuntime(
         val out = ArrayList<Candidate>()
         val seen = IdentityHashMap<View, Boolean>()
         val seenRoots = IdentityHashMap<View, Boolean>()
-        // Only read the roots the phase enabled: P2b never touches the keyguard/shade trees.
+        // Only read the roots the phase enabled: P2c reads home + the keyguard tree, never shade/QS.
         for (surface in surfaces) {
             val root = when (surface) {
                 IosV3Surface.HOME -> roots.home()
@@ -871,6 +872,8 @@ internal class DuoRuntime(
     internal fun panelOpenForTest(): Boolean = panelOpen
 
     internal fun gateForTest(): HostGateRegistry = gate
+
+    internal fun clipsForTest(): DuoClipLedger = clips
 
     internal fun hostsForTest(): List<View> = rows.map { it.host }
 

@@ -109,7 +109,7 @@ class ShadeHeaderTriggerTest {
         assertEquals(
             "both header capture paths must be wired to the trigger",
             2,
-            hook.split("if (features.duoRuntime) armShadeHeaderTrigger(view)").size - 1
+            hook.split("armShadeHeaderTrigger(view)").size - 1
         )
         assertTrue(
             "rearmShadeAttach must reset the retry before scheduling it",

@@ -887,7 +887,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     ),
                     settingsProvider = { lastDuoSettings ?: ModuleSettings.DEFAULT },
                     featuresProvider = { features },
-                    surfaces = setOf(IosV3Surface.HOME)
+                    // R36b-P2b home + R36b-P2c keyguard: the same host route on both surfaces.
+                    surfaces = setOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD)
                 )
                 duoRuntime = runtime
                 runtime
@@ -2514,6 +2515,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                     reporter.captureExtras(Diag.treeText("shade header (as last laid out)", it))
                                 }
                             }
+                            // R36b-P2c: the settle follows a real layout burst, so it is the right
+                            // moment for one coalesced Duo host-birth pass. iOS keeps its v3Attach.
+                            duoRuntime?.requestAttach()
                         }
                         v3Attach()
                     }
@@ -2629,7 +2633,12 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         // A6: feed only the owner that is live. The other mode's fields are null while
                         // it is off, but the explicit gate keeps a slow async callback from reaching a
                         // host created for the other mode during a live switch.
-                        if (features.duoRuntime) host?.onStatusIconAdded(child)
+                        if (features.duoRuntime) {
+                            host?.onStatusIconAdded(child)
+                            // R36b-P2c: an icon arrival is also a Duo host-birth signal. requestAttach
+                            // is coalesced and O(1), so an icon burst still costs one queued pass.
+                            duoRuntime?.requestAttach()
+                        }
                     }
                 }
             }
@@ -2863,7 +2872,12 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             ShadeProbe.tree("header (ctor)", view)
                             L.i("shade header view: ${view.javaClass.name}")
                             shadeHeader = view
-                            if (features.duoRuntime) armShadeHeaderTrigger(view)
+                            if (features.duoRuntime) {
+                                armShadeHeaderTrigger(view)
+                                // R36b-P2c: the header owns the keyguard/shade rows, so a new header
+                                // is a host-birth trigger. Coalesced, O(1).
+                                duoRuntime?.requestAttach()
+                            }
                             v3Attach()
                         }
                     }
@@ -2893,7 +2907,11 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 ShadeProbe.tree("header (stub)", view)
                                 L.i("shade header inflated from a stub: ${view.javaClass.name}")
                                 shadeHeader = view
-                                if (features.duoRuntime) armShadeHeaderTrigger(view)
+                                if (features.duoRuntime) {
+                                    armShadeHeaderTrigger(view)
+                                    // R36b-P2c: same host-birth trigger for a stub-inflated header.
+                                    duoRuntime?.requestAttach()
+                                }
                                 v3Attach()
                             }
                         }
