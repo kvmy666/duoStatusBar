@@ -247,6 +247,7 @@ fun DuoSettingsScreen(
         val wasEnabled = settings.enabled
         settings = new
         DuoPrefs.write(context, new, orientation)
+        DuoPrefs.syncMode(context, new)
         context.sendBroadcast(Intent(DuoPrefs.ACTION_SETTINGS_CHANGED))
         // Also publish on the provider-independent channel, so a ROM where System UI cannot see the
         // provider (One UI 8) still receives the change.

@@ -549,6 +549,7 @@ fun CustomizationPage() {
     fun persist(new: DuoSettings) {
         val wasEnabled = settings.enabled
         DuoPrefs.write(context, new)
+        DuoPrefs.syncMode(context, new)
         context.sendBroadcast(Intent(DuoPrefs.ACTION_SETTINGS_CHANGED))
         SettingsBridge.push(context)
         settings = new

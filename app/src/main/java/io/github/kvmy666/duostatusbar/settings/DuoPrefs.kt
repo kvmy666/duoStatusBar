@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.provider.Settings
+import io.github.kvmy666.duostatusbar.L
 import java.io.File
 import java.util.UUID
 
@@ -971,6 +972,51 @@ object DuoPrefs {
         // The only history write: setting writes, never the hot path.
         SettingsHistory.record(context, previous, clamped, orientation = orientation)
         return next
+    }
+
+    /**
+     * R36b-P1b: the owner mode (`enabled`, `ios_mode`) is one value for both orientations.
+     *
+     * Writes only those two columns into both rows — never a settings copy — so a mode change made in
+     * either orientation applies everywhere. Every other setting stays per orientation. The revision is
+     * bumped by [write] for the same user action; this must not bump it again or record history.
+     */
+    fun syncMode(context: Context, settings: DuoSettings) {
+        prefs(context).edit()
+            .putBoolean(COL_ENABLED, settings.enabled)
+            .putBoolean(LAND_PREFIX + COL_ENABLED, settings.enabled)
+            .putBoolean(COL_IOS_MODE, settings.iosMode)
+            .putBoolean(LAND_PREFIX + COL_IOS_MODE, settings.iosMode)
+            .apply()
+    }
+
+    /**
+     * R36b-P1b: app-start migration for a store written by the build that kept a mode per orientation.
+     *
+     * Only a saved landscape row (`landscape_set=true`) can disagree. The portrait mode wins and is
+     * written to landscape once; afterwards the rows agree and this is a no-op. It touches no other
+     * column, the revision or the history, because it is not user activity.
+     *
+     * @return true when a migration write happened.
+     */
+    fun reconcileMode(context: Context): Boolean {
+        val p = prefs(context)
+        if (!p.getBoolean(KEY_LANDSCAPE_SET, false)) return false
+        val portrait = read(context, DuoOrientation.PORTRAIT)
+        val landscape = read(context, DuoOrientation.LANDSCAPE)
+        if (portrait.enabled == landscape.enabled && portrait.iosMode == landscape.iosMode) {
+            return false
+        }
+        val written = p.edit()
+            .putBoolean(LAND_PREFIX + COL_ENABLED, portrait.enabled)
+            .putBoolean(LAND_PREFIX + COL_IOS_MODE, portrait.iosMode)
+            .commit()
+        if (!written) return false
+        L.i(
+            "mode migration: portrait wins enabled=${portrait.enabled} ios=${portrait.iosMode} " +
+                "(landscape was enabled=${landscape.enabled} ios=${landscape.iosMode})"
+        )
+        return true
     }
 
     private fun android.content.SharedPreferences.Editor.writeFields(prefix: String, settings: DuoSettings) {
