@@ -22,7 +22,20 @@ import io.github.kvmy666.duostatusbar.L
  */
 class DuoSettingsProvider : ContentProvider() {
 
-    override fun onCreate(): Boolean = true
+    override fun onCreate(): Boolean {
+        // R36b-P1b: providers are installed before Application.onCreate, so reconcile here too: a
+        // query that starts this process must never be served an old per-orientation mode pair.
+        context?.let { ctx ->
+            runCatching { DuoPrefs.reconcileMode(ctx) }
+                .onFailure {
+                    L.w(
+                        "mode reconcile in provider create failed: " +
+                            "${it.javaClass.simpleName}: ${it.message}"
+                    )
+                }
+        }
+        return true
+    }
 
     override fun query(
         uri: Uri,
@@ -33,6 +46,8 @@ class DuoSettingsProvider : ContentProvider() {
     ): Cursor? {
         val ctx = context ?: return null
         return try {
+            // R36b-P1b: never publish a row whose two orientations still disagree (portrait wins).
+            DuoPrefs.reconcileMode(ctx)
             val portrait = DuoPrefs.read(ctx, DuoOrientation.PORTRAIT)
             val landscape = DuoPrefs.read(ctx, DuoOrientation.LANDSCAPE)
             MatrixCursor(DuoPrefs.COLUMNS).apply {

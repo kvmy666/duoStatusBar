@@ -1002,19 +1002,24 @@ object DuoPrefs {
     fun reconcileMode(context: Context): Boolean {
         val p = prefs(context)
         if (!p.getBoolean(KEY_LANDSCAPE_SET, false)) return false
-        val portrait = read(context, DuoOrientation.PORTRAIT)
-        val landscape = read(context, DuoOrientation.LANDSCAPE)
-        if (portrait.enabled == landscape.enabled && portrait.iosMode == landscape.iosMode) {
-            return false
+        val portraitEnabled = p.getBoolean(COL_ENABLED, false)
+        val portraitIos = p.getBoolean(COL_IOS_MODE, false)
+        val landscapeEnabled = p.getBoolean(LAND_PREFIX + COL_ENABLED, false)
+        // ios_mode is an appended column: a missing land_ios_mode already reads portrait (see read()).
+        val landscapeIos = if (p.contains(LAND_PREFIX + COL_IOS_MODE)) {
+            p.getBoolean(LAND_PREFIX + COL_IOS_MODE, false)
+        } else {
+            portraitIos
         }
+        if (portraitEnabled == landscapeEnabled && portraitIos == landscapeIos) return false
         val written = p.edit()
-            .putBoolean(LAND_PREFIX + COL_ENABLED, portrait.enabled)
-            .putBoolean(LAND_PREFIX + COL_IOS_MODE, portrait.iosMode)
+            .putBoolean(LAND_PREFIX + COL_ENABLED, portraitEnabled)
+            .putBoolean(LAND_PREFIX + COL_IOS_MODE, portraitIos)
             .commit()
         if (!written) return false
         L.i(
-            "mode migration: portrait wins enabled=${portrait.enabled} ios=${portrait.iosMode} " +
-                "(landscape was enabled=${landscape.enabled} ios=${landscape.iosMode})"
+            "mode migration: portrait wins enabled=$portraitEnabled ios=$portraitIos " +
+                "(landscape was enabled=$landscapeEnabled ios=$landscapeIos)"
         )
         return true
     }

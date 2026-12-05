@@ -127,6 +127,33 @@ class OwnerModeUnificationTest {
     }
 
     @Test
+    fun `a restored backup is reconciled to the portrait mode`() {
+        // Build a backup whose two rows disagree (the pre-148 shape).
+        prefs().edit()
+            .putBoolean(DuoPrefs.KEY_LANDSCAPE_SET, true)
+            .putBoolean(DuoPrefs.COL_ENABLED, true)
+            .putBoolean(DuoPrefs.COL_IOS_MODE, false)
+            .putBoolean(DuoPrefs.LAND_PREFIX + DuoPrefs.COL_ENABLED, false)
+            .putBoolean(DuoPrefs.LAND_PREFIX + DuoPrefs.COL_IOS_MODE, true)
+            .putLong(DuoPrefs.COL_REVISION, 5L)
+            .commit()
+        val json = DuoPrefs.backupJson(context)
+
+        prefs().edit().clear().commit()
+        assertTrue(DuoPrefs.restoreJson(context, json).success)
+
+        // The production restore handler now reconciles before it publishes the restore.
+        assertTrue(DuoPrefs.reconcileMode(context))
+
+        val portrait = DuoPrefs.read(context, DuoOrientation.PORTRAIT)
+        val landscape = DuoPrefs.read(context, DuoOrientation.LANDSCAPE)
+        assertEquals(portrait.enabled, landscape.enabled)
+        assertEquals(portrait.iosMode, landscape.iosMode)
+        assertTrue(portrait.enabled)
+        assertFalse(portrait.iosMode)
+    }
+
+    @Test
     fun `a missing landscape ios_mode already follows portrait`() {
         prefs().edit()
             .putBoolean(DuoPrefs.KEY_LANDSCAPE_SET, true)

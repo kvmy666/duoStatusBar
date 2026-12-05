@@ -387,6 +387,9 @@ fun DuoSettingsScreen(
                     if (json != null) {
                         val result = DuoPrefs.restoreJson(context, json)
                         if (result.success) {
+                            // R36b-P1b: a backup may carry a per-orientation mode pair; portrait
+                            // wins before the module is told about the restored settings.
+                            DuoPrefs.reconcileMode(context)
                             settings = DuoPrefs.read(context, orientation)
                             context.sendBroadcast(Intent(DuoPrefs.ACTION_SETTINGS_CHANGED))
                             SettingsBridge.push(context)
