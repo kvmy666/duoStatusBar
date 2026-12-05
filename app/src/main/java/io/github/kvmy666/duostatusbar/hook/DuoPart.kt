@@ -20,3 +20,17 @@ internal enum class DuoPart {
         INDICATORS -> visual.copy(ringOpacity = 0f, indicatorsOpacity = 1f)
     }
 }
+
+/**
+ * The visual [part] should draw, without the per-frame copy [DuoPart.apply] makes on the normal path.
+ *
+ * A normal [DuoVisual] already has both groups at 1, which is exactly what [DuoPart.ALL] forces, so
+ * the same instance is returned and [DuoCanvasRing.draw] allocates nothing. A split part, or an
+ * already-faded group, still goes through [DuoPart.apply].
+ */
+internal fun visualForDraw(v: DuoVisual, part: DuoPart): DuoVisual =
+    if (part == DuoPart.ALL && v.ringOpacity == 1f && v.indicatorsOpacity == 1f) {
+        v
+    } else {
+        part.apply(v)
+    }
