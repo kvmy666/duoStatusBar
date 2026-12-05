@@ -585,6 +585,7 @@ fun CustomizationPage() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         DuoTopLeftMenu()
+        ModePendingNotice()
         Text(
             text = stringResource(R.string.customization_title),
             style = MaterialTheme.typography.headlineLarge,

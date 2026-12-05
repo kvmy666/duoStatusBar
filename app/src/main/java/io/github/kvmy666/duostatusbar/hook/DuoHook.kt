@@ -165,6 +165,16 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private var loggedFeatureRevision: Long = Long.MIN_VALUE
     private var loggedFeatureOwner: BarOwner? = null
 
+    /**
+     * R36b-P1: the owner frozen at the first authoritative settings read in this process. A live
+     * settings change may only ask for another owner; it cannot change the runtime without a restart.
+     */
+    private val modeFreeze = ModeFreeze()
+
+    /** The owner a live settings change asked for but this process keeps frozen; null when none. */
+    @Volatile
+    private var modePending: BarOwner? = null
+
     /** The Duo-only registrations that are currently installed; diffed on every feature change. */
     private val registrations = RegistrationSet<DuoRegistration, () -> Unit>(
         installer = { installDuoRegistration(it) },
@@ -229,9 +239,12 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private var statusBarRoot: View? = null
 
     /**
-     * R34/B4: the one-shot live Duo->iOS start waiting for the home bar's next pre-draw, plus the
-     * view/listener used to cancel it. Pre-draw runs after measure/layout, so v3 measures the stock
-     * row that [stopDuoRuntime] restored, not the row Duo's hides were still zeroing.
+     * R34/B4: the one-shot deferred iOS start waiting for the home bar's next pre-draw, plus the
+     * view/listener used to cancel it. It serves the late FIRST transition - the first authoritative
+     * read arrives through the settings receiver after an unreachable boot, while the key still holds
+     * the install-time legacy Duo owner - not a post-freeze live switch. Pre-draw runs after
+     * measure/layout, so v3 measures the stock row that [stopDuoRuntime] restored, not the row Duo's
+     * hides were still zeroing.
      */
     private var deferredIosStart: Runnable? = null
     private var deferredIosRoot: View? = null
@@ -319,7 +332,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         // null (iOS mode tears the Duo host down), in which case the dump keeps the live inference.
         { host?.hideFactsForDiagnostics().orEmpty() },
         { surfaceSnapshotForDiagnostics() },
-        { host?.surfaceSnapshotForDiagnostics().orEmpty() }
+        { host?.surfaceSnapshotForDiagnostics().orEmpty() },
+        // R36b-P1: the pending owner word for the app status line (`off` for NONE).
+        { modePending?.let { ModeFreeze.modeName(it) } }
     )
 
     /**
@@ -394,7 +409,16 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // every live settings change (a drag included) takes this branch without restarting the key
             // or the engines. A tripped crash guard keeps the stock bar instead of starting V2.
             val iosSettings = snapshot ?: ModuleSettings.DEFAULT
-            val next = featureSetFor(snapshot, override, iosReady(iosSettings), false)
+            // R36b-P1: the owner was frozen at the first authoritative read; a live settings change
+            // may only ask for another owner. `next` is the frozen owner's set (or the provisional
+            // derived set while the process has no authoritative answer yet).
+            val next = frozenFeatures(snap, snapshot)
+            if (modePending != null && modeFreeze.current() == BarOwner.NONE) {
+                // Nothing is installed in a frozen-off process: report the pending request and keep
+                // the stock bar instead of starting the requested runtime.
+                reporter.report(ctx, stage, snapshot, features.owner)
+                return@guard
+            }
             val v3Wanted = next.iosRuntime
             // Track the constant engine identity, never the settings revision: DuoPrefs bumps the
             // revision on every save, so an unrelated change could clear a trip. The guard is always
@@ -408,9 +432,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 commitFeatures(stage, snapshot, override, next, snap.revision)
                 logOnce.once("settings-ios-v3-on") { L.i("settings apply: iOS v3 on") }
                 IosAvailability.routeFailed = false
-                // R34/B4: capture the live Duo owner before stopDuoRuntime() drops it. Only this
-                // live switch needs the release-before-measure deferral; a boot/OFF start has no
-                // prior Duo owner and stays synchronous.
+                // R34/B4: capture the live Duo owner before stopDuoRuntime() drops it. Only the late
+                // first transition after an unreachable boot needs the release-before-measure
+                // deferral; a boot/OFF start has no prior Duo owner and stays synchronous.
                 val wasDuo = host?.duo != null || ModeKeyController.current() == Mode.DUO
                 // Mutual exclusivity (rule 7, A6): no Duo host, monitor, hook or listener survives.
                 stopDuoRuntime()
@@ -453,6 +477,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     // R34/B4: stopDuoRuntime() above restored the stock row. Let the next pre-draw
                     // (after that row is measured) start v3, so its first attachPass sees the restored
                     // stock home row instead of measuring while Duo's hides are still applied.
+                    // R36b-P1: only the late first transition after an unreachable boot reaches this;
+                    // a post-freeze mode change never does.
                     scheduleDeferredIosStart { L.guard("DuoHook deferred iOS start") { finishIosStart() } }
                 } else {
                     finishIosStart()
@@ -482,8 +508,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 return@guard
             }
 
-            // iOS off: stop the v3 runtime if the key still reports IOS, then run the Duo/OFF path.
-            if (ModeKeyController.current() == Mode.IOS) leaveV3()
+            // R36b-P1: this is the frozen Duo/off path, not a live iOS-off switch. The frozen owner
+            // cannot leave iOS here, so no v3 teardown is performed.
             // C11: decide the action before touching the live iOS attachment. An unreachable provider
             // reads as DEFAULT (owner NONE), and the old order tore iOS down for that - exactly the
             // "unreachable looks like off" regression.
@@ -514,13 +540,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 reporter.report(ctx, stage, null, features.owner)
                 return@guard
             }
-            // Leaving iOS mode restores its stock icons before the Duo path runs. When no iOS host was
-            // ever created this is a no-op, so the existing path stays byte-identical. `isActive` also
-            // covers a boot where the order was activated before any host could attach. A reachable
-            // off/other-owner answer still tears down exactly as before.
-            if (iosLive && !keepIosOnUnreachable(next.owner, action)) {
-                iosTeardown(next)
-            }
+            // R36b-P1: no live iOS teardown here. The frozen owner is DUO or NONE on this path, and a
+            // frozen-off process never started iOS; the mode change itself waits for a restart.
             // BUG-4: the renderer the live element was created with, before either commit below moves
             // the cached feature set to the newly read stage.
             val liveRenderer = features.renderer
@@ -546,9 +567,16 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             settingsRereadAttempt = 0
             // Reuse the same session; refreshSettings must not perform another provider read.
             val settings = host?.refreshSettings(applySavedSize, snap) ?: snapshot
-            // Trust the resolved owner when it differs from the snapshot above (a live settings write
-            // can land between the session and the refresh, and the host keeps the latest applied one).
-            val refreshed = featureSetFor(settings, override, iosReady(settings), false)
+            // Trust the frozen owner when the refreshed settings differ from the snapshot above (a
+            // live settings write can land between the session and the refresh); only the non-mode
+            // features follow the refreshed settings.
+            val frozen = modeFreeze.current()
+            val refreshed = if (frozen != null) {
+                featureSetForFrozen(settings, override, iosReady(settings), frozen)
+            } else {
+                // Provisional only: no authoritative read has frozen the process yet.
+                featureSetFor(settings, override, iosReady(settings), false)
+            }
             commitFeatures(stage, settings, override, refreshed, snap.revision)
             if (!refreshed.duoRuntime) {
                 if (!snap.authoritative) {
@@ -562,8 +590,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 reporter.report(ctx, stage, settings, features.owner)
                 return@guard
             }
-            // BUG D: the iosTeardown above removed the Duo host. A switch back to Duo (or a REFRESH
-            // with no host at all) must attach one instead of poking a null monitor.
+            // BUG D: a REFRESH with no Duo host at all must attach one instead of poking a null monitor.
             if (host == null) {
                 if (iosLive) {
                     logOnce.once("mode-ios-duo-reattach") {
@@ -609,11 +636,11 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 }
             }
             when (action) {
-                // B: a teardown must diff the stopped set, not the DUO set that triggered it, or it
-                // re-installs the very hooks whose host has just been torn down. Only an authoritative
-                // off may reach here; a stale/none/rejected snapshot keeps the live element.
-                SettingsApplyAction.TEARDOWN ->
-                    if (snap.authoritative) stopDuoRuntime(features.stopped()) else Unit
+                // R36b-P1: TEARDOWN deliberately does nothing here. A frozen DUO process with a
+                // requested off would otherwise stop the runtime the freeze must keep; a frozen NONE
+                // process has nothing to stop. The off path above already restored the stock bar when
+                // appropriate. The branch stays only so this enum dispatch is exhaustive.
+                SettingsApplyAction.TEARDOWN -> Unit
                 // Switched on live: install the shared boot hook set first, then attach. enable()
                 // installs them behind its one-shot guard and schedules the attach itself.
                 SettingsApplyAction.ENABLE -> enable(ctx, attempt = 0)
@@ -711,6 +738,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      * R34/B4: runs [onReady] on the home bar's next pre-draw, or after a bounded fallback if no
      * pre-draw arrives (the bar is not attached yet). [stopDuoRuntime] has already restored the stock
      * icons, so the v3 attach pass measures a real row instead of the hidden 97x17 one.
+     *
+     * R36b-P1: this is only the late FIRST transition after an unreachable boot (the owner was never
+     * frozen before this read). After the freeze, the owner cannot change live, so this never runs.
      */
     private fun scheduleDeferredIosStart(onReady: () -> Unit) {
         cancelDeferredIosStart()
@@ -951,20 +981,33 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         L.i(featureLogLine(next, stage, loggedRevision, override))
     }
 
-    /** Re-resolves the cached features from the last settings snapshot and the current override. */
-    private fun refreshFeatures(
-        stage: Int,
-        override: Int?,
-        settings: ModuleSettings?,
-        revision: Long? = null
-    ) {
-        commitFeatures(
-            stage,
-            settings,
-            override,
-            featureSetFor(settings, override, iosReady(settings), false),
-            revision
-        )
+    /**
+     * R36b-P1: folds [snap] into the per-process mode freeze and returns the feature set the runtime
+     * may commit.
+     *
+     * The derived owner comes from the live settings; only the first authoritative read freezes it.
+     * After that, the frozen owner decides which runtime is described ([featureSetForFrozen]) while
+     * the live settings still drive its non-mode features. A live request for another owner is only
+     * remembered in [modePending] (and logged once per new revision); it never changes ownership.
+     */
+    private fun frozenFeatures(snap: SettingsSnapshot, settings: ModuleSettings?): FeatureSet {
+        val override = snap.override
+        val iosDrawingReady = iosReady(settings ?: ModuleSettings.DEFAULT)
+        val derived = featureSetFor(settings, override, iosDrawingReady, false)
+        val decision = modeFreeze.decide(derived.owner, snap.authoritative, snap.revision)
+        modePending = decision.pending
+        val frozen = decision.frozen
+        if (decision.logPending && frozen != null) {
+            L.i(
+                "mode change pending restart: frozen=${ModeFreeze.modeName(frozen)} " +
+                    "requested=${ModeFreeze.modeName(decision.requested)} rev=${snap.revision}"
+            )
+        }
+        return if (frozen != null) {
+            featureSetForFrozen(settings, override, iosDrawingReady, frozen)
+        } else {
+            derived
+        }
     }
 
     /**
@@ -1153,7 +1196,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
 
     /**
      * R29: stops the v3 runtime and restores the legacy Duo ownership wrapper before the existing
-     * Duo/OFF branch runs. Called only when iOS mode is left while the key still reports IOS.
+     * Duo/OFF branch runs. R36b-P1: only the v3 guard refusal (boot or live) calls it now; a frozen
+     * owner is never left by a settings change, so this is a failure path, not a mode switch.
      */
     private fun leaveV3() {
         ModeKeyController.enter(Mode.OFF)
@@ -1165,20 +1209,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             stop = { stopDuoRuntime(features.stopped()) },
             proof = { host == null && monitor == null && !features.duoRuntime }
         )
-    }
-
-    /**
-     * Leaves iOS mode. The v3 runtime is stopped by [leaveV3]; this only restores the shared shade
-     * listener ownership and reports the destination owner. There is no V2 owner left to restore.
-     *
-     * [next] is the owner the apply is moving to, so the shared shade listener is removed only when
-     * nothing owns the bar afterwards (D).
-     */
-    private fun iosTeardown(next: FeatureSet = features) {
-        if (!keepShadeLayoutListener(next)) detachShadeLayoutListener()
-        // The app must see the route go back to none. Report the destination owner so the write matches
-        // the state the apply is moving to (the commit that follows is then a no-op for the de-dupe).
-        app?.let { reportIosCapability(it, featureSet = next) }
     }
 
     /** Installs the boot hook set once per process. Shared by the Duo and iOS enable paths. */
@@ -1528,7 +1558,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // boot gate waits/re-reads instead of latching the module off.
             val gateUnreachable = snap.unreachable ||
                 snap.source == SettingsSource.REJECTED
-            refreshFeatures(stage, override, settings, snap.revision)
+            // R36b-P1: freeze the owner on the first authoritative read; later boot retries and the
+            // post-attach re-read keep it. A boot re-read cannot change the frozen owner.
+            val next = frozenFeatures(snap, settings)
+            commitFeatures(stage, settings, override, next, snap.revision)
             if (attempt == 0) {
                 // Heartbeat before the gate: it is how the app tells "LSPosed never injected the module"
                 // apart from "the module ran but is switched off". Two signals: a Settings.Global stamp,
@@ -1616,17 +1649,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                             logOnce.once("boot-ios-v3-refused") {
                                 L.w("boot: iOS v3 refused - stock bar kept")
                             }
-                            val refused =
-                                featureSetFor(settings, override, iosReady(iosSettings), false)
-                                    .stopped()
+                            val refused = next.stopped()
                             commitFeatures(stage, settings, override, refused, snap.revision)
                             reportIosCapability(ctx, iosSettings.revision)
                             reporter.report(ctx, stage, iosSettings, features.owner)
                             return@guard
                         }
                     }
-                    // The key's legacy stop mutated `features`; re-commit the same answer.
-                    val next = featureSetFor(settings, override, iosReady(iosSettings), false)
+                    // The key's legacy stop mutated `features`; re-commit the same frozen answer.
                     commitFeatures(stage, settings, override, next, snap.revision)
                     // applySettings re-runs the attach pass itself; a second attach here is a duplicate.
                     v3?.applySettings(iosSettings)
@@ -1646,8 +1676,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 if (ModeKeyController.current() == Mode.IOS) leaveV3()
                 // Same as the live guard refusal: stop a live Duo owner before the stopped() commit
                 // so a boot retry cannot leave Duo drawing while the reported owner is NONE.
-                val refused =
-                    featureSetFor(settings, override, iosReady(iosSettings), false).stopped()
+                val refused = next.stopped()
                 stopDuoRuntime(refused)
                 v3 = null
                 IosV3Status.active = false
@@ -1958,8 +1987,11 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     if (attached) {
                         attachPending = false
                         // attach() applied this same snapshot; reuse it for the monitor and the
-                        // Duo-only registrations instead of performing another provider read.
-                        refreshFeatures(snap.stage, snap.override, snap.settings, snap.revision)
+                        // Duo-only registrations instead of performing another provider read. R36b-P1:
+                        // a boot re-read must not change the owner frozen at the first authoritative
+                        // read, so the commit goes through the same freeze helper.
+                        val next = frozenFeatures(snap, snap.settings)
+                        commitFeatures(snap.stage, snap.settings, snap.override, next, snap.revision)
                         if (monitor == null) {
                             monitor = DuoStateMonitor(ctx, host!!).also { it.start(features) }
                         } else {

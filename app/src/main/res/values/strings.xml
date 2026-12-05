@@ -399,4 +399,12 @@
     <!-- SIM &amp; signal -->
     <string name="section_sim">SIM &amp; signal</string>
 
+    <!-- R36b-P1: a saved mode change waits for a System UI restart -->
+    <string name="mode_pending_title">Restart System UI</string>
+    <string name="mode_pending_body">The mode change to %1$s is saved. Restart System UI to apply it.</string>
+    <string name="mode_pending_restart">Restart now</string>
+    <string name="mode_pending_duo">Duo</string>
+    <string name="mode_pending_ios">iOS</string>
+    <string name="mode_pending_off">Off</string>
+
 </resources>

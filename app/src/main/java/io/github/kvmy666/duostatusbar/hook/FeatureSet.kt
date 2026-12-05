@@ -176,6 +176,37 @@ internal fun featureSetFor(
 }
 
 /**
+ * The same feature model as [featureSetFor], but with the owner forced to [frozen].
+ *
+ * R36b-P1 freezes the owner per SystemUI process, so a live settings change may no longer switch
+ * between Duo, iOS and off. Only the frozen owner's runtime is described: the live settings still
+ * decide the non-mode facts (Duo features, renderer) of that owner. This must never return iOS/NONE
+ * merely because the live settings now ask for them.
+ */
+internal fun featureSetForFrozen(
+    settings: ModuleSettings?,
+    adbOverride: Int?,
+    @Suppress("UNUSED_PARAMETER") iosDrawingReady: Boolean,
+    frozen: BarOwner
+): FeatureSet {
+    val resolved = settings ?: ModuleSettings.DEFAULT
+    return when (frozen) {
+        BarOwner.NONE -> FeatureSet(BarOwner.NONE, DuoRenderer.NONE, emptySet(), ALL_SHARED)
+        BarOwner.IOS -> FeatureSet(BarOwner.IOS, DuoRenderer.NONE, emptySet(), ALL_SHARED)
+        BarOwner.DUO -> {
+            val renderer = when {
+                adbOverride != null && adbOverride != DuoGuard.OFF ->
+                    if (adbOverride == DuoGuard.RIVE) DuoRenderer.RIVE else DuoRenderer.CANVAS
+                resolved.engineMode == DuoPrefs.ENGINE_CANVAS || !resolved.useRive ->
+                    DuoRenderer.CANVAS
+                else -> DuoRenderer.RIVE
+            }
+            FeatureSet(BarOwner.DUO, renderer, duoFeatures(resolved), ALL_SHARED)
+        }
+    }
+}
+
+/**
  * One flag per optional feature, using exactly the fields in [ModuleSettings].
  *
  * `RING` has no switch in [ModuleSettings]: the ring is the base drawing whenever Duo owns the bar, so

@@ -458,6 +458,8 @@ fun DuoSettingsScreen(
             }
         }
 
+        ModePendingNotice()
+
         if (showCustomization) {
             Text(
                 text = stringResource(

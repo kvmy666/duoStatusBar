@@ -88,6 +88,7 @@ fun DuoReportScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             DuoTopLeftMenu()
+            ModePendingNotice()
             Text(stringResource(R.string.report_title), style = MaterialTheme.typography.headlineSmall)
             Text(
                 stringResource(R.string.report_intro),

@@ -31,7 +31,12 @@ internal class HookReporter(
     /** R27: the hook-owned surface registry snapshot (`owner=hook`). */
     private val hookSurfaces: () -> List<SurfaceSnapshot> = { emptyList() },
     /** R27: the host-owned surface registry snapshot (`owner=host`). */
-    private val hostSurfaces: () -> List<SurfaceSnapshot> = { emptyList() }
+    private val hostSurfaces: () -> List<SurfaceSnapshot> = { emptyList() },
+    /**
+     * R36b-P1: the owner a live settings change asked for but this process keeps frozen until a
+     * SystemUI restart; null when the live request matches the frozen owner.
+     */
+    private val modePending: () -> String? = { null }
 ) {
 
     /** The debug diagnostic dump is written to the log once per process, not on every settings change. */
@@ -69,7 +74,8 @@ internal class HookReporter(
                 // Only a Rive-stage runtime may claim a bind failure; stage 0/1 is not attempting Rive.
                 riveBind = RiveBindReport.reasonForStage(stage),
                 attachPending = pending,
-                v3SharedShadeQs = compactSharedShadeFlag()
+                v3SharedShadeQs = compactSharedShadeFlag(),
+                modePending = modePending()
             )
             // L already prefixes process/pid; drop the status's own copy so the log line has one
             // identity while the app-facing status keeps it.
@@ -166,7 +172,12 @@ internal fun hookStatusText(
      * R31: the v3 shared shade/QS header flag. Null (v3 inactive) keeps the status byte-identical to
      * the old shape; a value appends `v3SharedShadeQs=<true|false>` before [BuildConfig.VERSION_CODE].
      */
-    v3SharedShadeQs: Boolean? = null
+    v3SharedShadeQs: Boolean? = null,
+    /**
+     * R36b-P1: the owner a live settings change asked for but this process keeps frozen. Null keeps
+     * the status byte-identical; a value appends `modePending=<off|duo|ios>` before the final hookCode.
+     */
+    modePending: String? = null
 ): String = buildString {
     append(hookStatusPrefix(owner))
     append("stage=").append(stage)
@@ -186,6 +197,8 @@ internal fun hookStatusText(
     if (riveBind != null) append(" · riveBind=").append(riveBind)
     // R31: only a live v3 runtime reports the shared-header flag; the app parser reads it here.
     if (v3SharedShadeQs != null) append(" · v3SharedShadeQs=").append(v3SharedShadeQs)
+    // R36b-P1: a live settings change that needs a SystemUI restart to change the owner.
+    if (modePending != null) append(" · modePending=").append(modePending)
     // R31: the hook's exact build, so the app can print `versions: app=… hook=… match=…`
     // without parsing the diagnostic dump.
     append(" · hookCode=").append(BuildConfig.VERSION_CODE)

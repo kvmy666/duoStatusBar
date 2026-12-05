@@ -87,6 +87,7 @@ fun DuoHomeScreen() {
         Spacer(Modifier.height(DuoSpace.xxl))
 
         DuoTopLeftMenu()
+        ModePendingNotice()
         Spacer(Modifier.height(DuoSpace.xs))
 
         Row(
