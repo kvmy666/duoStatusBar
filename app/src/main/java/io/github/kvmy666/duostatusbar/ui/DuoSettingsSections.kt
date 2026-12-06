@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -226,10 +227,14 @@ internal fun IosModeSection(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            OutlinedButton(
+            Button(
                 onClick = { onOpenPreview?.invoke() },
                 enabled = tuning && onOpenPreview != null,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DuoColors.Wine,
+                    contentColor = Color.White
+                )
             ) {
                 Text(stringResource(R.string.settings_ios_v3_open_preview))
             }
