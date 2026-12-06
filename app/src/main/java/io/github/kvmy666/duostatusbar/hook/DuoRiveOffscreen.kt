@@ -154,11 +154,15 @@ internal class DuoRiveBurst(private val quietMs: Long) {
  * is one frame per active row tint instead of one bitmap, and the engine setting replaces the spike's
  * developer switch. The C1 init route, burst timing, breaker ordering and teardown order are unchanged.
  *
- * The probes (all through [L]) are exactly four formats:
+ * The probes go through [DuoRiveProbe] -> [DuoProbe.riveOff], so they exist only while the probe is on
+ * and the process/pull budgets apply. The formats are:
  * - `DuoRiveOff init ms=<elapsed> ok=<true|false> reason=<none|token>`
- * - `DuoRiveOff frame ms=<ms> n=<frames> settle=<false|true>`
- * - `DuoRiveOff idle frames=<frames>`
- * - `DuoRiveOff fail reason=<token>` (once per process; `init ok=false` repeats per attempt)
+ * - `DuoRiveOff frame ms=<per-render cost> n=<frames> settle=<false|true>`
+ * - `DuoRiveOff idle frames=<frames>` (the 10 s window, plus one `frames=0` confirmation after a
+ *   burst has fully settled)
+ * - `DuoRiveOff fail reason=<token>` (once per process via [L]; a failure diagnostic, not a probe)
+ *
+ * `frame ms=` is the acquire+copy+publish cost of that image, not the gap between frames.
  */
 internal class DuoRiveOffscreen(
     private val context: Context,
@@ -172,6 +176,8 @@ internal class DuoRiveOffscreen(
     companion object {
         const val QUIET_MS = 750L
         const val IDLE_LOG_MS = 10_000L
+        /** Delay before the one-shot "still zero frames" confirmation after a fully settled burst. */
+        private const val IDLE_CONFIRM_MS = 1_000L
         private const val NO_FRAME_MS = 1_500L
 
         /**
@@ -246,10 +252,8 @@ internal class DuoRiveOffscreen(
     @Volatile
     private var activeTints: List<Int> = emptyList()
 
-    // Written on main (onState/settle) and read/written on the ImageReader thread (frame timing and
-    // the per-burst log gate); volatile keeps them coherent across the two without extra locking.
-    @Volatile
-    private var lastFrameAtMs = 0L
+    // Written on main (onState/settle) and read/written on the ImageReader thread (the per-render
+    // cost and the per-burst log gate); volatile keeps them coherent across the two.
     @Volatile
     private var lastFrameDurationMs = 0L
     @Volatile
@@ -322,15 +326,20 @@ internal class DuoRiveOffscreen(
             rd.setOnImageAvailableListener({ onImageAvailable() }, Handler(ht.looper))
             mainHandler.postDelayed(survivalRunnable, SURVIVAL_MS)
             mainHandler.postDelayed(idleTicker, IDLE_LOG_MS)
-            L.i(
-                "DuoRiveOff init ms=${SystemClock.elapsedRealtime() - startMs} " +
-                    "ok=true reason=none"
-            )
+            if (DuoProbe.enabled) {
+                DuoRiveProbe.emit(
+                    DuoRiveProbe.init(
+                        SystemClock.elapsedRealtime() - startMs,
+                        ok = true,
+                        reason = "none"
+                    )
+                )
+            }
             null
         } catch (t: Throwable) {
             // The process survived a caught failure, so this must not count toward the crash breaker.
             clearAttemptsAfterCaughtFailure()
-            val reason = token(t)
+            val reason = DuoRiveProbe.token(t)
             initFailed(reason, startMs)
             releaseInternal()
             reason
@@ -404,17 +413,18 @@ internal class DuoRiveOffscreen(
             // preserved: only `fgColor` changes.
             bind.apply(v.copy(fgColor = tint))
         } catch (t: Throwable) {
-            fail(token(t))
-            onDead(token(t))
+            val reason = DuoRiveProbe.token(t)
+            fail(reason)
+            onDead(reason)
             return
         }
         val now = SystemClock.uptimeMillis()
         burst.onChange(now)
         // The window is bounded by the last *real change*, never by frames: an idle state machine loops
         // and would otherwise keep re-arming settle forever (C8).
-        lastFrameAtMs = now
         lastFrameDurationMs = 0L
         loggedThisBurst = false
+        mainHandler.removeCallbacks(idleZeroRunnable)
         mainHandler.removeCallbacks(settleRunnable)
         mainHandler.postDelayed(settleRunnable, QUIET_MS)
         mainHandler.removeCallbacks(noFrameRunnable)
@@ -423,8 +433,9 @@ internal class DuoRiveOffscreen(
             try {
                 renderer?.start()
             } catch (t: Throwable) {
-                fail(token(t))
-                onDead(token(t))
+                val reason = DuoRiveProbe.token(t)
+                fail(reason)
+                onDead(reason)
             }
         }
     }
@@ -451,6 +462,7 @@ internal class DuoRiveOffscreen(
         mainHandler.removeCallbacks(noFrameRunnable)
         mainHandler.removeCallbacks(survivalRunnable)
         mainHandler.removeCallbacks(idleTicker)
+        mainHandler.removeCallbacks(idleZeroRunnable)
 
         // Detach and null the reader first, then drop the binding before stop()/delete().
         val rd = reader
@@ -524,7 +536,10 @@ internal class DuoRiveOffscreen(
     private val settleRunnable: Runnable = Runnable {
         if (released || !burst.active) return@Runnable
         if (burst.frames == 0) return@Runnable
-        L.i("DuoRiveOff frame ms=$lastFrameDurationMs n=${burst.frames} settle=true")
+        val frames = burst.frames
+        if (DuoProbe.enabled) {
+            DuoRiveProbe.emit(DuoRiveProbe.frame(lastFrameDurationMs, frames, settle = true))
+        }
         burst.stop()
         mainHandler.removeCallbacks(noFrameRunnable)
         finishOrNextTint()
@@ -541,7 +556,10 @@ internal class DuoRiveOffscreen(
             onDead("no_frame")
             return@Runnable
         }
-        L.i("DuoRiveOff frame ms=$lastFrameDurationMs n=${burst.frames} settle=true")
+        val frames = burst.frames
+        if (DuoProbe.enabled) {
+            DuoRiveProbe.emit(DuoRiveProbe.frame(lastFrameDurationMs, frames, settle = true))
+        }
         burst.stop()
         mainHandler.removeCallbacks(settleRunnable)
         finishOrNextTint()
@@ -560,6 +578,10 @@ internal class DuoRiveOffscreen(
                 renderer?.stop()
             } catch (_: Throwable) {
             }
+            // One delayed confirmation that the scene is genuinely idle (frames=0 after settle).
+            framesInWindow.set(0)
+            mainHandler.removeCallbacks(idleZeroRunnable)
+            mainHandler.postDelayed(idleZeroRunnable, IDLE_CONFIRM_MS)
             return
         }
         startNextBurst()
@@ -578,8 +600,19 @@ internal class DuoRiveOffscreen(
         override fun run() {
             if (released) return
             val frames = framesInWindow.getAndSet(0)
-            L.i("DuoRiveOff idle frames=$frames")
+            if (DuoProbe.enabled) DuoRiveProbe.emit(DuoRiveProbe.idle(frames))
             mainHandler.postDelayed(this, IDLE_LOG_MS)
+        }
+    }
+
+    /**
+     * One-shot confirmation after a fully settled burst: if nothing was drawn in the meantime, emit
+     * the idle-zero line. A new burst or a release cancels it.
+     */
+    private val idleZeroRunnable = Runnable {
+        if (released || burst.active || pendingTints.isNotEmpty()) return@Runnable
+        if (framesInWindow.getAndSet(0) == 0) {
+            if (DuoProbe.enabled) DuoRiveProbe.emit(DuoRiveProbe.idle(0))
         }
     }
 
@@ -593,6 +626,8 @@ internal class DuoRiveOffscreen(
     private fun onImageAvailable() {
         val rd = reader ?: return
         if (released) return
+        // Per-render cost starts here: acquire + hardware copy + publish for this one image.
+        val costStartNs = SystemClock.elapsedRealtimeNanos()
         var image: android.media.Image? = null
         var publishTint = 0
         var publishCopy: Bitmap? = null
@@ -612,6 +647,8 @@ internal class DuoRiveOffscreen(
                     if (bindState.serial == bind.serial) bindState = bindState.copy(drop = false)
                     if (burst.onFrame() == 0) return
                     framesInWindow.incrementAndGet()
+                    lastFrameDurationMs =
+                        (SystemClock.elapsedRealtimeNanos() - costStartNs) / 1_000_000L
                     return
                 }
                 val buffer = image?.hardwareBuffer ?: return
@@ -628,18 +665,21 @@ internal class DuoRiveOffscreen(
                 publishTint = bind.tint
                 publishCopy = copy
                 frameNumber = n
+                // The cost of this image's acquire+copy+publish, not the inter-frame gap.
+                lastFrameDurationMs =
+                    (SystemClock.elapsedRealtimeNanos() - costStartNs) / 1_000_000L
             }
             val copy = publishCopy ?: return
             // No view-model access below; the callback only posts a repaint.
             if (released) return
             val now = SystemClock.uptimeMillis()
-            lastFrameDurationMs = if (lastFrameAtMs > 0L) now - lastFrameAtMs else 0L
-            lastFrameAtMs = now
             val firstOfBurst = !loggedThisBurst
-            if (firstOfBurst || now - lastFrameLogAtMs >= FRAME_LOG_MIN_MS) {
+            if (DuoProbe.enabled && (firstOfBurst || now - lastFrameLogAtMs >= FRAME_LOG_MIN_MS)) {
                 loggedThisBurst = true
                 lastFrameLogAtMs = now
-                L.i("DuoRiveOff frame ms=$lastFrameDurationMs n=$frameNumber settle=false")
+                DuoRiveProbe.emit(
+                    DuoRiveProbe.frame(lastFrameDurationMs, frameNumber, settle = false)
+                )
             }
             onFrame(publishTint, copy)
             // Frames never schedule timers: the burst is bounded by the last real change, so a looping
@@ -647,8 +687,9 @@ internal class DuoRiveOffscreen(
         } catch (t: Throwable) {
             // An intentional close during release raises IllegalStateException; that is not a failure.
             if (!released) {
-                fail(token(t))
-                onDead(token(t))
+                val reason = DuoRiveProbe.token(t)
+                fail(reason)
+                onDead(reason)
             }
         } finally {
             try {
@@ -667,7 +708,7 @@ internal class DuoRiveOffscreen(
             renderedTints.clear()
         }
         if (failLogged.compareAndSet(false, true)) {
-            L.w("DuoRiveOff fail reason=${token(reason)}")
+            L.w("DuoRiveOff fail reason=${DuoRiveProbe.token(reason)}")
         }
     }
 
@@ -677,7 +718,7 @@ internal class DuoRiveOffscreen(
      */
     private fun initFailed(reason: String, startMs: Long): String {
         fail(reason)
-        val tk = token(reason)
+        val tk = DuoRiveProbe.token(reason)
         L.w(
             "DuoRiveOff init ms=${SystemClock.elapsedRealtime() - startMs} " +
                 "ok=false reason=$tk"
@@ -727,16 +768,5 @@ internal class DuoRiveOffscreen(
                 }
             }
         }
-    }
-
-    // ------------------------------------------------------------------------------- tokens
-
-    private fun token(t: Throwable): String =
-        token(t.javaClass.simpleName + "_" + t.message.orEmpty())
-
-    /** One line token: whitespace collapsed, bounded under 40 characters. */
-    private fun token(text: String): String {
-        val flat = text.replace(Regex("\\s+"), "_").trim('_')
-        return if (flat.isEmpty()) "none" else flat.take(39)
     }
 }
