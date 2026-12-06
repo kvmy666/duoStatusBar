@@ -47,9 +47,31 @@ internal fun ensureInjectedViewId(view: View, parent: ViewGroup?) {
     }
 }
 
+/** The module's own package: it owns `R.styleable.RiveAnimationView_*` and the `res/raw` drawings. */
+internal const val MODULE_PACKAGE = "io.github.kvmy666.duostatusbar"
+
 /** The raw drawing for [designStyle]; an unknown value keeps the classic drawing. Pure and testable. */
 internal fun rawResourceFor(designStyle: String?): Int =
     if (DuoPrefs.normalizeDesignStyle(designStyle) == DuoPrefs.DESIGN_OLD) R.raw.duo_old else R.raw.duo
+
+/**
+ * Reads the selected drawing from the module APK through the module's own resource table.
+ *
+ * R8/resource shrinking renames `res/raw/duo.riv` to a short name (`res/zy.riv` on 1.0.1), so reading
+ * by path silently fails and the element quietly falls back to Canvas. `openRawResource` resolves the
+ * id, not the name, so the rename cannot break it (M8/M16). Shared by the SystemUI view and the
+ * offscreen renderer, so both load the same bytes the same way; returns null on any failure.
+ */
+internal fun moduleRiveBytes(context: Context, designStyle: String): ByteArray? {
+    val resource = rawResourceFor(designStyle)
+    return try {
+        val moduleContext = context.createPackageContext(MODULE_PACKAGE, 0)
+        moduleContext.resources.openRawResource(resource).use { it.readBytes() }
+    } catch (t: Throwable) {
+        L.e("Rive asset $designStyle unreadable: ${t.javaClass.simpleName}: ${t.message}")
+        null
+    }
+}
 
 /**
  * The module's `createPackageContext` result, with a non-null application context.
@@ -526,19 +548,13 @@ internal class DuoRiveView(
             assetLogged = true
             L.i("Rive asset: $designStyle (res 0x${resource.toString(16)})")
         }
-        return try {
-            val moduleContext = context.createPackageContext(MODULE_PACKAGE, 0)
-            moduleContext.resources.openRawResource(resource).use { it.readBytes() }
-        } catch (t: Throwable) {
-            L.e("Rive asset $designStyle unreadable: ${t.javaClass.simpleName}: ${t.message}")
-            noteFailure("asset", "$designStyle: ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
-            null
-        }
+        val bytes = moduleRiveBytes(context, designStyle)
+        if (bytes == null) noteFailure("asset", "$designStyle: unreadable")
+        return bytes
     }
 
     companion object {
         private const val TAG = "DuoSB"
-        private const val MODULE_PACKAGE = "io.github.kvmy666.duostatusbar"
         private const val ARTBOARD = "Duo"
         private const val STATE_MACHINE = "Duo"
 
@@ -591,10 +607,16 @@ internal class DuoRiveView(
  * `IllegalStateException: Surface has already been released`, and the native code does not clear
  * the exception, so ART aborts SystemUI.
  *
- * [Renderer.stop] only queues the halt. Deleting a throwaway Canvas renderer waits on that same
- * worker until every job queued ahead of it — including an in-flight frame — has finished. The
- * real renderer stays alive; [isAttached][Renderer.isAttached] is cleared so a status tick cannot
+ * [Renderer.stop] only queues the halt. On 10.2.0, deleting a throwaway Canvas renderer waited on
+ * that same worker until every job queued ahead of it — including an in-flight frame — had finished.
+ * The real renderer stays alive; [isAttached][Renderer.isAttached] is cleared so a status tick cannot
  * start another frame until the next surface is installed.
+ *
+ * UNVERIFIED ON 11.17.1: `Renderer.delete()` is now a two-phase asynchronous disposal — `cppDelete`
+ * schedules the C++ teardown on the render thread and Kotlin nullifies the pointer immediately
+ * (`Renderer.kt` in 11.17.1). The "delete waits for the Canvas worker" guarantee is not documented
+ * in 11, so this gate is retained as-is (behaviour-frozen for this upgrade) rather than assumed
+ * equivalent. The S1 offscreen-renderer path does not depend on it.
  */
 private class GuardedRiveView(builder: RiveAnimationView.Builder) : RiveAnimationView(builder) {
 
@@ -632,9 +654,11 @@ private class GuardedRiveView(builder: RiveAnimationView.Builder) : RiveAnimatio
 /**
  * Exists only so its [delete][Renderer.delete] can wait on the shared Canvas worker.
  *
- * Every Canvas [Renderer] in this process draws on one worker. [Renderer.delete] posts a job and
- * blocks until that job, and everything queued before it, has finished. This renderer is never
- * given a surface and never touches the file controller, so deleting it does not dispose the
+ * Every Canvas [Renderer] in this process draws on one worker. On 10.2.0 [Renderer.delete] posted a
+ * job and blocked until that job, and everything queued before it, had finished. 11.17.1 makes
+ * `delete()` asynchronous (two-phase), so the blocking-drain guarantee is unverified there; the code
+ * is kept unchanged for this upgrade and the S1 offscreen path does not use it. This renderer is
+ * never given a surface and never touches the file controller, so deleting it does not dispose the
  * animation that is on screen.
  */
 private class CanvasWorkerGate : Renderer(RendererType.Canvas, false) {

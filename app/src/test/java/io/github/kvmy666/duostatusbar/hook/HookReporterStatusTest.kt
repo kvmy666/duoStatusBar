@@ -318,13 +318,24 @@ class HookReporterStatusTest {
     // F4: only the Duo owner reports the reason, and only for a Canvas renderer.
     @Test
     fun `the status report adds the reason only for a Duo Canvas drawing`() {
-        fun reasonFor(owner: BarOwner, renderer: String): String? =
-            if (owner == BarOwner.DUO && renderer == "Canvas") DuoRenderTruth.NO_RIVE else null
+        assertEquals(DuoRenderTruth.NO_RIVE, rendererReasonFor(BarOwner.DUO, "Canvas"))
+        assertNull(rendererReasonFor(BarOwner.DUO, "Rive"))
+        assertNull(rendererReasonFor(BarOwner.DUO, "none"))
+        assertNull(rendererReasonFor(BarOwner.IOS, "Canvas"))
+        assertNull(rendererReasonFor(BarOwner.NONE, "Canvas"))
+    }
 
-        assertEquals(DuoRenderTruth.NO_RIVE, reasonFor(BarOwner.DUO, "Canvas"))
-        assertNull(reasonFor(BarOwner.DUO, "Rive"))
-        assertNull(reasonFor(BarOwner.DUO, "none"))
-        assertNull(reasonFor(BarOwner.IOS, "Canvas"))
-        assertNull(reasonFor(BarOwner.NONE, "Canvas"))
+    // F4: the runtime's real reason wins; the phase fallback is only used when it has none.
+    @Test
+    fun `a real renderer reason wins over the phase fallback`() {
+        assertEquals("init_failed", rendererReasonFor(BarOwner.DUO, "Canvas", "init_failed"))
+        assertEquals("engine_canvas", rendererReasonFor(BarOwner.DUO, "Canvas", "engine_canvas"))
+        assertEquals(
+            "a blank real reason falls back to the phase reason",
+            DuoRenderTruth.NO_RIVE,
+            rendererReasonFor(BarOwner.DUO, "Canvas", "  ")
+        )
+        assertNull(rendererReasonFor(BarOwner.DUO, "Rive", "init_failed"))
+        assertNull(rendererReasonFor(BarOwner.IOS, "Canvas", "init_failed"))
     }
 }

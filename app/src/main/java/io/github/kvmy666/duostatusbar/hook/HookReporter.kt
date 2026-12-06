@@ -64,6 +64,7 @@ internal class HookReporter(
         L.guard("DuoHook status report") {
             val element = duo()
             val renderer = element?.rendererName ?: "none"
+            val rendererReason = rendererReasonFor(owner, renderer, element?.rendererReason)
             val pending = element == null && attachPending()
             val status = hookStatusText(
                 owner = owner.tag,
@@ -77,13 +78,10 @@ internal class HookReporter(
                 attachPending = pending,
                 v3SharedShadeQs = compactSharedShadeFlag(),
                 modePending = modePending(),
-                // F4: the only reason a Duo-owned bar draws Canvas on this runtime. The app shows it
-                // instead of the stored engine setting, so it never claims Rive while Canvas draws.
-                rendererReason = if (owner == BarOwner.DUO && renderer == "Canvas") {
-                    DuoRenderTruth.NO_RIVE
-                } else {
-                    null
-                }
+                // F4: a Duo-owned Canvas bar reports why it is Canvas. The runtime's real reason wins
+                // when it has one; the fixed phase reason is only the fallback, so the app never shows
+                // a stored engine setting while Canvas draws.
+                rendererReason = rendererReason
             )
             // L already prefixes process/pid; drop the status's own copy so the log line has one
             // identity while the app-facing status keeps it.
@@ -153,13 +151,30 @@ internal fun buildDiagnosticDump(
     traceSection(traceFrames)
 
 /**
- * F4: the reason a Duo-owned bar draws Canvas in this phase, the same reason the runtime logs
- * (`duo renderer=canvas reason=p2_no_rive`). It lives here because the status line is what the app
- * parses, and the app must show this reason instead of the stored engine setting.
+ * F4: the fixed phase fallback for a Duo-owned Canvas bar whose element reports no reason of its own.
+ * The runtime now reports its real token (`engine_canvas`, `init_failed`, ...); this constant keeps the
+ * pre-Rive status shape for a caller/element that cannot supply one.
  */
 internal object DuoRenderTruth {
     const val NO_RIVE = "p2_no_rive"
 }
+
+/**
+ * F4: the reason appended to a status line. Only a Duo-owned Canvas bar has one: the element's real
+ * reason (`engine_canvas`, `split_indicators`, `init_failed`, ...) when it reports one, otherwise the
+ * fixed phase fallback [DuoRenderTruth.NO_RIVE]. A Rive bar, an iOS bar and an absent element are not
+ * Canvas fallbacks, so they stay null and the status keeps its frozen shape.
+ */
+internal fun rendererReasonFor(
+    owner: BarOwner,
+    renderer: String,
+    reportedReason: String? = null
+): String? =
+    if (owner == BarOwner.DUO && renderer == "Canvas") {
+        reportedReason?.takeIf { it.isNotBlank() } ?: DuoRenderTruth.NO_RIVE
+    } else {
+        null
+    }
 
 /**
  * The identity every app-facing status starts with. One shape for the status text and for the other

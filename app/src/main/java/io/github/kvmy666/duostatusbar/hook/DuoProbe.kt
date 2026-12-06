@@ -158,6 +158,14 @@ internal object DuoProbe {
         L.i("DuoProbe " + msg)
     }
 
+    /**
+     * The offscreen Rive renderer's own probe line. Goes through [emit], so the switch, the per-pull /
+     * per-process budgets and the `DuoProbe ` prefix all apply; silent while the probe is off.
+     */
+    fun riveOff(message: String) {
+        emit(message)
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Pull lifecycle (U1/U2 frame sampling, isolation)
     // ---------------------------------------------------------------------------------------------

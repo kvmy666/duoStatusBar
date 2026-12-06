@@ -27,8 +27,15 @@ internal interface DuoElement {
      */
     var part: DuoPart
 
-    /** A short name for diagnostics: `"Rive"` or `"Canvas"`. */
+    /** A short name for diagnostics: `"Rive"`, `"Canvas"` or (when nothing adopted) `"none"`. */
     val rendererName: String
+
+    /**
+     * Why [rendererName] is Canvas, when the renderer itself knows: the runtime's real reason token
+     * (`engine_canvas`, `split_indicators`, `init_failed`, ...). Null when no reason is available or
+     * the renderer is not Canvas; the reporter then falls back to its own phase reason.
+     */
+    val rendererReason: String? get() = null
 
     /** True once something is actually being drawn. */
     val isReady: Boolean

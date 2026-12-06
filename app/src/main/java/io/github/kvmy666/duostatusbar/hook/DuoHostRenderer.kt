@@ -69,6 +69,10 @@ internal class DuoHostRenderer(
     /** The row colour currently used for drawing; diagnostics/tests read it. */
     val tint: Int get() = cachedTint
 
+    /** The lock/burn-in drawing translation, so the Rive layer paints the frame at the same seat. */
+    internal val drawDx: Float get() = dx
+    internal val drawDy: Float get() = dy
+
     /** The visual this renderer would draw; diagnostics/tests read it. */
     internal val visualForTest: DuoVisual get() = cachedVisual
 
@@ -80,6 +84,17 @@ internal class DuoHostRenderer(
 
     /** True when this row is the keyguard-skip host (keyguard). */
     internal val skipsForKeyguardForTest: Boolean get() = skipWhileKeyguardHidden
+
+    /** True while this row draws the split ring + indicators; a Rive frame is a single group. */
+    internal val splitForDraw: Boolean get() = split
+
+    /**
+     * The one host-state skip predicate: the home row stops while the panel is out (D1-A) and the
+     * keyguard row stops while the lock screen is not showing (F6). The Rive frame path reads this too,
+     * so both painters obey the same state.
+     */
+    internal fun skipsDrawForHostState(): Boolean =
+        (panelOpen && skipWhilePanelOpen) || (keyguardHidden && skipWhileKeyguardHidden)
 
     /** Installs the per-row drawing geometry; called on adopt/settings/lock/burn-in changes only. */
     fun configure(dx: Float, dy: Float, split: Boolean, indicatorShift: Float) {
@@ -119,8 +134,7 @@ internal class DuoHostRenderer(
     }
 
     override fun draw(canvas: Canvas, width: Int, height: Int) {
-        if (panelOpen && skipWhilePanelOpen) return
-        if (keyguardHidden && skipWhileKeyguardHidden) return
+        if (skipsDrawForHostState()) return
         val painter = ring
         val visual = cachedVisual
         val color = cachedTint
