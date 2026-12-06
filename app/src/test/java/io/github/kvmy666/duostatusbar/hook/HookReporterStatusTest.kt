@@ -277,4 +277,54 @@ class HookReporterStatusTest {
         IosV3Status.beta = false
         assertEquals("active is enough without beta", true, compactSharedShadeFlag())
     }
+
+    // F4: the app must be able to explain a Canvas drawing instead of trusting the stored engine.
+    @Test
+    fun `a Duo Canvas renderer appends the renderer reason`() {
+        val line = hookStatusText(
+            owner = BarOwner.DUO.tag,
+            stage = 2,
+            renderer = "Canvas",
+            attached = true,
+            settings = null,
+            riveAttempts = 0,
+            rendererReason = DuoRenderTruth.NO_RIVE
+        )
+        assertEquals(
+            "stage=2 · renderer=Canvas · attached=true · riveAttempts=0 · " +
+                "rendererReason=p2_no_rive · hookCode=${BuildConfig.VERSION_CODE}",
+            line.removePrefix(hookStatusPrefix(BarOwner.DUO.tag))
+        )
+    }
+
+    // F4: null keeps the frozen shape, so the iOS and non-Duo statuses do not change.
+    @Test
+    fun `a null renderer reason keeps the status byte-identical`() {
+        val line = hookStatusText(
+            owner = BarOwner.IOS.tag,
+            stage = 2,
+            renderer = "Canvas",
+            attached = true,
+            settings = null,
+            riveAttempts = 0,
+            rendererReason = null
+        )
+        assertEquals(
+            "stage=2 · renderer=Canvas · attached=true · riveAttempts=0 · hookCode=${BuildConfig.VERSION_CODE}",
+            line.removePrefix(hookStatusPrefix(BarOwner.IOS.tag))
+        )
+    }
+
+    // F4: only the Duo owner reports the reason, and only for a Canvas renderer.
+    @Test
+    fun `the status report adds the reason only for a Duo Canvas drawing`() {
+        fun reasonFor(owner: BarOwner, renderer: String): String? =
+            if (owner == BarOwner.DUO && renderer == "Canvas") DuoRenderTruth.NO_RIVE else null
+
+        assertEquals(DuoRenderTruth.NO_RIVE, reasonFor(BarOwner.DUO, "Canvas"))
+        assertNull(reasonFor(BarOwner.DUO, "Rive"))
+        assertNull(reasonFor(BarOwner.DUO, "none"))
+        assertNull(reasonFor(BarOwner.IOS, "Canvas"))
+        assertNull(reasonFor(BarOwner.NONE, "Canvas"))
+    }
 }

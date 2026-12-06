@@ -63,11 +63,12 @@ internal class HookReporter(
     ) {
         L.guard("DuoHook status report") {
             val element = duo()
+            val renderer = element?.rendererName ?: "none"
             val pending = element == null && attachPending()
             val status = hookStatusText(
                 owner = owner.tag,
                 stage = stage,
-                renderer = element?.rendererName ?: "none",
+                renderer = renderer,
                 attached = element != null,
                 settings = settings,
                 riveAttempts = DuoGuard(ctx).attempts(),
@@ -75,7 +76,14 @@ internal class HookReporter(
                 riveBind = RiveBindReport.reasonForStage(stage),
                 attachPending = pending,
                 v3SharedShadeQs = compactSharedShadeFlag(),
-                modePending = modePending()
+                modePending = modePending(),
+                // F4: the only reason a Duo-owned bar draws Canvas on this runtime. The app shows it
+                // instead of the stored engine setting, so it never claims Rive while Canvas draws.
+                rendererReason = if (owner == BarOwner.DUO && renderer == "Canvas") {
+                    DuoRenderTruth.NO_RIVE
+                } else {
+                    null
+                }
             )
             // L already prefixes process/pid; drop the status's own copy so the log line has one
             // identity while the app-facing status keeps it.
@@ -145,6 +153,15 @@ internal fun buildDiagnosticDump(
     traceSection(traceFrames)
 
 /**
+ * F4: the reason a Duo-owned bar draws Canvas in this phase, the same reason the runtime logs
+ * (`duo renderer=canvas reason=p2_no_rive`). It lives here because the status line is what the app
+ * parses, and the app must show this reason instead of the stored engine setting.
+ */
+internal object DuoRenderTruth {
+    const val NO_RIVE = "p2_no_rive"
+}
+
+/**
  * The identity every app-facing status starts with. One shape for the status text and for the other
  * status writes (load heartbeat, attach failure), so no report can claim a state without saying which
  * process and owner produced it.
@@ -177,7 +194,12 @@ internal fun hookStatusText(
      * R36b-P1: the owner a live settings change asked for but this process keeps frozen. Null keeps
      * the status byte-identical; a value appends `modePending=<off|duo|ios>` before the final hookCode.
      */
-    modePending: String? = null
+    modePending: String? = null,
+    /**
+     * F4: why the bar's renderer is Canvas. Null keeps the status byte-identical; a value appends
+     * `rendererReason=<reason>` after `riveBind` so the app can explain a Canvas drawing.
+     */
+    rendererReason: String? = null
 ): String = buildString {
     append(hookStatusPrefix(owner))
     append("stage=").append(stage)
@@ -195,6 +217,8 @@ internal fun hookStatusText(
     }
     append(" · riveAttempts=").append(riveAttempts)
     if (riveBind != null) append(" · riveBind=").append(riveBind)
+    // F4: the renderer's reason, only when the module has one; never invented.
+    if (rendererReason != null) append(" · rendererReason=").append(rendererReason)
     // R31: only a live v3 runtime reports the shared-header flag; the app parser reads it here.
     if (v3SharedShadeQs != null) append(" · v3SharedShadeQs=").append(v3SharedShadeQs)
     // R36b-P1: a live settings change that needs a SystemUI restart to change the owner.

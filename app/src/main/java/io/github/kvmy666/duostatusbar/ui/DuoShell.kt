@@ -84,9 +84,11 @@ import io.github.kvmy666.duostatusbar.settings.DuoActions
 import io.github.kvmy666.duostatusbar.settings.DuoOrientation
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
+import io.github.kvmy666.duostatusbar.settings.EngineTruth
 import io.github.kvmy666.duostatusbar.settings.IosCapability
 import io.github.kvmy666.duostatusbar.settings.SettingsBridge
 import io.github.kvmy666.duostatusbar.settings.StockIconHider
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -528,6 +530,111 @@ internal fun customCardEnabled(
     else -> duoControlsEnabled(settings, iosAvailable)
 }
 
+/** F4: how often the drawing card re-reads the module status while it is on screen. */
+private const val ENGINE_STATUS_POLL_MS = 1500L
+
+/** F4: how long the "no restart needed" confirmation stays visible after a selection. */
+private const val ENGINE_APPLIED_MS = 4000L
+
+/**
+ * F4: the drawing card. It keeps the previous visuals, but the current-value line reports what the
+ * module is *really* drawing, read from its status, instead of the stored setting alone.
+ *
+ * The status is re-read every [ENGINE_STATUS_POLL_MS] while the card is composed (never in the
+ * background), the same way the pending-mode notice polls. The renderer reason comes from the status
+ * (`rendererReason`, then `riveBind`); it is never invented. Selecting any option shows a short
+ * "Applied. No restart needed." line, because an engine change is live.
+ *
+ * [statusReader] and [appliedVisibleMs] are test seams; production uses [DuoPrefs.status] and 4 s.
+ */
+@Composable
+internal fun EngineCard(
+    settings: DuoSettings,
+    enabled: Boolean,
+    fallback: String,
+    onEngineSelected: (String) -> Unit,
+    statusReader: (() -> String)? = null,
+    appliedVisibleMs: Long = ENGINE_APPLIED_MS
+) {
+    val context = LocalContext.current
+    var status by remember {
+        mutableStateOf(
+            runCatching { statusReader?.invoke() ?: DuoPrefs.status(context) }.getOrDefault("")
+        )
+    }
+    var applied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(statusReader) {
+        if (statusReader != null) {
+            status = runCatching { statusReader() }.getOrDefault("")
+            return@LaunchedEffect
+        }
+        while (true) {
+            status = runCatching { DuoPrefs.status(context) }.getOrDefault("")
+            delay(ENGINE_STATUS_POLL_MS)
+        }
+    }
+    LaunchedEffect(applied) {
+        if (!applied) return@LaunchedEffect
+        delay(appliedVisibleMs)
+        applied = false
+    }
+
+    val truth = remember(status, settings.engineMode) {
+        EngineTruth.parse(settings.engineMode, status)
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f),
+        shape = RoundedCornerShape(DuoRadius.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f)
+        )
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(text = stringResource(R.string.engine_title), style = MaterialTheme.typography.headlineSmall)
+            Text(
+                text = truth.display(
+                    usingFormat = stringResource(R.string.engine_current),
+                    riveLabel = stringResource(R.string.engine_rive),
+                    canvasLabel = stringResource(R.string.engine_canvas),
+                    autoLabel = stringResource(R.string.engine_auto),
+                    canvasFormat = stringResource(R.string.engine_truth_canvas),
+                    canvasNoReason = stringResource(R.string.engine_truth_canvas_no_reason),
+                    waiting = stringResource(R.string.engine_truth_waiting)
+                )
+            )
+            Text(text = stringResource(R.string.engine_mode_detail), style = MaterialTheme.typography.bodySmall)
+            OptionPicker(
+                label = stringResource(R.string.engine_mode),
+                options = listOf(
+                    DuoPrefs.ENGINE_AUTO to stringResource(R.string.engine_auto),
+                    DuoPrefs.ENGINE_RIVE to stringResource(R.string.engine_rive),
+                    DuoPrefs.ENGINE_CANVAS to stringResource(R.string.engine_canvas)
+                ),
+                selectedKey = settings.engineMode,
+                enabled = enabled
+            ) { key ->
+                onEngineSelected(key)
+                applied = true
+            }
+            if (applied) {
+                Text(
+                    text = stringResource(R.string.engine_applied),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Text(text = stringResource(R.string.engine_auto_note), style = MaterialTheme.typography.bodySmall)
+            if (fallback.isNotEmpty()) {
+                Text(text = stringResource(R.string.engine_fallback, fallback))
+            }
+        }
+    }
+}
+
 @Composable
 fun CustomizationPage() {
     val context = LocalContext.current
@@ -606,46 +713,14 @@ fun CustomizationPage() {
                 )
 
                 // Engine selector card.
-                CustomCard.ENGINE -> Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .alpha(if (customCardEnabled(CustomCard.ENGINE, settings, iosAvailable)) 1f else 0.45f),
-                    shape = RoundedCornerShape(DuoRadius.surface),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f)
-                    )
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(text = stringResource(R.string.engine_title), style = MaterialTheme.typography.headlineSmall)
-                        Text(
-                            text = stringResource(
-                                R.string.engine_current,
-                                when (settings.engineMode) {
-                                    DuoPrefs.ENGINE_RIVE -> stringResource(R.string.engine_rive)
-                                    DuoPrefs.ENGINE_CANVAS -> stringResource(R.string.engine_canvas)
-                                    else -> stringResource(R.string.engine_auto)
-                                }
-                            )
-                        )
-                        Text(text = stringResource(R.string.engine_mode_detail), style = MaterialTheme.typography.bodySmall)
-                        OptionPicker(
-                            label = stringResource(R.string.engine_mode),
-                            options = listOf(
-                                DuoPrefs.ENGINE_AUTO to stringResource(R.string.engine_auto),
-                                DuoPrefs.ENGINE_RIVE to stringResource(R.string.engine_rive),
-                                DuoPrefs.ENGINE_CANVAS to stringResource(R.string.engine_canvas)
-                            ),
-                            selectedKey = settings.engineMode,
-                            enabled = customCardEnabled(CustomCard.ENGINE, settings, iosAvailable)
-                        ) { key ->
-                            persist(settings.copy(engineMode = key, useRive = key != DuoPrefs.ENGINE_CANVAS))
-                        }
-                        Text(text = stringResource(R.string.engine_auto_note), style = MaterialTheme.typography.bodySmall)
-                        if (fallback.isNotEmpty()) {
-                            Text(text = stringResource(R.string.engine_fallback, fallback))
-                        }
+                CustomCard.ENGINE -> EngineCard(
+                    settings = settings,
+                    enabled = customCardEnabled(CustomCard.ENGINE, settings, iosAvailable),
+                    fallback = fallback,
+                    onEngineSelected = { key ->
+                        persist(settings.copy(engineMode = key, useRive = key != DuoPrefs.ENGINE_CANVAS))
                     }
-                }
+                )
 
                 CustomCard.CUSTOMIZE -> DuoCard(greyed = !customCardEnabled(card, settings, iosAvailable)) {
                     CustomizeSection(

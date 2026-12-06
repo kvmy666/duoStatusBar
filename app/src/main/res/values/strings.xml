@@ -295,6 +295,10 @@
     <string name="engine_auto">Automatic</string>
     <string name="engine_rive">Animated</string>
     <string name="engine_canvas">Compatible</string>
+    <string name="engine_truth_canvas">Animated is drawing with Canvas: %1$s</string>
+    <string name="engine_truth_canvas_no_reason">Animated is drawing with Canvas.</string>
+    <string name="engine_truth_waiting">Animated is waiting for the module</string>
+    <string name="engine_applied">Applied. No restart needed.</string>
 
 
     <!-- Report screen -->
