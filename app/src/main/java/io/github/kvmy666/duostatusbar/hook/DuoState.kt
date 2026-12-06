@@ -226,14 +226,6 @@ internal class DuoState(
         publish()
     }
 
-    /** Airplane also changes the generation, so it re-reads the cellular snapshot once. */
-    internal fun applyAirplane(on: Boolean) {
-        if (airplane == on) return
-        airplane = on
-        readSignals()
-        publish()
-    }
-
     /** Re-read Wi-Fi, cellular and the generation from the injected [Sources], then emit once. Main thread. */
     internal fun refresh() {
         readSignals()

@@ -119,9 +119,6 @@ internal fun interface SettingsReader {
  */
 internal class DuoGuard(private val context: Context) {
 
-    /** The exact command that turns the full element on; logged so nobody has to guess. */
-    val enableHint: String = "adb shell settings put global $KEY_STAGE $RIVE"
-
     /**
      * The stage that is actually in force, resolved in this order:
      *

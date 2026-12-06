@@ -178,7 +178,6 @@ internal class DuoRuntime(
     private var panelOpen = false
 
     private var monitor: DuoMonitorControl? = null
-    private var monitorStarted = false
 
     private var removal: (() -> Unit)? = null
     private var clipHookRemoval: (() -> Unit)? = null
@@ -257,7 +256,6 @@ internal class DuoRuntime(
         panelOpen = false
         monitor?.stop()
         monitor = null
-        monitorStarted = false
 
         val hostsAtStop = rows.size
         val gateBefore = gate.count()
@@ -573,7 +571,6 @@ internal class DuoRuntime(
         val home = homeRow ?: return
         val created = monitorFactory(context, this)
         monitor = created
-        monitorStarted = true
         runCatching { created.start(featuresProvider()) }
             .onFailure { L.w("duo monitor: ${it.javaClass.simpleName}: ${it.message}") }
     }
@@ -649,11 +646,6 @@ internal class DuoRuntime(
         for (row in rows) {
             if (row.surface == "keyguard") row.renderer.keyguardHidden = hidden
         }
-    }
-
-    fun onTintChanged() {
-        for (row in rows) updateTint(row, BarTint.fgColor(context, row.host))
-        riveSink?.onState(baseVisual, currentTints())
     }
 
     // ------------------------------------------------------------------------------- rive
@@ -1230,18 +1222,6 @@ internal class DuoRuntime(
      */
     internal fun duoPlacementForTest(): HostPlacement = duoPlacement()
 
-    /** Recomputes the lock drawing offset synchronously after a manual test layout. */
-    internal fun recomputeLockForTest() {
-        computeLock()
-    }
-
-    /** Orientation is a real layout change: re-derive the lock seat once, no per-frame work. */
-    internal fun onOrientationChanged() {
-        handler.removeCallbacks(lockRunnable)
-        handler.post(lockRunnable)
-        invalidateAll()
-    }
-
     internal fun rowCountForTest(): Int = rows.size
 
     internal fun panelOpenForTest(): Boolean = panelOpen
@@ -1292,8 +1272,6 @@ internal class DuoRuntime(
 
     internal fun sizeOwnerIsHomeForTest(): Boolean = sizeOwnerIsHome
 
-    internal fun sideForTest(): Int = sidePx
-
     internal fun burnedInForTest(): Float = burnInShift
 
     internal fun setBurnInHourForTest(hour: Long) {
@@ -1301,8 +1279,6 @@ internal class DuoRuntime(
     }
 
     internal fun rowTintForTest(host: View): Int? = rows.firstOrNull { it.host === host }?.tint
-
-    internal fun monitorStartedForTest(): Boolean = monitorStarted
 
     internal fun hideSlotsForTest(host: View): List<String> =
         rows.firstOrNull { it.host === host }?.hideSlots ?: emptyList()

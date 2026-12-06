@@ -4,7 +4,6 @@ import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
 
@@ -33,54 +32,6 @@ internal class ContainerFinder(
             if (name.contains("KeyguardStatusBar") || name.contains("ShadeHeader")) return view
             view = view.parent as? View
         }
-        return null
-    }
-
-    /**
-     * Finds the strip the element goes into.
-     *
-     * First the ROM adapter's ids are probed in order. When none resolves — an unmeasured ROM such as
-     * ColorOS 14/16 or One UI — the strip is found by what it must *contain*: every ROM's icon strip holds
-     * the battery and/or the status-icons container, so walking up from those finds the parent without
-     * knowing its id. That fallback is what lets a device we have never seen attach instead of doing
-     * nothing, and the diagnostic dump records exactly which path was taken.
-     */
-    fun findStatusIconsHost(root: View): ViewGroup? {
-        logOnce.once("rom") {
-            L.i("ROM adapter: ${rom.id} (${rom.label}) - ${rom.notes}")
-        }
-        for (name in rom.containerIds) {
-            val id = RomResources.id(context, rom, name)
-            if (id == 0) continue
-            val found = root.findViewById<View>(id)
-            L.d("container $name -> ${found?.javaClass?.simpleName ?: "null"}")
-            if (found is ViewGroup) {
-                // A GONE strip is a legacy leftover, not the real one. Android 17 AOSP keeps a
-                // `system_icons` LinearLayout that is GONE forever while the icons are drawn by Compose,
-                // so injecting there produced a 0x0 element and nothing appeared (Pixel 9 report).
-                if (found.visibility == View.GONE) {
-                    L.i("container $name is GONE - skipping it (likely a legacy/Compose strip)")
-                    continue
-                }
-                return found
-            }
-        }
-        val anchor = stripAroundAnchors(root)
-        if (anchor != null) {
-            L.i("container id not found (tried ${rom.containerIds}) - using the strip around " +
-                    "battery/status icons: ${anchor.javaClass.simpleName}")
-            return anchor
-        }
-        // Final, additive fallback for a ROM that renames its ids: find the strip by the roles it must
-        // hold (a battery view and a status-icons container), not by a name we guessed. Purely additive:
-        // this runs only after the adapter ids and the anchor walk have both failed, so a ROM that
-        // resolved before behaves exactly as before.
-        val role = roleScan(root)
-        if (role != null) {
-            L.i("strip resolved by role: ${role.javaClass.simpleName} (adapter ids unresolved)")
-            return role
-        }
-        L.w("no container id resolved (tried ${rom.containerIds}) - status bar left untouched")
         return null
     }
 
@@ -140,7 +91,7 @@ internal class ContainerFinder(
     private fun findByIdNotGone(root: View, id: Int): View? =
         root.findViewById<View>(id)?.takeUnless { skipGone(it) }
 
-    /** Like [findByName], but never descends into or returns a GONE subtree. */
+    /** The first view whose class name contains [needle], never descending into or returning a GONE subtree. */
     private fun findByNameNotGone(view: View, needle: String): View? {
         if (skipGone(view)) return null
         if (view.javaClass.simpleName.contains(needle)) return view
@@ -160,25 +111,6 @@ internal class ContainerFinder(
             current = current.parent as? View
         }
         return false
-    }
-
-    /**
-     * The last-resort strip: the direct parent of the battery view, or of the status-icons container. Its
-     * parent is what the ROM put the strip's children in, whatever the ROM calls that container.
-     */
-    fun stripAroundAnchors(root: View): ViewGroup? {
-        for (anchorName in listOf(rom.batteryId, "statusIcons", "status_icons", "system_icons")) {
-            val id = RomResources.id(context, rom, anchorName)
-            if (id == 0) continue
-            val anchor = root.findViewById<View>(id) ?: continue
-            val parent = anchor.parent as? ViewGroup ?: continue
-            // Never hand back the status-bar window itself: injecting there would fight the bar's layout.
-            if (parent === root) continue
-            // A GONE parent is a legacy/Compose leftover, not a strip we can draw in.
-            if (parent.visibility == View.GONE) continue
-            return parent
-        }
-        return null
     }
 
     /**
@@ -209,67 +141,10 @@ internal class ContainerFinder(
         else -> false
     }
 
-    /**
-     * The Compose view that draws the Wi-Fi/cellular/battery cluster, on a status bar with no View strip
-     * (Android 17 AOSP). Only the end-side area is searched, so the centre clock's Compose view is never
-     * mistaken for the icon cluster. The outer `ComposeView` is preferred over the inner
-     * `AndroidComposeView`: hiding the outer one hides everything it draws.
-     */
-    fun findComposeIconView(root: View): View? {
-        for (name in listOf("status_bar_end_side_content", "status_bar_end_side_container")) {
-            val id = RomResources.id(context, rom, name)
-            if (id == 0) continue
-            val area = root.findViewById<View>(id) ?: continue
-            findComposeDescendant(area)?.let { return it }
-        }
-        return null
-    }
-
-    /** First `*ComposeView` in the subtree (top-down), or null. */
-    fun findComposeDescendant(view: View): View? {
-        if (view.javaClass.name.endsWith("ComposeView")) return view
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                findComposeDescendant(view.getChildAt(i))?.let { return it }
-            }
-        }
-        return null
-    }
-
     /** The battery view inside [strip], the anchor for the overlay placement. */
     fun findBattery(strip: ViewGroup): View? {
         val id = RomResources.id(context, rom, rom.batteryId)
         return if (id != 0) strip.findViewById(id) else null
-    }
-
-    /**
-     * Samsung One UI 8 (Android 16) draws the status-bar icon cluster with a custom `CombinedStatusView`
-     * inside the new "IndicatorGarden" layout and leaves the AOSP `system_icons` in the tree as a dead
-     * stub (its Wi-Fi/cellular/battery children measure 0x0). Injecting into that stub drew a 0x0 element
-     * and hid nothing — the SM-S948N report. Detecting the combined view is how the host knows to anchor
-     * on the real cluster instead.
-     */
-    fun findCombinedStatusView(root: View): View? = findByName(root, "CombinedStatusView")
-
-    private fun findByName(view: View, needle: String): View? {
-        if (view.javaClass.simpleName.contains(needle)) return view
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) findByName(view.getChildAt(i), needle)?.let { return it }
-        }
-        return null
-    }
-
-    /**
-     * True when [strip] holds no laid-out stock icon — a legacy stub, not a real strip. Checked at attach,
-     * before anything is hidden, so a working ROM (whose icons are still measured) never matches.
-     */
-    fun isStubStrip(strip: ViewGroup): Boolean {
-        val battery = findBattery(strip)
-        val iconsId = RomResources.id(context, rom, "statusIcons")
-        val icons = if (iconsId != 0) strip.findViewById<View>(iconsId) else null
-        val batteryEmpty = battery == null || battery.width == 0
-        val iconsEmpty = icons == null || icons.width == 0
-        return batteryEmpty && iconsEmpty
     }
 
     /**
@@ -303,31 +178,6 @@ internal class ContainerFinder(
             view = view.parent as? View
         }
         return screenSized
-    }
-
-    /**
-     * The bar's own plain `FrameLayout` layer to draw in for the One UI 8 overlay, skipping the tiny stub
-     * frames that sit inside the (invisible) old end-side content and would clip the element. Falls back to
-     * the status-bar window's first `FrameLayout` child when no frame is wide enough yet.
-     */
-    fun findOverlayContainer(strip: ViewGroup, barRoot: View): ViewGroup {
-        val minWidth = barRoot.width / 2
-        var view: View? = strip
-        while (view != null) {
-            if (view.javaClass.name == "android.widget.FrameLayout" && view is ViewGroup &&
-                (minWidth <= 0 || view.width >= minWidth)
-            ) {
-                return view
-            }
-            view = view.parent as? View
-        }
-        if (barRoot is ViewGroup) {
-            for (i in 0 until barRoot.childCount) {
-                val child = barRoot.getChildAt(i)
-                if (child is ViewGroup && child.javaClass.name == "android.widget.FrameLayout") return child
-            }
-        }
-        return strip.parent as? ViewGroup ?: strip
     }
 
     /**
@@ -574,21 +424,6 @@ internal class ContainerFinder(
             current = current.parent as? View
         }
         return false
-    }
-
-    /** True when [view] is the measured QS icon cluster (`quick_qs_status_icons`). */
-    fun isQuickQsCluster(view: View): Boolean {
-        val id = RomResources.id(context, rom, "quick_qs_status_icons")
-        return id != 0 && view.id == id
-    }
-
-    /** The stock `StatusIconContainer` inside the QS cluster, by id or by class name. */
-    fun findShadeStatusIcons(area: ViewGroup): View? {
-        for (name in listOf("statusIcons", "status_icons")) {
-            val id = RomResources.id(context, rom, name)
-            if (id != 0) area.findViewById<View>(id)?.let { return it }
-        }
-        return findByName(area, "StatusIconContainer")
     }
 
     /** The stock battery inside the QS cluster, so the element can be anchored at its end. */
