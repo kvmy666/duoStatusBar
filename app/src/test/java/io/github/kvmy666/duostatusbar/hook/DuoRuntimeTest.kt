@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -320,7 +321,8 @@ class DuoRuntimeTest {
         settingsOverride: ModuleSettings = settings(),
         startMonitor: Boolean = false,
         surfaces: Set<IosV3Surface> = setOf(IosV3Surface.HOME),
-        keyguardShowingProvider: () -> Boolean? = { null }
+        keyguardShowingProvider: () -> Boolean? = { null },
+        clock: () -> Long = { SystemClock.uptimeMillis() }
     ): Pair<DuoRuntime, ActiveRegistry> {
         val registry = ActiveRegistry()
         val created = DuoRuntime(
@@ -338,7 +340,8 @@ class DuoRuntimeTest {
             surfaces = surfaces,
             installHooks = false,
             startMonitor = startMonitor,
-            keyguardShowingProvider = keyguardShowingProvider
+            keyguardShowingProvider = keyguardShowingProvider,
+            clock = clock
         )
         return created to registry
     }
@@ -772,13 +775,15 @@ class DuoRuntimeTest {
         home: Tree,
         keyguard: KeyguardTree,
         settingsOverride: ModuleSettings = settings(),
-        keyguardShowingProvider: () -> Boolean? = { null }
+        keyguardShowingProvider: () -> Boolean? = { null },
+        clock: () -> Long = { SystemClock.uptimeMillis() }
     ): Pair<DuoRuntime, ActiveRegistry> = runtime(
         home = home,
         keyguard = keyguard,
         settingsOverride = settingsOverride,
         surfaces = setOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD),
-        keyguardShowingProvider = keyguardShowingProvider
+        keyguardShowingProvider = keyguardShowingProvider,
+        clock = clock
     )
 
     @Test
@@ -935,6 +940,53 @@ class DuoRuntimeTest {
             assertTrue(duo.gateForTest().isHost(kg.battery))
             assertTrue("home stays the size owner", duo.sizeOwnerIsHomeForTest())
             assertEquals(86, duo.sizeBaseForTest())
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `unlock hides the keyguard row through the transition even while the provider still reports locked`() {
+        val home = tree()
+        val kg = keyguardTree()
+        var showing = true
+        var now = 1000L
+        val (duo, _) = keyguardRuntime(
+            home,
+            kg,
+            keyguardShowingProvider = { showing },
+            clock = { now }
+        )
+        try {
+            duo.start()
+            duo.render(visual(), { BarTint.WHITE })
+            assertTrue("keyguard draws on the lock screen", pixels(duo, kg.battery) > 0)
+
+            // The provider still reports locked while the going-away transition runs; the keyguard row
+            // must already stop painting so it cannot draw through the transition.
+            duo.onUnlock()
+            duo.render(visual(), { BarTint.WHITE })
+            assertEquals(
+                "the keyguard row stops on unlock even while the provider still reports locked",
+                0,
+                pixels(duo, kg.battery)
+            )
+            assertTrue("home draws after unlock", pixels(duo, home.rows[0].battery) > 0)
+
+            // Fail-open after the grace: with the provider still locked, the row draws again.
+            now += 701L
+            duo.render(visual(), { BarTint.WHITE })
+            assertTrue("after the grace the keyguard row draws again (fail-open)", pixels(duo, kg.battery) > 0)
+
+            // The provider confirms the unlock: still hidden.
+            showing = false
+            duo.render(visual(), { BarTint.WHITE })
+            assertEquals("a confirmed unlock keeps the keyguard row hidden", 0, pixels(duo, kg.battery))
+
+            // A re-lock paints the keyguard again.
+            showing = true
+            duo.render(visual(), { BarTint.WHITE })
+            assertTrue("a re-lock paints the keyguard again", pixels(duo, kg.battery) > 0)
         } finally {
             duo.stop()
         }

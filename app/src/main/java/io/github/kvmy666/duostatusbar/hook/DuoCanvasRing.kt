@@ -139,6 +139,18 @@ internal class DuoCanvasRing(
         nowMs: Long = SystemClock.uptimeMillis(),
         dx: Float = 0f,
         dy: Float = 0f,
+        /**
+         * False while the Animated renderer owns the event slot: the Rive frame is the only event
+         * painter then, so the Canvas fallback never paints a second event pose (the R37 unlock
+         * flicker: two painters alternating one slot).
+         */
+        drawEventArt: Boolean = true,
+        /**
+         * False suppresses the normal middle occupant (Wi-Fi / DND / network label). The Animated
+         * fallback uses it with [drawEventArt] = false so a visible event with no Rive frame yet
+         * leaves the slot empty instead of showing the idle middle under it.
+         */
+        drawMiddle: Boolean = true,
     ) {
         if (width <= 0 || height <= 0) return
         fgColor = tint
@@ -151,7 +163,7 @@ internal class DuoCanvasRing(
             canvas.translate(dx, dy)
         }
         try {
-            drawElement(canvas, width, height, v, nowMs)
+            drawElement(canvas, width, height, v, nowMs, drawEventArt, drawMiddle)
         } finally {
             if (translated) canvas.restore()
         }
@@ -160,7 +172,15 @@ internal class DuoCanvasRing(
     /** The artboard scale this painter uses for a [width] × [height] box; pins the host's mapping. */
     internal fun scaleForTest(width: Int, height: Int): Float = ringScale(width, height, contain)
 
-    private fun drawElement(canvas: Canvas, width: Int, height: Int, visual: DuoVisual, nowMs: Long) {
+    private fun drawElement(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        visual: DuoVisual,
+        nowMs: Long,
+        drawEventArt: Boolean,
+        drawMiddle: Boolean,
+    ) {
         // The status-bar host keeps the historical width-only mapping: its height comes from
         // RingGeometry.elementHeightPx, which truncates (89 -> 100), so a Fit.CONTAIN scale would
         // shrink the element by up to ~1% from the pixels the bar has always drawn (AGENTS rule 6).
@@ -182,8 +202,8 @@ internal class DuoCanvasRing(
         // only the normal middle occupant gives way, matching the Rive middleFadeGroup. An event type
         // without Canvas artwork leaves the middle intact instead of showing an empty slot.
         val hasEventArt = DuoEventArt.hasArt(visual.eventType)
-        val drawEvent = drawIndicators && visual.eventVisible && hasEventArt
-        val drawMiddle = drawIndicators && !drawEvent
+        val drawEvent = drawEventArt && drawIndicators && visual.eventVisible && hasEventArt
+        val middle = drawMiddle && drawIndicators && !drawEvent
 
         // The ring itself differs by design. Classic is two trimmed half-arcs (track then fill) from
         // `scene_old.rml:178-227`; dual is the battery line from `scene.rml:176-196`. Drawing the
@@ -318,7 +338,7 @@ internal class DuoCanvasRing(
         }
 
         // FR-06: the DND crescent takes the middle slot (0, 17 design units below the ring centre).
-        if (drawMiddle && visual.middleMode == DuoMapping.MIDDLE_DND) {
+        if (middle && visual.middleMode == DuoMapping.MIDDLE_DND) {
             drawMoon(
                 canvas,
                 cx,
@@ -330,7 +350,7 @@ internal class DuoCanvasRing(
 
         // FR-06: the Wi-Fi glyph takes the middle slot while the radio is connected. Drawn from the
         // same seats and opacities the Rive path binds, so the fallback shows the same thing.
-        if (drawMiddle && visual.middleMode == DuoMapping.MIDDLE_WIFI) {
+        if (middle && visual.middleMode == DuoMapping.MIDDLE_WIFI) {
             drawWifi(canvas, cx, cy, scale, visual)
         }
 
@@ -419,7 +439,7 @@ internal class DuoCanvasRing(
 
         // FR-06: with Wi-Fi off the slot shows the cellular generation. Same face and weight as the
         // Rive label; the ring's percentage is drawn below and does not overlap it.
-        if (drawMiddle && visual.middleMode == DuoMapping.MIDDLE_NETWORK && visual.networkText.isNotEmpty()) {
+        if (middle && visual.middleMode == DuoMapping.MIDDLE_NETWORK && visual.networkText.isNotEmpty()) {
             label.color = fgColor
             // Same 80-unit box as the Rive `network` Text: "5G" keeps its 30-unit size, while a
             // longer clock such as "12:34 PM" shrinks just enough to stay on one line inside the ring.

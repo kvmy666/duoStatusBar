@@ -77,6 +77,8 @@ internal class DuoRuntime(
                 ?.isKeyguardLocked
         }.getOrNull()
     },
+    /** The unlock-grace clock; a test seam. Production uses the monotonic uptime clock. */
+    private val clock: () -> Long = { SystemClock.uptimeMillis() },
     /**
      * The Animated renderer factory. A test seam only: production builds the offscreen Rive sink with
      * the DuoSeat px size. The default keeps every existing caller (and test) source-compatible.
@@ -90,6 +92,13 @@ internal class DuoRuntime(
     private companion object {
         /** Root-walk cap; a real status-bar tree is far shorter. */
         const val MAX_ROOT_WALK = 512
+
+        /**
+         * How long the keyguard row stays stopped after an unlock event even if the provider still
+         * reports "locked". The provider flips late (measured ~0.28 s after the event) while the
+         * going-away transition runs, so without this grace the row drew through the transition.
+         */
+        const val KEYGUARD_UNLOCK_GRACE_MS = 700L
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -187,6 +196,12 @@ internal class DuoRuntime(
      */
     @Volatile
     private var panelOpen = false
+
+    /**
+     * When the last unlock event arrived, or 0. Kept non-zero only during the provider-lag grace so
+     * the keyguard row stops through the transition (the provider flips late). O(1), UI-thread only.
+     */
+    private var keyguardUnlockAt = 0L
 
     private var monitor: DuoMonitorControl? = null
 
@@ -719,7 +734,15 @@ internal class DuoRuntime(
      * draws, so an unreadable lock state can never blank the ring.
      */
     private fun refreshKeyguardHidden() {
-        val hidden = keyguardShowingProvider() == false
+        val providerHidden = keyguardShowingProvider() == false
+        // The provider confirms the unlock: the grace is over and the row stays hidden through the
+        // provider's own answer (no timer needed).
+        if (providerHidden) keyguardUnlockAt = 0L
+        // While the provider still says "locked" right after an unlock, stop the row for the grace so
+        // it cannot paint through the going-away transition. Fail-open after the grace: if the provider
+        // never flips, the row draws again (the unknown/unreadable path must never blank the ring).
+        val hidden = providerHidden ||
+            (keyguardUnlockAt != 0L && clock() - keyguardUnlockAt < KEYGUARD_UNLOCK_GRACE_MS)
         for (row in rows) {
             if (row.surface == "keyguard") row.renderer.keyguardHidden = hidden
         }
@@ -996,6 +1019,10 @@ internal class DuoRuntime(
     }
 
     fun onUnlock() {
+        // Start the grace before the monitor and the re-read: the monitor's internal render re-reads
+        // the provider, which still reports "locked" during the going-away transition, so this is
+        // what stops the keyguard row through it.
+        keyguardUnlockAt = clock().coerceAtLeast(1L)
         monitor?.onUnlock()
         refreshKeyguardHidden()
     }

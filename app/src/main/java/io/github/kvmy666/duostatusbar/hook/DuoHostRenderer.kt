@@ -157,6 +157,64 @@ internal class DuoHostRenderer(
         }
     }
 
+    /**
+     * The Animated fallback: paints the ring and indicators from the cached visual, but never the
+     * Canvas event art. When a live event owns the slot and it has Canvas art and the Rive frame is
+     * not ready yet, the middle is left empty instead of showing the idle occupant under it (R37 bug
+     * 1). An event with no Canvas art (MIC/LOCATION/VOLUME) keeps the middle, so a rare frame gap
+     * never drops the Wi-Fi/DND glyph.
+     */
+    fun drawWithoutEventSlot(canvas: Canvas, width: Int, height: Int) {
+        if (skipsDrawForHostState()) return
+        val painter = ring
+        val visual = cachedVisual
+        val color = cachedTint
+        val now = SystemClock.uptimeMillis()
+        val drawMiddle = !(visual.eventVisible && DuoEventArt.hasArt(visual.eventType))
+        if (split) {
+            painter.draw(
+                canvas,
+                width,
+                height,
+                visual,
+                color,
+                DuoPart.RING,
+                now,
+                dx,
+                dy,
+                drawEventArt = false,
+                drawMiddle = drawMiddle
+            )
+            painter.draw(
+                canvas,
+                width,
+                height,
+                visual,
+                color,
+                DuoPart.INDICATORS,
+                now,
+                dx + indicatorShift,
+                dy,
+                drawEventArt = false,
+                drawMiddle = drawMiddle
+            )
+        } else {
+            painter.draw(
+                canvas,
+                width,
+                height,
+                visual,
+                color,
+                DuoPart.ALL,
+                now,
+                dx,
+                dy,
+                drawEventArt = false,
+                drawMiddle = drawMiddle
+            )
+        }
+    }
+
     override fun close() {
         if (closed) return
         closed = true

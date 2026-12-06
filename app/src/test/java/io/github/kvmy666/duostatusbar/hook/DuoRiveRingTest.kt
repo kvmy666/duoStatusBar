@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.hook.events.LiveEventType
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -45,7 +46,11 @@ class DuoRiveRingTest {
         BarTint.reset()
     }
 
-    private fun visual(level: Int = 50) = DuoMapping.visual(
+    private fun visual(
+        level: Int = 50,
+        eventType: Int = 0,
+        eventVisible: Boolean = false
+    ) = DuoMapping.visual(
         level = level,
         charging = false,
         saver = false,
@@ -53,7 +58,9 @@ class DuoRiveRingTest {
         wifiLevel = 2,
         cellLevel = 3,
         airplane = false,
-        fgColor = BarTint.WHITE
+        fgColor = BarTint.WHITE,
+        eventType = eventType,
+        eventVisible = eventVisible
     )
 
     private class FakeSink : DuoRiveSink {
@@ -172,5 +179,73 @@ class DuoRiveRingTest {
         assertTrue("a recycled frame is never drawn", expected.sameAs(actual))
         expected.recycle()
         actual.recycle()
+    }
+
+    /**
+     * Opaque pixels inside the live-event slot (Rive's `eventGroup` rest seat). Zero means neither the
+     * event art nor the normal middle occupant was painted there.
+     */
+    private fun inkInEventSlot(bitmap: Bitmap, visual: DuoVisual): Int {
+        val k = 107f / RingGeometry.ARTBOARD_SIZE
+        val s = visual.middleScale
+        val cx = 107f / 2f + DuoEventArt.EVENT_SLOT_X * s * k
+        val cy = 121f * RingGeometry.RING_CENTER_Y / RingGeometry.ARTBOARD_HEIGHT +
+            (visual.middleY + DuoEventArt.EVENT_SLOT_Y * s) * k
+        val left = (cx - 22f).toInt().coerceAtLeast(0)
+        val right = (cx + 22f).toInt().coerceAtMost(bitmap.width - 1)
+        val top = (cy - 22f).toInt().coerceAtLeast(0)
+        val bottom = (cy + 22f).toInt().coerceAtMost(bitmap.height - 1)
+        var count = 0
+        for (x in left..right) {
+            for (y in top..bottom) {
+                if ((bitmap.getPixel(x, y) ushr 24) != 0) count++
+            }
+        }
+        return count
+    }
+
+    @Test
+    fun `an unlock event never lets the Canvas fallback paint the event art`() {
+        // A live sink owns the Animated event: with no frame yet the Canvas fallback may keep the ring
+        // alive, but it must leave the event slot empty (no static unlock pose).
+        inner.onState(visual(eventType = LiveEventType.UNLOCK.riveId, eventVisible = true))
+        val actual = bitmap()
+        ring(FakeSink()).draw(Canvas(actual), 107, 121)
+
+        assertEquals(
+            "the Animated fallback must not paint the Canvas unlock pose into the slot",
+            0,
+            inkInEventSlot(actual, inner.visualForTest)
+        )
+        assertTrue("the ring still falls back so the host is never blank", nonTransparent(actual) > 0)
+        actual.recycle()
+    }
+
+    @Test
+    fun `a vanished Rive frame leaves the event slot empty until the next frame`() {
+        inner.onState(visual(eventType = LiveEventType.UNLOCK.riveId, eventVisible = true))
+        val sink = FakeSink()
+        sink.frames[BarTint.WHITE] = solid(Color.MAGENTA)
+        val adapter = ring(sink)
+        val framed = bitmap()
+        adapter.draw(Canvas(framed), 107, 121)
+        assertTrue(
+            "the Rive frame paints the event slot",
+            inkInEventSlot(framed, inner.visualForTest) > 0
+        )
+
+        // A visual change empties the sink's frame cache. No stale bitmap may be reused: the slot is
+        // empty until the next Rive frame, and no Canvas pose fills it.
+        sink.frames.remove(BarTint.WHITE)
+        val cleared = bitmap()
+        adapter.draw(Canvas(cleared), 107, 121)
+        assertEquals(
+            "when the frame is gone the slot stays empty",
+            0,
+            inkInEventSlot(cleared, inner.visualForTest)
+        )
+        assertTrue("the ring still draws while the slot is empty", nonTransparent(cleared) > 0)
+        framed.recycle()
+        cleared.recycle()
     }
 }
