@@ -32,6 +32,7 @@ import io.github.kvmy666.duostatusbar.hook.IosGeometry
 import io.github.kvmy666.duostatusbar.hook.IosIconKind
 import io.github.kvmy666.duostatusbar.hook.IosMapping
 import io.github.kvmy666.duostatusbar.hook.IosVisual
+import io.github.kvmy666.duostatusbar.rememberResumed
 import io.github.kvmy666.duostatusbar.settings.DuoSettings
 import kotlinx.coroutines.delay
 
@@ -110,7 +111,10 @@ internal fun IosPreviewPane(settings: DuoSettings = DuoSettings(), modifier: Mod
         iosPreviewStates(settings.iosPercentInside)
     }
     var index by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
+    // R37-A3: the demo cycle pauses while the app is in the background.
+    val resumed = rememberResumed()
+    LaunchedEffect(resumed) {
+        if (!resumed) return@LaunchedEffect
         while (true) {
             delay(2_200)
             index = (index + 1) % states.size

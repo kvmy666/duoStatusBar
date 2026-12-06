@@ -100,9 +100,6 @@ internal object BarTint {
     private val surfaceRoots: MutableSet<View> =
         Collections.synchronizedSet(Collections.newSetFromMap(surfaceRootStore))
 
-    /** R34 A2: how many times [readSurfaceTint] walked a root (test seam). */
-    private val surfaceReads = AtomicInteger()
-
     /**
      * R27: per-owner commit facts. Weak keys for the same reason as [surfaces]: a detached bar tree must
      * not be kept alive by diagnostics. The observation is the last one delivered, so a settle commit
@@ -247,7 +244,6 @@ internal object BarTint {
         synchronized(surfaces) { surfaces.clear() }
         synchronized(surfaceRoots) { surfaceRoots.clear() }
         synchronized(recordMap) { recordMap.clear() }
-        surfaceReads.set(0)
         resetIconColorCacheForTest()
         settledListener = null
         try {
@@ -395,7 +391,6 @@ internal object BarTint {
      * strip carries no readable tint and the caller keeps the day/night fallback.
      */
     internal fun readSurfaceTint(root: View): Int {
-        surfaceReads.incrementAndGet()
         val readable = ArrayList<Int>(4)
         val stack = ArrayDeque<Pair<View, Int>>()
         stack.addLast(root to 0)
@@ -692,14 +687,6 @@ internal object BarTint {
 
     /** Test seam: how many `declaredMethods` arrays the icon-colour lookup has read. */
     internal fun iconColorScanCountForTest(): Int = iconColorScans.get()
-
-    /** Test seam: how many root tint reads have run (forced reseeds skip an unchanged root). */
-    internal fun surfaceReadCountForTest(): Int = surfaceReads.get()
-
-    /** Test seam: resets the surface-read counter without clearing the seed state. */
-    internal fun resetSurfaceReadCountForTest() {
-        surfaceReads.set(0)
-    }
 
     /** Test seam: the number of live surface entries (a weak map drops a collected key on access). */
     internal fun surfaceCountForTest(): Int = synchronized(surfaces) { surfaces.size }

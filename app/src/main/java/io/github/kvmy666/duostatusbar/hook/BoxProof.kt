@@ -39,8 +39,6 @@ internal enum class BoxFailure(val wire: String) {
     OFFSCREEN("offscreen"),
     PENDING("pending");
 
-    /** A position error is re-seated once; the renderer is never swapped for it. */
-    val isPositionFault: Boolean get() = this == CLIPPED || this == OFFSCREEN
 }
 
 /** A screen-coordinate rectangle. Pure, so the proof and its tests need no Android types. */

@@ -178,6 +178,14 @@ internal class DuoRiveOffscreen(
     companion object {
         const val QUIET_MS = 750L
         const val IDLE_LOG_MS = 10_000L
+
+        /**
+         * R37-A3: the idle ticker only feeds the probe's `idle frames=` line. With the probe off it
+         * used to re-post itself every [IDLE_LOG_MS] for the whole SystemUI process lifetime, a
+         * wake-up that produced nothing. The gate sets the probe before it restarts SystemUI, so a
+         * probe run still sees the line from the renderer's birth.
+         */
+        internal fun idleTickWanted(released: Boolean, probeOn: Boolean): Boolean = !released && probeOn
         /** Delay before the one-shot "still zero frames" confirmation after a fully settled burst. */
         private const val IDLE_CONFIRM_MS = 1_000L
         private const val NO_FRAME_MS = 1_500L
@@ -337,7 +345,8 @@ internal class DuoRiveOffscreen(
 
             rd.setOnImageAvailableListener({ onImageAvailable() }, Handler(ht.looper))
             mainHandler.postDelayed(survivalRunnable, SURVIVAL_MS)
-            mainHandler.postDelayed(idleTicker, IDLE_LOG_MS)
+            // R37-A3: the 10 s idle line exists only for the probe; with the probe off nothing ticks.
+            ensureIdleTicker()
             if (DuoProbe.enabled) {
                 DuoRiveProbe.emit(
                     DuoRiveProbe.init(
@@ -360,6 +369,8 @@ internal class DuoRiveOffscreen(
 
     override fun onState(v: DuoVisual, tints: Set<Int>) {
         if (released) return
+        // A probe switched on live starts the idle line at the next real state change.
+        ensureIdleTicker()
         val active = normalizeTints(tints)
         val visualChanged = v != lastVisual
         val tintsChanged = active != lastTints
@@ -476,6 +487,7 @@ internal class DuoRiveOffscreen(
         mainHandler.removeCallbacks(noFrameRunnable)
         mainHandler.removeCallbacks(survivalRunnable)
         mainHandler.removeCallbacks(idleTicker)
+        idleTicking = false
         mainHandler.removeCallbacks(idleZeroRunnable)
 
         // Detach and null the reader first, then drop the binding before stop()/delete().
@@ -614,8 +626,19 @@ internal class DuoRiveOffscreen(
             if (released) return
             val frames = framesInWindow.getAndSet(0)
             if (DuoProbe.enabled) DuoRiveProbe.emit(DuoRiveProbe.idle(frames))
-            mainHandler.postDelayed(this, IDLE_LOG_MS)
+            idleTicking = false
+            ensureIdleTicker()
         }
+    }
+
+    /** True while [idleTicker] is posted; main thread only. */
+    private var idleTicking = false
+
+    /** Posts [idleTicker] once when the probe wants it; a probe-off process never ticks (R37-A3). */
+    private fun ensureIdleTicker() {
+        if (idleTicking || !idleTickWanted(released, DuoProbe.enabled)) return
+        idleTicking = true
+        mainHandler.postDelayed(idleTicker, IDLE_LOG_MS)
     }
 
     /**

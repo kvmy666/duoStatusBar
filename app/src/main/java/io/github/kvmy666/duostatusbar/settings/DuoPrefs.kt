@@ -1430,7 +1430,6 @@ object DuoPrefs {
         val error: String? = null
     ) {
         val count: Int get() = restored
-        val restoredCount: Int get() = restored
         val applied: Int get() = restored
         val success: Boolean get() = error == null
     }
