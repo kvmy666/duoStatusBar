@@ -66,6 +66,11 @@ internal class DuoRuntime(
 
     override val mode: Mode = Mode.DUO
 
+    private companion object {
+        /** Root-walk cap; a real status-bar tree is far shorter. */
+        const val MAX_ROOT_WALK = 512
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private val density: Float get() = context.resources.displayMetrics.density
 
@@ -401,7 +406,10 @@ internal class DuoRuntime(
             skipWhilePanelOpen = candidate.surface == "home"
         )
         val row = DuoRow(host, node.row, container, candidate.surface, renderer)
-        if (!gate.register(host, renderer, sidePx, heightPx, "duo-${candidate.surface}", duoPlacement())) {
+        // R36b-F1: only the home window is short enough to clip the ring's bottom; the keyguard,
+        // shade and QS roots are full-screen, so their historical seat must stay byte-identical.
+        val placement = duoPlacement(clampToWindow = candidate.surface == "home")
+        if (!gate.register(host, renderer, sidePx, heightPx, "duo-${candidate.surface}", placement)) {
             renderer.close()
             return
         }
@@ -438,16 +446,57 @@ internal class DuoRuntime(
         }
     }
 
-    private fun duoPlacement(): HostPlacement = HostPlacement { host, _, top, right, bottom, width, height ->
-        // R-SEAT: the row end is the anchor (the stock battery edge is only the fallback), nudged by
-        // offsetX. [DuoSeat] is the single source of this box; the gate's registered width/height are
-        // kept for the bar-height cap.
-        val parentWidth = (host.parent as? View)?.width?.takeIf { it > 0 } ?: right
-        val rowHeight = (bottom - top).takeIf { it > 0 } ?: height
-        val seat = DuoSeat.hostBox(parentWidth, rowHeight, sizeBasePx, seatSettings(), density)
-        val end = seat.right
-        val centredTop = top + (rowHeight - height) / 2
-        intArrayOf(end - width, centredTop, end, centredTop + height)
+    private fun duoPlacement(clampToWindow: Boolean = true): HostPlacement =
+        HostPlacement { host, _, top, right, bottom, width, height ->
+            // R-SEAT: the row end is the anchor (the stock battery edge is only the fallback), nudged
+            // by offsetX. [DuoSeat] is the single source of this box; the gate's registered
+            // width/height are kept for the bar-height cap.
+            val parentWidth = (host.parent as? View)?.width?.takeIf { it > 0 } ?: right
+            val rowHeight = (bottom - top).takeIf { it > 0 } ?: height
+            val seat = DuoSeat.hostBox(parentWidth, rowHeight, sizeBasePx, seatSettings(), density)
+            val end = seat.right
+            val centredTop = top + (rowHeight - height) / 2
+            // R36b-F1: the row is centred on the vendor battery, not on the window. Keep the host's
+            // bottom inside its topmost root when the row sits low in a short (home 141 px) window; a
+            // failure to walk the tree silently keeps the old top, and a full-screen root never clamps.
+            val clampedTop = if (clampToWindow) {
+                runCatching { clampTopToRoot(host, centredTop, height) }.getOrDefault(centredTop)
+            } else {
+                centredTop
+            }
+            intArrayOf(end - width, clampedTop, end, clampedTop + height)
+        }
+
+    /** The [DuoSeat.clampTop] input, or [centredTop] when the root/parent offset is unknown. */
+    private fun clampTopToRoot(host: View, centredTop: Int, height: Int): Int {
+        val parent = host.parent as? View ?: return centredTop
+        var root = parent
+        var guard = 0
+        while (true) {
+            val next = root.parent as? View ?: break
+            if (guard++ >= MAX_ROOT_WALK) return centredTop
+            root = next
+        }
+        val parentY = yInRoot(root, parent) ?: return centredTop
+        return DuoSeat.clampTop(centredTop, root.height, parentY, height)
+    }
+
+    /**
+     * The y of [view] inside [root], by summing each child's `top` (minus the parent's scroll) up to
+     * the root. Reads only already-laid-out values, so it works in the same frame as the host layout
+     * and needs no window attach (unlike `getLocationInWindow`).
+     */
+    private fun yInRoot(root: View, view: View): Int? {
+        var y = 0
+        var current: View = view
+        var guard = 0
+        while (current !== root) {
+            if (guard++ > MAX_ROOT_WALK) return null
+            val parent = current.parent as? View ?: return null
+            y += current.top - parent.scrollY
+            current = parent
+        }
+        return y
     }
 
     private fun seatSettings(): DuoSeat.Settings = DuoSeat.Settings(
@@ -947,6 +996,12 @@ internal class DuoRuntime(
         return rows.size
     }
 
+    /**
+     * Test seam: the production host placement, so a real-layout raster drives the exact arithmetic the
+     * gate's `layout` rewrite uses (never a copy of it in the test).
+     */
+    internal fun duoPlacementForTest(): HostPlacement = duoPlacement()
+
     /** Recomputes the lock drawing offset synchronously after a manual test layout. */
     internal fun recomputeLockForTest() {
         computeLock()
@@ -1000,6 +1055,12 @@ internal class DuoRuntime(
         }
 
     internal fun sizeBaseForTest(): Int = sizeBasePx
+
+    /** Test seam: pin the captured home slot base so a real-layout raster uses the p151 96 px owner. */
+    internal fun setSizeBaseForTest(basePx: Int) {
+        sizeBasePx = basePx
+        sizeOwnerIsHome = true
+    }
 
     internal fun sizeOwnerIsHomeForTest(): Boolean = sizeOwnerIsHome
 

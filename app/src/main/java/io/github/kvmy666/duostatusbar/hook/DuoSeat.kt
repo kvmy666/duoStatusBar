@@ -83,6 +83,27 @@ internal object DuoSeat {
     fun heightPx(sidePx: Int): Int = RingGeometry.elementHeightPx(sidePx)
 
     /**
+     * The host top after the vertical-overflow guard (R36b-F1).
+     *
+     * The row is centred on the vendor's stock battery, not on the status-bar window, so a host taller
+     * than its row overflows both ends. That is fine at the top, but on OOS the home window is only
+     * 141 px high and the ring's bottom dots are cut by the window surface at large sizes (the p151
+     * tree: host abs y 15..151). This clamps the top only when the host would cross the window
+     * bottom, so the whole ring (the only ink that reaches the bottom) stays inside.
+     *
+     * The caller passes [centredTop] and the host [height] in the **host parent's** coordinates,
+     * [parentYInRoot] as the host parent's y inside the topmost window root, and the [rootHeight] of
+     * that root. Returning `maxTop = rootHeight - parentYInRoot - height` bottom-aligns the host; a
+     * root height of 0 or a negative parent y means "unknown" and returns [centredTop] unchanged, as
+     * does a host that already fits. The clamp is a no-op at default size and on full-screen roots.
+     */
+    fun clampTop(centredTop: Int, rootHeight: Int, parentYInRoot: Int, height: Int): Int {
+        if (rootHeight <= 0 || parentYInRoot < 0) return centredTop
+        val maxTop = rootHeight - parentYInRoot - height
+        return if (centredTop > maxTop) maxTop else centredTop
+    }
+
+    /**
      * The host box at rest: right-anchored on the row by `offsetX*density`, vertically centred on the
      * row and overflowing the row when the element is taller (design §12 R-CLIP).
      */
