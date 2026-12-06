@@ -274,8 +274,10 @@ internal object Diag {
                 dumpTree(root, this, 0)
             }
 
-            // R37 B4 tree proof: the keyguard status bar is a separate window. Only a directly adopted
-            // root is dumped, bounded to 200 nodes; a null root omits the section entirely.
+            // R37 B4 tree proof: the keyguard strip lives inside the shade window, so this dumps the
+            // focused, bounded subtree the hook adopted from it. The shade-window tree below may also
+            // contain that strip, so the same node can appear twice. Only a directly adopted root is
+            // dumped, bounded to 200 nodes; a null root omits the section entirely.
             if (keyguardRoot != null) append(keyguardTreeText(keyguardRoot))
 
             // Other bars the module draws into - the shade/keyguard window and the shade header. They are
@@ -520,7 +522,8 @@ internal object Diag {
     }
 
     /**
-     * R37 B4: the keyguard status-bar tree as its own section, bounded to 200 nodes. Null (no adopted
+     * R37 B4: the focused, bounded keyguard-strip subtree that sits inside the shade window, as its own
+     * section (the shade-window tree may also contain it). Bounded to 200 nodes. Null (no adopted
      * keyguard root) returns an empty string so [collect] omits the section instead of inventing one.
      */
     internal fun keyguardTreeText(view: View?): String {

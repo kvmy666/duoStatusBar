@@ -44,9 +44,19 @@ internal object Redact {
     private val EMAIL = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
     private val MAC = Regex("""(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b""")
     private val IMEI = Regex("""(?<!\w)\d{15}(?!\w)""")
-    // A bare 16-hex value is normally an Android ID and is redacted. The R37 dedup key is a deliberate
-    // non-personal digest printed as `dedup=<16 hex>`, so the token right after that label is kept.
-    private val ANDROID_ID = Regex("""(?i)(?<!\w)(?<!dedup=)[0-9a-f]{16}(?!\w)""")
+    // A bare 16-hex value is normally an Android ID and is redacted. The read-only R37 report field is
+    // printed as exactly `dedup=<16 lowercase hex>`; only that exact lowercase label+value is kept, so
+    // an uppercase/mixed `DEDUP=<hex>` can never bypass the rule.
+    private val ANDROID_ID = Regex("""(?<!\w)[0-9a-fA-F]{16}(?!\w)""")
+    private const val DEDUP_PREFIX = "dedup="
+
+    private fun isKeptDedup(source: String, start: Int, value: String): Boolean {
+        if (start < DEDUP_PREFIX.length) return false
+        if (!source.regionMatches(start - DEDUP_PREFIX.length, DEDUP_PREFIX, 0, DEDUP_PREFIX.length)) {
+            return false
+        }
+        return value.all { it in '0'..'9' || it in 'a'..'f' }
+    }
 
     private val PHONE_INTL = Regex("""(?<![\w+])\+\d[\d\s().\-]{6,}\d(?!\w)""")
     private val PHONE_PARENS = Regex("""(?<![\w.])\(\d{2,4}\)\s*\d{3,4}[\s\-]?\d{3,4}(?![\w.])""")
@@ -72,7 +82,9 @@ internal object Redact {
         out = EMAIL.replace(out, "[redacted]")
         out = MAC.replace(out, "[redacted]")
         out = IMEI.replace(out, "[redacted]")
-        out = ANDROID_ID.replace(out, "[redacted]")
+        out = ANDROID_ID.replace(out) { m ->
+            if (isKeptDedup(out, m.range.first, m.value)) m.value else "[redacted]"
+        }
         out = PHONE_INTL.replace(out, "[redacted]")
         out = PHONE_PARENS.replace(out, "[redacted]")
         out = PHONE_LEADING_ZERO.replace(out, "[redacted]")

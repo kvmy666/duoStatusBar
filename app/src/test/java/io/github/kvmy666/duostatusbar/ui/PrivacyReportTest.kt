@@ -131,6 +131,29 @@ class PrivacyReportTest {
     }
 
     @Test
+    fun `the report dedup field survives while android-id shaped values are redacted`() {
+        val key = "0123456789abcdef"
+        val report = buildFullReport(
+            context = context,
+            problem = "",
+            settings = io.github.kvmy666.duostatusbar.settings.DuoSettings(),
+            status = "",
+            history = emptyList(),
+            dump = "android_id=$key\n$key\nDEDUP=$key",
+            moduleLoadAt = 0L,
+            logs = "",
+            dedupKey = key
+        )
+        // (a) the exact lowercase report field is a deliberate non-personal digest and survives.
+        assertTrue("the lowercase dedup field must survive: $report", report.contains("dedup=$key"))
+        // (b) a labelled and a bare 16-hex Android-ID-shaped value are still removed.
+        assertTrue(report.contains("android_id=[redacted]"))
+        assertFalse("a bare 16-hex line must be redacted: $report", report.lineSequence().any { it.trim() == key })
+        // (c) only the exact lowercase field is exempt: an uppercase label does not bypass the rule.
+        assertFalse("uppercase DEDUP must not bypass redaction: $report", report.contains("DEDUP=$key"))
+    }
+
+    @Test
     fun `the install id is the opaque DuoPrefs id and is never logged`() {
         val id = DuoPrefs.installId(context)
         assertTrue(

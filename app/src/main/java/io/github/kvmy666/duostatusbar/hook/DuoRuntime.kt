@@ -1223,12 +1223,26 @@ internal class DuoRuntime(
                     container = container,
                     root = probeRoot
                 )
-            }.getOrNull() ?: return@Runnable
-            hideProofBySurface[surface] = line
+            }.getOrNull()
+            recordHideProof(surface, line)
+            if (line == null) return@Runnable
             logOnce.once("hideproof|$surface|$line") { L.i(line) }
         }
         hideProofPending[surface] = runnable
         runCatching { container.post(runnable) }
+    }
+
+    /**
+     * R37 report correctness: stores the latest `duo hide proof` line for [surface], or clears it when a
+     * later probe finds no leak. A resolved leak must not keep printing its old line forever. Pure map
+     * update, so it is directly testable and never touches a view.
+     */
+    internal fun recordHideProof(surface: String, line: String?) {
+        if (line == null) {
+            hideProofBySurface.remove(surface)
+        } else {
+            hideProofBySurface[surface] = line
+        }
     }
 
     /** Slots on the host and its ancestors up to its row; explicit battery names are always excluded. */

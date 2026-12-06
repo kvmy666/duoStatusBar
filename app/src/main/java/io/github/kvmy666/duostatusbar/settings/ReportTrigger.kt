@@ -33,7 +33,11 @@ internal object ReportTrigger {
      */
     fun from(raw: String?, attempt: Int = 0): String {
         val base = normalize(raw.orEmpty()).ifBlank { LEGACY }
-        return if (attempt > 0) "$base:retry$attempt" else base
+        if (attempt <= 0) return base
+        // The final token must stay within the schema cap: truncate the base so the retry suffix fits.
+        val suffix = ":retry$attempt"
+        val room = (MAX_LEN - suffix.length).coerceAtLeast(0)
+        return (base.take(room) + suffix).take(MAX_LEN)
     }
 
     /** Lowercase, keep `[a-z0-9:-]`, collapse other runs (and repeated dashes) to one dash, cap. */

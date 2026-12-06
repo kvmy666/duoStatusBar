@@ -84,6 +84,9 @@ internal class HostGateRegistry {
     /** The label used when a caller (a test seam) does not name the surface. */
     private companion object {
         const val DEFAULT_LABEL = "-"
+
+        /** The same report-line bound as `DuoHideProof`/`BarTintDiag`; a long label cannot grow it. */
+        const val MAX_PROOF_LINE = 240
     }
 
     data class Spec(
@@ -334,11 +337,12 @@ internal class HostGateRegistry {
         }.getOrDefault(false)
         val alpha = String.format(Locale.US, "%.2f", view.alpha)
         val parent = HostFacts.viewToken(view.parent as? View)
-        return "v3 host draw proof: surface=$label at=${location[0]},${location[1]} " +
+        val line = "v3 host draw proof: surface=$label at=${location[0]},${location[1]} " +
             "bounds=${view.left},${view.top},${view.right},${view.bottom} " +
             "size=${view.width}x${view.height} globalVisible=$globalVisible alpha=$alpha " +
             "vis=${view.visibility} windowVis=${view.windowVisibility} " +
             "attached=${view.isAttachedToWindow} parent=$parent"
+        return if (line.length <= MAX_PROOF_LINE) line else line.take(MAX_PROOF_LINE)
     }
 
     /** Records a failed size write once; the hook then lets the original measure run. */

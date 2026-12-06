@@ -37,6 +37,16 @@ class ReportTriggerTest {
     }
 
     @Test
+    fun `a retry suffix never grows a full length base past the cap`() {
+        val base = "a".repeat(48)
+        val token = ReportTrigger.from(base, attempt = 1)
+        assertTrue("the retry token must stay within the cap: ${token.length}", token.length <= 48)
+        assertTrue(token, token.endsWith(":retry1"))
+        assertEquals("the base is truncated before the suffix", 41, token.removeSuffix(":retry1").length)
+        assertTrue(ReportTrigger.from(base, attempt = 3).length <= 48)
+    }
+
+    @Test
     fun `a retry suffix names the attempt but the base token is unchanged`() {
         assertEquals("first:app-open:retry1", ReportTrigger.from("first:app-open", attempt = 1))
         assertEquals("first:app-open:retry3", ReportTrigger.from("first:app-open", attempt = 3))

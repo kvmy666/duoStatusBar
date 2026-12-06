@@ -81,6 +81,19 @@ class HostGateDrawProofTest {
     }
 
     @Test
+    fun `a long label keeps the draw proof within 240 characters`() {
+        val view = host("l".repeat(400))
+        val canvas = Canvas(Bitmap.createBitmap(30, 20, Bitmap.Config.ARGB_8888))
+
+        assertTrue(registry.drawViaHook(view, canvas))
+        val proof = L.recentText().lineSequence().first { it.contains("v3 host draw proof:") }
+        // The ring prefix is the epoch (`<millis> `); the report message itself must be bounded.
+        val message = proof.substring(proof.indexOf("v3 host draw proof:"))
+        assertTrue("the proof line must be bounded: ${message.length}", message.length <= 240)
+        assertEquals("the line is cut, not dropped", 240, message.length)
+    }
+
+    @Test
     fun `a Duo host label emits no proof line`() {
         val view = host("duo-home")
         val canvas = Canvas(Bitmap.createBitmap(30, 20, Bitmap.Config.ARGB_8888))

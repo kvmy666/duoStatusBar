@@ -12,6 +12,8 @@ import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -152,6 +154,56 @@ class DuoRuntimeHideTest {
         }
         assertEquals("release restores every added slot", listOf("alarm_clock"), row.container.mIgnoredSlots)
         assertEquals(View.VISIBLE, row.battery.visibility)
+    }
+
+    @Test
+    fun `a resolved hide proof clears the stale surface line`() {
+        val row = tree()
+        val duo = runtime(row, settings())
+        try {
+            // The container's own layout pass re-lays its children from their (unmeasured) 0x0 size,
+            // so pin the two requested leaves to a measured box before probing.
+            row.container.getChildAt(0).layout(0, 0, 8, 8)
+            row.container.getChildAt(1).layout(8, 0, 16, 8)
+            val leak = DuoHideProof.probeNow(
+                surface = "home",
+                slots = listOf("wifi", "mobile"),
+                widthBefore = row.container.width,
+                widthAfter = row.container.width,
+                container = row.container,
+                root = row.row,
+                globalVisibleOf = { true },
+                isShownOf = { true }
+            )
+            assertNotNull("the still-visible stock slots are a leak", leak)
+            duo.recordHideProof("home", leak)
+            assertTrue(
+                "a leak is published in the report rows",
+                duo.diagnosticRows().any { it.startsWith("duo hide proof: surface=home") }
+            )
+
+            // The next layout resolves the leak: both requested leaves are now GONE.
+            row.container.getChildAt(0).visibility = View.GONE
+            row.container.getChildAt(1).visibility = View.GONE
+            val resolved = DuoHideProof.probeNow(
+                surface = "home",
+                slots = listOf("wifi", "mobile"),
+                widthBefore = row.container.width,
+                widthAfter = row.container.width,
+                container = row.container,
+                root = row.row,
+                globalVisibleOf = { true },
+                isShownOf = { true }
+            )
+            assertNull("nothing leaks after the hide", resolved)
+            duo.recordHideProof("home", resolved)
+            assertFalse(
+                "the resolved leak must not keep printing its old line",
+                duo.diagnosticRows().any { it.contains("duo hide proof:") }
+            )
+        } finally {
+            duo.stop()
+        }
     }
 
     @Test
