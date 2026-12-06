@@ -175,28 +175,6 @@
                  o'clock each end in a round cap, and those caps overlap (the left half's cap paints
                  over the right half's start, and the track's two 0.22 caps stack to 0.46 and show as
                  a bright blob). One window has no junction to overlap at. -->
-            <Shape opacity="0.22" name="ringTrackL" id="0:10">
-                <Ellipse width="103" height="103" originX="0.5" originY="0.5" name="Path" />
-                <Stroke thickness="8" cap="round" join="round" name="Stroke">
-                    <SolidColor colorValue="FFFFFFFF" name="Track"><DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" /></SolidColor>
-                    <TrimPath start="0" end="0.2379" offset="0.6631" name="Trim">
-                        <DataBindContext propertyKey="115" sourcePathIds="0:60-0:88" />
-                    </TrimPath>
-                </Stroke>
-                <DataBindContext propertyKey="18" sourcePathIds="0:60-0:64" />
-            </Shape>
-
-            <Shape opacity="0.22" name="ringTrackR" id="0:11">
-                <Ellipse width="103" height="103" originX="0.5" originY="0.5" name="Path" />
-                <Stroke thickness="8" cap="round" join="round" name="Stroke">
-                    <SolidColor colorValue="FFFFFFFF" name="Track"><DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" /></SolidColor>
-                    <TrimPath start="0" end="0.2379" offset="0.0990" name="Trim">
-                        <DataBindContext propertyKey="115" sourcePathIds="0:60-0:89" />
-                    </TrimPath>
-                </Stroke>
-                <DataBindContext propertyKey="18" sourcePathIds="0:60-0:64" />
-            </Shape>
-
             <!-- battery fill, left half: 0 .. 50%. The app computes the trim end from the level
                  (trim = 0.6631 + min(level,50)/50 * 0.2379) so no arithmetic is needed in Rive. -->
             <Shape name="ringFillL" id="0:12">
@@ -224,6 +202,32 @@
                         <DataBindContext propertyKey="115" sourcePathIds="0:60-0:63" />
                     </TrimPath>
                 </Stroke>
+            </Shape>
+
+            <!-- R37: the tracks are declared AFTER the fills. Rive paints the first sibling on top, so
+                 the old order laid the 22 % track over the level fill and washed the tint
+                 (FF65C466 rendered as FF87D188). Fill on top is what Colors.tint and the Compact
+                 painter draw. -->
+            <Shape opacity="0.22" name="ringTrackL" id="0:10">
+                <Ellipse width="103" height="103" originX="0.5" originY="0.5" name="Path" />
+                <Stroke thickness="8" cap="round" join="round" name="Stroke">
+                    <SolidColor colorValue="FFFFFFFF" name="Track"><DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" /></SolidColor>
+                    <TrimPath start="0" end="0.2379" offset="0.6631" name="Trim">
+                        <DataBindContext propertyKey="115" sourcePathIds="0:60-0:88" />
+                    </TrimPath>
+                </Stroke>
+                <DataBindContext propertyKey="18" sourcePathIds="0:60-0:64" />
+            </Shape>
+
+            <Shape opacity="0.22" name="ringTrackR" id="0:11">
+                <Ellipse width="103" height="103" originX="0.5" originY="0.5" name="Path" />
+                <Stroke thickness="8" cap="round" join="round" name="Stroke">
+                    <SolidColor colorValue="FFFFFFFF" name="Track"><DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" /></SolidColor>
+                    <TrimPath start="0" end="0.2379" offset="0.0990" name="Trim">
+                        <DataBindContext propertyKey="115" sourcePathIds="0:60-0:89" />
+                    </TrimPath>
+                </Stroke>
+                <DataBindContext propertyKey="18" sourcePathIds="0:60-0:64" />
             </Shape>
 
             <!-- The bolt lives with the ring: charging replaces the digits in the gap, so it stays

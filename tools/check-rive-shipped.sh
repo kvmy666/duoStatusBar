@@ -11,8 +11,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-SHIPPED_NEW_HASH="4c59e9dc0860d9d6a117889499ccb904bc6138078efe709a12d8d539aa55b817"
-SHIPPED_OLD_HASH="464586cad821ce8d8a801822e45adc4f77d7c68169ffecd09c69bcaf01176cf0"
+# Hash ledger (one line per change; rebuild with tools/build-rive-pinned.sh, Rive 1.8.0 --once):
+#   152       duo 4c59e9dc..  duo_old 464586ca..  shipped baseline
+#   R37-A2-1  duo 3eeecc3a..  duo_old 5a3f4fec..  ring track declared after the fill (fill paints on top)
+SHIPPED_NEW_HASH="3eeecc3adf0f2e63205bc6b579972b3c5ca18dedd4d6f82246026ac114a0e728"
+SHIPPED_OLD_HASH="5a3f4feca888bc8c5140ef3e48c90e0a5b9605c6fa9137739dca2c849f9c322a"
 SHIPPED_NEW="app/src/main/res/raw/duo.riv"
 SHIPPED_OLD="app/src/main/res/raw/duo_old.riv"
 SCENE="rive/duo/scene.rml"

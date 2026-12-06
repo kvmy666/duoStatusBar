@@ -173,16 +173,6 @@
                  not drawn twice. The gray 22% track is back as `batteryTrack` (full arc, opacity
                  0.22), drawn under the white level line. The reference's line is always this full
                  arc at 80/49/19 - the percentage number carries the level; `tint` carries the state. -->
-            <Shape opacity="0.22" name="batteryTrack" id="0:13">
-                <Ellipse width="103" height="103" originX="0.5" originY="0.5" name="Path" />
-                <Stroke thickness="9.4" cap="round" join="round" name="Stroke">
-                    <SolidColor colorValue="FFFFFFFF" name="Color">
-                        <DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" />
-                    </SolidColor>
-                    <TrimPath start="0.3798" end="0.6193" name="Trim" />
-                </Stroke>
-                <DataBindContext propertyKey="18" sourcePathIds="0:60-0:64" />
-            </Shape>
             <Shape name="batteryLine" id="0:12">
                 <Ellipse width="103" height="103" originX="0.5" originY="0.5" name="Path" />
                 <Stroke thickness="9.4" cap="round" join="round" name="Stroke">
@@ -195,6 +185,18 @@
                 </Stroke>
             </Shape>
 
+            <!-- R37: declared AFTER batteryLine so it paints under it (first sibling paints on
+                 top), as the comment above always intended. -->
+            <Shape opacity="0.22" name="batteryTrack" id="0:13">
+                <Ellipse width="103" height="103" originX="0.5" originY="0.5" name="Path" />
+                <Stroke thickness="9.4" cap="round" join="round" name="Stroke">
+                    <SolidColor colorValue="FFFFFFFF" name="Color">
+                        <DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" />
+                    </SolidColor>
+                    <TrimPath start="0.3798" end="0.6193" name="Trim" />
+                </Stroke>
+                <DataBindContext propertyKey="18" sourcePathIds="0:60-0:64" />
+            </Shape>
             <!-- The bolt lives with the ring: charging replaces the digits in the gap, so it stays
                  on the cutout when the inner icons move out. Drawn after the ring, and Wi-Fi has
                  already faded by the time the bolt is opaque (ChargeIn frame 8 vs 16). -->
