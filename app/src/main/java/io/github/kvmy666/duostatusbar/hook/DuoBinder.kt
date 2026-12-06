@@ -175,6 +175,16 @@ object DuoBinder {
     internal fun writeReveal(vm: ViewModelInstance, ms: Int): Boolean =
         write(REVEAL_MS) { vm.getNumberProperty(REVEAL_MS).value = ms.toFloat() }
 
+    /**
+     * Writes one colour property without touching the rest of the snapshot.
+     *
+     * The offscreen renderer rotates `fgColor` between frames when more than one row tint is active;
+     * rewriting all 59 properties per frame would be wasted work and would also re-write the battery
+     * `tint` colour, which must stay the state colour. Guarded like every other write.
+     */
+    internal fun writeColor(vm: ViewModelInstance, name: String, value: Int): Boolean =
+        write(name) { vm.getColorProperty(name).value = value }
+
     private inline fun write(name: String, block: () -> Unit): Boolean = try {
         block()
         true
@@ -199,4 +209,11 @@ class DuoBinding internal constructor(
 
     /** Fires an arrival of [ms] ms under the Rive lock; 0 clears the request. */
     fun requestReveal(ms: Int): Boolean = synchronized(lock) { DuoBinder.writeReveal(vm, ms) }
+
+    /**
+     * Writes only the row colour (`fgColor`) under the Rive lock. The battery-state `tint` is never
+     * touched here: it is the green/yellow/red state colour the snapshot already carried.
+     */
+    fun setFgColor(color: Int): Boolean =
+        synchronized(lock) { DuoBinder.writeColor(vm, "fgColor", color) }
 }

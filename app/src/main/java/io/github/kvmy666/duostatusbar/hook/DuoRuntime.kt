@@ -1,6 +1,7 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -12,6 +13,7 @@ import io.github.kvmy666.duostatusbar.hook.events.LiveEventType
 import io.github.kvmy666.duostatusbar.hook.v3.HostGateRegistry
 import io.github.kvmy666.duostatusbar.hook.v3.HostGateRuntime
 import io.github.kvmy666.duostatusbar.hook.v3.HostPlacement
+import io.github.kvmy666.duostatusbar.hook.v3.HostRenderer
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3BirthWatcher
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3IgnoredSlots
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3NodeNames
@@ -62,6 +64,12 @@ internal class DuoRuntime(
     private val startMonitor: Boolean = true,
     private val monitorFactory: (Context, DuoStateHost) -> DuoMonitorControl =
         { c, h -> DuoStateMonitor(c, h) },
+    /**
+     * The Animated renderer factory. A test seam only: production builds the offscreen Rive sink with
+     * the DuoSeat px size. The default keeps every existing caller (and test) source-compatible.
+     */
+    private val riveFactory: (Context, String, Int, Int, (Int, Bitmap) -> Unit, (String) -> Unit) -> DuoRiveSink =
+        { c, style, w, h, frame, dead -> DuoRiveOffscreen(c, style, w, h, frame, dead) },
 ) : ModeRuntime, DuoStateHost {
 
     override val mode: Mode = Mode.DUO
@@ -111,6 +119,34 @@ internal class DuoRuntime(
     private var attachQueued = false
     @Volatile
     private var started = false
+
+    /**
+     * The one offscreen Rive sink for this runtime (design §2: one renderer per process, every host
+     * draws its frame). Null while Animated is not active; every host falls back to Canvas then.
+     */
+    @Volatile
+    private var riveSink: DuoRiveSink? = null
+
+    /** Bumped on every sink create/release so a late frame or death from an old sink is ignored. */
+    @Volatile
+    private var riveGeneration = 0
+    @Volatile
+    private var riveStyle: String? = null
+    @Volatile
+    private var riveW = 0
+    @Volatile
+    private var riveH = 0
+
+    /** The renderer actually drawing, reported by the status line. */
+    @Volatile
+    private var rendererName = "Canvas"
+
+    /** Why Canvas is drawing when the engine asked for Rive (or the engine itself is Canvas). */
+    @Volatile
+    private var rendererReason = "engine_canvas"
+
+    /** The last renderer transition logged, so the fallback line is written once per change. */
+    private var loggedRenderer: String? = null
 
     /** Test seams: the panel callback must not run an attach pass or register a host. */
     @Volatile
@@ -192,7 +228,6 @@ internal class DuoRuntime(
             throw t
         }
         installGestures()
-        logOnce.once("duo-renderer") { L.i("duo renderer=canvas reason=p2_no_rive") }
         attachNow()
     }
 
@@ -200,6 +235,9 @@ internal class DuoRuntime(
     override fun stop() {
         if (!started && removal == null && rows.isEmpty() && monitor == null) return
         started = false
+        // The sink is this runtime's; release it before the rows/hosts disappear, without logging a
+        // fallback (a teardown is not a failure).
+        releaseRiveSink()
         panelOpen = false
         monitor?.stop()
         monitor = null
@@ -276,6 +314,9 @@ internal class DuoRuntime(
                 handler.post(lockRunnable)
             }
             ensureMonitor()
+            // Animated mode: start the one offscreen renderer once the size is captured and rows are
+            // adopted. It is a no-op when the engine is Canvas or the process already latched a failure.
+            syncRive()
         } catch (t: Throwable) {
             onPathFailure(t.javaClass.simpleName)
             L.w("duo attach: ${t.javaClass.simpleName}: ${t.message}")
@@ -400,8 +441,10 @@ internal class DuoRuntime(
             initialTint = BarTint.fgColor(context, host),
             skipWhilePanelOpen = candidate.surface == "home"
         )
-        val row = DuoRow(host, node.row, container, candidate.surface, renderer)
-        if (!gate.register(host, renderer, sidePx, heightPx, "duo-${candidate.surface}", duoPlacement())) {
+        // The gate draws this: the offscreen frame when Animated has one, the Canvas painter otherwise.
+        val hostRenderer = DuoRiveRing(renderer) { riveSink }
+        val row = DuoRow(host, node.row, container, candidate.surface, renderer, hostRenderer)
+        if (!gate.register(host, hostRenderer, sidePx, heightPx, "duo-${candidate.surface}", duoPlacement())) {
             renderer.close()
             return
         }
@@ -504,6 +547,8 @@ internal class DuoRuntime(
         for (row in rows) applyRowGeometry(row)
         invalidateAll()
         runCatching { monitor?.apply(featuresProvider()) }
+        // Engine/split/size/design changed: start, keep, or release the offscreen renderer as needed.
+        syncRive()
     }
 
     /**
@@ -525,6 +570,146 @@ internal class DuoRuntime(
 
     fun onTintChanged() {
         for (row in rows) updateTint(row, BarTint.fgColor(context, row.host))
+        riveSink?.onState(baseVisual, currentTints())
+    }
+
+    // ------------------------------------------------------------------------------- rive
+
+    /**
+     * Reconciles the offscreen Rive sink with the current engine, split mode, size and design style.
+     * Called after attach (size captured, rows adopted), on every settings change and on stop. It never
+     * throws: a failed creation latches [DuoRiveState] and leaves every host on the Canvas painter.
+     */
+    private fun syncRive() {
+        if (!started) return
+        val wantRive = runCatching { featuresProvider().renderer == DuoRenderer.RIVE }
+            .getOrDefault(false) && !settings.splitIndicators
+        if (!wantRive) {
+            if (riveSink != null) releaseRiveSink()
+            noteRenderer("Canvas", if (settings.splitIndicators) "split_indicators" else "engine_canvas")
+            return
+        }
+        if (DuoRiveState.failedThisProcess.get()) {
+            if (riveSink != null) releaseRiveSink()
+            noteRenderer("Canvas", DuoRiveState.reason.ifEmpty { "failed" })
+            return
+        }
+        // The DuoSeat size is the one size owner; wait for attach to capture it rather than guessing.
+        if (sidePx <= 0 || heightPx <= 0) return
+        val style = settings.designStyle
+        if (riveSink != null && riveStyle == style && riveW == sidePx && riveH == heightPx) {
+            noteRenderer("Rive", "offscreen")
+            return
+        }
+        releaseRiveSink()
+        val generation = riveGeneration
+        val sink = try {
+            riveFactory(
+                context,
+                style,
+                sidePx,
+                heightPx,
+                { tint, bmp -> publishRiveFrame(generation, tint, bmp) },
+                { reason -> onRiveDead(generation, reason) }
+            )
+        } catch (t: Throwable) {
+            latchRiveFailure(reasonToken(t))
+            return
+        }
+        riveSink = sink
+        riveStyle = style
+        riveW = sidePx
+        riveH = heightPx
+        val reason = try {
+            sink.init()
+        } catch (t: Throwable) {
+            reasonToken(t)
+        }
+        if (reason != null) {
+            latchRiveFailure(reason)
+            return
+        }
+        noteRenderer("Rive", "offscreen")
+        // Feed the current state so the first host draw has a frame to show (a copy of the Canvas view
+        // of the same visual, not a blank).
+        sink.onState(baseVisual, currentTints())
+        invalidateAll()
+    }
+
+    /** Drops the sink; its callbacks become stale by generation. Never throws. */
+    private fun releaseRiveSink() {
+        riveGeneration++
+        val sink = riveSink
+        riveSink = null
+        riveStyle = null
+        riveW = 0
+        riveH = 0
+        if (sink != null) {
+            try {
+                sink.release()
+            } catch (t: Throwable) {
+                L.w("duo rive release: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        }
+    }
+
+    /** A frame from the sink: repaint every host, but only if it belongs to the live sink generation. */
+    private fun publishRiveFrame(generation: Int, tint: Int, bmp: Bitmap) {
+        if (generation != riveGeneration) return
+        handler.post {
+            if (generation == riveGeneration && riveSink != null) invalidateAll()
+        }
+    }
+
+    /** The sink died (no frame in time or a render exception): fall back to Canvas for the process. */
+    private fun onRiveDead(generation: Int, reason: String) {
+        if (generation != riveGeneration) return
+        handler.post {
+            if (generation != riveGeneration) return@post
+            DuoRiveState.fail(reason)
+            releaseRiveSink()
+            noteRenderer("Canvas", reason)
+            invalidateAll()
+        }
+    }
+
+    private fun latchRiveFailure(reason: String) {
+        DuoRiveState.fail(reason)
+        releaseRiveSink()
+        noteRenderer("Canvas", reason)
+        invalidateAll()
+    }
+
+    /** Distinct non-zero row tints, else white: the tints the one offscreen scene must render for. */
+    private fun currentTints(): Set<Int> {
+        val out = LinkedHashSet<Int>()
+        for (row in rows) {
+            val tint = row.renderer.tint
+            if (tint != 0) out += tint
+        }
+        if (out.isEmpty()) out += BarTint.WHITE
+        return out
+    }
+
+    /** Records the real renderer and writes the one-line transition once per change. */
+    private fun noteRenderer(name: String, reason: String) {
+        rendererName = name
+        rendererReason = reason
+        val key = "$name:$reason"
+        if (loggedRenderer == key) return
+        loggedRenderer = key
+        if (name == "Rive") {
+            L.i("duo renderer=rive reason=$reason")
+        } else {
+            L.i("duo renderer=canvas reason=$reason")
+        }
+    }
+
+    private fun reasonToken(t: Throwable): String {
+        val flat = (t.javaClass.simpleName + "_" + t.message.orEmpty())
+            .replace(Regex("\\s+"), "_")
+            .trim('_')
+        return if (flat.isEmpty()) "init" else flat.take(39)
     }
 
     // ------------------------------------------------------------------------------- state/render
@@ -545,6 +730,8 @@ internal class DuoRuntime(
             val tint = fgFor?.invoke(row.element) ?: BarTint.fgColor(context, row.host)
             updateTint(row, tint)
         }
+        // Animated: forward the TARGET visual (not the stepped one) with the row tints just resolved.
+        riveSink?.onState(v, currentTints())
         val stepped = painter.step(v, DuoPart.ALL, SystemClock.uptimeMillis())
         visual = stepped
         // One state instance, one visual, every row: the row renderers get this exact frame.
@@ -896,7 +1083,8 @@ internal class DuoRuntime(
         val row: ViewGroup,
         val container: ViewGroup?,
         val surface: String,
-        val renderer: DuoHostRenderer
+        val renderer: DuoHostRenderer,
+        val hostRenderer: HostRenderer
     ) {
         val element = HomeElement(this)
         /** D1-A: only the home host is skipped while the panel moves. */
@@ -916,7 +1104,7 @@ internal class DuoRuntime(
     private inner class HomeElement(private val duoRow: DuoRow) : DuoElement {
         override val ui: View get() = duoRow.host
         override var part: DuoPart = DuoPart.ALL
-        override val rendererName: String = "Canvas"
+        override val rendererName: String get() = this@DuoRuntime.rendererName
         override val isReady: Boolean = true
         override fun start(): Boolean = true
         override fun onReady(action: () -> Unit) = action()
@@ -1046,7 +1234,16 @@ internal class DuoRuntime(
 
     internal fun diagnosticsLine(): String =
         "duo runtime rows=${rows.size} side=$sidePx height=$heightPx " +
-            "gate=${gate.count()} gateEmpty=${gate.isEmpty()} registryEmpty=${registry.empty}"
+            "gate=${gate.count()} gateEmpty=${gate.isEmpty()} registryEmpty=${registry.empty} " +
+            "renderer=$rendererName reason=$rendererReason"
+
+    /** The renderer actually drawing; `Rive` only when the offscreen sink initialized. */
+    internal fun rendererNameForTest(): String = rendererName
+
+    /** Why Canvas is drawing (or `offscreen` when Rive is drawing). */
+    internal fun rendererReasonForTest(): String = rendererReason
+
+    internal fun riveActiveForTest(): Boolean = riveSink != null
 }
 
 /**

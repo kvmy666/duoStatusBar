@@ -47,9 +47,31 @@ internal fun ensureInjectedViewId(view: View, parent: ViewGroup?) {
     }
 }
 
+/** The module's own package: it owns `R.styleable.RiveAnimationView_*` and the `res/raw` drawings. */
+internal const val MODULE_PACKAGE = "io.github.kvmy666.duostatusbar"
+
 /** The raw drawing for [designStyle]; an unknown value keeps the classic drawing. Pure and testable. */
 internal fun rawResourceFor(designStyle: String?): Int =
     if (DuoPrefs.normalizeDesignStyle(designStyle) == DuoPrefs.DESIGN_OLD) R.raw.duo_old else R.raw.duo
+
+/**
+ * Reads the selected drawing from the module APK through the module's own resource table.
+ *
+ * R8/resource shrinking renames `res/raw/duo.riv` to a short name (`res/zy.riv` on 1.0.1), so reading
+ * by path silently fails and the element quietly falls back to Canvas. `openRawResource` resolves the
+ * id, not the name, so the rename cannot break it (M8/M16). Shared by the SystemUI view and the
+ * offscreen renderer, so both load the same bytes the same way; returns null on any failure.
+ */
+internal fun moduleRiveBytes(context: Context, designStyle: String): ByteArray? {
+    val resource = rawResourceFor(designStyle)
+    return try {
+        val moduleContext = context.createPackageContext(MODULE_PACKAGE, 0)
+        moduleContext.resources.openRawResource(resource).use { it.readBytes() }
+    } catch (t: Throwable) {
+        L.e("Rive asset $designStyle unreadable: ${t.javaClass.simpleName}: ${t.message}")
+        null
+    }
+}
 
 /**
  * The module's `createPackageContext` result, with a non-null application context.
@@ -526,19 +548,13 @@ internal class DuoRiveView(
             assetLogged = true
             L.i("Rive asset: $designStyle (res 0x${resource.toString(16)})")
         }
-        return try {
-            val moduleContext = context.createPackageContext(MODULE_PACKAGE, 0)
-            moduleContext.resources.openRawResource(resource).use { it.readBytes() }
-        } catch (t: Throwable) {
-            L.e("Rive asset $designStyle unreadable: ${t.javaClass.simpleName}: ${t.message}")
-            noteFailure("asset", "$designStyle: ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
-            null
-        }
+        val bytes = moduleRiveBytes(context, designStyle)
+        if (bytes == null) noteFailure("asset", "$designStyle: unreadable")
+        return bytes
     }
 
     companion object {
         private const val TAG = "DuoSB"
-        private const val MODULE_PACKAGE = "io.github.kvmy666.duostatusbar"
         private const val ARTBOARD = "Duo"
         private const val STATE_MACHINE = "Duo"
 

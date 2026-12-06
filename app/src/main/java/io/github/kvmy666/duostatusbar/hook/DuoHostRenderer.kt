@@ -59,6 +59,10 @@ internal class DuoHostRenderer(
     /** The row colour currently used for drawing; diagnostics/tests read it. */
     val tint: Int get() = cachedTint
 
+    /** The lock/burn-in drawing translation, so the Rive layer paints the frame at the same seat. */
+    internal val drawDx: Float get() = dx
+    internal val drawDy: Float get() = dy
+
     /** The visual this renderer would draw; diagnostics/tests read it. */
     internal val visualForTest: DuoVisual get() = cachedVisual
 
