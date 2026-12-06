@@ -23,11 +23,13 @@ import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 internal class DuoCanvasView(
     context: Context,
     part: DuoPart = DuoPart.ALL,
-    designStyle: String = DuoPrefs.DESIGN_OLD
+    designStyle: String = DuoPrefs.DESIGN_OLD,
+    contain: Boolean = false
 ) : View(context), DuoElement {
 
     private val ring = DuoCanvasRing(
-        classic = DuoPrefs.normalizeDesignStyle(designStyle) == DuoPrefs.DESIGN_OLD
+        classic = DuoPrefs.normalizeDesignStyle(designStyle) == DuoPrefs.DESIGN_OLD,
+        contain = contain
     )
 
     private var incoming: DuoVisual? = null

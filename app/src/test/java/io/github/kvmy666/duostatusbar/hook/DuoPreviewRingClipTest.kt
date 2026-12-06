@@ -175,7 +175,7 @@ class DuoPreviewRingClipTest {
     // ----------------------------------------------------------------------------- rendering
 
     private fun render(w: Int, h: Int, classic: Boolean): Bitmap {
-        val ring = DuoCanvasRing(classic = classic)
+        val ring = DuoCanvasRing(classic = classic, contain = true)
         val visual = DuoMapping.visual(
             level = 100,
             charging = false,

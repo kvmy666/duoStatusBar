@@ -29,7 +29,10 @@ import io.github.kvmy666.duostatusbar.hook.events.LiveEventType
  * actually active, and the screenshot/flashlight artwork may build its [Path]/[RectF] only while that
  * live event is actually visible — never on an ordinary frame.
  */
-internal class DuoCanvasRing(private val classic: Boolean) {
+internal class DuoCanvasRing(
+    private val classic: Boolean,
+    private val contain: Boolean = false,
+) {
 
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -141,17 +144,25 @@ internal class DuoCanvasRing(private val classic: Boolean) {
         }
     }
 
+    /** The artboard scale this painter uses for a [width] × [height] box; pins the host's mapping. */
+    internal fun scaleForTest(width: Int, height: Int): Float = ringScale(width, height, contain)
+
     private fun drawElement(canvas: Canvas, width: Int, height: Int, visual: DuoVisual, nowMs: Long) {
-        // Rive lays the 120x136 artboard into this view with Fit.CONTAIN, so the fallback must use
-        // the same rule for any box: scale by the tighter axis and centre the drawing. Scaling by
-        // width alone assumed the host was always 120:136; in the square app previews (32/52/56 dp)
-        // that drew past the bottom and the composable clipped the bottom dots and arc (F2).
-        val scale = minOf(width / RingGeometry.ARTBOARD_SIZE, height / RingGeometry.ARTBOARD_HEIGHT)
+        // The status-bar host keeps the historical width-only mapping: its height comes from
+        // RingGeometry.elementHeightPx, which truncates (89 -> 100), so a Fit.CONTAIN scale would
+        // shrink the element by up to ~1% from the pixels the bar has always drawn (AGENTS rule 6).
+        // The app previews opt into `contain` so the 120:136 artboard fits their square/wide boxes
+        // instead of drawing past the bottom edge and being clipped (F2).
+        val scale = ringScale(width, height, contain)
         val drawW = RingGeometry.ARTBOARD_SIZE * scale
         val drawH = RingGeometry.ARTBOARD_HEIGHT * scale
-        val side = drawW
-        val cx = (width - drawW) / 2f + drawW / 2f
-        val cy = (height - drawH) / 2f + RingGeometry.RING_CENTER_Y * scale
+        val side = if (contain) drawW else width.toFloat()
+        val cx = if (contain) (width - drawW) / 2f + drawW / 2f else width / 2f
+        val cy = if (contain) {
+            (height - drawH) / 2f + RingGeometry.RING_CENTER_Y * scale
+        } else {
+            height * RingGeometry.RING_CENTER_Y / RingGeometry.ARTBOARD_HEIGHT
+        }
         val drawRing = visual.ringOpacity > 0.5f
         val drawIndicators = visual.indicatorsOpacity > 0.5f
         // A live event owns the middle slot for its lifetime. The ring and the signal dots stay;
@@ -720,3 +731,18 @@ internal class DuoCanvasRing(private val classic: Boolean) {
         }
     }
 }
+
+/**
+ * The scale that lays the 120x136 artboard into a [width] × [height] box.
+ *
+ * `contain = false` is the status bar's historical width-only mapping and must not change: the bar
+ * host's height is `RingGeometry.elementHeightPx`, which truncates, so Fit.CONTAIN would shrink its
+ * ring by up to ~1% (e.g. 89 px -> scale 0.7353 instead of 0.7417). `contain = true` is the Rive
+ * Fit.CONTAIN rule used by the app previews, which scale by the tighter axis and centre the art.
+ */
+internal fun ringScale(width: Int, height: Int, contain: Boolean): Float =
+    if (contain) {
+        minOf(width / RingGeometry.ARTBOARD_SIZE, height / RingGeometry.ARTBOARD_HEIGHT)
+    } else {
+        width / RingGeometry.ARTBOARD_SIZE
+    }

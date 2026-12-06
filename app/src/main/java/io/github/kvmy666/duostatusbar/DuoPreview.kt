@@ -333,7 +333,7 @@ private fun PreviewPane(
                     view
                 } else {
                     // The native check passed but construction failed: keep the same box drawing.
-                    DuoCanvasView(ctx, DuoPart.ALL, canvasDesignStyle(rawRes))
+                    DuoCanvasView(ctx, DuoPart.ALL, canvasDesignStyle(rawRes), contain = true)
                 }
             },
             update = { view ->
@@ -469,7 +469,7 @@ fun DuoRivePreview(
                         rive.value = view
                         view
                     } else {
-                        DuoCanvasView(ctx, DuoPart.ALL, canvasDesignStyle(rawRes))
+                        DuoCanvasView(ctx, DuoPart.ALL, canvasDesignStyle(rawRes), contain = true)
                     }
                 },
                 update = { view ->
@@ -589,7 +589,7 @@ fun DuoRiveStill(
                         rive.value = view
                         view
                     } else {
-                        DuoCanvasView(ctx, DuoPart.ALL, canvasDesignStyle(rawRes))
+                        DuoCanvasView(ctx, DuoPart.ALL, canvasDesignStyle(rawRes), contain = true)
                     }
                 },
                 update = { view ->
@@ -749,7 +749,7 @@ private fun CanvasPreview(
     val designStyle = canvasDesignStyle(rawRes)
     AndroidView(
         modifier = modifier,
-        factory = { ctx -> DuoCanvasView(ctx, DuoPart.ALL, designStyle) },
+        factory = { ctx -> DuoCanvasView(ctx, DuoPart.ALL, designStyle, contain = true) },
         update = { view ->
             view.render(visual)
             view.scaleX = scaleX
