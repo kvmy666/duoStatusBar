@@ -143,12 +143,15 @@ internal class DuoCanvasRing(private val classic: Boolean) {
 
     private fun drawElement(canvas: Canvas, width: Int, height: Int, visual: DuoVisual, nowMs: Long) {
         // Rive lays the 120x136 artboard into this view with Fit.CONTAIN, so the fallback must use
-        // the same scale: one design unit = width/120 px. The old /103 scale drew the element ~16%
-        // larger and left no room for the battery line below the ring centre (P2a parity).
-        val scale = width / RingGeometry.ARTBOARD_SIZE
-        val side = width.toFloat()
-        val cx = width / 2f
-        val cy = height * RingGeometry.RING_CENTER_Y / RingGeometry.ARTBOARD_HEIGHT
+        // the same rule for any box: scale by the tighter axis and centre the drawing. Scaling by
+        // width alone assumed the host was always 120:136; in the square app previews (32/52/56 dp)
+        // that drew past the bottom and the composable clipped the bottom dots and arc (F2).
+        val scale = minOf(width / RingGeometry.ARTBOARD_SIZE, height / RingGeometry.ARTBOARD_HEIGHT)
+        val drawW = RingGeometry.ARTBOARD_SIZE * scale
+        val drawH = RingGeometry.ARTBOARD_HEIGHT * scale
+        val side = drawW
+        val cx = (width - drawW) / 2f + drawW / 2f
+        val cy = (height - drawH) / 2f + RingGeometry.RING_CENTER_Y * scale
         val drawRing = visual.ringOpacity > 0.5f
         val drawIndicators = visual.indicatorsOpacity > 0.5f
         // A live event owns the middle slot for its lifetime. The ring and the signal dots stay;
