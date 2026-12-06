@@ -567,11 +567,12 @@ internal fun EngineCard(
     LaunchedEffect(statusReader) {
         if (statusReader != null) {
             status = runCatching { statusReader() }.getOrDefault("")
-            return@LaunchedEffect
         }
-        while (true) {
+    }
+    // R37-A3: the live re-read stops while the app is in the background (see ResumedPoll).
+    if (statusReader == null) {
+        ResumedPoll(ENGINE_STATUS_POLL_MS) {
             status = runCatching { DuoPrefs.status(context) }.getOrDefault("")
-            delay(ENGINE_STATUS_POLL_MS)
         }
     }
     LaunchedEffect(applied) {

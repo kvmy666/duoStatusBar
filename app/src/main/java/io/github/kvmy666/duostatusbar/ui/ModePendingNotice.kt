@@ -10,7 +10,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import io.github.kvmy666.duostatusbar.R
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.ModePending
-import kotlinx.coroutines.delay
 
 /** How often the notice re-reads the module's last status while the page is on screen. */
 private const val POLL_INTERVAL_MS = 1500L
@@ -42,12 +40,10 @@ internal fun ModePendingNotice(modifier: Modifier = Modifier) {
     // F5: set when this restart is within a minute of the last System UI start; the dialog gates it.
     var guardSeconds by remember { mutableStateOf<Long?>(null) }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            // A bad status must never crash the app; it simply reads as "nothing pending".
-            pending = runCatching { ModePending.read(DuoPrefs.status(context)) }.getOrNull()
-            delay(POLL_INTERVAL_MS)
-        }
+    // R37-A3: polls only while resumed, so a backgrounded app stops waking every 1.5 s.
+    ResumedPoll(POLL_INTERVAL_MS) {
+        // A bad status must never crash the app; it simply reads as "nothing pending".
+        pending = runCatching { ModePending.read(DuoPrefs.status(context)) }.getOrNull()
     }
 
     val tag = pending ?: return
