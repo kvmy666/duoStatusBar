@@ -19,7 +19,9 @@ internal class DuoRiveRing(
     private val sink: () -> DuoRiveSink?
 ) : HostRenderer {
 
-    private val paint = Paint()
+    // Fractional dx/dy placement (lock/burn-in offsets) would alias a nearest-neighbour bitmap draw
+    // relative to the vector Canvas painter; filter so the two paths look the same. Created once.
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     override fun draw(canvas: Canvas, width: Int, height: Int) {
         if (inner.panelOpen && inner.skipsForPanelForTest) return

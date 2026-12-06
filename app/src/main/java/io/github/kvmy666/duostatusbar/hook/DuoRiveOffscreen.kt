@@ -20,6 +20,7 @@ import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.RiveInit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The renderer-agnostic handle the Duo runtime holds for the Animated mode.
@@ -162,7 +163,8 @@ internal class DuoRiveBurst(private val quietMs: Long) {
  *   burst has fully settled)
  * - `DuoRiveOff fail reason=<token>` (once per process via [L]; a failure diagnostic, not a probe)
  *
- * `frame ms=` is the acquire+copy+publish cost of that image, not the gap between frames.
+ * `frame ms=` is the native advance+draw cost of that frame, measured by the renderer itself, not the
+ * copy and not the gap between frames.
  */
 internal class DuoRiveOffscreen(
     private val context: Context,
@@ -203,12 +205,13 @@ internal class DuoRiveOffscreen(
     private val framesInWindow = AtomicInteger(0)
     private val publishLock = Any()
 
+    /** Accumulated native advance+draw nanos; [OffscreenRenderer.draw] publishes and resets it. */
+    private val renderNanos = AtomicLong(0L)
+
     @Volatile
     private var reader: ImageReader? = null
     private var thread: HandlerThread? = null
     private var file: File? = null
-    /** True once [file]'s reference was handed to the renderer's dependency list. */
-    private var fileOwnedByRenderer = false
     private var artboard: Artboard? = null
     private var machine: StateMachineInstance? = null
     @Volatile
@@ -252,10 +255,13 @@ internal class DuoRiveOffscreen(
     @Volatile
     private var activeTints: List<Int> = emptyList()
 
-    // Written on main (onState/settle) and read/written on the ImageReader thread (the per-render
-    // cost and the per-burst log gate); volatile keeps them coherent across the two.
+    // Written on main (onState/settle) and read/written on the renderer/ImageReader threads (the
+    // per-frame render cost and the per-burst log gate); volatile keeps them coherent.
     @Volatile
     private var lastFrameDurationMs = 0L
+    /** The last frame's advance+draw cost in nanos, published by [OffscreenRenderer.draw]. */
+    @Volatile
+    private var lastRenderNanos = 0L
     @Volatile
     private var lastFrameLogAtMs = 0L
     @Volatile
@@ -308,13 +314,19 @@ internal class DuoRiveOffscreen(
             reader = rd
             val ht = HandlerThread("DuoRiveOff").also { it.start() }
             thread = ht
-            val offRenderer = OffscreenRenderer(ab, sm, riveFile.lock)
+            val offRenderer = OffscreenRenderer(
+                ab,
+                sm,
+                riveFile.lock,
+                renderNanos,
+                onFrameCost = { nanos -> lastRenderNanos = nanos }
+            )
             offRenderer.make()
-            // Transfer our single File reference to the renderer. Its async disposeDependencies() on the
-            // render thread releases the File, which owns the artboard, state machine and view model.
-            // Never release the File ourselves after this point.
-            offRenderer.dependencies.add(riveFile)
-            fileOwnedByRenderer = true
+            // The sink owns the File. 11.17.1 bytecode: Renderer.delete() = stop +
+            // destroySurfaceLocked + cppDelete + setCppPointer(0) and does NOT call
+            // disposeDependencies() or release the dependency list; a later renderer.release() sees a
+            // zero pointer and skips disposal. File.release() is the only path that disposes the
+            // artboard/state-machine graph, so releaseInternal() calls it after delete().
             renderer = offRenderer
             artboard = ab
             machine = sm
@@ -422,6 +434,8 @@ internal class DuoRiveOffscreen(
         burst.onChange(now)
         // The window is bounded by the last *real change*, never by frames: an idle state machine loops
         // and would otherwise keep re-arming settle forever (C8).
+        renderNanos.set(0L)
+        lastRenderNanos = 0L
         lastFrameDurationMs = 0L
         loggedThisBurst = false
         mainHandler.removeCallbacks(idleZeroRunnable)
@@ -495,23 +509,22 @@ internal class DuoRiveOffscreen(
         } catch (_: Throwable) {
         }
         try {
-            // 11.17.1 delete() is two-phase asynchronous; disposeDependencies() on the render thread
-            // releases the File graph we handed it, so the file is not freed under the worker here.
             r?.delete()
         } catch (_: Throwable) {
         }
 
-        // If the File never reached the renderer, we still own its reference and must release it.
-        // Once transferred, the renderer's async disposal releases it; do not double-release.
+        // Free the graph exactly once. 11.17.1 Renderer.delete() does not release its dependencies and
+        // its pointer is 0 afterwards, so only File.release() disposes the artboards/state machine and
+        // cppDeletes the File. Called for both a normal teardown and an init failure; `file` is null
+        // after the first call, so this never double-releases.
         val f = file
         file = null
-        if (!fileOwnedByRenderer) {
-            try {
-                f?.release()
-            } catch (_: Throwable) {
-            }
+        try {
+            f?.release()
+        } catch (_: Throwable) {
         }
-        fileOwnedByRenderer = false
+        renderNanos.set(0L)
+        lastRenderNanos = 0L
 
         synchronized(publishLock) {
             frames = emptyMap()
@@ -626,8 +639,6 @@ internal class DuoRiveOffscreen(
     private fun onImageAvailable() {
         val rd = reader ?: return
         if (released) return
-        // Per-render cost starts here: acquire + hardware copy + publish for this one image.
-        val costStartNs = SystemClock.elapsedRealtimeNanos()
         var image: android.media.Image? = null
         var publishTint = 0
         var publishCopy: Bitmap? = null
@@ -647,8 +658,8 @@ internal class DuoRiveOffscreen(
                     if (bindState.serial == bind.serial) bindState = bindState.copy(drop = false)
                     if (burst.onFrame() == 0) return
                     framesInWindow.incrementAndGet()
-                    lastFrameDurationMs =
-                        (SystemClock.elapsedRealtimeNanos() - costStartNs) / 1_000_000L
+                    // The renderer publishes advance+draw per frame; this is that render cost.
+                    lastFrameDurationMs = lastRenderNanos / 1_000_000L
                     return
                 }
                 val buffer = image?.hardwareBuffer ?: return
@@ -665,9 +676,8 @@ internal class DuoRiveOffscreen(
                 publishTint = bind.tint
                 publishCopy = copy
                 frameNumber = n
-                // The cost of this image's acquire+copy+publish, not the inter-frame gap.
-                lastFrameDurationMs =
-                    (SystemClock.elapsedRealtimeNanos() - costStartNs) / 1_000_000L
+                // Per-frame render cost (advance+draw), not the copy and not the inter-frame gap.
+                lastFrameDurationMs = lastRenderNanos / 1_000_000L
             }
             val copy = publishCopy ?: return
             // No view-model access below; the callback only posts a repaint.
@@ -719,10 +729,15 @@ internal class DuoRiveOffscreen(
     private fun initFailed(reason: String, startMs: Long): String {
         fail(reason)
         val tk = DuoRiveProbe.token(reason)
-        L.w(
-            "DuoRiveOff init ms=${SystemClock.elapsedRealtime() - startMs} " +
-                "ok=false reason=$tk"
-        )
+        if (DuoProbe.enabled) {
+            DuoRiveProbe.emit(
+                DuoRiveProbe.init(
+                    SystemClock.elapsedRealtime() - startMs,
+                    ok = false,
+                    reason = reason
+                )
+            )
+        }
         return tk
     }
 
@@ -747,14 +762,20 @@ internal class DuoRiveOffscreen(
         private val artboard: Artboard,
         private val machine: StateMachineInstance,
         /** The Rive file's own lock, the same object [DuoBinding.apply] synchronises on. */
-        private val fileLock: Any
+        private val fileLock: Any,
+        /** Accumulates the native advance+draw cost of the frame being built. */
+        private val renderNanos: AtomicLong,
+        /** Called at the end of [draw] with this frame's total render cost; resets the accumulator. */
+        private val onFrameCost: (Long) -> Unit
     ) : Renderer(RendererType.Canvas, false) {
 
         override fun advance(elapsed: Float) {
             // The binder writes under this lock; the native advance must not iterate the view model
             // while a snapshot write is in flight (DuoBinder's ConcurrentModificationException crash).
             synchronized(fileLock) {
+                val start = System.nanoTime()
                 if (hasCppObject) machine.advance(elapsed)
+                renderNanos.addAndGet(System.nanoTime() - start)
             }
         }
 
@@ -764,7 +785,11 @@ internal class DuoRiveOffscreen(
             // lock keeps the draw on the same side of every view-model write as advance.
             synchronized(fileLock) {
                 synchronized(frameLock) {
+                    val start = System.nanoTime()
                     if (hasCppObject) artboard.draw(cppPointer, Fit.CONTAIN, Alignment.CENTER, 1f)
+                    renderNanos.addAndGet(System.nanoTime() - start)
+                    // One draw closes a frame: report advance+draw together, then reset for the next.
+                    onFrameCost(renderNanos.getAndSet(0L))
                 }
             }
         }

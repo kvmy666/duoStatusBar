@@ -114,4 +114,22 @@ class DuoRiveProbeTest {
             L.recentText().contains("DuoProbe DuoRiveOff frame ms=4 n=9 settle=false")
         )
     }
+
+    @Test
+    fun `an init failure line obeys the probe switch`() {
+        DuoProbe.setInstallerForTest { FakeInstaller() }
+        setProbe(0)
+        L.clearRecentForTest()
+        DuoRiveProbe.emit(DuoRiveProbe.init(5, ok = false, reason = "boom_timeout"))
+        assertEquals("no init failure line while off", 0, riveOffLines())
+        assertFalse(L.recentText().contains("DuoProbe"))
+
+        setProbe(1)
+        L.clearRecentForTest()
+        DuoRiveProbe.emit(DuoRiveProbe.init(5, ok = false, reason = "boom_timeout"))
+        assertEquals(1, riveOffLines())
+        assertTrue(
+            L.recentText().contains("DuoProbe DuoRiveOff init ms=5 ok=false reason=boom_timeout")
+        )
+    }
 }
