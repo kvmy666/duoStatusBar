@@ -14,8 +14,9 @@ cd "$ROOT"
 # Hash ledger (one line per change; rebuild with tools/build-rive-pinned.sh, Rive 1.8.0 --once):
 #   152       duo 4c59e9dc..  duo_old 464586ca..  shipped baseline
 #   R37-A2-1  duo 3eeecc3a..  duo_old 5a3f4fec..  ring track declared after the fill (fill paints on top)
-SHIPPED_NEW_HASH="3eeecc3adf0f2e63205bc6b579972b3c5ca18dedd4d6f82246026ac114a0e728"
-SHIPPED_OLD_HASH="5a3f4feca888bc8c5140ef3e48c90e0a5b9605c6fa9137739dca2c849f9c322a"
+#   R37-A2-2  duo f896f06f..  duo_old 2f59e446..  event slot y=1; alarm recentred + fgColor-bound; both scenes (R37-A2)
+SHIPPED_NEW_HASH="f896f06fbb7097075e5ece984561d74402d3861603a53030a45957618eb2344f"
+SHIPPED_OLD_HASH="2f59e44680985e61c2d49f1e3ad9556cae12175960bbd37dd0819448c413ef5d"
 SHIPPED_NEW="app/src/main/res/raw/duo.riv"
 SHIPPED_OLD="app/src/main/res/raw/duo_old.riv"
 SCENE="rive/duo/scene.rml"

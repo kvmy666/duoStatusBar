@@ -137,9 +137,10 @@ internal class DuoRiveBurst(private val quietMs: Long) {
  *
  * The renderer is only started for a real state change. While frames are flowing the burst is paused
  * [QUIET_MS] after the last *change*; frames never extend that window. [NO_FRAME_MS] is the hard
- * deadline that fails a frame-less burst or closes a late-starting one, so a looping idle state machine
- * cannot render forever (C8). The `ImageReader` is a single instance for the whole sink; the hosts
- * draw the resulting bitmap.
+ * deadline that fails a frame-less burst, independent of how long the started animation is; it also
+ * settles a burst whose first frame arrived after the animation-aware settle already passed, so a
+ * looping idle state machine cannot render forever (C8). The `ImageReader` is a single instance for the
+ * whole sink; the hosts draw the resulting bitmap.
  *
  * Tint: the visual's `tint` is the battery-state colour (green/yellow/red) and is never overwritten.
  * The per-row bar colour is `fgColor`, and every view-model write happens on the main thread only. A
@@ -202,6 +203,10 @@ internal class DuoRiveOffscreen(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val burst = DuoRiveBurst(QUIET_MS)
+    /** When the animation a real change started ends; the settle waits for it (see [DuoRiveTiming]). */
+    private val deadline = DuoRiveDeadline(QUIET_MS)
+    /** When the current burst's settle is due ([startNextBurst]); the C8 backstop in [noFrameRunnable]. */
+    private var settleAtMs = 0L
     private val framesInWindow = AtomicInteger(0)
     private val publishLock = Any()
 
@@ -364,9 +369,22 @@ internal class DuoRiveOffscreen(
         val visualChanged = v != lastVisual
         val tintsChanged = active != lastTints
         if (!visualChanged && !tintsChanged) return
+        // The length of the timeline this change starts, computed before `lastVisual` moves so the
+        // charge/event edges see the real previous state (null on the first state).
+        val before = lastVisual
+        val animationMs = DuoRiveTiming.animationMs(before, v)
         lastVisual = v
         lastTints = active
         activeTints = active
+        val now = SystemClock.uptimeMillis()
+        // An event that ends or is preempted owns the committed end: the ended timeline must not keep
+        // the renderer alive. Every other edge (charge/event start, unrelated tick) only grows it, so a
+        // running charge animation is never trimmed when an event starts.
+        when {
+            DuoRiveTiming.endsEvent(before, v) -> deadline.clear()
+            DuoRiveTiming.replacesEvent(before, v) -> deadline.replace(now, animationMs)
+            else -> deadline.onChange(now, animationMs)
+        }
         if (visualChanged) {
             // Every cached frame belonged to the old visual; none may be shown for the new one.
             synchronized(publishLock) {
@@ -440,7 +458,13 @@ internal class DuoRiveOffscreen(
         loggedThisBurst = false
         mainHandler.removeCallbacks(idleZeroRunnable)
         mainHandler.removeCallbacks(settleRunnable)
-        mainHandler.postDelayed(settleRunnable, QUIET_MS)
+        // Keep the renderer alive for the animation this change starts (e.g. EventCall 2500 ms) but
+        // never longer than the quiet baseline for an unrelated change (C8).
+        val settleMs = deadline.delayMs(now)
+        settleAtMs = now + settleMs
+        mainHandler.postDelayed(settleRunnable, settleMs)
+        // The hard no-frame deadline is independent of the animation: a frame-less burst must fail at
+        // NO_FRAME_MS even when a long timeline (settleMs > NO_FRAME_MS) is still ahead.
         mainHandler.removeCallbacks(noFrameRunnable)
         mainHandler.postDelayed(noFrameRunnable, NO_FRAME_MS)
         if (renderer?.isPlaying == false) {
@@ -538,13 +562,16 @@ internal class DuoRiveOffscreen(
         pendingTints.clear()
         bindState = BindState(serial = 0, tint = BarTint.WHITE, visualGen = 0, drop = false)
         burst.stop()
+        settleAtMs = 0L
+        deadline.reset()
     }
 
     // ------------------------------------------------------------------------------- settle window
 
     /**
-     * Quiet pass, [QUIET_MS] after the last real change. Frames never extend it; only [onState] does.
-     * With no frames yet it leaves the burst open and the hard no-frame deadline owns the decision.
+     * Quiet pass, [QUIET_MS] after the last real change or at the end of the animation that change
+     * started, whichever is later. Frames never extend it; only [onState] does. With no frames yet it
+     * leaves the burst open and the hard no-frame deadline owns the decision.
      */
     private val settleRunnable: Runnable = Runnable {
         if (released || !burst.active) return@Runnable
@@ -559,8 +586,10 @@ internal class DuoRiveOffscreen(
     }
 
     /**
-     * Hard deadline, [NO_FRAME_MS] after the last real change. A frame-less burst fails; a burst whose
-     * first frame arrived after the quiet pass is closed here instead.
+     * Hard deadline, [NO_FRAME_MS] after the last real change, independent of [settleMs]: a frame-less
+     * burst fails here even while a longer timeline is still ahead. The animation-aware [settleRunnable]
+     * owns the normal stop; if its instant already passed with 0 frames (a late first frame) this
+     * settles the burst here at the hard deadline instead, so idle frames stay 0 (C8).
      */
     private val noFrameRunnable: Runnable = Runnable {
         if (released || !burst.active) return@Runnable
@@ -569,12 +598,13 @@ internal class DuoRiveOffscreen(
             onDead("no_frame")
             return@Runnable
         }
+        // Frames are flowing: keep rendering while the animation-aware settle is still ahead.
+        if (SystemClock.uptimeMillis() < settleAtMs) return@Runnable
         val frames = burst.frames
         if (DuoProbe.enabled) {
             DuoRiveProbe.emit(DuoRiveProbe.frame(lastFrameDurationMs, frames, settle = true))
         }
         burst.stop()
-        mainHandler.removeCallbacks(settleRunnable)
         finishOrNextTint()
     }
 

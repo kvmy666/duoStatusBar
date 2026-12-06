@@ -1,14 +1,17 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.graphics.Canvas
+import android.graphics.CornerPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathEffect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.SystemClock
 import io.github.kvmy666.duostatusbar.hook.events.LiveEventType
+import java.io.File
 
 /**
  * The pure Canvas painter for the Duo element — no `View`, no clipping, no native code.
@@ -42,7 +45,22 @@ internal class DuoCanvasRing(
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
+    /**
+     * The percentage digits, matching the Rive `percent` Text (`scene.rml:33-48`): the scene's
+     * `SysSans.ttf` face (OPPO Sans 4.0 EN Regular) plus a 2.4-unit stroke. The TTF ships inside
+     * `duo.riv` and its licence does not allow a second copy, so it is loaded from the device when
+     * present and falls back to the platform sans-serif otherwise (the proven pattern in
+     * `ClockFontController.systemTypeface()`), the same way the shipped scene degrades.
+     */
+    private val percentLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = percentTypeface
+    }
     private val boltPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    /** The bolt path already scaled to pixels for [boltUnit], built once per element size. */
+    private val boltDraw = Path()
+    private var boltUnit = -1f
+    private var boltCorner: PathEffect? = null
     private val moonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val wifiPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     /** The live-event artwork (alarm/flashlight/screenshot); see [DuoEventArt]. */
@@ -428,17 +446,21 @@ internal class DuoCanvasRing(
         }
         val text = visual.percentText.trim()
         if (text.isEmpty() || visual.percentOpacity <= 0f) return
-        label.color = fgColor
-        label.textSize = visual.percentFontSize * scale
+        percentLabel.color = fgColor
+        percentLabel.textSize = visual.percentFontSize * scale
         // The Rive node is placed by its top; the canvas centres the glyphs, so add half the box.
         // Drawing it at the ring centre put it straight on top of the 4G/5G label.
         val percentCenter = visual.percentY + RingGeometry.PERCENT_BOX_HALF
-        canvas.drawText(
-            text,
-            cx,
-            cy + percentCenter * scale - (label.descent() + label.ascent()) / 2f,
-            label
-        )
+        val baseline = cy + percentCenter * scale - (percentLabel.descent() + percentLabel.ascent()) / 2f
+        // The scene declares Fill before Stroke, and its first sibling paints on top, so the stroke
+        // goes down first and the fill is drawn over it, exactly as the live element looks.
+        percentLabel.style = Paint.Style.STROKE
+        percentLabel.strokeWidth = PERCENT_STROKE * scale
+        percentLabel.strokeCap = Paint.Cap.ROUND
+        percentLabel.strokeJoin = Paint.Join.ROUND
+        canvas.drawText(text, cx, baseline, percentLabel)
+        percentLabel.style = Paint.Style.FILL
+        canvas.drawText(text, cx, baseline, percentLabel)
     }
 
     private fun drawBolt(
@@ -449,7 +471,8 @@ internal class DuoCanvasRing(
         visual: DuoVisual,
         nowMs: Long,
     ) {
-        val path = boltPath
+        val unit = size / RingGeometry.ARTBOARD_SIZE
+        if (unit != boltUnit) rebuildBolt(unit)
         val elapsed = nowMs - chargeStartedAt
         val pulse = if (visual.charging &&
             elapsed in ChargeMotion.SETTLE_START_MS..ChargeMotion.SETTLE_END_MS
@@ -460,14 +483,34 @@ internal class DuoCanvasRing(
         } else {
             1f
         }
-        val scale = size * BOLT_SCALE * pulse
-        val seatY = (-49.5f + visual.boltY) * (size / RingGeometry.ARTBOARD_SIZE)
+        // seatY is unchanged: the scene's bolt Shape sits at y -49.5 plus the bound node y.
+        val seatY = (-49.5f + visual.boltY) * unit
         boltPaint.color = visual.tint
+        boltPaint.pathEffect = boltCorner
         canvas.save()
-        canvas.translate(cx - scale / 2f, cy + seatY - scale / 2f)
-        canvas.scale(scale, scale)
-        canvas.drawPath(path, boltPaint)
+        canvas.translate(cx, cy + seatY)
+        // ChargeSettle scales the whole glyph (corners included) like the Rive 1.08 pulse; the
+        // cached corner effect stays keyed on `unit`, so a pulse never rebuilds it.
+        canvas.scale(pulse, pulse)
+        canvas.drawPath(boltDraw, boltPaint)
         canvas.restore()
+    }
+
+    /**
+     * Lays the scene's 15x20 design-unit bolt (`scene.rml:203-214`) into pixels for [unit] and caches
+     * it with its 1.4-unit corner rounding. Called only when the element size changes, never per frame.
+     */
+    private fun rebuildBolt(unit: Float) {
+        boltUnit = unit
+        boltDraw.rewind()
+        boltDraw.moveTo(3.5f * unit, -10f * unit)
+        boltDraw.lineTo(-7.5f * unit, 0.5f * unit)
+        boltDraw.lineTo(-1.5f * unit, 0.5f * unit)
+        boltDraw.lineTo(-3.5f * unit, 10f * unit)
+        boltDraw.lineTo(7.5f * unit, -0.5f * unit)
+        boltDraw.lineTo(1.5f * unit, -0.5f * unit)
+        boltDraw.close()
+        boltCorner = CornerPathEffect(BOLT_CORNER_RADIUS * unit)
     }
 
     /**
@@ -517,15 +560,45 @@ internal class DuoCanvasRing(
     private companion object {
         const val TRIM_ORIGIN = 270f  // Rive fraction 0 == 12 o'clock == canvas 270 degrees
         const val MIN_SWEEP = 0.5f
-        const val BOLT_SCALE = 0.55f
+
+        /** `scene.rml:40` Stroke thickness, design units; scaled with the artboard when drawing. */
+        const val PERCENT_STROKE = 2.4f
+
+        /** `scene.rml:207-212` StraightVertex radius on the bolt, design units. */
+        const val BOLT_CORNER_RADIUS = 1.4f
 
         /** The two mirrored dot rows; a companion array keeps intArrayOf out of the draw path. */
         val SIDES = intArrayOf(1, -1)
 
-        val boltPath = Path().apply {
-            moveTo(0.58f, 0.02f); lineTo(0.24f, 0.56f); lineTo(0.45f, 0.56f)
-            lineTo(0.36f, 0.98f); lineTo(0.76f, 0.40f); lineTo(0.53f, 0.40f)
-            close()
+        /**
+         * The scene's `SysSans.ttf` (OPPO Sans 4.0 EN Regular) when the device exposes it, else the
+         * platform sans-serif. Built once for the process, including the fallback, so a missing file
+         * is not probed again for each painter.
+         */
+        val percentTypeface: Typeface by lazy { loadPercentTypeface() }
+
+        /**
+         * The exact OEM face the Rive digits bundle. This is the path `ClockFontController
+         * .systemTypeface()` probes (`ClockFontController.kt:89-92`), so both painters prefer the same
+         * file and fall back the same way.
+         */
+        const val PERCENT_FONT_PATH = "/system/fonts/SysSans-En-Regular.ttf"
+
+        /**
+         * The embedded OPPO face when the device exposes it, else the platform sans-serif plus the
+         * deliberate 2.4-unit stroke ([PERCENT_STROKE]): the old `sans-serif-medium` had no stroke, and
+         * the fallback + stroke approximates the embedded face. `goldenR37` pins the result; the
+         * fallback must not silently change.
+         */
+        private fun loadPercentTypeface(): Typeface = try {
+            val file = File(PERCENT_FONT_PATH)
+            if (file.exists()) {
+                Typeface.createFromFile(file)
+            } else {
+                Typeface.create("sans-serif", Typeface.NORMAL)
+            }
+        } catch (t: Throwable) {
+            Typeface.create("sans-serif", Typeface.NORMAL)
         }
 
         /** Middle slot, design units below the ring centre — the Wi-Fi centre the moon replaces. */
