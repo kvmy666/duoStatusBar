@@ -112,7 +112,10 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
                     Intent.ACTION_SCREEN_ON -> onScreenOn()
                     Intent.ACTION_USER_PRESENT -> {
                         L.i("receiver ACTION_USER_PRESENT")
-                        onScreenOn()
+                        // An unlock is not a fresh arrival: the battery is already settled, and
+                        // replaying the reveal fill (restartFill) made the percentage drop to 0 and
+                        // count back up on every unlock (owner report). Restore and catch up only.
+                        onScreenOn(restartArrival = false)
                         onUnlock()
                     }
                     TelephonyManager.ACTION_PHONE_STATE_CHANGED -> onCallState(intent)
@@ -259,15 +262,17 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
         }
     }
 
-    // FR-25: reveal on every screen-on and every unlock. The ring re-fills from 0 with it, so the fill
-    // animation is part of the arrival rather than a one-off at boot.
+    // FR-25: reveal on every screen-on. The ring re-fills from 0 with it, so the fill animation is
+    // part of the arrival rather than a one-off at boot. An unlock restores the element but must not
+    // replay the arrival ([restartArrival] false): the battery is already settled then, and starting
+    // from 0 made it visibly count up on every unlock (owner report).
     //
     // Only when the device is actually interactive. The always-on display cycles doze -> suspend -> off
     // -> on, and every one of those fires SCREEN_ON: measured on the device, one lock/AOD cycle produced
     // ~25 arrivals, so the element re-arrived over and over instead of sitting still. isInteractive() is
     // false throughout the AOD, which is exactly the line between "the user woke the phone" and "the
     // panel blinked".
-    private fun onScreenOn() {
+    private fun onScreenOn(restartArrival: Boolean = true) {
         // The element comes back on ANY screen-on, the AOD's included: it belongs to the status bar, and
         // the AOD has one. What it must not do there is *arrive* - the AOD pulses several times a second,
         // and an arrival per pulse is the flashing this started as. So the display is restored
@@ -277,7 +282,7 @@ internal class DuoStateMonitor(private val context: Context, private val host: D
         visible = true
         // FR-25: the arrival animation is optional. With it off the element simply appears; the fill
         // still catches up below.
-        if (host.arrivalEnabled && isInteractive() && revealAllowed()) {
+        if (restartArrival && host.arrivalEnabled && isInteractive() && revealAllowed()) {
             host.revealAll(host.revealMs)
             restartFill()
         } else {
