@@ -3,6 +3,7 @@ package io.github.kvmy666.duostatusbar.hook
 import android.annotation.SuppressLint
 import android.content.Context
 import android.provider.Settings
+import android.telephony.CarrierConfigManager
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import io.github.kvmy666.duostatusbar.L
@@ -119,8 +120,9 @@ internal object CellReader {
         if (airplane) 0
         else {
             val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-            val raw = tm?.signalStrength?.level ?: return current
-            SignalMapping.cellDots(raw, maxSignalLevels(), serviceInService(tm))
+            val ss = tm?.signalStrength ?: return current
+            val sub = defaultSubscriptionId()
+            SignalMapping.dotsFor(stockSignal(ss, serviceStateOf(tm)) { inflateSignal(context, sub) })
         }
     } catch (t: Throwable) {
         L.w("cellLevel: ${t.message}")
@@ -183,7 +185,7 @@ internal object CellReader {
             L.w("cellLevel: ${t.message}")
             null
         }
-        val default = defaultSignal(tm, strength, count, fallbackDots)
+        val default = defaultSignal(context, tm, strength, count, fallbackDots, defaultSub)
         val samples = try {
             val sm = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
             val active = sm?.activeSubscriptionInfoList.orEmpty()
@@ -222,10 +224,12 @@ internal object CellReader {
     )
 
     private fun defaultSignal(
+        context: Context,
         tm: TelephonyManager?,
         ss: android.telephony.SignalStrength?,
         count: Int,
-        fallbackDots: Int
+        fallbackDots: Int,
+        defaultSub: Int
     ): DefaultSignal {
         val fallback = fallbackDots.coerceIn(0, 4)
         if (ss == null) {
@@ -234,12 +238,10 @@ internal object CellReader {
         return try {
             val raw = ss.level
             val maxIndex = SignalMapping.cellMaxIndex(raw, count)
-            DefaultSignal(
-                raw,
-                maxIndex,
-                SignalMapping.cellDots(raw, count, serviceInService(tm)),
-                SignalMapping.SRC_DEFAULT
-            )
+            val stock = stockSignal(ss, serviceStateOf(tm)) { inflateSignal(context, defaultSub) }
+            val dots = SignalMapping.dotsFor(stock)
+            logMap("default", stock, dots)
+            DefaultSignal(raw, maxIndex, dots, SignalMapping.SRC_DEFAULT)
         } catch (t: Throwable) {
             L.w("cellLevel: ${t.message}")
             DefaultSignal(-1, SignalMapping.cellMaxIndex(-1, count), fallback, SignalMapping.SRC_STALE)
@@ -279,6 +281,10 @@ internal object CellReader {
                 val raw = ss.level
                 val maxIndex = SignalMapping.cellMaxIndex(raw, count)
                 val (dbm, metric) = signalMetric(ss)
+                // R37: the dots follow what the stock bar draws for this SIM, not `raw + 1`.
+                val stock = stockSignal(ss, serviceStateOf(perSub)) { inflateSignal(context, subId) }
+                val dots = SignalMapping.dotsFor(stock)
+                logMap(slot.toString(), stock, dots)
                 CellSample(
                     slot = slot,
                     subscriptionId = subId,
@@ -288,9 +294,10 @@ internal object CellReader {
                     rat = ratOf(ss),
                     dbm = dbm,
                     metric = metric,
-                    dots = SignalMapping.cellDots(raw, count, serviceInService(perSub)),
+                    dots = dots,
                     src = SignalMapping.SRC_PER_SUB,
-                    airplane = false
+                    airplane = false,
+                    stock = stock
                 )
             }
         } catch (t: Throwable) {
@@ -375,26 +382,90 @@ internal object CellReader {
         -1
     }
 
-    /** Service-state check for one TelephonyManager (default or per-subscription). */
-    private fun serviceInService(tm: TelephonyManager?): Boolean {
-        if (tm == null) return true
-        return try {
-            val serviceState = method(tm.javaClass, "getServiceState")?.invoke(tm)
-            val state = serviceState?.let {
-                method(it.javaClass, "getState")?.invoke(it) as? Int
-            }
-            if (state != null) {
-                // ServiceState.STATE_IN_SERVICE == 0.
-                state == 0
-            } else {
-                val data = tm.dataNetworkType
-                val voice = tm.voiceNetworkType
-                data != TelephonyManager.NETWORK_TYPE_UNKNOWN ||
-                    voice != TelephonyManager.NETWORK_TYPE_UNKNOWN
-            }
-        } catch (_: Throwable) {
-            true
-        }
+    /** The `ServiceState` of one TelephonyManager (default or per-subscription), or null. */
+    private fun serviceStateOf(tm: TelephonyManager?): Any? = try {
+        tm?.let { method(it.javaClass, "getServiceState")?.invoke(it) }
+    } catch (_: Throwable) {
+        null
+    }
+
+    /**
+     * R37: what the stock bar draws for one line, from the same platform objects SystemUI reads
+     * (R37 inventory E2). [signalStrength] and [serviceState] are typed `Any` so a test can pass fakes
+     * with the same method names. [inflate] is only consulted on the AOSP path (the vendor icon set has no
+     * inflate), so the carrier-config binder call is skipped where it cannot matter.
+     */
+    internal fun stockSignal(signalStrength: Any, serviceState: Any?, inflate: () -> Boolean): StockSignal {
+        val pair = vendorLevelPair(signalStrength)
+        val aospLevel = intCall(signalStrength, "getLevel") ?: -1
+        // The stock reads the voice registration state; `getState()` is its public spelling.
+        val voice = intCall(serviceState, "getVoiceRegState") ?: intCall(serviceState, "getState")
+        val data = intCall(serviceState, "getDataRegState")
+            ?: intCall(serviceState, "getDataRegistrationState")
+        val vendorUsable = SignalMapping.vendorShownLevel(pair, voice, data) != null
+        val inflateNow = if (vendorUsable) false else readInflate(inflate)
+        return SignalMapping.stockFromInputs(pair, aospLevel, voice, data, inflateNow)
+    }
+
+    private fun readInflate(inflate: () -> Boolean): Boolean = try {
+        inflate()
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** A no-argument int getter on [target], or null when absent/failed. */
+    private fun intCall(target: Any?, name: String): Int? = try {
+        target?.let { method(it.javaClass, name)?.invoke(it) as? Int }
+    } catch (_: Throwable) {
+        null
+    }
+
+    /**
+     * The hidden `SignalStrength.getSignalStrengthLevel(): int[]` the stock pipeline reads where the
+     * platform provides it (capability probe by method shape, no vendor name). Null when absent.
+     */
+    private fun vendorLevelPair(signalStrength: Any): IntArray? = try {
+        val cls = signalStrength.javaClass
+        val m = method(cls, VENDOR_LEVEL_METHOD) ?: declaredMethod(cls, VENDOR_LEVEL_METHOD)
+        m?.invoke(signalStrength) as? IntArray
+    } catch (_: Throwable) {
+        null
+    }
+
+    private const val VENDOR_LEVEL_METHOD = "getSignalStrengthLevel"
+
+    private fun declaredMethod(cls: Class<*>, name: String): Method? {
+        val key = cls.name + "#declared#" + name
+        return methodCache.computeIfAbsent(key) {
+            Optional.ofNullable(
+                runCatching { cls.getDeclaredMethod(name).apply { isAccessible = true } }.getOrNull()
+            )
+        }.orElse(null)
+    }
+
+    /** `CarrierConfigManager.KEY_INFLATE_SIGNAL_STRENGTH_BOOL`, spelled out for the compile SDK stub. */
+    const val KEY_INFLATE_SIGNAL_STRENGTH = "inflate_signal_strength_bool"
+
+    /** Per-subscription inflate flag; only successful reads are kept (a SIM change gives a new sub id). */
+    private val inflateCache = ConcurrentHashMap<Int, Boolean>()
+
+    @SuppressLint("MissingPermission")
+    private fun inflateSignal(context: Context, subId: Int): Boolean {
+        if (subId < 0) return false
+        inflateCache[subId]?.let { return it }
+        val ccm = context.getSystemService(Context.CARRIER_CONFIG_SERVICE) as? CarrierConfigManager
+        val config = ccm?.getConfigForSubId(subId) ?: return false
+        val value = config.getBoolean(KEY_INFLATE_SIGNAL_STRENGTH, false)
+        inflateCache[subId] = value
+        return value
+    }
+
+    /** The last `cell map` line per line name; a line is logged only when it changes. */
+    private val lastMapLines = ConcurrentHashMap<String, String>()
+
+    private fun logMap(sim: String, stock: StockSignal, dots: Int) {
+        val line = SignalMapping.cellMapLine(sim, stock, dots)
+        if (lastMapLines.put(sim, line) != line) L.i(line)
     }
 
     /**

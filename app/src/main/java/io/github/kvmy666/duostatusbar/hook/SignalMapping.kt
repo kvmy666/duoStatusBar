@@ -26,11 +26,30 @@ data class CellSample(
     val dots: Int,
     /** `per-sub` or `unavailable`; the source of this sample. */
     val src: String,
-    val airplane: Boolean
+    val airplane: Boolean,
+    /**
+     * R37: what the stock bar draws for this SIM, the input [dots] is mapped from. Null for a sample
+     * built without it (the legacy raw/count path); [SignalMapping.cellSampleDotsProven] then falls back
+     * to the legacy check.
+     */
+    val stock: StockSignal? = null
 ) {
     /** False when the level is only the documented caller fallback, never this SIM's own reading. */
     val available: Boolean get() = src != SignalMapping.SRC_UNAVAILABLE
 }
+
+/**
+ * The cellular signal as the system status bar draws it: [bars] lit out of [levels] drawn bars.
+ *
+ * [src] names how it was obtained (`SignalMapping.STOCK_SRC_*`). [bars] is already 0 when the line is not
+ * in service, exactly as the stock icon is.
+ */
+data class StockSignal(
+    val bars: Int,
+    val levels: Int,
+    val inService: Boolean,
+    val src: String
+)
 
 /** The subscription the drawn cellular level came from, and whether it fell back. */
 data class CellSelection(
@@ -134,6 +153,10 @@ object SignalMapping {
      * the first bar when the radio is registered, not the absence of service. Only an unregistered
      * radio (or an explicit no-service/airplane state) yields 0. The level is first converted to a
      * bar count (raw + 1, capped at [stockLevels]) and then mapped through [cellDotsForBars].
+     *
+     * R37: no longer the drawn path. The `raw + 1` premise was never proven, and on OxygenOS the stock
+     * bar is not a function of `getLevel()` at all (R37 inventory B7). Drawing goes through
+     * [stockFromInputs] -> [dotsForStockBars]; this stays only for the pinned legacy tests.
      */
     fun cellDots(rawLevel: Int, stockLevels: Int, hasService: Boolean = true): Int {
         if (!hasService || rawLevel < 0) return 0
@@ -168,6 +191,110 @@ object SignalMapping {
         return ((4 * raw + maxIndex / 2) / maxIndex).coerceIn(1, 4)
     }
 
+    /** The stock level came from the platform's vendor level pair (see [vendorShownLevel]). */
+    const val STOCK_SRC_VENDOR = "platform-vendor"
+
+    /** The stock level came from the AOSP mirror: `SignalStrength.getLevel()` + carrier-config inflate. */
+    const val STOCK_SRC_PLATFORM = "platform"
+
+    /** AOSP `ServiceState.STATE_IN_SERVICE`; the voice and data registration states share it. */
+    const val REG_IN_SERVICE = 0
+
+    /** Bars AOSP draws without inflate: `DEFAULT_NUM_LEVELS` (5 bins, 0..4) minus the empty state. */
+    const val AOSP_DRAWN_BARS = 4
+
+    /**
+     * R37 owner rule: Duo dots / iOS bars from the bars the SYSTEM status bar shows ([stockBars] of
+     * [stockLevels]). One function feeds Duo (Canvas and Rive) and iOS.
+     *
+     * - not in service, or no lit bar -> 0;
+     * - 5 drawn bars: `[0, 1, 1, 2, 3, 4]` (stock 1 and 2 share the first dot);
+     * - 4 drawn bars: identity;
+     * - any other count: nearest proportional step onto four, `round(4 * b / N)`, but never below 1 for a
+     *   lit bar, so a present-but-weak signal never reads as no service.
+     */
+    fun dotsForStockBars(stockBars: Int, stockLevels: Int, inService: Boolean): Int {
+        if (!inService || stockBars <= 0 || stockLevels <= 0) return 0
+        val b = stockBars.coerceAtMost(stockLevels)
+        return when (stockLevels) {
+            5 -> FIVE_BAR_TABLE[b]
+            4 -> b
+            else -> ((4 * b + stockLevels / 2) / stockLevels).coerceIn(1, 4)
+        }
+    }
+
+    private val FIVE_BAR_TABLE = intArrayOf(0, 1, 1, 2, 3, 4)
+
+    /** [dotsForStockBars] for one [StockSignal]. */
+    fun dotsFor(stock: StockSignal): Int = dotsForStockBars(stock.bars, stock.levels, stock.inService)
+
+    /**
+     * In service the way SystemUI decides it (settingslib `Utils.isInService` over the combined service
+     * state): voice registered, or data registered. An unreadable state keeps the legacy "in service"
+     * answer, so a failed read never blanks a working bar.
+     */
+    fun stockInService(voiceReg: Int?, dataReg: Int?): Boolean {
+        if (voiceReg == null && dataReg == null) return true
+        return voiceReg == REG_IN_SERVICE || dataReg == REG_IN_SERVICE
+    }
+
+    /**
+     * The level a SystemUI that reads the platform's vendor level pair draws: the hidden
+     * `SignalStrength.getSignalStrengthLevel(): int[2]`. Mirrors the stock non-CT-card branch
+     * (R37 inventory A2): the first entry, or the second when the first is 0, and the second when voice
+     * is not registered but data is.
+     *
+     * Null when [pair] is not exactly two values in 0..4: the caller then uses the AOSP mirror.
+     */
+    fun vendorShownLevel(pair: IntArray?, voiceReg: Int?, dataReg: Int?): Int? {
+        if (pair == null || pair.size != 2) return null
+        if (pair.any { it !in 0..AOSP_DRAWN_BARS }) return null
+        val first = if (pair[0] != 0) pair[0] else pair[1]
+        val voiceIn = voiceReg == REG_IN_SERVICE
+        return if (voiceIn || dataReg == null || dataReg != REG_IN_SERVICE) first else pair[1]
+    }
+
+    /**
+     * The stock bars from the inputs SystemUI itself reads.
+     *
+     * Vendor pair usable ([vendorShownLevel] non-null): that level on the vendor four-bar icon set,
+     * no inflate (the vendor shown level has no `+1`, R37 inventory A3/B5).
+     * Otherwise the AOSP mirror: `numberOfLevels = 5 (+1 when inflate)` draws one bar fewer, and the shown
+     * level is `level (+1 when inflate)`.
+     * Either way not in service draws 0.
+     */
+    fun stockFromInputs(
+        vendorPair: IntArray?,
+        aospLevel: Int,
+        voiceReg: Int?,
+        dataReg: Int?,
+        inflate: Boolean
+    ): StockSignal {
+        val inService = stockInService(voiceReg, dataReg)
+        val vendor = vendorShownLevel(vendorPair, voiceReg, dataReg)
+        if (vendor != null) {
+            return StockSignal(
+                bars = if (inService) vendor else 0,
+                levels = AOSP_DRAWN_BARS,
+                inService = inService,
+                src = STOCK_SRC_VENDOR
+            )
+        }
+        val levels = AOSP_DRAWN_BARS + if (inflate) 1 else 0
+        val shown = if (!inService || aospLevel < 0) 0 else aospLevel + if (inflate) 1 else 0
+        return StockSignal(
+            bars = shown.coerceIn(0, levels),
+            levels = levels,
+            inService = inService,
+            src = STOCK_SRC_PLATFORM
+        )
+    }
+
+    /** One line per value change: the stock input, where it came from, and the dots drawn. */
+    fun cellMapLine(sim: String, stock: StockSignal, dots: Int): String =
+        "cell map sim=$sim stock=${stock.bars}/${stock.levels} src=${stock.src}" +
+            " service=${stock.inService} dots=$dots"
+
     /** Highest legal raw for [stockLevels]' count, given the raw value actually observed. */
     fun cellMaxIndex(rawLevel: Int, stockLevels: Int): Int {
         val count = stockLevels.coerceAtLeast(1)
@@ -181,8 +308,11 @@ object SignalMapping {
      * and raw 2 must draw 2, never 1. An `unavailable` sample is exempt because its dots are the
      * documented caller fallback, not a claim about this SIM.
      */
-    fun cellSampleDotsProven(sample: CellSample, hasService: Boolean = true): Boolean =
-        !sample.available || sample.dots == cellDots(sample.raw, sample.count, hasService)
+    fun cellSampleDotsProven(sample: CellSample, hasService: Boolean = true): Boolean {
+        if (!sample.available) return true
+        val stock = sample.stock ?: return sample.dots == cellDots(sample.raw, sample.count, hasService)
+        return sample.dots == dotsFor(stock)
+    }
 
     /**
      * Chooses the dots for the user's SIM setting. `sim1`/`sim2` are *slot* selections, not list
