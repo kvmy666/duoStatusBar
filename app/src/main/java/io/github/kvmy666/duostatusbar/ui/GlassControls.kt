@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -229,6 +230,19 @@ internal fun liquidSliderRender(hasBackdrop: Boolean, liveControls: Boolean): Li
     }
 
 /**
+ * The filled-track colour: one flat burgundy, the exact token of the toggle's checked track.
+ *
+ * The checked Material3 track is `primary`; the theme sets `primary = DuoColors.Wine`
+ * (DuoTheme.kt:16-17) and `DuoColors.Wine = Color(0xFF7B1E3A)` (DuoDesign.kt:23). The glass switch
+ * uses the same token, so every slider fill matches it. Solid by design — the previous Wine ->
+ * WineBright -> WineMist gradient is gone.
+ */
+internal val SliderFillColor: Color = DuoColors.Wine
+
+/** The filled-track brush. Solid, so every slider draws the same colour end to end. */
+internal fun sliderFillBrush(): Brush = SolidColor(SliderFillColor)
+
+/**
  * The settings slider: a liquid-glass track and a capsule thumb.
  *
  * Adapted from the Kyant0 AndroidLiquidGlass catalog (see the file header). The thumb samples the
@@ -333,9 +347,7 @@ private fun GlassSliderBody(
     val thumbRim = if (dark) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.90f)
     val rimAlpha =
         if (dark) GlassTokens.NavigationRimAlphaDark else GlassTokens.NavigationRimAlphaLight
-    val accent = Brush.horizontalGradient(
-        listOf(DuoColors.Wine, DuoColors.WineBright, DuoColors.WineMist)
-    )
+    val accent = sliderFillBrush()
 
     // Derived so the press spring invalidates the draw lambdas every frame without recomposing the
     // whole slider; only the idle/moving edge recomposes.
