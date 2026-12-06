@@ -245,7 +245,11 @@ internal fun buildDiagnostics(
     /** The user's own description; printed right after the completeness header. */
     userMessage: String? = null,
     evidenceLive: Boolean = true,
-    liveContact: Boolean = evidenceLive
+    liveContact: Boolean = evidenceLive,
+    /** R37: the stable token naming what triggered this report; blank for callers that do not know. */
+    trigger: String = "",
+    /** R37: the dedup key, or blank to print `none`. Hex only. */
+    dedupKey: String = ""
 ): String {
     val loadAt = DuoPrefs.moduleLoadTime(context)
     val heartbeatAt = DuoPrefs.heartbeat(context)
@@ -309,6 +313,10 @@ internal fun buildDiagnostics(
     val raw = buildString {
         appendLine("Duo Status Bar diagnostics")
         appendLine(ReportCompleteness.render(sections))
+        // R37: name what caused this report and the dedup key, after the completeness header and before
+        // settings. The auto block below shows the previous pulse; this line is the current one.
+        trigger.trim().takeIf { it.isNotEmpty() }?.let { appendLine("report trigger: $it") }
+        appendLine("dedup=${dedupKey.trim().ifBlank { "none" }}")
         // The user's message follows the header immediately, so a reader sees the complaint before the
         // settings; the completeness header stays the first block of the report.
         val message = userMessage?.trim().orEmpty()
@@ -482,6 +490,17 @@ private val MODULE_ADAPTER_MARKER =
 internal fun moduleAdapterMarker(dump: String): String? =
     MODULE_ADAPTER_MARKER.find(dump)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
 
+/**
+ * R37: the module's own `measured=true|false` token from the same `rom adapter:` id line. The module
+ * lane adds it; an old dump without the token returns null so the caller falls back to the local
+ * adapter. The inline app line `rom adapter: aosp (measured=false)` is not the block form.
+ */
+private val MODULE_ADAPTER_MEASURED =
+    Regex("(?m)^rom adapter:[ \\t]*\\r?\\n[ \\t]*id=\\S+[^\\r\\n]*?\\bmeasured=(true|false)")
+
+internal fun moduleAdapterMeasured(dump: String): Boolean? =
+    MODULE_ADAPTER_MEASURED.find(dump)?.groupValues?.getOrNull(1)?.toBooleanStrictOrNull()
+
 /** The adapter id the report should print/ZIP: the module's when present, else the local one. */
 internal fun reportAdapterId(rom: RomAdapter?, dump: String): String =
     moduleAdapterId(dump) ?: rom?.id ?: "unknown"
@@ -520,17 +539,21 @@ internal fun appEnvironment(context: Context, dump: String = ""): String = build
     // R25: prefer the module's own id from the dump; without a dump the local adapter is the only fact.
     val moduleId = moduleAdapterId(dump)
     val moduleMarker = moduleAdapterMarker(dump)
+    // R37: the module's measured token wins when the dump carries it; an old dump falls back to local.
+    val measured = moduleAdapterMeasured(dump) ?: rom?.measured ?: false
     appendLine(
         if (moduleId != null) {
             val markerSuffix =
                 if (!moduleMarker.isNullOrBlank()) ", marker=$moduleMarker" else ""
-            "rom adapter: $moduleId (measured=${rom?.measured ?: false}$markerSuffix)"
+            "rom adapter: $moduleId (measured=$measured$markerSuffix)"
         } else {
             adapterSummary(rom)
         }
     )
     val lsposed = hasPackage(context, "org.lsposed.manager")
     appendLine("lsposed manager installed: $lsposed")
+    // R37: LSPosed fork identity (official LSPosed vs a maintainer's build), bounded to one safe line.
+    appendLine(lsposedManagerLine(context, lsposed))
     val health = runCatching { ModuleHealthCheck.of(context) }.getOrNull()
     append(
         "module state: " + if (health != null) {
@@ -551,6 +574,44 @@ private fun packageVersion(context: Context, pkg: String): String? = try {
 private fun hasPackage(context: Context, pkg: String): Boolean =
     runCatching { context.packageManager.getApplicationInfo(pkg, 0) }.isSuccess
 
+/**
+ * R37: one bounded identity line for the LSPosed manager, so a report can tell the official manager
+ * from a maintainer's fork. Pure and bounded (label ≤ 64, version ≤ 32, no newline/control chars), so
+ * a hostile or noisy label can never break the report's line format. Absent is an explicit
+ * `installed=false`, not a missing line.
+ */
+internal fun lsposedManagerLine(
+    installed: Boolean,
+    packageName: String = "org.lsposed.manager",
+    label: String? = null,
+    versionName: String? = null,
+    versionCode: Long = 0L
+): String {
+    if (!installed) return "lsposed manager: package=$packageName installed=false"
+    return "lsposed manager: package=$packageName label=${safeField(label, 64)} " +
+        "version=${safeField(versionName, 32)} (code $versionCode)"
+}
+
+private fun lsposedManagerLine(context: Context, installed: Boolean): String {
+    val pkg = "org.lsposed.manager"
+    if (!installed) return lsposedManagerLine(installed = false, packageName = pkg)
+    val info = runCatching { context.packageManager.getPackageInfo(pkg, 0) }.getOrNull()
+    val label = runCatching {
+        info?.applicationInfo?.let { context.packageManager.getApplicationLabel(it).toString() }
+    }.getOrNull()
+    return lsposedManagerLine(
+        installed = true,
+        packageName = pkg,
+        label = label,
+        versionName = info?.versionName,
+        versionCode = info?.longVersionCode ?: 0L
+    )
+}
+
+/** Collapse whitespace/control runs to one space and cap at [max]; blank reads `unknown`. */
+private fun safeField(raw: String?, max: Int): String =
+    raw.orEmpty().replace(Regex("[\\p{Cntrl}\\s]+"), " ").trim().take(max).ifBlank { "unknown" }
+
 /** The complete bug report: the user's description, the diagnostics, then the device capture. */
 internal fun buildFullReport(
     context: Context,
@@ -567,7 +628,11 @@ internal fun buildFullReport(
     captureFailure: String? = null,
     /** When [dump] was written (see [DuoPrefs.dumpAt]); 0 falls back to the stored stamp. */
     dumpAt: Long = 0L,
-    evidenceLive: Boolean = true
+    evidenceLive: Boolean = true,
+    /** R37: the trigger token; see [ReportTrigger]. */
+    trigger: String = "",
+    /** R37: the dedup key shared with the relay caption. */
+    dedupKey: String = ""
 ): String {
     val raw = buildString {
         append(
@@ -583,7 +648,9 @@ internal fun buildFullReport(
                 captureText = logs,
                 captureFailure = captureFailure,
                 userMessage = problem,
-                evidenceLive = evidenceLive
+                evidenceLive = evidenceLive,
+                trigger = trigger,
+                dedupKey = dedupKey
             )
         )
         append("\n\n===== device capture =====\n")
@@ -722,7 +789,8 @@ internal fun writeReportZip(
             // environment cannot disagree with the module (103421 used to say aosp while the module said
             // coloros).
             "id" to reportAdapterId(rom, evidenceDump),
-            "measured" to (rom?.measured ?: false).toString(),
+            // R37: the module's measured token wins when the dump carries it; an old dump falls back.
+            "measured" to (moduleAdapterMeasured(evidenceDump) ?: rom?.measured ?: false).toString(),
             "marker" to (moduleAdapterMarker(evidenceDump) ?: rom?.marker ?: ""),
             "shadeMeasured" to (rom?.shadeMeasured ?: false).toString(),
             "coverHook" to (rom?.coverHook ?: false).toString(),

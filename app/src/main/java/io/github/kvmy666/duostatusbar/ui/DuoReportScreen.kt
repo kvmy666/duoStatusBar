@@ -34,8 +34,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import io.github.kvmy666.duostatusbar.RootLogs
 import io.github.kvmy666.duostatusbar.R
+import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.ModuleHealthCheck
+import io.github.kvmy666.duostatusbar.settings.ReportDedup
+import io.github.kvmy666.duostatusbar.settings.ReportTrigger
 import io.github.kvmy666.duostatusbar.settings.SnapshotRefresh
 import io.github.kvmy666.duostatusbar.settings.TelegramLog
 import kotlinx.coroutines.Dispatchers
@@ -164,6 +167,13 @@ fun DuoReportScreen(
                         val evidence = reportEvidence(
                             snapshot.status, snapshot.dump, snapshot.dumpAt, evidenceLive
                         )
+                        // R37: the manual trigger and its dedup key travel with the report and caption.
+                        val dedupKey = ReportDedup.manual(
+                            BuildConfig.VERSION_NAME,
+                            android.os.Build.MODEL.orEmpty(),
+                            category,
+                            problem
+                        )
                         val report = buildFullReport(
                             context,
                             problem,
@@ -180,7 +190,9 @@ fun DuoReportScreen(
                             capture = capture,
                             captureFailure = captureFailure,
                             dumpAt = evidence.dumpAt,
-                            evidenceLive = evidenceLive
+                            evidenceLive = evidenceLive,
+                            trigger = ReportTrigger.manual(category),
+                            dedupKey = dedupKey
                         )
                         val zip = withContext(Dispatchers.IO) {
                             writeReportZip(
@@ -196,7 +208,11 @@ fun DuoReportScreen(
                         val handle = telegramUser.trim().let {
                             if (it.isBlank()) "" else if (it.startsWith("@")) it else "@$it"
                         }
-                        val caption = "Ticket #PENDING · [$category]${if (handle.isBlank()) "" else " $handle"} · ${problem.take(180)}"
+                        // R37: the caption carries the same dedup key as the report body, and stays under
+                        // the relay's 1024-character caption limit even with a long problem text.
+                        val dedupSuffix = " · dedup=$dedupKey"
+                        val baseCaption = "Ticket #PENDING · [$category]${if (handle.isBlank()) "" else " $handle"} · ${problem.take(180)}"
+                        val caption = baseCaption.take(1023 - dedupSuffix.length) + dedupSuffix
                         val zipWritten = zip != null
                         val result = if (zip != null) {
                             withContext(Dispatchers.IO) {

@@ -99,6 +99,12 @@ internal class DuoRuntime(
          * going-away transition runs, so without this grace the row drew through the transition.
          */
         const val KEYGUARD_UNLOCK_GRACE_MS = 700L
+
+        /**
+         * R37-B2: the vendor clears the row container's ignore list across the shade/QS edge and
+         * re-shows the mobile view after it settles. 400 ms is the same panel settle DuoHook uses.
+         */
+        const val PANEL_HIDE_REASSERT_MS = 400L
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -116,6 +122,12 @@ internal class DuoRuntime(
 
     /** The last `duo host:` line per surface name, read by [diagnosticRows] without another walk. */
     private val hostLineBySurface = LinkedHashMap<String, String>()
+
+    /** R37 B2: the last `duo hide proof` line per surface, read by [diagnosticRows]. */
+    private val hideProofBySurface = LinkedHashMap<String, String>()
+
+    /** R37 B2: at most one pending post-layout probe per surface, so a reapply never stacks posts. */
+    private val hideProofPending = HashMap<String, Runnable>()
 
     /** The last `duo size:` line, so it is written once per real geometry change. */
     private var lastSizeLine = ""
@@ -227,6 +239,11 @@ internal class DuoRuntime(
 
     private val lockRunnable = Runnable { computeLock() }
 
+    /** R37-B2: one coalesced re-assert of the container hide list after a panel edge. */
+    private val panelHideReassert = Runnable {
+        if (started) reapplyHiding()
+    }
+
     private val attachRunnable = Runnable {
         attachQueued = false
         if (started) attachNow()
@@ -306,6 +323,7 @@ internal class DuoRuntime(
         handler.removeCallbacks(attachRunnable)
         handler.removeCallbacks(tickRunnable)
         handler.removeCallbacks(lockRunnable)
+        handler.removeCallbacks(panelHideReassert)
         attachQueued = false
         tickScheduled = false
         touchRow = null
@@ -724,6 +742,13 @@ internal class DuoRuntime(
         // The home host stops drawing while the panel moves (D1-A), so its tint leaves the scene.
         riveSink?.onState(baseVisual, currentTints())
         if (!open) reportHostDraws()
+        // R37-B2: the vendor clears the container's ignore list and re-shows the mobile view across a
+        // panel transition, so re-apply it now and once more after the panel settles. apply() is a
+        // no-op when the list is intact (already_ignored, no requestLayout), so other ROMs are
+        // unchanged.
+        handler.removeCallbacks(panelHideReassert)
+        reapplyHiding()
+        handler.postDelayed(panelHideReassert, PANEL_HIDE_REASSERT_MS)
     }
 
     /**
@@ -1008,6 +1033,15 @@ internal class DuoRuntime(
         for (row in rows) applyHiding(row)
     }
 
+    /**
+     * R37-B3: registers each adopted row's own root as a BarTint surface, seeded from that row's stock
+     * icons. Called only from the AOSP-17 coverage path where the per-frame panel hook is absent; rows
+     * are deliberately not registered at adopt so OxygenOS/HyperOS keep their existing tint surfaces.
+     */
+    internal fun registerRowTintSurfaces() {
+        for (row in rows) BarTint.registerSurface(row.row)
+    }
+
     // ------------------------------------------------------------------------------- live events
 
     fun onBarAppearanceChanged() {
@@ -1186,7 +1220,43 @@ internal class DuoRuntime(
         wanted.removeAll(hostAncestorSlots(row))
         wanted.remove("airplane")
         row.hideSlots = wanted.toList()
+        // R37 B2: capture the width before the ignore list is applied, then prove after the next layout
+        // that no requested stock leaf is still visible. The probe is read-only and bounded; it only
+        // writes a line when a leak remains.
+        val widthBefore = container.width
         row.hideResult = ignored.apply(container, row.hideSlots)
+        scheduleHideProof(row, container, widthBefore)
+    }
+
+    /**
+     * R37 B2: one coalesced post-layout hide proof per surface. A second apply removes the previous
+     * post first, so the pending work is bounded and the probe never runs per frame.
+     */
+    private fun scheduleHideProof(row: DuoRow, container: ViewGroup, widthBefore: Int) {
+        val surface = row.surface
+        hideProofPending.remove(surface)?.let { old ->
+            runCatching { container.removeCallbacks(old) }
+        }
+        val slots = row.hideSlots
+        val probeRoot = row.row
+        val runnable = Runnable {
+            hideProofPending.remove(surface)
+            if (!started) return@Runnable
+            val line = runCatching {
+                DuoHideProof.probeNow(
+                    surface = surface,
+                    slots = slots,
+                    widthBefore = widthBefore,
+                    widthAfter = container.width,
+                    container = container,
+                    root = probeRoot
+                )
+            }.getOrNull() ?: return@Runnable
+            hideProofBySurface[surface] = line
+            logOnce.once("hideproof|$surface|$line") { L.i(line) }
+        }
+        hideProofPending[surface] = runnable
+        runCatching { container.post(runnable) }
     }
 
     /** Slots on the host and its ancestors up to its row; explicit battery names are always excluded. */
@@ -1427,6 +1497,8 @@ internal class DuoRuntime(
         return try {
             val out = ArrayList<String>()
             out += hostLineBySurface.values
+            // R37 B2: the latest leak proof per surface; absent while every requested leaf is hidden.
+            out += hideProofBySurface.values
             val snapshot = rows.toList()
             for (row in snapshot) {
                 out += HostFacts.rowLine(

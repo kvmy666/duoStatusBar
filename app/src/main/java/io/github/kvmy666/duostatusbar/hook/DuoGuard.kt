@@ -78,6 +78,15 @@ internal data class SettingsReadResult(
     val rejected: Boolean = false
 )
 
+/** The read-only Rive breaker facts the diagnostic dump reports (R37 B5). */
+internal data class RiveBreakerFacts(
+    val allowed: Boolean,
+    val attempts: Int,
+    /** Age of the last recorded attempt in ms, or null when no timestamp exists. */
+    val ageMs: Long?,
+    val attempted: Boolean
+)
+
 /** The read seam behind [DuoGuard.session]; the default wraps [DuoSettingsClient.readResult]. */
 internal fun interface SettingsReader {
     fun read(context: Context): SettingsReadResult
@@ -297,6 +306,19 @@ internal class DuoGuard(private val context: Context) {
         Settings.Global.getInt(context.contentResolver, KEY_ATTEMPTS, 0)
     } catch (_: Throwable) {
         0
+    }
+
+    /**
+     * R37 B5: strictly read-only breaker facts for the report. Unlike [riveAllowed] this never clears a
+     * stale count, never writes [StageTrace] and never logs; it reuses the pure [shouldAllowRive] rule
+     * and [lastAttemptAgeMs], so a diagnostic read cannot change what the breaker will do.
+     */
+    fun riveBreakerFacts(): RiveBreakerFacts {
+        val attempted = notedThisProcess.get()
+        val attempts = attempts()
+        val age = lastAttemptAgeMs().let { if (it == Long.MAX_VALUE) null else it }
+        val allowed = shouldAllowRive(attempts, attempted, age ?: Long.MAX_VALUE)
+        return RiveBreakerFacts(allowed, attempts, age, attempted)
     }
 
     /** How long ago the last attempt was recorded; [Long.MAX_VALUE] when there is no timestamp. */
@@ -689,5 +711,13 @@ internal class DuoGuard(private val context: Context) {
             if (attempts < MAX_ATTEMPTS) return true
             return attemptAgeMs > CRASH_WINDOW_MS
         }
+
+        /** R37 B5: the exact bounded `rive:` diagnostic line; `-` when no attempt timestamp exists. */
+        internal fun riveBreakerLine(
+            allowed: Boolean,
+            attempts: Int,
+            ageMs: Long?,
+            attempted: Boolean
+        ): String = "rive: allowed=$allowed attempts=$attempts ageMs=${ageMs ?: "-"} attempted=$attempted"
     }
 }

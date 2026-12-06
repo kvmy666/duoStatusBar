@@ -64,7 +64,7 @@ internal object IosDiagBlock {
      * hidden v3 bar reported `stock_unreadable`.
      */
     private val V3_VISIBLE_ROUTES =
-        setOf("view", "compose", "ignored_slots", "hold", "blacklist")
+        setOf("view", "compose", "ignored_slots", "hold", "blacklist", "host")
 
     /** One surface's generation state; the weak root reference is why a bar tree is never leaked. */
     private class SurfaceEntry {
@@ -669,7 +669,7 @@ internal object IosDiagBlock {
      * refusal on the required surfaces (unmeasured) and on QS is not applicable at all, so `works`
      * stays reachable; every other refusal is a real failure.
      */
-    private fun v3SurfaceState(name: String, status: IosV3SurfaceStatus?): String {
+    internal fun v3SurfaceState(name: String, status: IosV3SurfaceStatus?): String {
         if (status == null) return "unmeasured"
         // A proof that has not settled is never `ok`, even once the block is attached: the first ~8 s of
         // a fresh attach publish `pending:<reason>` and a report taken then must not claim the surface.
@@ -682,6 +682,10 @@ internal object IosDiagBlock {
                 if (name == "qs") "na" else "unmeasured"
             // R31 fix 3: one row shared by two surfaces is an expected refusal, never a failure.
             "shared_with_shade", "shared_row_proven", "shared_with_qs", "shared_with_keyguard" -> "na"
+            // R37-AOSP B4: on AOSP 17 the battery node is owned by the shared shade/QS host, so an
+            // unattached surface reports `node_shared` (evidence: ios.log:103 attach reason=node_shared).
+            // That is a surface that could not measure, not a failed attach: unmeasured, never ok.
+            "node_shared" -> "unmeasured"
             else -> "failed"
         }
     }
@@ -707,7 +711,7 @@ internal object IosDiagBlock {
      * required surface routed its stock node away; an absent piece (`none`/`no_visible_node`) is stock,
      * not a failure. The battery carries the installed/installs contract the verdict requires.
      */
-    private fun v3Pieces(statuses: List<IosV3SurfaceStatus>): List<IosPieceFact> {
+    internal fun v3Pieces(statuses: List<IosV3SurfaceStatus>): List<IosPieceFact> {
         val mapping = listOf(
             "wifi" to "wifi",
             "cell" to "mobile",

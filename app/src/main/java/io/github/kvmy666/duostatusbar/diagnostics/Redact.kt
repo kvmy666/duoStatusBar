@@ -44,7 +44,9 @@ internal object Redact {
     private val EMAIL = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
     private val MAC = Regex("""(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b""")
     private val IMEI = Regex("""(?<!\w)\d{15}(?!\w)""")
-    private val ANDROID_ID = Regex("""(?i)(?<!\w)[0-9a-f]{16}(?!\w)""")
+    // A bare 16-hex value is normally an Android ID and is redacted. The R37 dedup key is a deliberate
+    // non-personal digest printed as `dedup=<16 hex>`, so the token right after that label is kept.
+    private val ANDROID_ID = Regex("""(?i)(?<!\w)(?<!dedup=)[0-9a-f]{16}(?!\w)""")
 
     private val PHONE_INTL = Regex("""(?<![\w+])\+\d[\d\s().\-]{6,}\d(?!\w)""")
     private val PHONE_PARENS = Regex("""(?<![\w.])\(\d{2,4}\)\s*\d{3,4}[\s\-]?\d{3,4}(?![\w.])""")

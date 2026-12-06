@@ -166,10 +166,10 @@ internal object TelegramLog {
         caption: String,
         connectionFactory: (String) -> HttpURLConnection = {
             URL(it).openConnection() as HttpURLConnection
-        }
+        },
+        relay: String = BuildConfig.TELEGRAM_RELAY_URL,
+        relayKey: String = BuildConfig.TELEGRAM_RELAY_KEY
     ): SendResult {
-        val relay = BuildConfig.TELEGRAM_RELAY_URL
-        val relayKey = BuildConfig.TELEGRAM_RELAY_KEY
         val now = System.currentTimeMillis()
         val preflight = preflightReason(relay, relayKey, DuoPrefs.logSentAt(context), now)
         if (preflight != null) {
@@ -222,16 +222,23 @@ internal object TelegramLog {
      * cooldown (the pulse owns its own daily cap). Returns a stable reason so a failure becomes a
      * `reporter_failure` fingerprint that the next pulse retries.
      */
-    fun sendRelayOnly(file: File, caption: String): RelaySendResult {
-        val relay = BuildConfig.TELEGRAM_RELAY_URL
-        val relayKey = BuildConfig.TELEGRAM_RELAY_KEY
+    fun sendRelayOnly(
+        file: File,
+        caption: String,
+        connectionFactory: (String) -> HttpURLConnection = {
+            URL(it).openConnection() as HttpURLConnection
+        },
+        relay: String = BuildConfig.TELEGRAM_RELAY_URL,
+        relayKey: String = BuildConfig.TELEGRAM_RELAY_KEY
+    ): RelaySendResult {
         if (relay.isBlank() || relayKey.isBlank()) return RelaySendResult(false, "not-configured")
         val outcome = postMultipartOutcome(
             relay,
             file,
             caption,
             extraFields = emptyMap(),
-            headers = mapOf("X-Duo-Key" to relayKey)
+            headers = mapOf("X-Duo-Key" to relayKey),
+            connectionFactory = connectionFactory
         )
         return relayResult(outcome)
     }

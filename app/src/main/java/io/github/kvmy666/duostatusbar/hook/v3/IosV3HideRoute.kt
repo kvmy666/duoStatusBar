@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.DuoHideProof
 import io.github.kvmy666.duostatusbar.hook.DuoProbe
 import io.github.kvmy666.duostatusbar.hook.LogOnce
 import java.util.Collections
@@ -658,6 +659,21 @@ internal class IosV3ViewHider(
             // Extra fact only: the slot is in the list we just wrote, so this can never be the proof.
             val childrenHidden = decision.nodes.all { ignoredChildHidden(container, it) }
             val shrunk = widthBefore > 0 && widthAfter < widthBefore
+            // R37 B2: the same bounded leaf proof as the Duo route. It writes one line only when a
+            // requested slot leaf is still visible after the hide, and reuses this hider's LogOnce.
+            val hideProof = runCatching {
+                DuoHideProof.probeNow(
+                    surface = decision.surface.name.lowercase(),
+                    slots = slots,
+                    widthBefore = widthBefore,
+                    widthAfter = widthAfter,
+                    container = container,
+                    root = container
+                )
+            }.getOrNull()
+            hideProof?.let { proof ->
+                logOnce.once("hideproof|${decision.surface}|$proof") { L.i(proof) }
+            }
             val state: String
             val reason: String
             when {

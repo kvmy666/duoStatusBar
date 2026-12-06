@@ -124,6 +124,18 @@ class AutoReportWorkerTest {
         )
     }
 
+    /**
+     * R37: the four automatic enqueues (first, baseline, periodic and the consent-toggle first pulse)
+     * each carry the trigger input so the report can name what caused it. This source pin is weak: it
+     * proves the call exists, not that it runs on every enqueue. [ReportTriggerTest] pins the tokens.
+     */
+    @Test
+    fun `all four automatic enqueues carry the trigger input`() {
+        val src = sourceOf("settings/AutoReportManager.kt")
+        val calls = Regex(Regex.escape("setInputData(workDataOf(ReportTrigger.KEY")).findAll(src).count()
+        assertEquals("expected one trigger input per enqueue: $calls", 4, calls)
+    }
+
     private fun sourceOf(relative: String): String {
         val rel = "src/main/java/io/github/kvmy666/duostatusbar/$relative"
         val file = listOf(File(rel), File("app/$rel"), File("../$rel"))

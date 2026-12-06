@@ -6,8 +6,10 @@ import android.view.ViewGroup
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedHelpers
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.diag.HostFacts
 import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import java.util.Collections
+import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -299,7 +301,7 @@ internal class HostGateRegistry {
     }
 
     private fun recordDraw(view: View) {
-        val line = synchronized(entries) {
+        val first = synchronized(entries) {
             val entry = entries[view] ?: return
             entry.drawCalls += 1
             entry.lastDrawWidth = entry.width
@@ -307,12 +309,36 @@ internal class HostGateRegistry {
             if (entry.drawCalls == 1 && !entry.drawLogged) {
                 entry.drawLogged = true
                 "v3 host draw: surface=${entry.label} calls=1 " +
-                    "lastPx=${entry.lastDrawWidth}x${entry.lastDrawHeight}"
+                    "lastPx=${entry.lastDrawWidth}x${entry.lastDrawHeight}" to entry.label
             } else {
                 null
             }
-        }
-        if (line != null) runCatching { L.i(line) }
+        } ?: return
+        runCatching { L.i(first.first) }
+        // B4: the proof reads the host's live geometry outside the registry lock. It is built only on
+        // the first draw and only for a non-Duo host, so no per-frame work and no Duo log change.
+        val proof = runCatching { hostDrawProof(view, first.second) }.getOrNull()
+        if (proof != null) runCatching { L.i(proof) }
+    }
+
+    /**
+     * R37 B4: the first-draw proof for a non-Duo host. [HostFacts.viewToken] on the parent keeps the
+     * line to a class/id token; the method is pure and bounded (no locks, no tree walk).
+     */
+    internal fun hostDrawProof(view: View, label: String): String? {
+        if (label.startsWith("duo")) return null
+        val location = IntArray(2)
+        runCatching { view.getLocationInWindow(location) }
+        val globalVisible = runCatching {
+            view.getGlobalVisibleRect(android.graphics.Rect())
+        }.getOrDefault(false)
+        val alpha = String.format(Locale.US, "%.2f", view.alpha)
+        val parent = HostFacts.viewToken(view.parent as? View)
+        return "v3 host draw proof: surface=$label at=${location[0]},${location[1]} " +
+            "bounds=${view.left},${view.top},${view.right},${view.bottom} " +
+            "size=${view.width}x${view.height} globalVisible=$globalVisible alpha=$alpha " +
+            "vis=${view.visibility} windowVis=${view.windowVisibility} " +
+            "attached=${view.isAttachedToWindow} parent=$parent"
     }
 
     /** Records a failed size write once; the hook then lets the original measure run. */

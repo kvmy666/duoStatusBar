@@ -9,6 +9,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.RootLogs
@@ -40,7 +41,7 @@ internal object AutoReportManager {
     const val PERIOD_HOURS = 24L
 
     /** Schedules or cancels work to match the stored consent. Idempotent; never throws. */
-    fun apply(context: Context) {
+    fun apply(context: Context, cause: String = "app-open") {
         val app = context.applicationContext
         try {
             val workManager = WorkManager.getInstance(app)
@@ -50,6 +51,7 @@ internal object AutoReportManager {
                 return
             }
             val constraints = constraints()
+            val firstToken = ReportTrigger.first(cause)
             val firstDone = AutoReportStore.firstPulseDone(app)
             if (!firstDone) {
                 // KEEP: an app start must not replace a first pulse that is still waiting/running.
@@ -58,6 +60,7 @@ internal object AutoReportManager {
                     ExistingWorkPolicy.KEEP,
                     OneTimeWorkRequestBuilder<AutoReportWorker>()
                         .setConstraints(constraints)
+                        .setInputData(workDataOf(ReportTrigger.KEY to firstToken))
                         .build()
                 )
             }
@@ -75,6 +78,7 @@ internal object AutoReportManager {
                     ExistingWorkPolicy.KEEP,
                     OneTimeWorkRequestBuilder<AutoReportWorker>()
                         .setConstraints(constraints)
+                        .setInputData(workDataOf(ReportTrigger.KEY to ReportTrigger.BASELINE))
                         .build()
                 )
             }
@@ -86,6 +90,7 @@ internal object AutoReportManager {
                 PeriodicWorkRequestBuilder<AutoReportWorker>(PERIOD_HOURS, TimeUnit.HOURS)
                     .setInitialDelay(PERIOD_HOURS, TimeUnit.HOURS)
                     .setConstraints(constraints)
+                    .setInputData(workDataOf(ReportTrigger.KEY to ReportTrigger.PERIODIC))
                     .build()
             )
         } catch (t: Throwable) {
@@ -117,6 +122,7 @@ internal object AutoReportManager {
                 ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<AutoReportWorker>()
                     .setConstraints(constraints())
+                    .setInputData(workDataOf(ReportTrigger.KEY to ReportTrigger.first("consent-toggle")))
                     .build()
             )
         } catch (t: Throwable) {
@@ -136,7 +142,10 @@ internal object AutoReportManager {
     }
 
     /** Runs one pulse synchronously; the worker calls this on its IO dispatcher. */
-    fun runPulse(context: Context): PulseResult = pulseLock.withLock {
+    fun runPulse(
+        context: Context,
+        trigger: String = ReportTrigger.LEGACY
+    ): PulseResult = pulseLock.withLock {
         val app = context.applicationContext
         val identity = identity(app)
         val now = System.currentTimeMillis()
@@ -152,7 +161,14 @@ internal object AutoReportManager {
             clock = { now },
             elapsedClock = { System.nanoTime() / 1_000_000L },
             identity = identity,
-            collector = { collect(app, waitForSettle = baselineOwed) },
+            collector = {
+                collect(
+                    app,
+                    waitForSettle = baselineOwed,
+                    trigger = trigger,
+                    baselineVersion = target?.versionCode ?: BuildConfig.VERSION_CODE
+                )
+            },
             zipper = { zip(app, it) },
             sender = RelaySender(),
             baseline = target
@@ -273,7 +289,12 @@ internal object AutoReportManager {
      * The one collector for manual and automatic reports: the same shared capture, the same diagnostics
      * builder. The automatic path adds no module work and no continuous collection.
      */
-    private fun collect(context: Context, waitForSettle: Boolean = false): AutoReportCollected {
+    private fun collect(
+        context: Context,
+        waitForSettle: Boolean = false,
+        trigger: String = ReportTrigger.LEGACY,
+        baselineVersion: Int = BuildConfig.VERSION_CODE
+    ): AutoReportCollected {
         // R24 addendum A: no report before activation. Health is read before every other input because
         // it decides whether the module has really run this build. A never-loaded, restart-pending,
         // unreadable or not-reporting module returns a thin result the pulse defers without building a
@@ -416,6 +437,16 @@ internal object AutoReportManager {
             )
         )
         val logs = capture?.render().orEmpty()
+        // R37: the dedup key is built from this pulse's detected fingerprints and the baseline target,
+        // so it can never include a model or a free-text problem.
+        val dedupKey = ReportDedup.automatic(
+            versionName = BuildConfig.VERSION_NAME,
+            model = Build.MODEL.orEmpty(),
+            fingerprints = problems.map {
+                ProblemDetector.fingerprint(it, BuildConfig.VERSION_NAME, Build.MODEL.orEmpty())
+            },
+            baselineVersion = baselineVersion
+        )
         val report = buildFullReport(
             context = context,
             problem = "",
@@ -428,7 +459,9 @@ internal object AutoReportManager {
             capture = capture,
             captureFailure = captureFailure,
             dumpAt = evidence.dumpAt,
-            evidenceLive = evidenceLive
+            evidenceLive = evidenceLive,
+            trigger = trigger,
+            dedupKey = dedupKey
         )
         return AutoReportCollected(
             report = report,
@@ -440,7 +473,8 @@ internal object AutoReportManager {
             problems = problems,
             evidenceLive = evidenceLive,
             baselineFreshness = baselineFreshness,
-            settleReason = settleReason
+            settleReason = settleReason,
+            dedupKey = dedupKey
         )
     }
 

@@ -100,6 +100,41 @@ class IosVerdictTest {
     }
 
     @Test
+    fun `v3 with a shared-node surface is degraded unmeasured and never broken`() {
+        // R37-AOSP B4: home/keyguard refused `node_shared` (owned by the shared shade/QS host). The
+        // expected outcome is unmeasured, never `broken`/`proof_failed`; the host-owned battery piece
+        // still satisfies the battery contract.
+        val facts = baseV3().copy(
+            surfaces = mapOf(
+                "home" to "unmeasured",
+                "keyguard" to "unmeasured",
+                "shade" to "ok",
+                "qs" to "ok"
+            )
+        )
+        val result = IosVerdict.evaluate(facts)
+        assertEquals("degraded", result.device)
+        assertEquals("surface_unmeasured", result.reason)
+        assertFalse("a shared node is not a failed proof: ${result.line}",
+            result.line.contains("device=broken"))
+    }
+
+    @Test
+    fun `v3 works when every surface is ok with a host-owned battery`() {
+        val facts = baseV3().copy(
+            surfaces = mapOf(
+                "home" to "ok",
+                "keyguard" to "ok",
+                "shade" to "ok",
+                "qs" to "ok"
+            )
+        )
+        val result = IosVerdict.evaluate(facts)
+        assertEquals("works", result.device)
+        assertEquals("none", result.reason)
+    }
+
+    @Test
     fun `v3 with an unmeasured keyguard is degraded`() {
         val facts = baseV3().copy(
             surfaces = mapOf("home" to "ok", "keyguard" to "unmeasured", "shade" to "ok", "qs" to "na")

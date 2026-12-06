@@ -321,6 +321,83 @@ class LogReporterZipTest {
     }
 
     @Test
+    fun `a built report prints the trigger and dedup after the header and before settings`() {
+        val report = buildDiagnostics(
+            context = RuntimeEnvironment.getApplication(),
+            settings = DuoSettings(),
+            status = "",
+            history = emptyList(),
+            dump = "",
+            moduleLoadAt = 0L,
+            trigger = "first:app-open",
+            dedupKey = "0123456789abcdef"
+        )
+        val header = report.indexOf("report completeness:")
+        val trigger = report.indexOf("report trigger: first:app-open")
+        val dedup = report.indexOf("dedup=0123456789abcdef")
+        val settings = report.indexOf("settings:")
+        assertTrue("the trigger line must be present: $report", trigger > header)
+        assertTrue("the dedup line must be present: $report", dedup > trigger)
+        assertTrue("both lines must precede settings: $report", dedup < settings)
+    }
+
+    @Test
+    fun `a blank trigger is omitted and dedup reads none`() {
+        val report = buildDiagnostics(
+            context = RuntimeEnvironment.getApplication(),
+            settings = DuoSettings(),
+            status = "",
+            history = emptyList(),
+            dump = "",
+            moduleLoadAt = 0L
+        )
+        assertFalse("a blank trigger must not print a trigger line", report.contains("report trigger:"))
+        assertTrue("dedup must always print: $report", report.contains("dedup=none"))
+    }
+
+    @Test
+    fun `the module measured token wins and an old dump falls back`() {
+        val measured = "rom adapter:\n  id=coloros label=ColorOS measured=true\n"
+        assertEquals(true, moduleAdapterMeasured(measured))
+        assertNull(
+            "a dump without the token must not claim a measurement",
+            moduleAdapterMeasured("rom adapter:\n  id=coloros label=ColorOS\n")
+        )
+        assertNull(
+            "the inline app line is not the module block",
+            moduleAdapterMeasured("rom adapter: aosp (measured=false)")
+        )
+        val environment = appEnvironment(RuntimeEnvironment.getApplication(), measured)
+        assertTrue("the module measured flag must win: $environment", environment.contains("measured=true"))
+    }
+
+    @Test
+    fun `an absent lsposed manager reads installed false`() {
+        assertEquals(
+            "lsposed manager: package=org.lsposed.manager installed=false",
+            lsposedManagerLine(installed = false)
+        )
+    }
+
+    @Test
+    fun `lsposed manager label and version are bounded and single line`() {
+        val line = lsposedManagerLine(
+            installed = true,
+            label = "A\nB\tC".repeat(80),
+            versionName = "1." + "2".repeat(80),
+            versionCode = 7024
+        )
+        assertTrue(line.startsWith("lsposed manager: package=org.lsposed.manager label="))
+        assertFalse("the line must carry no newline or control char: $line", line.contains("\n"))
+        assertFalse("the line must carry no tab: $line", line.contains("\t"))
+        val label = line.substringAfter("label=").substringBefore(" version=")
+        val version = line.substringAfter("version=").substringBefore(" (code")
+        assertTrue("the label must be at most 64 chars: ${label.length}", label.length <= 64)
+        assertTrue("the version must be at most 32 chars: ${version.length}", version.length <= 32)
+        assertTrue(line.endsWith(" (code 7024)"))
+    }
+
+    @Test
     fun `auto report manager names the zip stage`() {
         val base = RuntimeEnvironment.getApplication()
         // A file where the directory should be: the fallback dir cannot be created, so the stage is `dir`.

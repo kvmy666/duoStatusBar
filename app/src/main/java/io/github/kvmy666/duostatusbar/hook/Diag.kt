@@ -10,6 +10,7 @@ import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.DeviceFacts
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.ProcessIdentity
+import io.github.kvmy666.duostatusbar.hook.diag.BarTintDiag
 import io.github.kvmy666.duostatusbar.hook.diag.IosDiagBlock
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
@@ -162,7 +163,13 @@ internal object Diag {
         /** R37-A1: the Duo runtime's host/row facts; empty when Duo is not the owner. */
         duoRows: List<String> = emptyList(),
         /** R37-A1: why the element is on Canvas, when it reports one. */
-        rendererReason: String? = null
+        rendererReason: String? = null,
+        /**
+         * R37 B7: one bounded hook summary line (`hooks: boot=attempted ...`), supplied by the hook.
+         * Empty keeps every existing dump byte-identical; the words are attempted/installed, never a
+         * claim that an installed hook actually fired.
+         */
+        hookFacts: List<String> = emptyList()
     ): String = try {
         val profiles = RomProfiles.load(context)
         val rom = RomResolver.resolve(context)
@@ -192,14 +199,13 @@ internal object Diag {
             appendLine("  SELINUX=${DeviceFacts.selinux()} ABI=${DeviceFacts.abi()}")
 
             appendLine("rom adapter:")
-            appendLine(
-                "  id=${rom.id} label=${rom.label}" +
-                    if (rom.marker.isBlank()) "" else " marker=${rom.marker}"
-            )
+            appendLine("  " + romIdLine(rom.id, rom.label, rom.measured, rom.marker))
             appendLine("  systemUiPackage=${rom.systemUiPackage}")
             appendLine("  containerIds=${rom.containerIds}")
             appendLine("  batteryId=${rom.batteryId} clockId=${rom.clockId}")
             appendLine("  notes=${rom.notes}")
+            // R37 B6: only an unmeasured id/shade strip writes a proof line; a measured profile adds none.
+            adapterProofLine(rom.measured, rom.shadeMeasured)?.let { appendLine("  $it") }
             appendLine("  shadeMeasured=${rom.shadeMeasured} coverHook=${rom.coverHook} " +
                     "panelExpansionKind=${rom.panelExpansionKind} panelHookMeasured=${rom.panelHookMeasured} " +
                     "panelOwnerAvailable=${rom.panelOwnerAvailable}")
@@ -268,6 +274,10 @@ internal object Diag {
                 dumpTree(root, this, 0)
             }
 
+            // R37 B4 tree proof: the keyguard status bar is a separate window. Only a directly adopted
+            // root is dumped, bounded to 200 nodes; a null root omits the section entirely.
+            if (keyguardRoot != null) append(keyguardTreeText(keyguardRoot))
+
             // Other bars the module draws into - the shade/keyguard window and the shade header. They are
             // separate windows, so the status-bar walk never reaches them; the shade element's position is
             // only visible here (Issue #1).
@@ -293,6 +303,9 @@ internal object Diag {
 
             appendLine("module:")
             appendLine("  stage=$stage attempts=${DuoGuard(context).attempts()}")
+            // R37 B7: the bounded hook summary, immediately after the stage line. Empty keeps the
+            // dump byte-identical; an installed hook is never described as working.
+            for (line in hookFacts) appendLine("  $line")
             // Where the stage came from, and whether the app's provider actually answered. Without these a
             // "stage=0" report cannot be told apart from "the provider was unreachable" - the ColorOS/realme
             // failure mode - so the next fix would be a guess.
@@ -305,6 +318,17 @@ internal object Diag {
                 }
             )
             appendLine("  provider=${if (DuoSettingsClient.providerUnreachable) "unreachable" else "ok"}")
+            // R37 B5: the crash breaker's read-only facts. Gated to a Rive stage or a recorded attempt
+            // so a healthy stage-1 dump gains no line; reading never clears or logs a stop.
+            val breaker = DuoGuard(context).riveBreakerFacts()
+            if (stage == DuoGuard.RIVE || breaker.attempts > 0) {
+                appendLine("  " + DuoGuard.riveBreakerLine(
+                    breaker.allowed,
+                    breaker.attempts,
+                    breaker.ageMs,
+                    breaker.attempted
+                ))
+            }
             // R37-A1: the frozen owner is non-null only after a real freeze, so a healthy pre-freeze
             // dump gains no line.
             if (frozenMode != null) {
@@ -317,6 +341,11 @@ internal object Diag {
             // R37-A1: the stage ledger (empty when healthy) and the Duo host/row facts (Duo only).
             for (line in stageTrace) appendLine("  $line")
             for (line in duoRows) appendLine("  $line")
+            // R37 B3: one read-only tint line per resolved surface (Duo and iOS alike). A missing root
+            // writes nothing, and the list is bounded to home/keyguard/shade/qs.
+            for (line in BarTintDiag.lines(context, root, extraRoots, keyguardRoot, rom)) {
+                appendLine("  $line")
+            }
             // R37-A1: an iOS refusal published as a non-attached surface must be visible even though
             // the runtime is not touched here. Only a live runtime's statuses may look current: a
             // stopped runtime's last published statuses must not be reported as a current stop.
@@ -474,9 +503,47 @@ internal object Diag {
     internal fun cellLabelLine(reading: CellReading, detail: GenerationDetail?): String? =
         CellReader.labelLine(reading, detail)
 
+    /** The `id=` line the frozen parser reads; `measured` is appended without touching the id regexp. */
+    internal fun romIdLine(id: String, label: String, measured: Boolean, marker: String): String =
+        "id=$id label=$label measured=$measured" +
+            if (marker.isBlank()) "" else " marker=$marker"
+
+    /**
+     * R37 B6: a proof line only while the id set or shade strip was never measured on a device.
+     * Measured means read off a device; anything else must stay visibly unverified.
+     */
+    internal fun adapterProofLine(measured: Boolean, shadeMeasured: Boolean): String? {
+        if (measured && shadeMeasured) return null
+        val ids = if (measured) "measured" else "unverified"
+        val shade = if (shadeMeasured) "measured" else "unverified"
+        return "adapter proof: ids=$ids shade=$shade"
+    }
+
+    /**
+     * R37 B4: the keyguard status-bar tree as its own section, bounded to 200 nodes. Null (no adopted
+     * keyguard root) returns an empty string so [collect] omits the section instead of inventing one.
+     */
+    internal fun keyguardTreeText(view: View?): String {
+        if (view == null) return ""
+        return buildString {
+            appendLine("view tree (keyguard status bar):")
+            dumpTree(view, this, 0, intArrayOf(200))
+        }
+    }
+
     /** A depth-limited walk: enough to see the strip and its siblings, never the whole window. */
     private fun dumpTree(view: View, sb: StringBuilder, depth: Int) {
-        if (depth > MAX_TREE_DEPTH) return
+        // Unlimited (the historical behaviour): the budget array is never exhausted.
+        dumpTree(view, sb, depth, intArrayOf(Int.MAX_VALUE))
+    }
+
+    /**
+     * [dumpTree] with a node budget. The budget is an array cell so the recursion shares one counter;
+     * callers that pass no budget keep the exact old output.
+     */
+    private fun dumpTree(view: View, sb: StringBuilder, depth: Int, budget: IntArray) {
+        if (depth > MAX_TREE_DEPTH || budget[0] <= 0) return
+        budget[0]--
         val indent = "  ".repeat(depth + 1)
         sb.append(indent)
             .append(view.javaClass.simpleName)
@@ -491,7 +558,7 @@ internal object Diag {
         }
         sb.appendLine()
         if (view is ViewGroup) {
-            for (i in 0 until view.childCount) dumpTree(view.getChildAt(i), sb, depth + 1)
+            for (i in 0 until view.childCount) dumpTree(view.getChildAt(i), sb, depth + 1, budget)
         }
     }
 

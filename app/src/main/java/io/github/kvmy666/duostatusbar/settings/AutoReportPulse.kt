@@ -62,7 +62,9 @@ internal data class AutoReportCollected(
      * [SettleReason.token]. Empty or `none` when it was ready; the baseline caption prints it only
      * when it is a real pending reason.
      */
-    val settleReason: String = ""
+    val settleReason: String = "",
+    /** R37: the dedup key printed in the body; the caption carries the same key. */
+    val dedupKey: String = ""
 ) {
     /** The status the ZIP may ship: none when the snapshot is a dead run's leftovers. */
     val evidenceStatus: String get() = if (evidenceLive) status else ""
@@ -98,7 +100,8 @@ internal object AutoReportCaption {
         newFingerprints: List<String>,
         counts: Map<String, Int>,
         overflow: Int,
-        baselineReason: String? = null
+        baselineReason: String? = null,
+        dedupKey: String = ""
     ): String = buildString {
         val kind = when {
             newFingerprints.isNotEmpty() -> "PROBLEM"
@@ -115,6 +118,7 @@ internal object AutoReportCaption {
             append("\nknown: ").append(bounded(counts.entries.map { "${it.key}=${it.value}" }))
         }
         if (overflow > 0) append("\nqueue_overflow=").append(overflow)
+        if (dedupKey.isNotBlank()) append("\ndedup=").append(dedupKey)
     }
 
     private fun identityText(identity: AutoReportIdentity): String = buildString {
@@ -280,7 +284,8 @@ internal class AutoReportPulse(
                         fingerprints,
                         state.counts,
                         state.overflow,
-                        baselineNote
+                        baselineNote,
+                        collected.dedupKey
                     )
                     if (!ConsentGate.enabled(store.load().consent, onByDefault)) {
                         artifact.file?.delete()

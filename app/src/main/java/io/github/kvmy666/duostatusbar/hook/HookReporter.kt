@@ -41,7 +41,9 @@ internal class HookReporter(
     /** R37-A1: the owner frozen for this process; null until the first authoritative read. */
     private val frozenMode: () -> String? = { null },
     /** R37-A1: the Duo runtime's host/row facts, empty when Duo is not the owner. */
-    private val duoRows: () -> List<String> = { emptyList() }
+    private val duoRows: () -> List<String> = { emptyList() },
+    /** R37 B7: the bounded hook summary line, supplied read-only by the hook. */
+    private val hookFacts: () -> List<String> = { emptyList() }
 ) {
 
     /** The debug diagnostic dump is written to the log once per process, not on every settings change. */
@@ -130,7 +132,8 @@ internal class HookReporter(
             frozenMode = frozenMode(),
             requestedMode = modePending(),
             duoRows = duoRows(),
-            rendererReason = element?.rendererReason
+            rendererReason = element?.rendererReason,
+            hookFacts = hookFacts()
         )
         // The module's own log rides along, so the report carries the module's lines even on a device
         // where the app cannot run `su` to read LSPosed's log file. Read before logging the tree, so the

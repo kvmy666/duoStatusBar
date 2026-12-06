@@ -76,7 +76,14 @@ class AutoReportWorker(context: Context, params: WorkerParameters) : CoroutineWo
             return Result.success()
         }
         return try {
-            val result = withContext(Dispatchers.IO) { AutoReportManager.runPulse(context) }
+            // R37: old queued work predates the key; a missing value is the `legacy` token, not a crash.
+            val trigger = ReportTrigger.from(
+                inputData.getString(ReportTrigger.KEY),
+                runAttemptCount
+            )
+            val result = withContext(Dispatchers.IO) {
+                AutoReportManager.runPulse(context, trigger)
+            }
             L.i(result.logLine())
             if (pulseOutcome(result) == PulseAttempt.RETRY) {
                 L.w("auto report pulse failed: ${result.detail}")

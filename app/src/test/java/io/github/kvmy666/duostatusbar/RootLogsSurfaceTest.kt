@@ -11,6 +11,63 @@ import org.junit.Test
 class RootLogsSurfaceTest {
 
     @Test
+    fun `the anr script names the dropbox and data anr sources and is bounded`() {
+        val script = RootLogs.anrScript()
+        assertTrue(script.contains("=== anr records ==="))
+        assertTrue(script.contains("dumpsys dropbox --print system_app_anr"))
+        assertTrue(script.contains("grep -a -i -B8 -A10 'com.android.systemui'"))
+        assertTrue("the dropbox tail must be bounded", script.contains("tail -n 120"))
+        assertTrue(script.contains("/data/anr/anr_*"))
+        assertTrue("the file scan must be bounded", script.contains("timeout 2"))
+    }
+
+    @Test
+    fun `an anr fixture is present`() {
+        val output = """
+            === anr records ===
+            -- dropbox system_app_anr --
+            2026-12-06 10:00:00 system_app_anr (com.android.systemui)
+            -- /data/anr newest --
+            file=/data/anr/anr_2026-12-06
+            Cmd line: com.android.systemui
+        """.trimIndent()
+        val sections = RootLogs.anrSections(output, "", null)
+        assertEquals(listOf("anr records"), sections.map { it.title })
+        assertEquals(SectionState.PRESENT, sections.single().state)
+        assertTrue(sections.single().text.contains("Cmd line: com.android.systemui"))
+    }
+
+    @Test
+    fun `an anr read with no route is skipped with the route reason`() {
+        val sections = RootLogs.anrSections(null, "no root: not granted; Shizuku: not running", null)
+        assertEquals(SectionState.SKIPPED, sections.single().state)
+        assertTrue(sections.single().reason.contains("Shizuku: not running"))
+    }
+
+    @Test
+    fun `a failed anr read is unreadable with the reason`() {
+        val sections = RootLogs.anrSections(null, "", "no root: denied")
+        assertEquals(SectionState.UNREADABLE, sections.single().state)
+        assertEquals("no root: denied", sections.single().reason)
+        val failedOutput = RootLogs.anrSections("root log collection failed: timed out", "", null)
+        assertEquals(SectionState.UNREADABLE, failedOutput.single().state)
+    }
+
+    @Test
+    fun `the completeness header lists the anr section`() {
+        assertTrue("anr records" in ReportCompleteness.REQUIRED)
+        val absent = ReportCompleteness.build(
+            status = "",
+            history = emptyList(),
+            dump = "",
+            moduleLoad = "never",
+            capture = null,
+            captureText = ""
+        ).first { it.name == "anr records" }
+        assertTrue(absent.reason.isNotBlank())
+    }
+
+    @Test
     fun `a failed route makes both surface sections unreadable with the failure`() {
         val reason = "root log collection failed: root shell (/system/bin/su) timed out after 25s"
         val out = RootLogs.surfaceSections(null, "", reason)

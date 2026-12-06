@@ -307,6 +307,15 @@ internal object RootLogs {
         }
         if (!historyAdded) sections += scoped.history
 
+        // R37: bounded System UI ANR evidence, after the crash sections, on the same route that already
+        // produced evidence. A denied/stalled route is never asked twice.
+        val anrOutput = when {
+            usableRoot != null -> runRoot(su, anrScript(), ANR_TIMEOUT_SECONDS)
+            usableShizuku != null -> shizukuExec(context, anrScript(), ANR_TIMEOUT_SECONDS)
+            else -> null
+        }
+        sections += anrSections(anrOutput, skipReason, failureReason)
+
         // R37: System UI's own view hierarchy and window list. This is the picture of the vendor's status
         // bar even when the module never attached (no module dump exists then). It runs only on a route
         // that already produced evidence, so a denied or stalled route is never asked twice, and it has
@@ -376,6 +385,71 @@ internal object RootLogs {
             CaptureSection(SurfaceCapture.VIEW_TITLE, SectionState.UNREADABLE, why),
             CaptureSection(SurfaceCapture.WINDOWS_TITLE, SectionState.UNREADABLE, why)
         )
+    }
+
+    /**
+     * The bounded ANR read: System UI's dropbox `system_app_anr` entries (tail 120 lines, 6 s) then the
+     * newest `/data/anr/anr_*` file's filename plus one matching `Cmd line`/`Subject` line (2 s). The
+     * caller bounds the whole call with [ANR_TIMEOUT_SECONDS]. Read-only, no other package's data.
+     */
+    internal fun anrScript(): String = """
+        TV=''
+        TF=''
+        if command -v timeout >/dev/null 2>&1; then TV='timeout $ANR_DROPBOX_SECONDS'; TF='timeout $ANR_FILE_SECONDS'; fi
+        echo '$ANR_MARKER'
+        echo '-- dropbox system_app_anr --'
+        ${'$'}TV dumpsys dropbox --print system_app_anr 2>&1 | grep -a -i -B8 -A10 'com.android.systemui' | tail -n $ANR_DROPBOX_LINES
+        echo '-- /data/anr newest --'
+        A=${'$'}(ls -t /data/anr/anr_* 2>/dev/null | head -n 1)
+        echo "file=${'$'}{A:-none}"
+        if [ -n "${'$'}A" ]; then
+          L=${'$'}(${'$'}TF grep -a -m1 -E '^(Cmd line|Subject):.*com\.android\.systemui' "${'$'}A" 2>/dev/null)
+          if [ -z "${'$'}L" ]; then
+            L=${'$'}(${'$'}TF grep -a -m1 -E '^(Cmd line|Subject):' "${'$'}A" 2>/dev/null)
+          fi
+          if [ -n "${'$'}L" ]; then echo "${'$'}L"; else echo 'matchingLine=none'; fi
+        fi
+    """.trimIndent()
+
+    /**
+     * One `anr records` section. [output] null with a failure is UNREADABLE, null with no route is
+     * SKIPPED, and an output without the marker is UNREADABLE (a failed/timed-out read). Never silent.
+     */
+    internal fun anrSections(
+        output: String?,
+        skipReason: String,
+        failureReason: String?
+    ): List<CaptureSection> {
+        if (output == null) {
+            return if (failureReason != null) {
+                listOf(CaptureSection(ANR_TITLE, SectionState.UNREADABLE, failureReason))
+            } else {
+                listOf(
+                    CaptureSection(
+                        ANR_TITLE,
+                        SectionState.SKIPPED,
+                        skipReason.ifBlank { "no root or Shizuku capture route" }
+                    )
+                )
+            }
+        }
+        if (!output.contains(ANR_MARKER)) {
+            val why = output.lineSequence().map { it.trim() }
+                .firstOrNull { it.isNotEmpty() }?.take(300) ?: "no output"
+            return listOf(CaptureSection(ANR_TITLE, SectionState.UNREADABLE, why))
+        }
+        val body = bounded(output.substringAfter(ANR_MARKER).trim())
+        return if (body.isBlank()) {
+            listOf(
+                CaptureSection(
+                    ANR_TITLE,
+                    SectionState.EMPTY,
+                    "no SystemUI ANR records in the dropbox or /data/anr"
+                )
+            )
+        } else {
+            listOf(CaptureSection(ANR_TITLE, SectionState.PRESENT, "", body))
+        }
     }
 
     /** The app-side breadcrumb: readable without root, so it is never part of a privileged section. */
@@ -892,6 +966,18 @@ internal object RootLogs {
      * duplicates are left out, so the report does not carry every line twice.
      */
     internal const val FRAMEWORK_LOGCAT_TITLE = "logcat (framework, module lines)"
+
+    /**
+     * R37: System UI ANR evidence. The module's crash sections did not cover ANRs, so a "status bar
+     * freezes" report had no ANR trace at all. This is a separate, bounded read (6 s dropbox + 2 s file,
+     * 10 s outer) on the same root/Shizuku route as the crash sections.
+     */
+    internal const val ANR_TITLE = "anr records"
+    internal const val ANR_MARKER = "=== anr records ==="
+    internal const val ANR_TIMEOUT_SECONDS = 10L
+    private const val ANR_DROPBOX_SECONDS = 6
+    private const val ANR_DROPBOX_LINES = 120
+    private const val ANR_FILE_SECONDS = 2
 
     /**
      * Log sections carry the module's own lines, and a module line may itself say "timed out" or

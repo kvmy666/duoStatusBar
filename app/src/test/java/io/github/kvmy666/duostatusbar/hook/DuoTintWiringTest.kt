@@ -77,11 +77,54 @@ class DuoTintWiringTest {
         )
     }
 
+    @Test
+    fun `the AOSP coverage edge registers the row surfaces and reseeds the tint`() {
+        val code = duoHookCode()
+        // Scope to the coverage callback: the per-panel branch below runs only where the hook exists.
+        val coverage = code.substringAfter("if (!features.duoRuntime) return@onMain")
+            .substringBefore("} catch (t: Throwable)")
+        assertTrue(
+            "the AOSP edge must register the row surfaces under !panelHookInstalled, then reseed and redraw",
+            Regex(
+                """if \(!panelHookInstalled\) \{\s*""" +
+                    """duoRuntime\?\.registerRowTintSurfaces\(\)\s*""" +
+                    """BarTint\.reseedRegisteredSurfaces\(\)\s*""" +
+                    """duoRuntime\?\.onBarAppearanceChanged\(\)\s*\}""",
+                RegexOption.DOT_MATCHES_ALL
+            ).containsMatchIn(coverage)
+        )
+    }
+
+    @Test
+    fun `the Duo panel edge re-applies the container hide list`() {
+        val body = duoRuntimeCode()
+            .substringAfter("fun onPanelOpen(open: Boolean)")
+            .substringBefore("private fun refreshKeyguardHidden")
+        assertTrue(
+            "the panel edge must re-apply the container hide list",
+            body.contains("reapplyHiding()")
+        )
+        assertTrue(
+            "a delayed reassert must catch the vendor's post-edge re-show",
+            body.contains("panelHideReassert")
+        )
+    }
+
     /** Reads DuoHook.kt with line comments stripped, so a comment naming an old call cannot pass. */
     private fun duoHookCode(): String {
         val rel = "src/main/java/io/github/kvmy666/duostatusbar/hook/DuoHook.kt"
         val file = listOf(File(rel), File("app/$rel"), File("../$rel")).firstOrNull { it.isFile }
             ?: throw AssertionError("DuoHook.kt not found from ${File(".").absolutePath}")
+        return file.readText().lineSequence()
+            .map { it.substringBefore("//") }
+            .joinToString("\n")
+    }
+
+    /** Reads DuoRuntime.kt with line comments stripped, for the panel-edge source check. */
+    private fun duoRuntimeCode(): String {
+        val rel = "src/main/java/io/github/kvmy666/duostatusbar/hook/DuoRuntime.kt"
+        val file = listOf(File(rel), File("app/$rel"), File("../$rel")).firstOrNull { it.isFile }
+            ?: throw AssertionError("DuoRuntime.kt not found from ${File(".").absolutePath}")
         return file.readText().lineSequence()
             .map { it.substringBefore("//") }
             .joinToString("\n")

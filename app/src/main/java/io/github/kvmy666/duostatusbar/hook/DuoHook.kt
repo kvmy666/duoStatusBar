@@ -37,6 +37,7 @@ import io.github.kvmy666.duostatusbar.hook.surface.StatusSurface
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceRegistry
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.hook.v3.Decision
+import io.github.kvmy666.duostatusbar.hook.v3.HostGateRuntime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3BirthWatcher
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Capabilities
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3CrashGuard
@@ -266,7 +267,18 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         { modePending?.let { ModeFreeze.modeName(it) } },
         // R37-A1: the frozen owner (non-null only after a real freeze) and the Duo row facts.
         { modeFreeze.current()?.let { ModeFreeze.modeName(it) } },
-        { duoRuntime?.diagnosticRows().orEmpty() }
+        { duoRuntime?.diagnosticRows().orEmpty() },
+        // R37 B7: read-only hook summary. Words are attempted/installed/active only: an installed hook
+        // is never claimed to have fired. statusIcons/barAppearance have no separate install flag, so
+        // they are deliberately omitted rather than guessed.
+        {
+            listOf(
+                "hooks: boot=" + (if (hooksInstalled.get()) "attempted" else "absent") +
+                    " panel=" + (if (panelHookInstalled) "installed" else "absent") +
+                    " hostGate=" + (if (HostGateRuntime.installed) "installed" else "absent") +
+                    " v3=" + (if (IosV3Status.active) "active" else "inactive")
+            )
+        }
     )
 
     /**
@@ -2082,6 +2094,17 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 // D1-A: one volatile flag; only the home host stops drawing.
                                 duoRuntime?.onPanelOpen(expanded)
                                 L.i("shade/QS covered -> $expanded")
+                                // R37-B3: without the per-frame panel hook (AOSP 17) the shade row
+                                // never registers a tint surface of its own, so it kept the
+                                // global/keyguard white computed at adopt even though its own strip is
+                                // black. Register the adopted rows from their own stock icons, then
+                                // reseed and redraw once per real edge. The per-panel branch below
+                                // only runs where that hook exists, so OOS/HyperOS are untouched.
+                                if (!panelHookInstalled) {
+                                    duoRuntime?.registerRowTintSurfaces()
+                                    BarTint.reseedRegisteredSurfaces()
+                                    duoRuntime?.onBarAppearanceChanged()
+                                }
                             }
                         } catch (t: Throwable) {
                             L.w("shade/QS coverage: ${t.javaClass.simpleName}: ${t.message}")

@@ -94,7 +94,13 @@ class BootCompletedReceiver : BroadcastReceiver() {
         ) {
             val app = context.applicationContext
             SettingsBridge.push(app)
-            AutoReportManager.apply(app)
+            // R37: name the wake-up in the queued report. A package replace is not an app open.
+            val cause = when (intent.action) {
+                Intent.ACTION_BOOT_COMPLETED -> "boot"
+                Intent.ACTION_MY_PACKAGE_REPLACED -> "package-replace"
+                else -> "app-open"
+            }
+            AutoReportManager.apply(app, cause)
         }
     }
 }
