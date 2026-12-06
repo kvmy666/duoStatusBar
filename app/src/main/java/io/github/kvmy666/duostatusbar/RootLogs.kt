@@ -6,6 +6,7 @@ import android.provider.Settings
 import io.github.kvmy666.duostatusbar.diagnostics.CaptureSection
 import io.github.kvmy666.duostatusbar.diagnostics.RootCapture
 import io.github.kvmy666.duostatusbar.diagnostics.SectionState
+import io.github.kvmy666.duostatusbar.diagnostics.SurfaceCapture
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import io.github.kvmy666.duostatusbar.settings.StockIconHider
 import io.github.kvmy666.duostatusbar.ui.RestartPolicy
@@ -306,6 +307,19 @@ internal object RootLogs {
         }
         if (!historyAdded) sections += scoped.history
 
+        // R37: System UI's own view hierarchy and window list. This is the picture of the vendor's status
+        // bar even when the module never attached (no module dump exists then). It runs only on a route
+        // that already produced evidence, so a denied or stalled route is never asked twice, and it has
+        // its own bound so a slow dumpsys cannot cost the capture above.
+        val surfaceOutput = when {
+            usableRoot != null ->
+                runRoot(su, SurfaceCapture.script(), SurfaceCapture.TIMEOUT_SECONDS)
+            usableShizuku != null ->
+                shizukuExec(context, SurfaceCapture.script(), SurfaceCapture.TIMEOUT_SECONDS)
+            else -> null
+        }
+        sections += surfaceSections(surfaceOutput, skipReason, failureReason)
+
         val crashReadable = scoped.sections.any {
             it.title in CRASH_SECTION_TITLES &&
                 (it.state == SectionState.PRESENT || it.state == SectionState.EMPTY)
@@ -336,6 +350,32 @@ internal object RootLogs {
         )
 
         return RootCapture(probe.detail, sections)
+    }
+
+    /**
+     * The two System UI surface sections ([SurfaceCapture.VIEW_TITLE], [SurfaceCapture.WINDOWS_TITLE]),
+     * always both, each with a state. [output] null means no call was made: the route's failure makes
+     * them unreadable, a missing route makes them skipped. Never throws.
+     */
+    internal fun surfaceSections(
+        output: String?,
+        skipReason: String,
+        failureReason: String?
+    ): List<CaptureSection> = try {
+        if (output == null && failureReason != null) {
+            listOf(
+                CaptureSection(SurfaceCapture.VIEW_TITLE, SectionState.UNREADABLE, failureReason),
+                CaptureSection(SurfaceCapture.WINDOWS_TITLE, SectionState.UNREADABLE, failureReason)
+            )
+        } else {
+            SurfaceCapture.sections(output, skipReason.ifBlank { "no root or Shizuku capture route" })
+        }
+    } catch (t: Throwable) {
+        val why = "${t.javaClass.simpleName}: ${t.message}"
+        listOf(
+            CaptureSection(SurfaceCapture.VIEW_TITLE, SectionState.UNREADABLE, why),
+            CaptureSection(SurfaceCapture.WINDOWS_TITLE, SectionState.UNREADABLE, why)
+        )
     }
 
     /** The app-side breadcrumb: readable without root, so it is never part of a privileged section. */
@@ -598,7 +638,11 @@ internal object RootLogs {
      * [StockIconHider.exec] is asynchronous, so this blocks the calling worker thread on a latch until the
      * callback arrives or the timeout fires. Never throws.
      */
-    private fun shizukuExec(context: Context, script: String): String {
+    private fun shizukuExec(
+        context: Context,
+        script: String,
+        timeoutSeconds: Long = SHIZUKU_TIMEOUT_SECONDS
+    ): String {
         val latch = CountDownLatch(1)
         val result = AtomicReference("")
         return try {
@@ -606,10 +650,10 @@ internal object RootLogs {
                 result.set(out)
                 latch.countDown()
             }
-            if (latch.await(SHIZUKU_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            if (latch.await(timeoutSeconds, TimeUnit.SECONDS)) {
                 result.get().ifBlank { "(shizuku returned no output)" }
             } else {
-                "(shizuku timed out after ${SHIZUKU_TIMEOUT_SECONDS}s)"
+                "(shizuku timed out after ${timeoutSeconds}s)"
             }
         } catch (t: Throwable) {
             "(shizuku exec failed: ${t.javaClass.simpleName}: ${t.message})"
@@ -629,6 +673,14 @@ internal object RootLogs {
     internal fun rootScript(): String = """
         echo '=== logcat (DuoSB) ==='
         logcat -d -t 3000 -s DuoSB 2>&1 | tail -n 1000
+        echo '=== $FRAMEWORK_LOGCAT_TITLE ==='
+        DUO_TAGGED=${'$'}(logcat -d -t 3000 -s DuoSB 2>/dev/null | grep -a -c ' DuoSB *:')
+        echo "duoTaggedLines=${'$'}{DUO_TAGGED:-0}"
+        if [ "${'$'}{DUO_TAGGED:-0}" -gt 0 ]; then
+          logcat -d -t 6000 2>&1 | grep -a -i -E 'duostatusbar|DuoSB' | grep -a -v -E ' DuoSB *:|DuoSB [|] ' | tail -n 200
+        else
+          logcat -d -t 6000 2>&1 | grep -a -i -E 'duostatusbar|DuoSB' | grep -a -v -E ' DuoSB *:' | tail -n 600
+        fi
         echo '=== LSPosed newest modules log ==='
         CANDIDATES=${'$'}(ls -t ${frameworkLogGlob("modules_*.log")} 2>/dev/null | head -n 40)
         CANDIDATE_COUNT=${'$'}(printf '%s\n' "${'$'}CANDIDATES" | awk 'NF{n++} END{print n+0}')
@@ -831,9 +883,27 @@ internal object RootLogs {
 
     private const val CRASH_HISTORY_TITLE = "crash history (older boots)"
 
+    /**
+     * R37: logcat lines about the module under any tag other than `DuoSB`. `L` also writes every line
+     * through XposedBridge, which LSPosed re-logs under `LSPosedFramework` (`… DuoSB | …`, measured in
+     * `.pm/evidence/gate/p152/…/duo-rive-logcat.txt`), and LSPosed's own load errors name the package. On
+     * a ROM whose logd drops `DuoSB` from System UI (C4), the Shizuku route (which cannot read
+     * `/data/adb/lspd`) had no module line at all. When the `DuoSB` tag is present, the LSPosedFramework
+     * duplicates are left out, so the report does not carry every line twice.
+     */
+    internal const val FRAMEWORK_LOGCAT_TITLE = "logcat (framework, module lines)"
+
+    /**
+     * Log sections carry the module's own lines, and a module line may itself say "timed out" or
+     * "No such file or directory" (M16). For these only the first line, the command's own answer, decides
+     * unreadable; the old any-line rule marked a working capture unreadable.
+     */
+    private val LOG_SECTION_TITLES = setOf("logcat (DuoSB)", FRAMEWORK_LOGCAT_TITLE)
+
     /** Every privileged section the merged script emits. None of these may be dropped from a report. */
     private val PRIVILEGED_SECTIONS = listOf(
         "logcat (DuoSB)",
+        FRAMEWORK_LOGCAT_TITLE,
         "LSPosed log files",
         "LSPosed newest modules log",
         "safe mode",
@@ -1390,6 +1460,20 @@ internal object RootLogs {
     private fun firstLine(text: String): String =
         text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(300) ?: "unreadable"
 
+    /** [verdictFor] judged on the first non-blank line only (see [LOG_SECTION_TITLES]). */
+    internal fun logVerdictFor(text: String): SectionVerdict {
+        if (text.isBlank()) return SectionVerdict(SectionState.EMPTY, "no output")
+        // The framework section opens with its own count line; the command's answer follows it.
+        val first = text.lineSequence().map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("duoTaggedLines=") }
+            ?: return SectionVerdict(SectionState.PRESENT)
+        // A log entry is evidence whatever it says; only a command's own error line can be a denial.
+        if (LOGCAT_ENTRY_TIME.containsMatchIn(first)) return SectionVerdict(SectionState.PRESENT)
+        val marker = UNREADABLE_MARKERS.firstOrNull { first.contains(it, ignoreCase = true) }
+            ?: return SectionVerdict(SectionState.PRESENT)
+        return SectionVerdict(SectionState.UNREADABLE, first.take(300).ifBlank { marker })
+    }
+
     private fun verdictFor(text: String): SectionVerdict {
         if (text.isBlank()) return SectionVerdict(SectionState.EMPTY, "no output")
         if (text.contains("Unable to find package", ignoreCase = true)) {
@@ -1426,6 +1510,7 @@ internal object RootLogs {
         val verdict = when {
             failureReason != null -> SectionVerdict(SectionState.UNREADABLE, failureReason)
             raw.isBlank() && skipReason.isNotBlank() -> SectionVerdict(SectionState.SKIPPED, skipReason)
+            title in LOG_SECTION_TITLES -> logVerdictFor(raw)
             else -> verdictFor(raw)
         }
         augmentSection(CaptureSection(title, verdict.state, verdict.reason, body), bootEpochMillis)

@@ -31,7 +31,13 @@ object L {
     /** Byte bound for the recent log (2 MB of UTF-8), whichever hits first with the line bound. */
     private const val MAX_RECENT_BYTES = 2 * 1024 * 1024
 
+    /** How many stack frames [stack] prints at most, so one caught exception cannot flood a report. */
+    private const val MAX_STACK_FRAMES = 8
+
     private val ringLock = Any()
+
+    /** Keys already reported by [stack]: `where|exceptionClass`, once per process (m2). */
+    private val stackSeen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val ring = ArrayDeque<String>(MAX_RECENT_LINES)
 
     /** Tracked UTF-8 byte size of the joined recent log (lines plus their separators). */
@@ -110,6 +116,36 @@ object L {
         }
     }
 
+    /**
+     * Writes a caught exception with its stack frames, once per [where] and exception class.
+     *
+     * A report must carry the module's own caught exceptions with frames, or the stage that failed and
+     * the line that threw are invisible (m2). The summary line is always the same shape; up to
+     * [MAX_STACK_FRAMES] frames follow. Repeats are dropped process-wide, and the whole method is
+     * fail-silent so logging can never be the reason SystemUI dies (FR-21).
+     */
+    fun stack(where: String, t: Throwable?) {
+        try {
+            val key = "$where|${t?.javaClass?.name ?: "null"}"
+            if (!stackSeen.add(key)) return
+            both("$where FAILED(stack) -> ${t?.javaClass?.name}: ${t?.message}")
+            val frames = t?.stackTrace ?: return
+            for (frame in frames.take(MAX_STACK_FRAMES)) {
+                both("  at $frame")
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Runs [block]; on any Throwable it writes the bounded stack via [stack] and returns normally. */
+    inline fun guardStack(where: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            stack(where, t)
+        }
+    }
+
     /** Test-only: clears the recent ring so retention tests start from a known empty state. */
     internal fun clearRecentForTest() {
         try {
@@ -118,6 +154,14 @@ object L {
                 recentBytes = 0
                 identityPrefix = null
             }
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Test-only: forgets the [stack] keys so a stack can be emitted again. */
+    internal fun clearStackForTest() {
+        try {
+            stackSeen.clear()
         } catch (_: Throwable) {
         }
     }

@@ -499,6 +499,14 @@ internal fun appEnvironment(context: Context, dump: String = ""): String = build
             "${android.os.Build.MODEL} / ${android.os.Build.DEVICE} / ${android.os.Build.PRODUCT}"
     )
     appendLine("android: SDK ${android.os.Build.VERSION.SDK_INT} RELEASE ${android.os.Build.VERSION.RELEASE}")
+    // R37: the exact ROM build, so a report from an unmeasured ROM names the firmware it came from.
+    appendLine(
+        runCatching {
+            "build: fingerprint=${android.os.Build.FINGERPRINT} display=${android.os.Build.DISPLAY} " +
+                "incremental=${android.os.Build.VERSION.INCREMENTAL} " +
+                "securityPatch=${android.os.Build.VERSION.SECURITY_PATCH}"
+        }.getOrElse { "build: unreadable (${it.javaClass.simpleName})" }
+    )
     val sysui = packageVersion(context, "com.android.systemui") ?: "not visible"
     appendLine("systemui: $sysui")
     val rom = runCatching {

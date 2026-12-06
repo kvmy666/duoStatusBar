@@ -1,6 +1,7 @@
 package io.github.kvmy666.duostatusbar
 
 import android.content.Context
+import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import java.io.File
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
@@ -62,7 +63,8 @@ internal object RiveInit {
             val ok = try {
                 loadNativeLibraries(context) && finishInitialisation()
             } catch (t: Throwable) {
-                L.e("Rive runtime not started: ${t.javaClass.simpleName}: ${t.message}")
+                StageTrace.stop("rive", "init_throw")
+                L.stack("RiveInit.ensure", t)
                 false
             }
             result = ok
