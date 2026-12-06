@@ -106,15 +106,24 @@ internal object SurfaceCapture {
     /**
      * The shell side: the reduced `View Hierarchy:` blocks of System UI's dumpsys, then the window list
      * lines. Each dumpsys is bounded by toybox `timeout` when present, and the whole call is bounded again
-     * by [TIMEOUT_SECONDS] in the caller. Read-only: two dumpsys calls, nothing else.
+     * by [TIMEOUT_SECONDS] in the caller. Read-only: up to three dumpsys calls (the service form, one
+     * fallback, the window list), nothing else.
      */
     fun script(systemUi: String = SYSTEM_UI): String = buildString {
         appendLine("TV=''")
         appendLine("TW=''")
         appendLine("if command -v timeout >/dev/null 2>&1; then TV='timeout 10'; TW='timeout 5'; fi")
         appendLine("echo '$VIEW_MARKER'")
-        append("\$TV dumpsys activity service ").append(systemUi)
-        append(" 2>&1 | awk -v M=").append(MAX_RAW_BLOCK_LINES).append(" '")
+        // Measured component form: `.pm/duo-gate-module-152/gate.sh:109` runs
+        // `dumpsys activity service $SUI/.SystemUIService`; the bare package returns no view tree.
+        // One bounded fallback: when that service class is absent/renamed, the bare package still prints
+        // a tree on the ROMs that expose it, so the report keeps the vendor tree instead of losing it.
+        append("V=\$(\$TV dumpsys activity service ").append(systemUi).append("/.SystemUIService 2>&1)")
+        appendLine()
+        appendLine("case \"\$V\" in")
+        appendLine("*'View Hierarchy:'*) printf '%s\\n' \"\$V\" ;;")
+        append("*) \$TV dumpsys activity service ").append(systemUi).appendLine(" 2>&1 ;;")
+        append("esac | awk -v M=").append(MAX_RAW_BLOCK_LINES).append(" '")
         append(AWK_VIEWS)
         appendLine("' | head -c $MAX_RAW_VIEW_BYTES")
         appendLine("echo")
@@ -148,7 +157,11 @@ internal object SurfaceCapture {
      * become a "class".
      */
     private val LEADING_CLASS = Regex("""^([A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)*)[({]\s*[\w.]+\s*[=:]""")
-    private val SLOT = Regex("""slot='([\w.\-]+)'""")
+    /**
+     * A slot is a fixed lowercase vocabulary token; a package, URL or email (dots, slashes, `@`) never
+     * matches, so such a value cannot reach the report.
+     */
+    private val SLOT = Regex("""slot='([a-z_]{1,32})'""")
     private val STATE = Regex("""visibleState=([A-Z_]+)""")
 
     /** Parses one trimmed view line; null for a line that names no class. */
@@ -185,6 +198,11 @@ internal object SurfaceCapture {
                 parsed = true
             )
         }
+        /**
+         * A custom `toString` is named only with evidence that it is a view line: a matched slot, a
+         * visibleState, or an embedded `viewString=`. Free text never satisfies this, so it stays payload.
+         */
+        if (slot == null && state == null && !text.contains("viewString=")) return null
         val cls = LEADING_CLASS.find(text)?.groupValues?.get(1) ?: return null
         if ('.' !in cls && !cls.first().isUpperCase()) return null
         return Node(depth, cls, null, null, null, null, slot, state, parsed = false)

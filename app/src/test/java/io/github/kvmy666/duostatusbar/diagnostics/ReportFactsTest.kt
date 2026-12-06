@@ -78,10 +78,11 @@ class ReportFactsTest {
         appCode = appCode
     )
 
-    // R16-B: with an update pending the report prints one clear state and no per-piece "missing:".
-    // The dump is the real 2.1.1 header from the field report.
+    // R16-B + R37-M1: with an update pending the report prints one clear state and still names the
+    // R37 why fields from the live status instead of silently dropping them. The dump is the real
+    // 2.1.1 header from the field report.
     @Test
-    fun `needs restart prints one update pending line and no missing pieces`() {
+    fun `needs restart prints the update pending line and the live why fields`() {
         val staleDump = """
             Duo Status Bar diagnostic dump
             version: 2.1.1 (code 111, debug=false)
@@ -104,7 +105,7 @@ class ReportFactsTest {
         )
 
         val lines = out.trim().lines()
-        assertEquals(4, lines.size)
+        assertEquals(8, lines.size)
         assertEquals("=== per-piece status ===", lines[0])
         assertEquals(
             "versions: app=${BuildConfig.VERSION_CODE} hook=111 match=no",
@@ -116,7 +117,11 @@ class ReportFactsTest {
             lines[2]
         )
         assertEquals("mode: NEEDS_RESTART (iOS active)", lines[3])
-        assertFalse(out.contains("missing:"))
+        assertEquals("renderer reason: missing:no renderer reason in live status", lines[4])
+        assertEquals("mode freeze: frozen=unknown (live status)", lines[5])
+        val why = "stored dump is from the previous build; restart System UI to load this build"
+        assertEquals("attach stage: missing:$why", lines[6])
+        assertEquals("duo row: missing:$why", lines[7])
         assertFalse(out.contains("attached="))
     }
 
@@ -245,7 +250,11 @@ class ReportFactsTest {
             )
         )
         assertTrue(out.contains("mode: OK (iOS active)"))
-        assertFalse("a stale dump must not produce missing: spam:\n$out", out.contains("missing:"))
+        val why = "stored dump is from 2.1.1; per-piece facts belong to that build"
+        assertTrue(out.contains("renderer reason: missing:no renderer reason in live status"))
+        assertTrue(out.contains("mode freeze: frozen=ios (live status)"))
+        assertTrue(out.contains("attach stage: missing:$why"))
+        assertTrue(out.contains("duo row: missing:$why"))
         assertFalse("a live module must not be called NEVER_LOADED:\n$out", out.contains("NEVER_LOADED"))
         assertFalse("dump-derived per-piece facts must be absent", out.contains("v3 attach:"))
     }
@@ -467,5 +476,132 @@ class ReportFactsTest {
         assertTrue(out.contains("process=com.android.systemui"))
         assertTrue(out.contains("pid=7525"))
         assertTrue(out.contains("stage=2"))
+    }
+
+    // R37-A1: the dump's module section carries the Canvas reason, the last freeze, the StageTrace
+    // stop ledger and the Duo host/row decisions. The report prints them verbatim, in dump order.
+    @Test
+    fun `renderer mode stage and duo facts come from the dump`() {
+        val stageLine =
+            "attach: stage=v3_home state=stop candidate=android.widget.FrameLayout#0 " +
+                "size=1080x120 reason=no_seat"
+        val hostLine =
+            "duo host: stage=duo_host_home state=found candidate=android.widget.FrameLayout#0 " +
+                "size=1080x120 row=1 reason=ok"
+        val rowLine =
+            "duo row: surface=home host=android.widget.FrameLayout#0 size=1080x120 " +
+                "seat=56x56 draw=3 container=android.widget.FrameLayout"
+        val dump = """
+            Duo Status Bar diagnostic dump
+            module:
+              stage=0
+              mode: frozen=duo requested=off
+              rendererReason=init_failed
+              $stageLine
+              $hostLine
+              $rowLine
+              duo size: stage=duo_size state=ready side=56 height=56 base=168 cap=56 owner=home
+        """.trimIndent()
+
+        val out = facts(dump = dump)
+
+        assertTrue(out.contains("renderer reason: init_failed"))
+        assertTrue(out.contains("mode freeze: frozen=duo requested=off"))
+        assertTrue(out.contains(stageLine))
+        assertTrue(out.contains(hostLine))
+        assertTrue(out.contains(rowLine))
+        assertFalse("duo size stays in the dump, not the report summary:\n$out", out.contains("duo size:"))
+    }
+
+    // A healthy/old module has none of the R37 lines; each fact says missing:<why> instead of vanishing.
+    @Test
+    fun `absent renderer mode stage and duo facts say missing`() {
+        val out = facts(dump = "Duo Status Bar diagnostic dump\nmodule:\n  stage=2")
+        assertTrue(out.contains("renderer reason: missing:no renderer reason (not Canvas or old build)"))
+        assertTrue(
+            out.contains(
+                "mode freeze: missing:no mode freeze line in dump (pre-freeze, off, or old build)"
+            )
+        )
+        assertTrue(
+            out.contains("attach stage: missing:no stopping stage recorded (module healthy or old build)")
+        )
+        assertTrue(
+            out.contains("duo row: missing:no duo host/row line in dump (Duo inactive or old build)")
+        )
+    }
+
+    @Test
+    fun `stage and duo lines are bounded and the overflow is named`() {
+        val dump = buildString {
+            appendLine("Duo Status Bar diagnostic dump")
+            appendLine("module:")
+            repeat(9) { appendLine("  attach: stage=s$it state=stop candidate=- size=- reason=r$it") }
+            repeat(11) {
+                appendLine("  duo row: surface=home host=h$it size=- seat=0x0 draw=0 container=-")
+            }
+        }
+        val out = facts(dump = dump)
+
+        assertEquals(8, out.lineSequence().count { it.startsWith("attach: stage=s") })
+        assertEquals(10, out.lineSequence().count { it.startsWith("duo row: surface=home") })
+        assertTrue(out.contains("attach stage: truncated:1 more line(s)"))
+        assertTrue(out.contains("duo row: truncated:1 more line(s)"))
+    }
+
+    // M1: a pending update is exactly the path that used to drop the R37 facts. The live status still
+    // names the Canvas reason and the freeze request; the per-piece ledger says which dump is missing.
+    @Test
+    fun `a pending-update report still names the live why fields`() {
+        val out = facts(
+            status = "process=com.android.systemui pid=1 · owner=duo · stage=0 · renderer=none · " +
+                "attached=false · rendererReason=init_failed · modePending=ios",
+            dump = "",
+            health = ModuleHealth(
+                ModuleState.NEEDS_RESTART,
+                100L,
+                200L,
+                ModuleMode.IOS,
+                runningVersion = "2.1.1"
+            ),
+            appVersion = "2.1.2"
+        )
+
+        val why = "stored dump is from the previous build; restart System UI to load this build"
+        assertTrue("the Canvas reason must survive the pending-update return:\n$out", out.contains("renderer reason: init_failed"))
+        assertTrue(out.contains("mode freeze: frozen=duo requested=ios (live status)"))
+        assertTrue(out.contains("attach stage: missing:$why"))
+        assertTrue(out.contains("duo row: missing:$why"))
+    }
+
+    // M1: a stale dump is the other early return. Nothing per-piece comes from the old dump, but the
+    // live status reason/freeze and an explicit missing reason for the ledger must still be printed.
+    @Test
+    fun `a stale-dump report still names the live why fields`() {
+        val staleDump = """
+            Duo Status Bar diagnostic dump
+            version: 2.1.1 (code 111, debug=false)
+            module:
+              stage=0 renderer=none attached=false
+        """.trimIndent()
+        val out = facts(
+            status = "process=com.android.systemui pid=25754 · owner=ios · stage=0 · renderer=none · " +
+                "attached=false · rendererReason=engine_canvas · modePending=duo",
+            dump = staleDump,
+            health = ModuleHealth(
+                ModuleState.OK,
+                100L,
+                50L,
+                ModuleMode.IOS,
+                runningVersion = "2.1.3"
+            ),
+            appVersion = "2.1.3"
+        )
+
+        val why = "stored dump is from 2.1.1; per-piece facts belong to that build"
+        assertTrue("the Canvas reason must survive the stale-dump return:\n$out", out.contains("renderer reason: engine_canvas"))
+        assertTrue(out.contains("mode freeze: frozen=ios requested=duo (live status)"))
+        assertTrue(out.contains("attach stage: missing:$why"))
+        assertTrue(out.contains("duo row: missing:$why"))
     }
 }

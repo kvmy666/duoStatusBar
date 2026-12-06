@@ -85,7 +85,26 @@ class DuoReportTest {
         assertTrue(report, report.contains("per-piece facts not derived from it"))
         assertTrue(report, report.contains("dump: STALE diagnostic dump from 2.1.1 written "))
         assertFalse(report, report.contains("NEVER_LOADED"))
-        assertFalse(report, report.contains("missing:"))
+        // R37-A1: a stale dump may not derive per-piece facts, but the report still names the live
+        // why and says exactly why the ledger/rows are absent; this replaces the old blanket
+        // `no missing:` contract.
+        assertTrue(
+            report,
+            report.contains("renderer reason: missing:no renderer reason in live status")
+        )
+        assertTrue(report, report.contains("mode freeze: frozen=ios (live status)"))
+        assertTrue(
+            report,
+            report.contains(
+                "attach stage: missing:stored dump is from 2.1.1; per-piece facts belong to that build"
+            )
+        )
+        assertTrue(
+            report,
+            report.contains(
+                "duo row: missing:stored dump is from 2.1.1; per-piece facts belong to that build"
+            )
+        )
     }
 
     @Test

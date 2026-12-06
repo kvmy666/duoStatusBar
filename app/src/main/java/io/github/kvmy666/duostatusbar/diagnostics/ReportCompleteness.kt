@@ -492,6 +492,10 @@ internal object ReportFacts {
     /** Bound on how many `v3 attach:`/`v3 hide:` lines one report prints. */
     private const val MAX_V3_LINES = 12
 
+    /** Bound on how many StageTrace stop lines and Duo host/row lines one report prints. */
+    private const val MAX_ATTACH_LINES = 8
+    private const val MAX_DUO_LINES = 10
+
     fun perPieceStatus(
         status: String,
         dump: String,
@@ -539,6 +543,10 @@ internal object ReportFacts {
                     "restart System UI or reboot to load $new"
             )
             appendLine("mode: ${health.state} (${health.mode.label})")
+            appendR37Unavailable(
+                status,
+                "stored dump is from the previous build; restart System UI to load this build"
+            )
             return@buildString
         }
 
@@ -561,6 +569,10 @@ internal object ReportFacts {
                     "(report build $currentBuild)"
             )
             appendLine("mode: ${reportedState(status, health)} (${liveMode(status, health).label})")
+            appendR37Unavailable(
+                status,
+                "stored dump is from $dumpBuild; per-piece facts belong to that build"
+            )
             return@buildString
         }
 
@@ -590,6 +602,47 @@ internal object ReportFacts {
                 "root=${root ?: "missing:dump absent"} " +
                 "provider=${provider ?: "missing:dump absent"}"
         )
+
+        // R37: the module dump carries why the element is on Canvas, the last real freeze, the StageTrace
+        // stop ledger and the Duo host/row decisions. They are read from the dump only (the app's own
+        // `mode:` summary is added later); each absent fact is an explicit `missing:<why>` token.
+        val rendererReason = field(status, "rendererReason") ?: dumpField(dump, "rendererReason")
+        appendLine(
+            "renderer reason: " + (rendererReason?.takeIf { it.isNotBlank() }
+                ?: "missing:no renderer reason (not Canvas or old build)")
+        )
+
+        val freeze = dump.lineSequence().map { it.trim() }
+            .firstOrNull { it.startsWith("mode:") }
+            ?.removePrefix("mode:")?.trim()
+        appendLine(
+            "mode freeze: " + (freeze?.takeIf { it.isNotBlank() }
+                ?: "missing:no mode freeze line in dump (pre-freeze, off, or old build)")
+        )
+
+        val stages = dump.lineSequence().map { it.trim() }
+            .filter { it.startsWith("attach: ") }
+            .toList()
+        if (stages.isEmpty()) {
+            appendLine("attach stage: missing:no stopping stage recorded (module healthy or old build)")
+        } else {
+            stages.take(MAX_ATTACH_LINES).forEach { appendLine(it) }
+            if (stages.size > MAX_ATTACH_LINES) {
+                appendLine("attach stage: truncated:${stages.size - MAX_ATTACH_LINES} more line(s)")
+            }
+        }
+
+        val duoLines = dump.lineSequence().map { it.trim() }
+            .filter { it.startsWith("duo host: ") || it.startsWith("duo row: ") }
+            .toList()
+        if (duoLines.isEmpty()) {
+            appendLine("duo row: missing:no duo host/row line in dump (Duo inactive or old build)")
+        } else {
+            duoLines.take(MAX_DUO_LINES).forEach { appendLine(it) }
+            if (duoLines.size > MAX_DUO_LINES) {
+                appendLine("duo row: truncated:${duoLines.size - MAX_DUO_LINES} more line(s)")
+            }
+        }
 
         val bind = field(status, "riveBind")
             ?: dumpLine(dump, "rive bind:")?.removePrefix("rive bind:")?.trim()
@@ -705,6 +758,25 @@ private fun liveStatusBlock(status: String): String {
     val owner = field(status, "owner") ?: "unknown"
     return "process: process=$process pid=$pid\n" +
         "duo attach: attached=$attached stage=$stage renderer=$renderer owner=$owner"
+}
+
+/**
+ * The four R37 facts for a report path that cannot read them from a trusted dump (pending update or a
+ * stale dump). The live status still names the owner and the Canvas reason; the freeze request and the
+ * per-piece ledger are named absent with [why] instead of being silently dropped.
+ */
+private fun StringBuilder.appendR37Unavailable(status: String, why: String) {
+    val owner = field(status, "owner") ?: "unknown"
+    val pending = field(status, "modePending")
+    val reason = field(status, "rendererReason")
+    appendLine("renderer reason: " + (reason ?: "missing:no renderer reason in live status"))
+    appendLine(
+        "mode freeze: frozen=$owner" +
+            (if (pending != null) " requested=$pending" else "") +
+            " (live status)"
+    )
+    appendLine("attach stage: missing:$why")
+    appendLine("duo row: missing:$why")
 }
 
 /**

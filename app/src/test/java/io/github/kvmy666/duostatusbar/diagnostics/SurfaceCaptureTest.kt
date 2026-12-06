@@ -86,8 +86,36 @@ class SurfaceCaptureTest {
 
     @Test
     fun `a notification icon slot naming another app is not printed`() {
-        val node = SurfaceCapture.parseNode(0, "StatusBarIconView(slot='com.example.chat/0x1' notification=StatusBarNotification(pkg=com.example.chat))")!!
-        assertNull("a slot with a package key must not match: ${node.slot}", node.slot)
+        val node = SurfaceCapture.parseNode(0, "StatusBarIconView(slot='com.example.chat/0x1' notification=StatusBarNotification(pkg=com.example.chat))")
+        assertNull("a slot with a package key must not match: ${node?.slot}", node?.slot)
+    }
+
+    @Test
+    fun `a package-like slot never reaches the report`() {
+        val node = SurfaceCapture.parseNode(
+            0,
+            "StatusBarIconView{deadbeef V.ED..... ........ 0,0-0,0 #7f010001 app:id/status_icon slot='com.example.chat' visibleState=VISIBLE}"
+        )
+        assertNotNull("a regular view line is still a view", node)
+        assertNull("a package-like slot must not print: ${node?.slot}", node?.slot)
+    }
+
+    @Test
+    fun `a free-text payload is not named as a class`() {
+        assertNull(SurfaceCapture.parseNode(0, "Alice(sender=bob)"))
+        assertNull("a class-like name with only free-text fields is payload", SurfaceCapture.parseNode(0, "StatusBarIconView(sender=com.example.chat)"))
+    }
+
+    @Test
+    fun `the script retries the bare package when the service form prints no tree`() {
+        val script = SurfaceCapture.script()
+        assertTrue(script.contains("com.android.systemui/.SystemUIService"))
+        assertTrue(
+            "the fallback uses the bare package form: $script",
+            script.contains("dumpsys activity service com.android.systemui")
+        )
+        assertTrue(script.contains("case \"\$V\" in"))
+        assertFalse("no unexpanded Kotlin template", script.contains("\${'"))
     }
 
     @Test
@@ -239,6 +267,7 @@ class SurfaceCaptureTest {
         val script = SurfaceCapture.script()
         assertFalse("a single quote inside the awk program breaks sh -c", SurfaceCapture.AWK_VIEWS.contains('\''))
         assertTrue(script.contains("dumpsys activity service com.android.systemui"))
+        assertTrue(script.contains("com.android.systemui/.SystemUIService"))
         assertTrue(script.contains("dumpsys window windows"))
         assertTrue(script.contains("timeout 10"))
         assertTrue(script.contains("head -c ${SurfaceCapture.MAX_RAW_VIEW_BYTES}"))
