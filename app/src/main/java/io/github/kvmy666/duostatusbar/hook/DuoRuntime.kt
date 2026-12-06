@@ -99,12 +99,6 @@ internal class DuoRuntime(
          * going-away transition runs, so without this grace the row drew through the transition.
          */
         const val KEYGUARD_UNLOCK_GRACE_MS = 700L
-
-        /**
-         * R37-B2: the vendor clears the row container's ignore list across the shade/QS edge and
-         * re-shows the mobile view after it settles. 400 ms is the same panel settle DuoHook uses.
-         */
-        const val PANEL_HIDE_REASSERT_MS = 400L
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -239,11 +233,6 @@ internal class DuoRuntime(
 
     private val lockRunnable = Runnable { computeLock() }
 
-    /** R37-B2: one coalesced re-assert of the container hide list after a panel edge. */
-    private val panelHideReassert = Runnable {
-        if (started) reapplyHiding()
-    }
-
     private val attachRunnable = Runnable {
         attachQueued = false
         if (started) attachNow()
@@ -323,7 +312,6 @@ internal class DuoRuntime(
         handler.removeCallbacks(attachRunnable)
         handler.removeCallbacks(tickRunnable)
         handler.removeCallbacks(lockRunnable)
-        handler.removeCallbacks(panelHideReassert)
         attachQueued = false
         tickScheduled = false
         touchRow = null
@@ -742,13 +730,6 @@ internal class DuoRuntime(
         // The home host stops drawing while the panel moves (D1-A), so its tint leaves the scene.
         riveSink?.onState(baseVisual, currentTints())
         if (!open) reportHostDraws()
-        // R37-B2: the vendor clears the container's ignore list and re-shows the mobile view across a
-        // panel transition, so re-apply it now and once more after the panel settles. apply() is a
-        // no-op when the list is intact (already_ignored, no requestLayout), so other ROMs are
-        // unchanged.
-        handler.removeCallbacks(panelHideReassert)
-        reapplyHiding()
-        handler.postDelayed(panelHideReassert, PANEL_HIDE_REASSERT_MS)
     }
 
     /**
@@ -1031,15 +1012,6 @@ internal class DuoRuntime(
     override fun reapplyHiding() {
         DuoProbe.noteEntry("duo", "reapplyHiding")
         for (row in rows) applyHiding(row)
-    }
-
-    /**
-     * R37-B3: registers each adopted row's own root as a BarTint surface, seeded from that row's stock
-     * icons. Called only from the AOSP-17 coverage path where the per-frame panel hook is absent; rows
-     * are deliberately not registered at adopt so OxygenOS/HyperOS keep their existing tint surfaces.
-     */
-    internal fun registerRowTintSurfaces() {
-        for (row in rows) BarTint.registerSurface(row.row)
     }
 
     // ------------------------------------------------------------------------------- live events

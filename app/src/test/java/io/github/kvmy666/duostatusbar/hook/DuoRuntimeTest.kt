@@ -106,12 +106,6 @@ class DuoRuntimeTest {
         val rows: List<Row>
     )
 
-    /** A stock icon leaf that carries its own tint through `getIconColor`, like a StatusBarIconView. */
-    private class TintIconView(context: Context, private val color: Int) : View(context) {
-        @Suppress("unused")
-        fun getIconColor(): Int = color
-    }
-
     /**
      * The OOS 16 shade window: two real `quick_qs_status_icons` rows (the QS simple header 22x112 and
      * the expanded QS header 268x63) plus the combined-shade row that measured 0x0. The role ids are
@@ -622,44 +616,6 @@ class DuoRuntimeTest {
             repeat(50) { duo.onPanelOpen(false) }
             assertFalse(duo.panelOpenForTest())
             assertEquals("one more on the close edge", 2, battery.invalidations)
-        } finally {
-            duo.stop()
-        }
-    }
-
-    @Test
-    fun `a shade mobile leaf the vendor re-showed is re-hidden on the panel edge`() {
-        val home = tree()
-        val shade = shadeTree()
-        val (duo, _) = runtime(home = home, shade = shade, surfaces = shadeSurfaces)
-        val entry = shade.expanded
-        try {
-            duo.start()
-            assertEquals(
-                "Duo hid both stock leaves at adopt",
-                setOf("alarm_clock", "wifi", "mobile"),
-                DuoIgnoredSlots.readIgnored(entry.container)
-            )
-
-            // AOSP 17 clears the container's own ignore list across the panel transition and re-shows
-            // the mobile leaf; Duo re-applied it once at adopt and then never again.
-            entry.container.mIgnoredSlots.clear()
-            entry.container.getChildAt(1).visibility = View.VISIBLE
-            assertFalse(
-                "the vendor cleared the ignore list",
-                DuoIgnoredSlots.readIgnored(entry.container)!!.contains("mobile")
-            )
-
-            duo.onPanelOpen(true)
-
-            assertTrue(
-                "the shade container re-ignores the re-shown mobile leaf",
-                DuoIgnoredSlots.readIgnored(entry.container)!!.contains("mobile")
-            )
-            assertTrue(
-                "the re-apply reports the mobile slot it added again",
-                duo.hideResultForTest(entry.battery)!!.addedSlots.contains("mobile")
-            )
         } finally {
             duo.stop()
         }
@@ -1236,61 +1192,6 @@ class DuoRuntimeTest {
             assertEquals("home draws nothing while the panel is open", 0, pixels(duo, homeBattery))
             assertTrue("a shade row keeps drawing", pixels(duo, simpleBattery) > 0)
             assertTrue("the other shade row keeps drawing", pixels(duo, expandedBattery) > 0)
-        } finally {
-            duo.stop()
-        }
-    }
-
-    @Test
-    fun `the shade row seeds its own black tint while the keyguard row stays white`() {
-        val home = tree()
-        val kg = keyguardTree()
-        val shade = shadeTree()
-        val (duo, _) = runtime(
-            home = home,
-            keyguard = kg,
-            shade = shade,
-            surfaces = shadeSurfaces
-        )
-        // Build 154 measured a black shade strip and a white keyguard strip on the AOSP 17 emulator.
-        shade.expanded.row.addView(TintIconView(context, BarTint.BLACK))
-        kg.container.addView(TintIconView(context, BarTint.WHITE))
-        // The global capture is the keyguard white that leaked onto the shade row at adopt.
-        BarTint.update(BarTint.WHITE)
-        try {
-            duo.start()
-            assertEquals(
-                "the shade host resolves the global white before it has a surface of its own",
-                BarTint.WHITE,
-                BarTint.fgColor(context, shade.expanded.battery)
-            )
-
-            duo.registerRowTintSurfaces()
-            BarTint.reseedRegisteredSurfaces()
-            duo.onBarAppearanceChanged()
-
-            assertEquals(
-                "the shade row reads its own black strip",
-                BarTint.BLACK,
-                BarTint.fgColor(context, shade.expanded.battery)
-            )
-            assertEquals(
-                "the keyguard row keeps its white strip",
-                BarTint.WHITE,
-                BarTint.fgColor(context, kg.battery)
-            )
-
-            duo.render(visual(), null)
-            assertEquals(
-                "the shade renderer draws black",
-                BarTint.BLACK,
-                duo.rowTintForTest(shade.expanded.battery)
-            )
-            assertEquals(
-                "the keyguard renderer draws white",
-                BarTint.WHITE,
-                duo.rowTintForTest(kg.battery)
-            )
         } finally {
             duo.stop()
         }

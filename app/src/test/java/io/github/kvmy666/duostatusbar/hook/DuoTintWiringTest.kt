@@ -78,34 +78,37 @@ class DuoTintWiringTest {
     }
 
     @Test
-    fun `the AOSP coverage edge registers the row surfaces and reseeds the tint`() {
+    fun `the AOSP coverage edge does not register surfaces or reseed the tint`() {
         val code = duoHookCode()
-        // Scope to the coverage callback: the per-panel branch below runs only where the hook exists.
+        // R37-REL: 154's on-screen behaviour is frozen here. The coverage edge may only advance the
+        // panel state; it must not add a tint surface, reseed the registry or redraw the element.
         val coverage = code.substringAfter("if (!features.duoRuntime) return@onMain")
             .substringBefore("} catch (t: Throwable)")
-        assertTrue(
-            "the AOSP edge must register the row surfaces under !panelHookInstalled, then reseed and redraw",
-            Regex(
-                """if \(!panelHookInstalled\) \{\s*""" +
-                    """duoRuntime\?\.registerRowTintSurfaces\(\)\s*""" +
-                    """BarTint\.reseedRegisteredSurfaces\(\)\s*""" +
-                    """duoRuntime\?\.onBarAppearanceChanged\(\)\s*\}""",
-                RegexOption.DOT_MATCHES_ALL
-            ).containsMatchIn(coverage)
+        assertFalse(
+            "the coverage edge must not register row tint surfaces",
+            coverage.contains("registerRowTintSurfaces")
+        )
+        assertFalse(
+            "the coverage edge must not reseed the tint registry",
+            coverage.contains("reseedRegisteredSurfaces")
+        )
+        assertFalse(
+            "the coverage edge must not redraw the element",
+            coverage.contains("onBarAppearanceChanged")
         )
     }
 
     @Test
-    fun `the Duo panel edge re-applies the container hide list`() {
+    fun `the Duo panel edge only moves panel state, never re-hides`() {
         val body = duoRuntimeCode()
             .substringAfter("fun onPanelOpen(open: Boolean)")
             .substringBefore("private fun refreshKeyguardHidden")
-        assertTrue(
-            "the panel edge must re-apply the container hide list",
-            body.contains("reapplyHiding()")
+        assertFalse(
+            "the panel edge must not re-apply the container hide list",
+            body.contains("reapplyHiding")
         )
-        assertTrue(
-            "a delayed reassert must catch the vendor's post-edge re-show",
+        assertFalse(
+            "the panel edge must not post a delayed hide reassert",
             body.contains("panelHideReassert")
         )
     }

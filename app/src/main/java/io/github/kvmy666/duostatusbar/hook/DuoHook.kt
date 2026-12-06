@@ -2094,17 +2094,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 // D1-A: one volatile flag; only the home host stops drawing.
                                 duoRuntime?.onPanelOpen(expanded)
                                 L.i("shade/QS covered -> $expanded")
-                                // R37-B3: without the per-frame panel hook (AOSP 17) the shade row
-                                // never registers a tint surface of its own, so it kept the
-                                // global/keyguard white computed at adopt even though its own strip is
-                                // black. Register the adopted rows from their own stock icons, then
-                                // reseed and redraw once per real edge. The per-panel branch below
-                                // only runs where that hook exists, so OOS/HyperOS are untouched.
-                                if (!panelHookInstalled) {
-                                    duoRuntime?.registerRowTintSurfaces()
-                                    BarTint.reseedRegisteredSurfaces()
-                                    duoRuntime?.onBarAppearanceChanged()
-                                }
                             }
                         } catch (t: Throwable) {
                             L.w("shade/QS coverage: ${t.javaClass.simpleName}: ${t.message}")
