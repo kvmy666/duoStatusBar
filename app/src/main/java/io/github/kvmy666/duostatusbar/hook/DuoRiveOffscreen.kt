@@ -57,6 +57,23 @@ internal object DuoRiveState {
     var reason: String = ""
         private set
 
+    /**
+     * The one [DuoGuard] for this process. The sink is recreated on a design/size change, but the
+     * breaker is per *process* (C3/M14): a fresh `DuoGuard` per sink would carry a fresh
+     * `notedThisProcess`, re-increment the global counter within the survival window and latch Canvas
+     * falsely. Every sink therefore shares this instance.
+     */
+    @Volatile
+    private var sharedGuard: DuoGuard? = null
+
+    fun guard(context: Context): DuoGuard {
+        sharedGuard?.let { return it }
+        synchronized(this) {
+            sharedGuard?.let { return it }
+            return DuoGuard(context).also { sharedGuard = it }
+        }
+    }
+
     fun fail(reason: String) {
         this.reason = reason
         failedThisProcess.set(true)
@@ -65,6 +82,7 @@ internal object DuoRiveState {
     fun resetForTest() {
         failedThisProcess.set(false)
         reason = ""
+        synchronized(this) { sharedGuard = null }
     }
 }
 
@@ -123,9 +141,13 @@ internal class DuoRiveBurst(private val quietMs: Long) {
  * draw the resulting bitmap.
  *
  * Tint: the visual's `tint` is the battery-state colour (green/yellow/red) and is never overwritten.
- * The per-row bar colour is `fgColor`; when more than one row tint is active the sink rotates that one
- * property before each subsequent frame, so every active tint gets frames of the same animation clock.
- * The newest bitmap is cached per tint.
+ * The per-row bar colour is `fgColor`, and every view-model write happens on the main thread only. A
+ * real state change binds the full visual for the first active tint and runs one bounded burst; when
+ * that burst settles, each remaining tint with no frame for the current visual gets its own burst at
+ * the settled state (`bind.apply(v.copy(fgColor = tint))`). The newest bitmap is cached per tint and is
+ * only exposed while it belongs to the current visual. A secondary tint may therefore show the Canvas
+ * painter briefly instead of a wrong colour, then gets its Rive frame. The reader thread never writes
+ * the view model.
  *
  * Ported from the archived S1 spike (`af1b013`; race fixes `76c9b5f`/`f60d2ee`; final `6743474`),
  * re-fitted to this architecture: the size is the runtime's DuoSeat px instead of 107x121, the output
@@ -188,21 +210,41 @@ internal class DuoRiveOffscreen(
     private var renderer: OffscreenRenderer? = null
     private var guard: DuoGuard? = null
 
+    /** The visual every cached frame must belong to; null before the first state. Main-thread owned. */
     private var lastVisual: DuoVisual? = null
     private var lastTints: List<Int>? = null
+
+    /** Tints that still need a burst for [lastVisual]. Main-thread owned. */
+    private val pendingTints = ArrayDeque<Int>()
+
+    /** Bumped when the visual changes; a frame tagged with an older value is never published. */
+    @Volatile
+    private var visualGeneration = 0
+
+    /**
+     * The tint bound for the current burst, the visual generation it belongs to, and whether the next
+     * image must still be dropped (it may have been drawn with the previous tint). Replaced atomically
+     * under [publishLock] so the reader can never observe a half-updated bind.
+     */
+    private data class BindState(
+        val serial: Int,
+        val tint: Int,
+        val visualGen: Int,
+        val drop: Boolean
+    )
+
+    @Volatile
+    private var bindState = BindState(serial = 0, tint = BarTint.WHITE, visualGen = 0, drop = false)
 
     /** The newest frame per active row tint. Replaced atomically; hosts never lock on the draw path. */
     @Volatile
     private var frames: Map<Int, Bitmap> = emptyMap()
 
+    /** Tints that already have a frame for [lastVisual]; guarded by [publishLock]. */
+    private val renderedTints = HashSet<Int>()
+
     @Volatile
     private var activeTints: List<Int> = emptyList()
-
-    @Volatile
-    private var tintIndex: Int = 0
-
-    @Volatile
-    private var currentTint: Int = BarTint.WHITE
 
     // Written on main (onState/settle) and read/written on the ImageReader thread (frame timing and
     // the per-burst log gate); volatile keeps them coherent across the two without extra locking.
@@ -224,7 +266,7 @@ internal class DuoRiveOffscreen(
         if (released) return "released"
         val startMs = SystemClock.elapsedRealtime()
         return try {
-            val g = DuoGuard(context)
+            val g = DuoRiveState.guard(context)
             guard = g
             if (!g.riveAllowed()) {
                 return initFailed(REASON_BREAKER, startMs)
@@ -262,7 +304,7 @@ internal class DuoRiveOffscreen(
             reader = rd
             val ht = HandlerThread("DuoRiveOff").also { it.start() }
             thread = ht
-            val offRenderer = OffscreenRenderer(ab, sm)
+            val offRenderer = OffscreenRenderer(ab, sm, riveFile.lock)
             offRenderer.make()
             // Transfer our single File reference to the renderer. Its async disposeDependencies() on the
             // render thread releases the File, which owns the artboard, state machine and view model.
@@ -297,31 +339,70 @@ internal class DuoRiveOffscreen(
 
     override fun onState(v: DuoVisual, tints: Set<Int>) {
         if (released) return
-        val active = tints.asSequence()
-            .filter { it != 0 }
-            .distinct()
-            .toList()
-            .ifEmpty { listOf(BarTint.WHITE) }
-        if (v == lastVisual && active == lastTints) return
+        val active = normalizeTints(tints)
+        val visualChanged = v != lastVisual
+        val tintsChanged = active != lastTints
+        if (!visualChanged && !tintsChanged) return
         lastVisual = v
         lastTints = active
-        val bind = binding ?: return
+        activeTints = active
+        if (visualChanged) {
+            // Every cached frame belonged to the old visual; none may be shown for the new one.
+            synchronized(publishLock) {
+                visualGeneration++
+                frames = emptyMap()
+                renderedTints.clear()
+            }
+        }
+        pendingTints.clear()
+        for (tint in active) {
+            if (!hasFrame(tint)) pendingTints.add(tint)
+        }
+        if (pendingTints.isEmpty()) return
+        // A real change restarts the window and binds the first pending tint. All view-model writes
+        // below happen on this (main) thread; the reader thread never touches the view model.
+        burst.stop()
+        startNextBurst()
+    }
+
+    /**
+     * Binds the next tint with no frame for the current visual and runs one bounded burst at the
+     * settled state. This is the only place that writes `fgColor`; it runs on the main thread.
+     */
+    private fun startNextBurst() {
+        if (released) return
+        val v = lastVisual ?: return
+        var tint = pendingTints.removeFirstOrNull() ?: return
+        while (tint !in activeTints || hasFrame(tint)) {
+            tint = pendingTints.removeFirstOrNull() ?: return
+        }
+        // Pause first: the tint write is then applied to a stopped scene, so no frame drawn with the
+        // old tint can be produced after the bind. An image already in flight is dropped by the bind
+        // snapshot below.
         try {
-            // The same file lock the renderer's advance takes, so the write cannot race iteration.
-            bind.apply(v)
-        } catch (t: Throwable) {
-            fail(token(t))
-            onDead(token(t))
+            renderer?.stop()
+        } catch (_: Throwable) {
+        }
+        // One atomic bind snapshot: the reader sees either the old tint (label it) or the new bind
+        // with `drop = true` (discard the first image, which may predate the write).
+        synchronized(publishLock) {
+            bindState = BindState(
+                serial = bindState.serial + 1,
+                tint = tint,
+                visualGen = visualGeneration,
+                drop = true
+            )
+        }
+        val bind = binding
+        if (bind == null) {
+            fail("released")
+            onDead("released")
             return
         }
-        // The visual's `tint` stays the battery-state colour. Only the row colour rotates, and every
-        // real change starts again from the first active tint (a previous burst may have left the VM
-        // holding the other one).
-        activeTints = active
-        tintIndex = 0
-        currentTint = active[0]
         try {
-            bind.setFgColor(currentTint)
+            // Full snapshot for this tint, under the Rive lock. `v.tint` (the battery-state colour) is
+            // preserved: only `fgColor` changes.
+            bind.apply(v.copy(fgColor = tint))
         } catch (t: Throwable) {
             fail(token(t))
             onDead(token(t))
@@ -348,6 +429,11 @@ internal class DuoRiveOffscreen(
         }
     }
 
+    private fun normalizeTints(tints: Set<Int>): List<Int> =
+        tints.asSequence().filter { it != 0 }.distinct().toList().ifEmpty { listOf(BarTint.WHITE) }
+
+    private fun hasFrame(tint: Int): Boolean = synchronized(publishLock) { tint in renderedTints }
+
     override fun frameFor(tint: Int): Bitmap? = frames[tint]
 
     override fun release() {
@@ -355,8 +441,9 @@ internal class DuoRiveOffscreen(
     }
 
     /**
-     * Every teardown step is individually guarded, and the flag is set first so the reader and the
-     * settle/no-frame callbacks see a dead sink. Never throws.
+     * Every teardown step is individually guarded. The flag is set first so the reader and the
+     * settle/no-frame callbacks see a dead sink; the reader is detached and [binding] is nulled before
+     * the native teardown, so a reader already inside a frame can never reach a dying view model.
      */
     private fun releaseInternal() {
         released = true
@@ -365,21 +452,28 @@ internal class DuoRiveOffscreen(
         mainHandler.removeCallbacks(survivalRunnable)
         mainHandler.removeCallbacks(idleTicker)
 
+        // Detach and null the reader first, then drop the binding before stop()/delete().
         val rd = reader
         reader = null
         try {
             rd?.setOnImageAvailableListener(null, null)
         } catch (_: Throwable) {
         }
+        binding = null
+
         val ht = thread
         thread = null
         try {
             ht?.quitSafely()
         } catch (_: Throwable) {
         }
-        try {
-            rd?.close()
-        } catch (_: Throwable) {
+        // The reader acquires/copies under publishLock; close under the same lock so a copy can never
+        // run against a closed reader. `released` is already true, so the reader returns first.
+        synchronized(publishLock) {
+            try {
+                rd?.close()
+            } catch (_: Throwable) {
+            }
         }
 
         val r = renderer
@@ -407,14 +501,17 @@ internal class DuoRiveOffscreen(
         }
         fileOwnedByRenderer = false
 
-        synchronized(publishLock) { frames = emptyMap() }
-        binding = null
+        synchronized(publishLock) {
+            frames = emptyMap()
+            renderedTints.clear()
+        }
         artboard = null
         machine = null
         lastVisual = null
         lastTints = null
         activeTints = emptyList()
-        tintIndex = 0
+        pendingTints.clear()
+        bindState = BindState(serial = 0, tint = BarTint.WHITE, visualGen = 0, drop = false)
         burst.stop()
     }
 
@@ -427,13 +524,10 @@ internal class DuoRiveOffscreen(
     private val settleRunnable: Runnable = Runnable {
         if (released || !burst.active) return@Runnable
         if (burst.frames == 0) return@Runnable
-        try {
-            renderer?.stop()
-        } catch (_: Throwable) {
-        }
         L.i("DuoRiveOff frame ms=$lastFrameDurationMs n=${burst.frames} settle=true")
         burst.stop()
         mainHandler.removeCallbacks(noFrameRunnable)
+        finishOrNextTint()
     }
 
     /**
@@ -447,13 +541,28 @@ internal class DuoRiveOffscreen(
             onDead("no_frame")
             return@Runnable
         }
-        try {
-            renderer?.stop()
-        } catch (_: Throwable) {
-        }
         L.i("DuoRiveOff frame ms=$lastFrameDurationMs n=${burst.frames} settle=true")
         burst.stop()
         mainHandler.removeCallbacks(settleRunnable)
+        finishOrNextTint()
+    }
+
+    /**
+     * At a settled burst: keep the already-playing renderer for the next tint that has no frame yet,
+     * or stop it when every active tint is covered (C8: idle = zero frames). Stopping and immediately
+     * restarting between passes would race the queued halt and can starve the second tint.
+     */
+    private fun finishOrNextTint() {
+        if (released) return
+        pendingTints.removeAll { it !in activeTints || hasFrame(it) }
+        if (pendingTints.isEmpty()) {
+            try {
+                renderer?.stop()
+            } catch (_: Throwable) {
+            }
+            return
+        }
+        startNextBurst()
     }
 
     /** Survived [SURVIVAL_MS] alive: the attempt did not crash the process, so clear the breaker. */
@@ -485,51 +594,54 @@ internal class DuoRiveOffscreen(
         val rd = reader ?: return
         if (released) return
         var image: android.media.Image? = null
+        var publishTint = 0
+        var publishCopy: Bitmap? = null
+        var frameNumber = 0
         try {
-            // Release nulls `reader` and closes it; never touch a closed or replaced reader.
-            if (released || reader !== rd) return
-            image = rd.acquireLatestImage() ?: return
-            if (released || reader !== rd) return
-            if (!burst.active) return
-            val buffer = image.hardwareBuffer ?: return
-            val wrapped = Bitmap.wrapHardwareBuffer(buffer, null) ?: return
-            val copy = wrapped.copy(Bitmap.Config.ARGB_8888, false) ?: return
-            val now = SystemClock.uptimeMillis()
-            val n = burst.onFrame()
-            // 0 means the burst stopped under us (settle/release); drop this frame.
-            if (n == 0) return
-            framesInWindow.incrementAndGet()
-            val tint = currentTint
-            // Publish only if this is still the live sink: a late frame must not repaint a released
-            // sink or outlive its generation.
-            if (released || reader !== rd) return
+            // Acquire, copy and publish under one lock: release() closes the reader under the same
+            // lock and only after setting `released`, so a frame is never copied from a closed reader.
             synchronized(publishLock) {
-                if (released) return
-                frames = frames + (tint to copy)
+                if (released || reader !== rd) return
+                image = rd.acquireLatestImage() ?: return
+                if (!burst.active) return
+                // One image after a tint bind may have been drawn with the previous tint. Drop it
+                // (never label it as the new tint), but count it so a one-frame burst settles instead
+                // of failing. No view-model write happens on this thread.
+                val bind = bindState
+                if (bind.drop) {
+                    if (bindState.serial == bind.serial) bindState = bindState.copy(drop = false)
+                    if (burst.onFrame() == 0) return
+                    framesInWindow.incrementAndGet()
+                    return
+                }
+                val buffer = image?.hardwareBuffer ?: return
+                val wrapped = Bitmap.wrapHardwareBuffer(buffer, null) ?: return
+                val copy = wrapped.copy(Bitmap.Config.ARGB_8888, false) ?: return
+                val n = burst.onFrame()
+                // 0 means the burst stopped under us (settle/release); drop this frame.
+                if (n == 0) return
+                framesInWindow.incrementAndGet()
+                // Publish only if this is still the live sink and the bind is still current.
+                if (bindState.serial != bind.serial || bind.visualGen != visualGeneration) return
+                frames = frames + (bind.tint to copy)
+                renderedTints += bind.tint
+                publishTint = bind.tint
+                publishCopy = copy
+                frameNumber = n
             }
+            val copy = publishCopy ?: return
+            // No view-model access below; the callback only posts a repaint.
+            if (released) return
+            val now = SystemClock.uptimeMillis()
             lastFrameDurationMs = if (lastFrameAtMs > 0L) now - lastFrameAtMs else 0L
             lastFrameAtMs = now
             val firstOfBurst = !loggedThisBurst
             if (firstOfBurst || now - lastFrameLogAtMs >= FRAME_LOG_MIN_MS) {
                 loggedThisBurst = true
                 lastFrameLogAtMs = now
-                L.i("DuoRiveOff frame ms=$lastFrameDurationMs n=$n settle=false")
+                L.i("DuoRiveOff frame ms=$lastFrameDurationMs n=$frameNumber settle=false")
             }
-            onFrame(tint, copy)
-            // Rotate the row colour only, so the next frame is rendered for the next active tint at
-            // the same animation clock. A single tint needs no write.
-            val actives = activeTints
-            if (actives.size > 1) {
-                val next = (tintIndex + 1) % actives.size
-                tintIndex = next
-                currentTint = actives[next]
-                try {
-                    binding?.setFgColor(currentTint)
-                } catch (t: Throwable) {
-                    fail(token(t))
-                    onDead(token(t))
-                }
-            }
+            onFrame(publishTint, copy)
             // Frames never schedule timers: the burst is bounded by the last real change, so a looping
             // idle state machine cannot keep the renderer alive (C8).
         } catch (t: Throwable) {
@@ -550,7 +662,10 @@ internal class DuoRiveOffscreen(
 
     /** Drops the frames and writes the one process-wide failure line; never throws. */
     private fun fail(reason: String) {
-        synchronized(publishLock) { frames = emptyMap() }
+        synchronized(publishLock) {
+            frames = emptyMap()
+            renderedTints.clear()
+        }
         if (failLogged.compareAndSet(false, true)) {
             L.w("DuoRiveOff fail reason=${token(reason)}")
         }
@@ -589,18 +704,27 @@ internal class DuoRiveOffscreen(
      */
     private class OffscreenRenderer(
         private val artboard: Artboard,
-        private val machine: StateMachineInstance
+        private val machine: StateMachineInstance,
+        /** The Rive file's own lock, the same object [DuoBinding.apply] synchronises on. */
+        private val fileLock: Any
     ) : Renderer(RendererType.Canvas, false) {
 
         override fun advance(elapsed: Float) {
-            if (hasCppObject) machine.advance(elapsed)
+            // The binder writes under this lock; the native advance must not iterate the view model
+            // while a snapshot write is in flight (DuoBinder's ConcurrentModificationException crash).
+            synchronized(fileLock) {
+                if (hasCppObject) machine.advance(elapsed)
+            }
         }
 
         override fun draw() {
             // Mirror RiveArtboardRenderer.draw: the frameLock makes the pointer check and the native
-            // draw one unit, so delete() on the UI thread cannot null the pointer mid-draw.
-            synchronized(frameLock) {
-                if (hasCppObject) artboard.draw(cppPointer, Fit.CONTAIN, Alignment.CENTER, 1f)
+            // draw one unit, so delete() on the UI thread cannot null the pointer mid-draw. The file
+            // lock keeps the draw on the same side of every view-model write as advance.
+            synchronized(fileLock) {
+                synchronized(frameLock) {
+                    if (hasCppObject) artboard.draw(cppPointer, Fit.CONTAIN, Alignment.CENTER, 1f)
+                }
             }
         }
     }

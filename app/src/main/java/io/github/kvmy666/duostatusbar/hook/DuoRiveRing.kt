@@ -23,6 +23,12 @@ internal class DuoRiveRing(
 
     override fun draw(canvas: Canvas, width: Int, height: Int) {
         if (inner.panelOpen && inner.skipsForPanelForTest) return
+        // A split row paints the ring and the indicators as two passes; one Rive frame is a single
+        // group, so a future split-enabled path must never silently drop the indicators.
+        if (inner.splitForDraw) {
+            inner.draw(canvas, width, height)
+            return
+        }
         val frame = sink()?.frameFor(inner.tint)
         if (frame != null &&
             !frame.isRecycled &&

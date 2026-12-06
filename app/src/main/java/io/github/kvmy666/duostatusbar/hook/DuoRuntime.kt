@@ -460,6 +460,9 @@ internal class DuoRuntime(
         host.invalidate()
         reportHostDraws()
         ensureMonitor()
+        // A row adopted after the sink started must not wait for the next platform change to get a
+        // frame: feed its tint immediately.
+        riveSink?.onState(baseVisual, currentTints())
     }
 
     private fun dropStale(discovered: List<Candidate>) {
@@ -565,6 +568,8 @@ internal class DuoRuntime(
             row.renderer.panelOpen = open
             row.host.invalidate()
         }
+        // The home host stops drawing while the panel moves (D1-A), so its tint leaves the scene.
+        riveSink?.onState(baseVisual, currentTints())
         if (!open) reportHostDraws()
     }
 
@@ -684,6 +689,8 @@ internal class DuoRuntime(
     private fun currentTints(): Set<Int> {
         val out = LinkedHashSet<Int>()
         for (row in rows) {
+            // D1-A: the home host is not drawing while the panel is not fully closed.
+            if (row.skipWhilePanelOpen && panelOpen) continue
             val tint = row.renderer.tint
             if (tint != 0) out += tint
         }
@@ -1244,6 +1251,8 @@ internal class DuoRuntime(
     internal fun rendererReasonForTest(): String = rendererReason
 
     internal fun riveActiveForTest(): Boolean = riveSink != null
+
+    internal fun currentTintsForTest(): Set<Int> = currentTints()
 }
 
 /**

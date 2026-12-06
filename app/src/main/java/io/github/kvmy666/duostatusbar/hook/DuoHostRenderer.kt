@@ -72,6 +72,9 @@ internal class DuoHostRenderer(
     /** True when this row is the panel-skip host (home). */
     internal val skipsForPanelForTest: Boolean get() = skipWhilePanelOpen
 
+    /** True while this row draws the split ring + indicators; a Rive frame is a single group. */
+    internal val splitForDraw: Boolean get() = split
+
     /** Installs the per-row drawing geometry; called on adopt/settings/lock/burn-in changes only. */
     fun configure(dx: Float, dy: Float, split: Boolean, indicatorShift: Float) {
         this.dx = dx

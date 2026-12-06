@@ -143,20 +143,34 @@ class DuoRiveRingTest {
     }
 
     @Test
-    fun `the tint selects its own bitmap`() {
+    fun `a split row delegates to the Canvas painter`() {
         val sink = FakeSink()
-        sink.frames[BarTint.WHITE] = solid(Color.RED)
-        sink.frames[BarTint.BLACK] = solid(Color.BLUE)
+        sink.frames[BarTint.WHITE] = solid(Color.MAGENTA)
+        inner.configure(0f, 0f, true, 0f)
+        val expected = bitmap()
         val actual = bitmap()
-
-        inner.onTint(BarTint.WHITE)
+        inner.draw(Canvas(expected), 107, 121)
         ring(sink).draw(Canvas(actual), 107, 121)
-        assertEquals("the white tint draws the white frame", Color.RED, actual.getPixel(0, 0))
+        assertTrue(
+            "split mode must draw the ring and indicators, never one Rive group",
+            expected.sameAs(actual)
+        )
+        expected.recycle()
+        actual.recycle()
+    }
 
-        actual.eraseColor(Color.TRANSPARENT)
-        inner.onTint(BarTint.BLACK)
+    @Test
+    fun `a recycled frame falls back to the Canvas painter`() {
+        val sink = FakeSink()
+        val frame = solid(Color.MAGENTA)
+        frame.recycle()
+        sink.frames[BarTint.WHITE] = frame
+        val expected = bitmap()
+        val actual = bitmap()
+        inner.draw(Canvas(expected), 107, 121)
         ring(sink).draw(Canvas(actual), 107, 121)
-        assertEquals("the black tint draws the black frame", Color.BLUE, actual.getPixel(0, 0))
+        assertTrue("a recycled frame is never drawn", expected.sameAs(actual))
+        expected.recycle()
         actual.recycle()
     }
 }

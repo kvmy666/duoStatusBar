@@ -125,7 +125,8 @@ class DuoRiveOffscreenTest {
     private class FakeSink(
         private val w: Int,
         private val h: Int,
-        private val initReason: String? = null
+        private val initReason: String? = null,
+        private val dedupe: Boolean = true
     ) : DuoRiveSink {
         val frames = HashMap<Int, Bitmap>()
         var initCalls = 0
@@ -144,7 +145,7 @@ class DuoRiveOffscreenTest {
         override fun onState(v: DuoVisual, tints: Set<Int>) {
             // Mirrors the real sink's contract: identical snapshots and tints are filtered here, so a
             // repeated render is not a real change.
-            if (v == lastVisual && tints == lastTints) return
+            if (dedupe && v == lastVisual && tints == lastTints) return
             stateCalls++
             lastVisual = v
             lastTints = tints
@@ -173,7 +174,10 @@ class DuoRiveOffscreenTest {
         }
     }
 
-    private class FakeFactory(private val initReason: String? = null) {
+    private class FakeFactory(
+        private val initReason: String? = null,
+        private val dedupe: Boolean = true
+    ) {
         var calls = 0
         var lastStyle: String? = null
         var lastW = 0
@@ -186,7 +190,7 @@ class DuoRiveOffscreenTest {
                 lastStyle = style
                 lastW = w
                 lastH = h
-                FakeSink(w, h, initReason).also {
+                FakeSink(w, h, initReason, dedupe).also {
                     it.bind(frame, dead)
                     last = it
                 }
@@ -253,6 +257,7 @@ class DuoRiveOffscreenTest {
             assertEquals("the factory is never called for Canvas", 0, fakes.calls)
             assertFalse(duo.riveActiveForTest())
             assertEquals("Canvas", duo.rendererNameForTest())
+            assertEquals("engine_canvas", duo.rendererReasonForTest())
 
             duo.render(visualAt(50)) { _ -> BarTint.WHITE }
             val bitmap = drawHost(duo, home.rows[0].battery)
@@ -412,6 +417,47 @@ class DuoRiveOffscreenTest {
     }
 
     @Test
+    fun `split mode refuses Rive with split_indicators`() {
+        val home = tree()
+        val fakes = FakeFactory()
+        val (duo, _) = runtime(
+            home,
+            { DuoRenderer.RIVE },
+            fakes.factory,
+            settings().copy(splitIndicators = true)
+        )
+        try {
+            duo.start()
+            assertEquals("split mode never builds a sink", 0, fakes.calls)
+            assertEquals("Canvas", duo.rendererNameForTest())
+            assertEquals("split_indicators", duo.rendererReasonForTest())
+            assertFalse(duo.riveActiveForTest())
+            val bitmap = drawHost(duo, home.rows[0].battery)
+            assertTrue("the Canvas painter is never blank", nonTransparent(bitmap) > 0)
+            bitmap.recycle()
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `a no-frame death falls back with the no_frame token`() {
+        val home = tree()
+        val fakes = FakeFactory()
+        val (duo, _) = runtime(home, { DuoRenderer.RIVE }, fakes.factory)
+        try {
+            duo.start()
+            fakes.last!!.emitDead("no_frame")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("no_frame", DuoRiveState.reason)
+            assertEquals("Canvas", duo.rendererNameForTest())
+            assertEquals("no_frame", duo.rendererReasonForTest())
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
     fun `a dead sink falls back to Canvas with its reason`() {
         val home = tree()
         val fakes = FakeFactory()
@@ -419,18 +465,103 @@ class DuoRiveOffscreenTest {
         try {
             duo.start()
             val sink = fakes.last!!
+            assertTrue(
+                "the live renderer is reported as Rive",
+                duo.diagnosticsLine().contains("renderer=Rive reason=offscreen")
+            )
             sink.emitDead("render_dead")
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(DuoRiveState.failedThisProcess.get())
             assertEquals("render_dead", DuoRiveState.reason)
             assertEquals("Canvas", duo.rendererNameForTest())
             assertEquals("render_dead", duo.rendererReasonForTest())
+            assertTrue(
+                "the diagnostics line reports the real fallback and reason",
+                duo.diagnosticsLine().contains("renderer=Canvas reason=render_dead")
+            )
             assertEquals("the dead sink is released", 1, sink.releaseCalls)
             assertFalse(duo.riveActiveForTest())
 
             val bitmap = drawHost(duo, home.rows[0].battery)
             assertTrue("the Canvas fallback is never blank", nonTransparent(bitmap) > 0)
             bitmap.recycle()
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `a breaker refusal falls back with the sink token and never retries`() {
+        val home = tree()
+        val fakes = FakeFactory(initReason = "breaker")
+        val (duo, _) = runtime(home, { DuoRenderer.RIVE }, fakes.factory)
+        try {
+            duo.start()
+            assertEquals(1, fakes.calls)
+            assertTrue(DuoRiveState.failedThisProcess.get())
+            assertEquals("breaker", DuoRiveState.reason)
+            assertEquals("Canvas", duo.rendererNameForTest())
+            assertEquals("breaker", duo.rendererReasonForTest())
+            assertTrue(
+                "the diagnostics line carries the breaker token",
+                duo.diagnosticsLine().contains("renderer=Canvas reason=breaker")
+            )
+            duo.render(visualAt(50)) { _ -> BarTint.WHITE }
+            duo.onSettingsChanged(settings())
+            assertEquals("the process latch refuses a second sink", 1, fakes.calls)
+            val bitmap = drawHost(duo, home.rows[0].battery)
+            assertTrue(nonTransparent(bitmap) > 0)
+            bitmap.recycle()
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `a newly adopted row is fed to the live sink immediately`() {
+        val home = tree(rows = 2)
+        // The second row starts 0x0, so the first attach refuses it (C6), exactly like a late row.
+        home.rows[1].row.layout(0, 0, 0, 0)
+        home.rows[1].container.layout(0, 0, 0, 0)
+        home.rows[1].battery.layout(0, 0, 0, 0)
+        val fakes = FakeFactory(dedupe = false)
+        val (duo, _) = runtime(home, { DuoRenderer.RIVE }, fakes.factory)
+        try {
+            duo.start()
+            assertEquals(1, duo.rowCountForTest())
+            val sink = fakes.last!!
+            val before = sink.stateCalls
+
+            home.rows[1].row.layout(0, 0, 300, 63)
+            home.rows[1].container.layout(0, 0, 190, 63)
+            home.rows[1].battery.layout(300 - 86, 0, 300, 63)
+            duo.attachNowForTest()
+            assertEquals(2, duo.rowCountForTest())
+            assertEquals("adoption feeds the live sink once", before + 1, sink.stateCalls)
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `the home tint leaves the scene while the panel is open`() {
+        val home = tree(rows = 2)
+        val fakes = FakeFactory()
+        val (duo, _) = runtime(home, { DuoRenderer.RIVE }, fakes.factory)
+        try {
+            duo.start()
+            var index = 0
+            duo.render(visualAt(50)) {
+                if (index++ == 0) BarTint.WHITE else BarTint.BLACK
+            }
+            assertEquals(setOf(BarTint.WHITE, BarTint.BLACK), duo.currentTintsForTest())
+
+            duo.onPanelOpen(true)
+            // Both rows in this tree are home rows (D1-A), so the scene keeps only the white default.
+            assertEquals(setOf(BarTint.WHITE), duo.currentTintsForTest())
+
+            duo.onPanelOpen(false)
+            assertEquals(setOf(BarTint.WHITE, BarTint.BLACK), duo.currentTintsForTest())
         } finally {
             duo.stop()
         }
