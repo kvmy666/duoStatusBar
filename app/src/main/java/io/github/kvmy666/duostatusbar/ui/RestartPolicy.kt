@@ -19,6 +19,23 @@ internal object RestartPolicy {
     /** The root route refuses to kill a SystemUI younger than this; it may still be installing. */
     const val MIN_SYSTEMUI_AGE_S = 15L
 
+    /** A restart this soon after the last System UI start can trip LSPosed's safe mode. */
+    const val RECENT_RESTART_MS = 60_000L
+
+    /**
+     * The completed seconds since System UI actually started, when that was under [RECENT_RESTART_MS];
+     * otherwise null.
+     *
+     * [loadMs] is the module's load stamp. Zero or negative means it was never written, so the age is
+     * unknown and must not block the restart. A stamp in the future is a clock skew, not a young
+     * process: it reads as 0 s, which still asks before restarting.
+     */
+    fun recentRestartSeconds(nowMs: Long, loadMs: Long): Long? {
+        if (loadMs <= 0L) return null
+        val elapsed = (nowMs - loadMs).coerceAtLeast(0L)
+        return if (elapsed < RECENT_RESTART_MS) elapsed / 1000L else null
+    }
+
     /** Stamp polling granularity; small enough to notice a reload promptly, coarse enough to be cheap. */
     private const val POLL_MS = 250L
 

@@ -42,6 +42,8 @@ internal fun DuoTopLeftMenu(
     val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
     var confirmRestart by remember { mutableStateOf(false) }
+    // Set only when the previous System UI start is under a minute old; the normal dialog is not shown.
+    var recentRestart by remember { mutableStateOf<Long?>(null) }
 
     Box(modifier) {
         IconButton(
@@ -62,10 +64,27 @@ internal fun DuoTopLeftMenu(
                 text = { Text(stringResource(R.string.menu_restart_system_ui)) },
                 onClick = {
                     menuOpen = false
-                    confirmRestart = true
+                    // Read the stamp now, not at composition: it changes when System UI restarts.
+                    val seconds = recentRestartSeconds(context)
+                    if (seconds != null) {
+                        recentRestart = seconds
+                    } else {
+                        confirmRestart = true
+                    }
                 }
             )
         }
+    }
+
+    recentRestart?.let { seconds ->
+        RecentRestartDialog(
+            seconds = seconds,
+            onConfirm = {
+                recentRestart = null
+                onRestart(context)
+            },
+            onDismiss = { recentRestart = null }
+        )
     }
 
     if (confirmRestart) {

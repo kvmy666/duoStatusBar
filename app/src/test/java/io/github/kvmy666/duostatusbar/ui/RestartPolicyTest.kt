@@ -2,6 +2,7 @@ package io.github.kvmy666.duostatusbar.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -116,5 +117,37 @@ class RestartPolicyTest {
     @Test
     fun `youngRefused keeps an unknown age permissive`() {
         assertFalse("an unknown age must not block the fallback", RestartPolicy.youngRefused(null))
+    }
+
+    @Test
+    fun `recentRestartSeconds has no guard when the load stamp is unknown`() {
+        assertEquals(60_000L, RestartPolicy.RECENT_RESTART_MS)
+        val now = 1_000_000L
+        assertNull("zero stamp", RestartPolicy.recentRestartSeconds(now, 0L))
+        assertNull("negative stamp", RestartPolicy.recentRestartSeconds(now, -5L))
+    }
+
+    @Test
+    fun `recentRestartSeconds floors to completed seconds`() {
+        val now = 1_000_000L
+        assertEquals("under one second is 0 s", 0L, RestartPolicy.recentRestartSeconds(now, now - 999L))
+        assertEquals("59.9 s is 59 s", 59L, RestartPolicy.recentRestartSeconds(now, now - 59_900L))
+    }
+
+    @Test
+    fun `recentRestartSeconds ends at exactly sixty seconds`() {
+        val now = 1_000_000L
+        assertNull("exactly 60 s is old", RestartPolicy.recentRestartSeconds(now, now - 60_000L))
+        assertNull("61 s is old", RestartPolicy.recentRestartSeconds(now, now - 61_000L))
+    }
+
+    @Test
+    fun `a load stamp in the future reads as zero seconds`() {
+        val now = 1_000_000L
+        assertEquals(
+            "clock skew must still ask before restarting",
+            0L,
+            RestartPolicy.recentRestartSeconds(now, now + 30_000L)
+        )
     }
 }

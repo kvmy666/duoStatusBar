@@ -260,6 +260,9 @@
     <string name="menu_restart_warning">Repeated restarts can put LSPosed in safe mode.</string>
     <string name="menu_restart_confirm">Restart</string>
     <string name="menu_restart_cancel">Cancel</string>
+    <!-- %1$d is the completed seconds since System UI started. -->
+    <string name="restart_guard_message">System UI restarted %1$d s ago. Restarting again this soon can make LSPosed enter safe mode. Restart anyway?</string>
+    <string name="restart_guard_confirm">Restart anyway</string>
     <string name="home_tagline">The ring shows battery, Wi-Fi and signal.</string>
     <string name="home_setup_title">Set up Duo</string>
     <string name="home_setup_step_1">1. Turn on Duo Status Bar in LSPosed.</string>

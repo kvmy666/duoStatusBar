@@ -39,6 +39,8 @@ private const val POLL_INTERVAL_MS = 1500L
 internal fun ModePendingNotice(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var pending by remember { mutableStateOf<String?>(null) }
+    // F5: set when this restart is within a minute of the last System UI start; the dialog gates it.
+    var guardSeconds by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -76,10 +78,29 @@ internal fun ModePendingNotice(modifier: Modifier = Modifier) {
                     ),
                     style = MaterialTheme.typography.bodyMedium
                 )
-                Button(onClick = { restartSystemUi(context, "mode-pending") }) {
+                Button(onClick = {
+                    // Ignore taps while the guard dialog is already open; read the stamp at click time.
+                    if (guardSeconds == null) {
+                        val seconds = recentRestartSeconds(context)
+                        if (seconds != null) guardSeconds = seconds
+                        else restartSystemUi(context, "mode-pending")
+                    }
+                }) {
                     Text(stringResource(R.string.mode_pending_restart))
                 }
             }
+        }
+
+        guardSeconds?.let { seconds ->
+            RecentRestartDialog(
+                seconds = seconds,
+                onConfirm = {
+                    // Clear first: the dialog is gone before the restart, so it cannot fire twice.
+                    guardSeconds = null
+                    restartSystemUi(context, "mode-pending")
+                },
+                onDismiss = { guardSeconds = null }
+            )
         }
     }
 }

@@ -115,6 +115,8 @@ fun DuoSettingsScreen(
     var problem by remember { mutableStateOf("") }
     var exporting by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf("") }
+    // F5: set when the module-health restart is within a minute of the last System UI start.
+    var healthRestartSeconds by remember { mutableStateOf<Long?>(null) }
     var moduleLoadAt by remember { mutableStateOf(DuoPrefs.moduleLoadTime(context)) }
     var fallback by remember { mutableStateOf(DuoPrefs.fallback(context)) }
     // A leftover adb stage override pins the module to the simple drawing; the app can read it.
@@ -494,7 +496,11 @@ fun DuoSettingsScreen(
                 diagnosis = loadDiagnosis,
                 busy = collecting,
                 onOpenLsposed = { openLsposed(context) },
-                onRestart = { restartSystemUi(context, "module-health") },
+                onRestart = {
+                    val seconds = recentRestartSeconds(context)
+                    if (seconds != null) healthRestartSeconds = seconds
+                    else restartModuleHealth(context)
+                },
                 onReboot = { scope.launch { withContext(Dispatchers.IO) { RootLogs.reboot() } } },
                 onTelegram = { openTelegramChat(context) },
                 onExport = {
@@ -536,6 +542,17 @@ fun DuoSettingsScreen(
                     }
                 },
                 onReport = { collectAndSend() }
+            )
+        }
+
+        healthRestartSeconds?.let { seconds ->
+            RecentRestartDialog(
+                seconds = seconds,
+                onConfirm = {
+                    healthRestartSeconds = null
+                    restartModuleHealth(context)
+                },
+                onDismiss = { healthRestartSeconds = null }
             )
         }
 
@@ -815,6 +832,11 @@ private val restartRequestLock = Any()
 
 /** How long to keep waiting after root says the target is too young (the reload may still be landing). */
 private const val YOUNG_RETRY_WAIT_MS = 5_000L
+
+/** The module-health button's restart, reached only after the recent-start guard has passed. */
+private fun restartModuleHealth(context: Context) {
+    restartSystemUi(context, "module-health")
+}
 
 /**
  * Asks the module to restart System UI so a size change takes effect.
