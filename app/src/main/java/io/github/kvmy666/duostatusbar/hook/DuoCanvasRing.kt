@@ -1,14 +1,17 @@
 package io.github.kvmy666.duostatusbar.hook
 
 import android.graphics.Canvas
+import android.graphics.CornerPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathEffect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.SystemClock
 import io.github.kvmy666.duostatusbar.hook.events.LiveEventType
+import java.io.File
 
 /**
  * The pure Canvas painter for the Duo element — no `View`, no clipping, no native code.
@@ -42,16 +45,26 @@ internal class DuoCanvasRing(
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
+    /**
+     * The percentage digits, matching the Rive `percent` Text (`scene.rml:33-48`): the scene's
+     * `SysSans.ttf` face (OPPO Sans 4.0 EN Regular) plus a 2.4-unit stroke. The TTF ships inside
+     * `duo.riv` and its licence does not allow a second copy, so it is loaded from the device when
+     * present and falls back to the platform sans-serif otherwise (the proven pattern in
+     * `ClockFontController.systemTypeface()`), the same way the shipped scene degrades.
+     */
+    private val percentLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = percentTypeface
+    }
     private val boltPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    /** The bolt path already scaled to pixels for [boltUnit], built once per element size. */
+    private val boltDraw = Path()
+    private var boltUnit = -1f
+    private var boltCorner: PathEffect? = null
     private val moonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val wifiPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val eventPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val eventStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
+    /** The live-event artwork (alarm/flashlight/screenshot); see [DuoEventArt]. */
+    private val eventArt = DuoEventArt()
     private val arcBounds = RectF()
 
     /** Preallocated dot/moon tables; refilled each frame so the draw path makes no arrays. */
@@ -92,7 +105,7 @@ internal class DuoCanvasRing(
         val visual = visualForDraw(motion.push(next, nowMs), part)
         val pulseRunning = visual.charging &&
             (nowMs - chargeStartedAt) in ChargeMotion.SETTLE_START_MS..ChargeMotion.SETTLE_END_MS
-        val flashRampRunning = flashVisible && (nowMs - flashlightStartedAt) < FLASHLIGHT_RAMP_MS
+        val flashRampRunning = flashVisible && (nowMs - flashlightStartedAt) < DuoEventArt.FLASHLIGHT_RAMP_MS
         animating = motion.running || pulseRunning || flashRampRunning
         return visual
     }
@@ -168,9 +181,7 @@ internal class DuoCanvasRing(
         // A live event owns the middle slot for its lifetime. The ring and the signal dots stay;
         // only the normal middle occupant gives way, matching the Rive middleFadeGroup. An event type
         // without Canvas artwork leaves the middle intact instead of showing an empty slot.
-        val hasEventArt = visual.eventType == LiveEventType.ALARM.riveId ||
-            visual.eventType == LiveEventType.FLASHLIGHT.riveId ||
-            visual.eventType == LiveEventType.SCREENSHOT.riveId
+        val hasEventArt = DuoEventArt.hasArt(visual.eventType)
         val drawEvent = drawIndicators && visual.eventVisible && hasEventArt
         val drawMiddle = drawIndicators && !drawEvent
 
@@ -403,7 +414,7 @@ internal class DuoCanvasRing(
         // The Canvas event clone. One shape per event type for now; the icon is drawn in the same
         // seat as the Rive eventGroup, and the event type selects the artwork, not the motion.
         if (drawEvent) {
-            drawEventIcon(canvas, cx, cy, scale, visual, nowMs)
+            eventArt.draw(canvas, cx, cy, scale, visual, withAlpha(fgColor, 1f), nowMs - flashlightStartedAt)
         }
 
         // FR-06: with Wi-Fi off the slot shows the cellular generation. Same face and weight as the
@@ -435,60 +446,21 @@ internal class DuoCanvasRing(
         }
         val text = visual.percentText.trim()
         if (text.isEmpty() || visual.percentOpacity <= 0f) return
-        label.color = fgColor
-        label.textSize = visual.percentFontSize * scale
+        percentLabel.color = fgColor
+        percentLabel.textSize = visual.percentFontSize * scale
         // The Rive node is placed by its top; the canvas centres the glyphs, so add half the box.
         // Drawing it at the ring centre put it straight on top of the 4G/5G label.
         val percentCenter = visual.percentY + RingGeometry.PERCENT_BOX_HALF
-        canvas.drawText(
-            text,
-            cx,
-            cy + percentCenter * scale - (label.descent() + label.ascent()) / 2f,
-            label
-        )
-    }
-
-    // Event artwork: these paths are only built when a live event is actually drawn (drawEvent).
-    private fun drawScreenshot(canvas: Canvas, color: Int) {
-        eventStrokePaint.color = color
-        eventStrokePaint.strokeWidth = 4f
-        // Four corner brackets.
-        canvas.drawLine(-14f, -21f, -23f, -21f, eventStrokePaint)
-        canvas.drawLine(-23f, -21f, -23f, -12f, eventStrokePaint)
-        canvas.drawLine(14f, -21f, 23f, -21f, eventStrokePaint)
-        canvas.drawLine(23f, -21f, 23f, -12f, eventStrokePaint)
-        canvas.drawLine(-23f, 12f, -23f, 21f, eventStrokePaint)
-        canvas.drawLine(-23f, 21f, -14f, 21f, eventStrokePaint)
-        canvas.drawLine(23f, 12f, 23f, 21f, eventStrokePaint)
-        canvas.drawLine(23f, 21f, 14f, 21f, eventStrokePaint)
-        eventStrokePaint.strokeWidth = 3.5f
-        // Camera body with the small top hump.
-        val body = Path().apply {
-            moveTo(-13f, -3f); lineTo(-6f, -3f); lineTo(-3f, -7f); lineTo(3f, -7f)
-            lineTo(6f, -3f); lineTo(13f, -3f); lineTo(13f, 15f); lineTo(-13f, 15f)
-            close()
-        }
-        canvas.drawPath(body, eventStrokePaint)
-        canvas.drawCircle(0f, 6f, 6.5f, eventStrokePaint)
-        eventPaint.color = color
-        canvas.drawCircle(0f, 6f, 2f, eventPaint)
-    }
-
-    private fun drawAlarm(canvas: Canvas, color: Int) {
-        eventStrokePaint.color = color
-        eventStrokePaint.strokeWidth = 4f
-        canvas.drawLine(-7f, 16f, -12f, 24f, eventStrokePaint)
-        canvas.drawLine(7f, 16f, 12f, 24f, eventStrokePaint)
-        eventPaint.color = color
-        canvas.drawCircle(-12f, -20f, 7f, eventPaint)
-        canvas.drawCircle(12f, -20f, 7f, eventPaint)
-        eventStrokePaint.strokeWidth = 4.5f
-        canvas.drawCircle(0f, 0f, 18f, eventStrokePaint)
-        eventStrokePaint.strokeWidth = 3f
-        canvas.drawLine(0f, 0f, 0f, -10f, eventStrokePaint)
-        canvas.drawLine(0f, 0f, 9f, 0f, eventStrokePaint)
-        eventPaint.color = color
-        canvas.drawCircle(0f, 0f, 2f, eventPaint)
+        val baseline = cy + percentCenter * scale - (percentLabel.descent() + percentLabel.ascent()) / 2f
+        // The scene declares Fill before Stroke, and its first sibling paints on top, so the stroke
+        // goes down first and the fill is drawn over it, exactly as the live element looks.
+        percentLabel.style = Paint.Style.STROKE
+        percentLabel.strokeWidth = PERCENT_STROKE * scale
+        percentLabel.strokeCap = Paint.Cap.ROUND
+        percentLabel.strokeJoin = Paint.Join.ROUND
+        canvas.drawText(text, cx, baseline, percentLabel)
+        percentLabel.style = Paint.Style.FILL
+        canvas.drawText(text, cx, baseline, percentLabel)
     }
 
     private fun drawBolt(
@@ -499,7 +471,8 @@ internal class DuoCanvasRing(
         visual: DuoVisual,
         nowMs: Long,
     ) {
-        val path = boltPath
+        val unit = size / RingGeometry.ARTBOARD_SIZE
+        if (unit != boltUnit) rebuildBolt(unit)
         val elapsed = nowMs - chargeStartedAt
         val pulse = if (visual.charging &&
             elapsed in ChargeMotion.SETTLE_START_MS..ChargeMotion.SETTLE_END_MS
@@ -510,14 +483,34 @@ internal class DuoCanvasRing(
         } else {
             1f
         }
-        val scale = size * BOLT_SCALE * pulse
-        val seatY = (-49.5f + visual.boltY) * (size / RingGeometry.ARTBOARD_SIZE)
+        // seatY is unchanged: the scene's bolt Shape sits at y -49.5 plus the bound node y.
+        val seatY = (-49.5f + visual.boltY) * unit
         boltPaint.color = visual.tint
+        boltPaint.pathEffect = boltCorner
         canvas.save()
-        canvas.translate(cx - scale / 2f, cy + seatY - scale / 2f)
-        canvas.scale(scale, scale)
-        canvas.drawPath(path, boltPaint)
+        canvas.translate(cx, cy + seatY)
+        // ChargeSettle scales the whole glyph (corners included) like the Rive 1.08 pulse; the
+        // cached corner effect stays keyed on `unit`, so a pulse never rebuilds it.
+        canvas.scale(pulse, pulse)
+        canvas.drawPath(boltDraw, boltPaint)
         canvas.restore()
+    }
+
+    /**
+     * Lays the scene's 15x20 design-unit bolt (`scene.rml:203-214`) into pixels for [unit] and caches
+     * it with its 1.4-unit corner rounding. Called only when the element size changes, never per frame.
+     */
+    private fun rebuildBolt(unit: Float) {
+        boltUnit = unit
+        boltDraw.rewind()
+        boltDraw.moveTo(3.5f * unit, -10f * unit)
+        boltDraw.lineTo(-7.5f * unit, 0.5f * unit)
+        boltDraw.lineTo(-1.5f * unit, 0.5f * unit)
+        boltDraw.lineTo(-3.5f * unit, 10f * unit)
+        boltDraw.lineTo(7.5f * unit, -0.5f * unit)
+        boltDraw.lineTo(1.5f * unit, -0.5f * unit)
+        boltDraw.close()
+        boltCorner = CornerPathEffect(BOLT_CORNER_RADIUS * unit)
     }
 
     /**
@@ -540,88 +533,6 @@ internal class DuoCanvasRing(
         wifiPaint.strokeCap = Paint.Cap.ROUND
         drawWifiArc(canvas, wx, wy, WIFI_MID_RADIUS * m, k, visual.wifiMidOpacity)
         drawWifiArc(canvas, wx, wy, WIFI_OUTER_RADIUS * m, k, visual.wifiOuterOpacity)
-    }
-
-    /**
-     * Draws the live-event artwork in the event slot. The Rive scene owns the motion (alarm bounce,
-     * flashlight press); this fallback owns only the same final geometry, so an event never leaves
-     * the middle slot blank when the native renderer is unavailable.
-     */
-    private fun drawEventIcon(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        k: Float,
-        visual: DuoVisual,
-        nowMs: Long,
-    ) {
-        val color = withAlpha(fgColor, 1f)
-        canvas.save()
-        canvas.translate(
-            cx + EVENT_SLOT_X * k,
-            cy + (visual.middleY + EVENT_SLOT_Y * visual.middleScale) * k
-        )
-        val eventScale = if (visual.eventType == LiveEventType.ALARM.riveId) {
-            EVENT_ICON_SCALE
-        } else {
-            1f
-        }
-        canvas.scale(
-            k * visual.middleScale * eventScale,
-            k * visual.middleScale * eventScale
-        )
-        val isFlashlight = visual.eventType == LiveEventType.FLASHLIGHT.riveId
-        if (isFlashlight) {
-            canvas.save()
-            canvas.scale(2.321f, 2.321f)
-            val progress = ((nowMs - flashlightStartedAt).toFloat() /
-                FLASHLIGHT_RAMP_MS).coerceIn(0f, 1f)
-            eventPaint.color = android.graphics.Color.argb(
-                (0x66 * progress).toInt(), 255, 255, 255
-            )
-            canvas.drawPath(flashlightBeamPath, eventPaint)
-        }
-        if (visual.eventType == LiveEventType.ALARM.riveId) {
-            drawAlarm(canvas, color)
-            canvas.restore()
-            return
-        }
-        if (visual.eventType == LiveEventType.SCREENSHOT.riveId) {
-            drawScreenshot(canvas, color)
-            canvas.restore()
-            return
-        }
-        val path = when (visual.eventType) {
-            LiveEventType.FLASHLIGHT.riveId -> flashlightPath
-            else -> {
-                canvas.restore()
-                return
-            }
-        }
-        eventPaint.color = color
-        canvas.drawPath(path, eventPaint)
-        if (isFlashlight) {
-            val progress = ((nowMs - flashlightStartedAt).toFloat() /
-                FLASHLIGHT_RAMP_MS).coerceIn(0f, 1f)
-            eventPaint.color = 0xFF121A2A.toInt()
-            eventStrokePaint.color = 0xFF121A2A.toInt()
-            eventStrokePaint.strokeWidth = 1.2f
-            canvas.drawLine(-5.7f, -7.3f, 5.7f, -7.3f, eventStrokePaint)
-            eventStrokePaint.strokeWidth = 3f
-            // Built only while the flashlight event is visible (see drawEvent).
-            val track = RectF(-1.6f, -2.1f, 1.6f, 3.5f)
-            canvas.drawRoundRect(track, 1.6f, 1.6f, eventPaint)
-            eventPaint.color = android.graphics.Color.argb(
-                ((1f - progress) * 255).toInt(), 255, 184, 107
-            )
-            canvas.drawCircle(0f, 2.2f - 3.0f * progress, 0.9f, eventPaint)
-            eventPaint.color = android.graphics.Color.argb(
-                (progress * 255).toInt(), 255, 255, 255
-            )
-            canvas.drawCircle(0f, 2.2f - 3.0f * progress, 0.9f, eventPaint)
-            canvas.restore()
-        }
-        canvas.restore()
     }
 
     private fun drawWifiArc(canvas: Canvas, x: Float, y: Float, radius: Float, k: Float, opacity: Float) {
@@ -649,16 +560,45 @@ internal class DuoCanvasRing(
     private companion object {
         const val TRIM_ORIGIN = 270f  // Rive fraction 0 == 12 o'clock == canvas 270 degrees
         const val MIN_SWEEP = 0.5f
-        const val BOLT_SCALE = 0.55f
-        const val FLASHLIGHT_RAMP_MS = 500L
+
+        /** `scene.rml:40` Stroke thickness, design units; scaled with the artboard when drawing. */
+        const val PERCENT_STROKE = 2.4f
+
+        /** `scene.rml:207-212` StraightVertex radius on the bolt, design units. */
+        const val BOLT_CORNER_RADIUS = 1.4f
 
         /** The two mirrored dot rows; a companion array keeps intArrayOf out of the draw path. */
         val SIDES = intArrayOf(1, -1)
 
-        val boltPath = Path().apply {
-            moveTo(0.58f, 0.02f); lineTo(0.24f, 0.56f); lineTo(0.45f, 0.56f)
-            lineTo(0.36f, 0.98f); lineTo(0.76f, 0.40f); lineTo(0.53f, 0.40f)
-            close()
+        /**
+         * The scene's `SysSans.ttf` (OPPO Sans 4.0 EN Regular) when the device exposes it, else the
+         * platform sans-serif. Built once for the process, including the fallback, so a missing file
+         * is not probed again for each painter.
+         */
+        val percentTypeface: Typeface by lazy { loadPercentTypeface() }
+
+        /**
+         * The exact OEM face the Rive digits bundle. This is the path `ClockFontController
+         * .systemTypeface()` probes (`ClockFontController.kt:89-92`), so both painters prefer the same
+         * file and fall back the same way.
+         */
+        const val PERCENT_FONT_PATH = "/system/fonts/SysSans-En-Regular.ttf"
+
+        /**
+         * The embedded OPPO face when the device exposes it, else the platform sans-serif plus the
+         * deliberate 2.4-unit stroke ([PERCENT_STROKE]): the old `sans-serif-medium` had no stroke, and
+         * the fallback + stroke approximates the embedded face. `goldenR37` pins the result; the
+         * fallback must not silently change.
+         */
+        private fun loadPercentTypeface(): Typeface = try {
+            val file = File(PERCENT_FONT_PATH)
+            if (file.exists()) {
+                Typeface.createFromFile(file)
+            } else {
+                Typeface.create("sans-serif", Typeface.NORMAL)
+            }
+        } catch (t: Throwable) {
+            Typeface.create("sans-serif", Typeface.NORMAL)
         }
 
         /** Middle slot, design units below the ring centre — the Wi-Fi centre the moon replaces. */
@@ -678,30 +618,6 @@ internal class DuoCanvasRing(
         const val WIFI_ARC_SWEEP = 86.2f
         const val WIFI_DOT_RADIUS = 5.5f
         const val WIFI_DOT_LIFT = 3.2f
-
-        /** The live-event slot, relative to the ring centre, matching Rive's eventGroup. */
-        const val EVENT_SLOT_X = -0.5f
-        /** Matches Rive's eventGroup local Y, inside the scaled middle/event slot. */
-        const val EVENT_SLOT_Y = 17f
-
-        /** Alarm artwork is authored at 2x; screenshot/flashlight paths are already final-size. */
-        const val EVENT_ICON_SCALE = 2.0f
-
-        /** Owned vertical torch matching the QS affordance: cap bar, shoulders, handle, switch. */
-        val flashlightPath = Path().apply {
-            moveTo(-4.6f, -11f); lineTo(4.6f, -11f); lineTo(4.6f, -7.3f); lineTo(5.7f, -7.3f)
-            lineTo(3.2f, -3.1f); lineTo(3.2f, 9f)
-            cubicTo(3.2f, 10.1f, 2.5f, 11f, 1.4f, 11f)
-            cubicTo(0.5f, 11f, 0f, 11f, -1.4f, 11f)
-            cubicTo(-2.5f, 11f, -3.2f, 10.1f, -3.2f, 9f)
-            lineTo(-3.2f, -3.1f); lineTo(-5.7f, -7.3f); lineTo(-4.6f, -7.3f)
-            close()
-        }
-        /** Cone of light from the cap: narrow at the mouth, wider at the top. */
-        val flashlightBeamPath = Path().apply {
-            moveTo(-3f, -11f); lineTo(3f, -11f); lineTo(12f, -17f); lineTo(-12f, -17f)
-            close()
-        }
 
         /** The cellular/clock label's centre, matching the Rive text node (group-relative y 1). */
         const val NETWORK_SLOT_Y = 1f

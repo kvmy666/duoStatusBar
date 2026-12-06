@@ -175,28 +175,6 @@
                  o'clock each end in a round cap, and those caps overlap (the left half's cap paints
                  over the right half's start, and the track's two 0.22 caps stack to 0.46 and show as
                  a bright blob). One window has no junction to overlap at. -->
-            <Shape opacity="0.22" name="ringTrackL" id="0:10">
-                <Ellipse width="103" height="103" originX="0.5" originY="0.5" name="Path" />
-                <Stroke thickness="8" cap="round" join="round" name="Stroke">
-                    <SolidColor colorValue="FFFFFFFF" name="Track"><DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" /></SolidColor>
-                    <TrimPath start="0" end="0.2379" offset="0.6631" name="Trim">
-                        <DataBindContext propertyKey="115" sourcePathIds="0:60-0:88" />
-                    </TrimPath>
-                </Stroke>
-                <DataBindContext propertyKey="18" sourcePathIds="0:60-0:64" />
-            </Shape>
-
-            <Shape opacity="0.22" name="ringTrackR" id="0:11">
-                <Ellipse width="103" height="103" originX="0.5" originY="0.5" name="Path" />
-                <Stroke thickness="8" cap="round" join="round" name="Stroke">
-                    <SolidColor colorValue="FFFFFFFF" name="Track"><DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" /></SolidColor>
-                    <TrimPath start="0" end="0.2379" offset="0.0990" name="Trim">
-                        <DataBindContext propertyKey="115" sourcePathIds="0:60-0:89" />
-                    </TrimPath>
-                </Stroke>
-                <DataBindContext propertyKey="18" sourcePathIds="0:60-0:64" />
-            </Shape>
-
             <!-- battery fill, left half: 0 .. 50%. The app computes the trim end from the level
                  (trim = 0.6631 + min(level,50)/50 * 0.2379) so no arithmetic is needed in Rive. -->
             <Shape name="ringFillL" id="0:12">
@@ -224,6 +202,32 @@
                         <DataBindContext propertyKey="115" sourcePathIds="0:60-0:63" />
                     </TrimPath>
                 </Stroke>
+            </Shape>
+
+            <!-- R37: the tracks are declared AFTER the fills. Rive paints the first sibling on top, so
+                 the old order laid the 22 % track over the level fill and washed the tint
+                 (FF65C466 rendered as FF87D188). Fill on top is what Colors.tint and the Compact
+                 painter draw. -->
+            <Shape opacity="0.22" name="ringTrackL" id="0:10">
+                <Ellipse width="103" height="103" originX="0.5" originY="0.5" name="Path" />
+                <Stroke thickness="8" cap="round" join="round" name="Stroke">
+                    <SolidColor colorValue="FFFFFFFF" name="Track"><DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" /></SolidColor>
+                    <TrimPath start="0" end="0.2379" offset="0.6631" name="Trim">
+                        <DataBindContext propertyKey="115" sourcePathIds="0:60-0:88" />
+                    </TrimPath>
+                </Stroke>
+                <DataBindContext propertyKey="18" sourcePathIds="0:60-0:64" />
+            </Shape>
+
+            <Shape opacity="0.22" name="ringTrackR" id="0:11">
+                <Ellipse width="103" height="103" originX="0.5" originY="0.5" name="Path" />
+                <Stroke thickness="8" cap="round" join="round" name="Stroke">
+                    <SolidColor colorValue="FFFFFFFF" name="Track"><DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" /></SolidColor>
+                    <TrimPath start="0" end="0.2379" offset="0.0990" name="Trim">
+                        <DataBindContext propertyKey="115" sourcePathIds="0:60-0:89" />
+                    </TrimPath>
+                </Stroke>
+                <DataBindContext propertyKey="18" sourcePathIds="0:60-0:64" />
             </Shape>
 
             <!-- The bolt lives with the ring: charging replaces the digits in the gap, so it stays
@@ -257,7 +261,7 @@
                 <DataBindContext propertyKey="14" sourcePathIds="0:60-0:361" />
                 <DataBindContext propertyKey="16" sourcePathIds="0:60-0:362" />
                 <DataBindContext propertyKey="17" sourcePathIds="0:60-0:362" />
-            <Node name="eventGroup" id="0:235" x="-0.5" y="17" opacity="0">
+            <Node name="eventGroup" id="0:235" x="-0.5" y="1" opacity="0">
                 <Node name="eventAlarmIcon" id="0:236">
                     <!-- Owned alarm clock, redrawn from the owner's reference: thick ring, two bells,
                          two legs, and 12:15 hands. Details first; ring last (reverse sibling order). -->
@@ -267,7 +271,9 @@
                             <StraightVertex x="-12.0" y="24.0" />
                         </PointsPath>
                         <Stroke thickness="4.0" cap="round" name="Stroke">
-                            <SolidColor colorValue="FFFFFFFF" name="Color" />
+                            <SolidColor colorValue="FFFFFFFF" name="Color">
+                                <DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" />
+                            </SolidColor>
                         </Stroke>
                     </Shape>
                     <Shape name="eventAlarmLegRight" id="0:292">
@@ -276,19 +282,25 @@
                             <StraightVertex x="12.0" y="24.0" />
                         </PointsPath>
                         <Stroke thickness="4.0" cap="round" name="Stroke">
-                            <SolidColor colorValue="FFFFFFFF" name="Color" />
+                            <SolidColor colorValue="FFFFFFFF" name="Color">
+                                <DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" />
+                            </SolidColor>
                         </Stroke>
                     </Shape>
                     <Shape name="eventAlarmBellLeft" id="0:289" x="-12" y="-20">
                         <Ellipse width="14" height="14" originX="0.5" originY="0.5" name="Path" />
                         <Fill name="Fill">
-                            <SolidColor colorValue="FFFFFFFF" name="Color" />
+                            <SolidColor colorValue="FFFFFFFF" name="Color">
+                                <DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" />
+                            </SolidColor>
                         </Fill>
                     </Shape>
                     <Shape name="eventAlarmBellRight" id="0:290" x="12" y="-20">
                         <Ellipse width="14" height="14" originX="0.5" originY="0.5" name="Path" />
                         <Fill name="Fill">
-                            <SolidColor colorValue="FFFFFFFF" name="Color" />
+                            <SolidColor colorValue="FFFFFFFF" name="Color">
+                                <DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" />
+                            </SolidColor>
                         </Fill>
                     </Shape>
                     <Shape name="eventAlarmMinuteHand" id="0:286">
@@ -297,7 +309,9 @@
                             <StraightVertex x="0.0" y="-10.0" />
                         </PointsPath>
                         <Stroke thickness="3.0" cap="round" name="Stroke">
-                            <SolidColor colorValue="FFFFFFFF" name="Color" />
+                            <SolidColor colorValue="FFFFFFFF" name="Color">
+                                <DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" />
+                            </SolidColor>
                         </Stroke>
                     </Shape>
                     <Shape name="eventAlarmHourHand" id="0:287">
@@ -306,13 +320,17 @@
                             <StraightVertex x="9.0" y="0.0" />
                         </PointsPath>
                         <Stroke thickness="3.0" cap="round" name="Stroke">
-                            <SolidColor colorValue="FFFFFFFF" name="Color" />
+                            <SolidColor colorValue="FFFFFFFF" name="Color">
+                                <DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" />
+                            </SolidColor>
                         </Stroke>
                     </Shape>
                     <Shape name="eventAlarmPin" id="0:288">
                         <Ellipse width="4.0" height="4.0" originX="0.5" originY="0.5" name="Path" />
                         <Fill name="Fill">
-                            <SolidColor colorValue="FFFFFFFF" name="Color" />
+                            <SolidColor colorValue="FFFFFFFF" name="Color">
+                                <DataBindContext propertyKey="37" sourcePathIds="0:60-0:82" />
+                            </SolidColor>
                         </Fill>
                     </Shape>
                     <Shape name="eventAlarmBody" id="0:285">
@@ -3277,19 +3295,19 @@
                     <KeyFrameDouble value="1" interpolationType="cubic" frame="0">
                         <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1" />
                     </KeyFrameDouble>
-                    <KeyFrameDouble value="3" interpolationType="cubic" frame="6">
+                    <KeyFrameDouble value="-13" interpolationType="cubic" frame="6">
                         <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1" />
                     </KeyFrameDouble>
-                    <KeyFrameDouble value="25" interpolationType="cubic" frame="18">
+                    <KeyFrameDouble value="9" interpolationType="cubic" frame="18">
                         <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1" />
                     </KeyFrameDouble>
-                    <KeyFrameDouble value="8" interpolationType="cubic" frame="30">
+                    <KeyFrameDouble value="-8" interpolationType="cubic" frame="30">
                         <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1" />
                     </KeyFrameDouble>
-                    <KeyFrameDouble value="20" interpolationType="cubic" frame="42">
+                    <KeyFrameDouble value="4" interpolationType="cubic" frame="42">
                         <CubicEaseInterpolator x1="0.42" y1="0" x2="0.58" y2="1" />
                     </KeyFrameDouble>
-                    <KeyFrameDouble value="17" interpolationType="hold" frame="54" />
+                    <KeyFrameDouble value="1" interpolationType="hold" frame="54" />
                 </KeyedProperty>
                 <KeyedProperty propertyKey="15">
                     <KeyFrameDouble value="0" interpolationType="cubic" frame="0">

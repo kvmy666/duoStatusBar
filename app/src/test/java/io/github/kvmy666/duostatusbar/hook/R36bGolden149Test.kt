@@ -20,13 +20,17 @@ import java.security.MessageDigest
 import java.util.Locale
 
 /**
- * R36b-P2int Step 0, comparison half.
+ * R36b-P2int Step 0, comparison half; R37-A2 re-baselined.
  *
  * The lane rewrite made [DuoCanvasView] a thin adapter over [DuoCanvasRing]; its own equality test only
  * proves the adapter agrees with the painter it delegates to, which is self-referential. This test is
  * the independent gate: it renders the merged [DuoCanvasView] over the exact Step-0 matrix, encodes each
- * frame as PNG, and compares against the goldens produced from the REAL pre-rewrite view at `fa9fe5c`
- * (`R36bGolden149RenderTest` in the detached worktree).
+ * frame as PNG, and compares against the checked-in goldens.
+ *
+ * The reference set moved to `r36b/goldenR37` for the deliberate R37-A2 Canvas parity change: the
+ * charging bolt now uses the Rive scene's 15x20 design-unit geometry (was a 0.55-scaled normalized
+ * path) and the percentage uses the scene's face plus its 2.4-unit stroke. `r36b/golden149` stays in the
+ * repo untouched as the pre-change reference; see `r36b/goldenR37/LEDGER.md`.
  *
  * Two checks per entry: (a) the SHA-256 of the encoded PNG bytes, and (b) the decoded pixels via
  * [Bitmap.sameAs]. Any difference writes `<name>-expected.png`, `<name>-actual.png` and
@@ -40,7 +44,7 @@ class R36bGolden149Test {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun `merged view reproduces the 149 golden painter byte for byte`() {
+    fun `merged view reproduces the R37 golden painter byte for byte`() {
         verifyManifest()
         val entries = matrix()
         assertEquals("matrix size", TOTAL, entries.size)
@@ -126,7 +130,7 @@ class R36bGolden149Test {
         const val W = 240
         const val H = 272
         const val TOTAL = 120
-        const val RES = "r36b/golden149"
+        const val RES = "r36b/goldenR37"
 
         val LEVELS = intArrayOf(10, 43, 50, 75, 100)
 
