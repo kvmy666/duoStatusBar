@@ -75,7 +75,10 @@ internal object ReportCompleteness {
         "breadcrumb",
         "systemui deaths/uptime",
         "per-piece status",
-        "auto report"
+        "auto report",
+        // R37: System UI's own surfaces, readable even when the module never attached.
+        SurfaceCapture.VIEW_TITLE,
+        SurfaceCapture.WINDOWS_TITLE
     )
 
     private const val MODULE_LOG_MARKER =
@@ -357,7 +360,9 @@ internal object ReportCompleteness {
                     ReportSectionState.PRESENT,
                     "automatic reporter ledger readable"
                 )
-            }
+            },
+            captureSection(SurfaceCapture.VIEW_TITLE, SurfaceCapture.VIEW_TITLE),
+            captureSection(SurfaceCapture.WINDOWS_TITLE, SurfaceCapture.WINDOWS_TITLE)
         )
     }
 
