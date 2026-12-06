@@ -3,38 +3,43 @@ package io.github.kvmy666.duostatusbar
 import android.content.Context
 import java.io.File
 import java.lang.reflect.Field
+import java.lang.reflect.Modifier
 
 /**
  * Starts the Rive runtime — including the half the library cannot do for itself in this process.
  *
- * rive-android 10.2.0 does not initialise itself: its AAR manifest removes the AndroidX-Startup entry
- * (`<meta-data android:name="…RiveInitializer" tools:node="remove"/>`). `RiveInitializer.create()` is
- * byte-for-byte `Rive.init(context, RendererType.Rive)`, and `Rive.init` is:
+ * Verified against rive-android **11.17.1** (upgraded from 10.2.0). 11.17.1 still does not initialise
+ * itself: its AAR manifest removes the AndroidX-Startup entry
+ * (`<meta-data android:name="…RiveInitializer" tools:node="remove"/>`, identical to 10.2.0).
+ * `RiveInitializer.create()` is byte-for-byte `Rive.init(context, RendererType.Rive)`, and `Rive.init`
+ * still asks the platform loader for `librive-android.so` against the package of the Context it is
+ * handed. In 11.17.1 it assigns `defaultRendererType` before that load, but the load is still resolved
+ * against *the Context's* package, so `RiveInitializer` remains the wrong entry point here.
  *
- *     ReLinker.recursively().loadLibrary(context, "rive-android")   // looks in *the Context's* package
- *     defaultRendererType = type                                    // private static field
- *     cppInitialize()                                               // native environment
- *
- * Inside the SystemUI process line 1 cannot work: ReLinker looks in the package of the Context it is
- * handed (com.android.systemui), which ships no `librive-android.so`. It throws — and because it throws
- * there, `defaultRendererType` is **never assigned**. That leaves null in the static that `Renderer`'s
- * generated constructor reads (`type = Rive.getDefaultRendererType()`), with no null check, and the
- * null travels into native `Renderer.make()` → SIGSEGV. That is what broke SystemUI on the first Phase 3
- * attempt: not a missing try/catch (every call site is guarded), but a native fault, which no Kotlin
- * handler can intercept.
+ * Inside the SystemUI process that loader cannot work: it is handed the SystemUI Context
+ * (com.android.systemui), which ships no `librive-android.so`. In 10.2.0 the throw happened before
+ * `defaultRendererType` was assigned, leaving null in the static that `Renderer`'s generated constructor
+ * reads (`type = Rive.getDefaultRendererType()`) with no null check; the null travelled into native
+ * `Renderer.make()` → SIGSEGV. That is what broke SystemUI on the first Phase 3 attempt: not a missing
+ * try/catch (every call site is guarded), but a native fault, which no Kotlin handler can intercept.
  *
  * So this class performs the same three steps itself, with the broken line replaced by something that
  * works here:
  *
  *   1. `System.load(absolutePath)` on the module's own `.so` files — Phase 0's P-03 probe proved this
  *      works inside SystemUI where `loadLibrary` does not. C++ runtime before `librive-android.so`.
- *   2. `defaultRendererType = RendererType.Canvas`, so the static is never null. `Canvas` is chosen
- *      deliberately: `RiveAnimationView` is a `TextureView`-based surface, and `Canvas` is the backend
- *      that does not depend on the device's GL path being reachable from a system process.
+ *   2. `defaultRendererType = RendererType.Canvas`, so the static is never null. 11.17.1 still declares
+ *      it as `private static app.rive.runtime.kotlin.core.RendererType` (non-final; javap), and
+ *      `getDefaultRendererType()` is still an instance method. `Canvas` is chosen deliberately:
+ *      `RiveAnimationView` is a `TextureView`-based surface, and `Canvas` is the backend that does not
+ *      depend on the device's GL path being reachable from a system process.
  *   3. `initializeCppEnvironment()`, the public wrapper around the private native `cppInitialize()`.
+ *      javap on 11.17.1 shows `public static final void initializeCppEnvironment()`; 10.2.0 declared it
+ *      as an instance method. The call below therefore checks `Modifier.isStatic` and passes `null` for
+ *      the static form (invoking a static `Method` with an instance is legal but misleading).
  *
- * `RiveInitializer` is deliberately never called: its first step can only fail here, and failing there is
- * precisely what leaves the null behind.
+ * `RiveInitializer` is deliberately never called: its first step is wrong for this process, and the
+ * original failure there is precisely what left the null behind.
  *
  * Returns true only when the renderer type reads back non-null and the native environment came up, and
  * never throws: a false result makes callers use the no-native renderer instead (FR-21).
@@ -103,7 +108,14 @@ internal object RiveInit {
         field.isAccessible = true
         field.set(null, canvas)
 
-        riveClass.getMethod("initializeCppEnvironment").invoke(instance)
+        // 10.2.0 declared initializeCppEnvironment() as an instance method; 11.17.1 makes it
+        // `public static final` (javap). Handle both so the runtime is initialised either way.
+        val initialize = riveClass.getMethod("initializeCppEnvironment")
+        if (Modifier.isStatic(initialize.modifiers)) {
+            initialize.invoke(null)
+        } else {
+            initialize.invoke(instance)
+        }
 
         val readBack = riveClass.getMethod("getDefaultRendererType").invoke(instance)
         if (readBack == null) {

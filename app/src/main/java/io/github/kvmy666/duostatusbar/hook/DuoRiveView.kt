@@ -591,10 +591,16 @@ internal class DuoRiveView(
  * `IllegalStateException: Surface has already been released`, and the native code does not clear
  * the exception, so ART aborts SystemUI.
  *
- * [Renderer.stop] only queues the halt. Deleting a throwaway Canvas renderer waits on that same
- * worker until every job queued ahead of it — including an in-flight frame — has finished. The
- * real renderer stays alive; [isAttached][Renderer.isAttached] is cleared so a status tick cannot
+ * [Renderer.stop] only queues the halt. On 10.2.0, deleting a throwaway Canvas renderer waited on
+ * that same worker until every job queued ahead of it — including an in-flight frame — had finished.
+ * The real renderer stays alive; [isAttached][Renderer.isAttached] is cleared so a status tick cannot
  * start another frame until the next surface is installed.
+ *
+ * UNVERIFIED ON 11.17.1: `Renderer.delete()` is now a two-phase asynchronous disposal — `cppDelete`
+ * schedules the C++ teardown on the render thread and Kotlin nullifies the pointer immediately
+ * (`Renderer.kt` in 11.17.1). The "delete waits for the Canvas worker" guarantee is not documented
+ * in 11, so this gate is retained as-is (behaviour-frozen for this upgrade) rather than assumed
+ * equivalent. The S1 offscreen-renderer path does not depend on it.
  */
 private class GuardedRiveView(builder: RiveAnimationView.Builder) : RiveAnimationView(builder) {
 
@@ -632,9 +638,11 @@ private class GuardedRiveView(builder: RiveAnimationView.Builder) : RiveAnimatio
 /**
  * Exists only so its [delete][Renderer.delete] can wait on the shared Canvas worker.
  *
- * Every Canvas [Renderer] in this process draws on one worker. [Renderer.delete] posts a job and
- * blocks until that job, and everything queued before it, has finished. This renderer is never
- * given a surface and never touches the file controller, so deleting it does not dispose the
+ * Every Canvas [Renderer] in this process draws on one worker. On 10.2.0 [Renderer.delete] posted a
+ * job and blocked until that job, and everything queued before it, had finished. 11.17.1 makes
+ * `delete()` asynchronous (two-phase), so the blocking-drain guarantee is unverified there; the code
+ * is kept unchanged for this upgrade and the S1 offscreen path does not use it. This renderer is
+ * never given a surface and never touches the file controller, so deleting it does not dispose the
  * animation that is on screen.
  */
 private class CanvasWorkerGate : Renderer(RendererType.Canvas, false) {
