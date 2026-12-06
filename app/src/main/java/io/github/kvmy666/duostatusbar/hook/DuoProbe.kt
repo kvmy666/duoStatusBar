@@ -11,7 +11,6 @@ import android.view.View
 import android.view.ViewGroup
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
 import io.github.kvmy666.duostatusbar.L
 import java.util.IdentityHashMap
 import java.util.Locale
@@ -86,6 +85,7 @@ internal object DuoProbe {
             val was = enabled
             enabled = on
             handoffOff = off
+            if (on != was) L.i("DuoProbe enabled=$on")
             if (on && !was) {
                 installProbeHooks(loader)
             } else if (!on && was) {
@@ -847,11 +847,12 @@ internal object DuoProbe {
 /**
  * The real probe hook installer. Referenced lazily from [DuoProbe.apply]'s default factory, so a unit
  * test that supplies a fake installer never initialises Xposed. Every hook is undone on disable.
+ *
+ * Isolation entries are counted inline at the Duo/iOS hot entry points ([DuoProbe.noteEntry]), so this
+ * installer never resolves a module class through SystemUI's loader. On p151 that lookup failed with
+ * `ClassNotFoundException` for every mode; only the platform `View` property hooks remain.
  */
-private class XposedProbeHooks : DuoProbe.ProbeHookInstaller {
-
-    private val IOS_RUNTIME = "io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime"
-    private val IOS_VIEW_HIDER = "io.github.kvmy666.duostatusbar.hook.v3.IosV3ViewHider"
+internal class XposedProbeHooks : DuoProbe.ProbeHookInstaller {
 
     private val unhooks = ArrayList<XC_MethodHook.Unhook>()
     private val missingLogged = HashSet<String>()
@@ -859,30 +860,6 @@ private class XposedProbeHooks : DuoProbe.ProbeHookInstaller {
     override fun install(loader: ClassLoader): Int {
         unhooks.clear()
         missingLogged.clear()
-        val specs = listOf(
-            HookSpec("ios", IOS_RUNTIME, listOf("attachPass", "onPanelState")),
-            HookSpec("ios", IOS_VIEW_HIDER, listOf("rowHideIsCurrent"))
-        )
-        for (spec in specs) {
-            val cls = try {
-                XposedHelpers.findClass(spec.className, loader)
-            } catch (t: Throwable) {
-                logMissingOnce("class:${spec.className}", t)
-                continue
-            }
-            for (method in spec.methods) {
-                try {
-                    val hooked = XposedBridge.hookAllMethods(cls, method, entryCallback(spec.mode, method))
-                    if (hooked.isEmpty()) {
-                        logMissingOnce("method:${spec.className}#$method", null)
-                    } else {
-                        unhooks.addAll(hooked)
-                    }
-                } catch (t: Throwable) {
-                    logMissingOnce("method:${spec.className}#$method", t)
-                }
-            }
-        }
         installViewHooks()
         return unhooks.size
     }
@@ -913,15 +890,6 @@ private class XposedProbeHooks : DuoProbe.ProbeHookInstaller {
         }
     }
 
-    private fun entryCallback(mode: String, label: String) = object : XC_MethodHook() {
-        override fun afterHookedMethod(param: MethodHookParam) {
-            try {
-                DuoProbe.noteEntry(mode, label)
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
     private fun logMissingOnce(key: String, cause: Throwable?) {
         if (!missingLogged.add(key)) return
         val detail = cause?.let { ": ${it.javaClass.simpleName}: ${it.message}" }.orEmpty()
@@ -937,6 +905,4 @@ private class XposedProbeHooks : DuoProbe.ProbeHookInstaller {
         }
         unhooks.clear()
     }
-
-    private class HookSpec(val mode: String, val className: String, val methods: List<String>)
 }

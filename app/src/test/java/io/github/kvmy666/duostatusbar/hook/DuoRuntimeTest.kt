@@ -318,7 +318,8 @@ class DuoRuntimeTest {
         shade: ShadeTree? = null,
         settingsOverride: ModuleSettings = settings(),
         startMonitor: Boolean = false,
-        surfaces: Set<IosV3Surface> = setOf(IosV3Surface.HOME)
+        surfaces: Set<IosV3Surface> = setOf(IosV3Surface.HOME),
+        keyguardShowingProvider: () -> Boolean? = { null }
     ): Pair<DuoRuntime, ActiveRegistry> {
         val registry = ActiveRegistry()
         val created = DuoRuntime(
@@ -335,7 +336,8 @@ class DuoRuntimeTest {
             featuresProvider = { features() },
             surfaces = surfaces,
             installHooks = false,
-            startMonitor = startMonitor
+            startMonitor = startMonitor,
+            keyguardShowingProvider = keyguardShowingProvider
         )
         return created to registry
     }
@@ -728,12 +730,14 @@ class DuoRuntimeTest {
     private fun keyguardRuntime(
         home: Tree,
         keyguard: KeyguardTree,
-        settingsOverride: ModuleSettings = settings()
+        settingsOverride: ModuleSettings = settings(),
+        keyguardShowingProvider: () -> Boolean? = { null }
     ): Pair<DuoRuntime, ActiveRegistry> = runtime(
         home = home,
         keyguard = keyguard,
         settingsOverride = settingsOverride,
-        surfaces = setOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD)
+        surfaces = setOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD),
+        keyguardShowingProvider = keyguardShowingProvider
     )
 
     @Test
@@ -839,6 +843,38 @@ class DuoRuntimeTest {
 
             duo.onPanelOpen(false)
             assertTrue("home draws again after close/unlock", pixels(duo, home.rows[0].battery) > 0)
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `keyguard host skips painting while the keyguard is not showing`() {
+        val home = tree()
+        val kg = keyguardTree()
+        val shade = shadeTree()
+        var showing: Boolean? = false
+        val (duo, _) = runtime(
+            home = home,
+            keyguard = kg,
+            shade = shade,
+            surfaces = shadeSurfaces,
+            keyguardShowingProvider = { showing }
+        )
+        try {
+            duo.start()
+            duo.render(visual(), { BarTint.WHITE })
+            assertEquals("hidden keyguard paints no ring ink", 0, pixels(duo, kg.battery))
+            assertTrue("home still draws while the keyguard is hidden", pixels(duo, home.rows[0].battery) > 0)
+            assertTrue("shade rows still draw while the keyguard is hidden", pixels(duo, shade.simple.battery) > 0)
+
+            showing = true
+            duo.render(visual(), { BarTint.WHITE })
+            assertTrue("a showing keyguard paints the ring", pixels(duo, kg.battery) > 0)
+
+            showing = null
+            duo.render(visual(), { BarTint.WHITE })
+            assertTrue("an unknown lock state draws (fail-silent)", pixels(duo, kg.battery) > 0)
         } finally {
             duo.stop()
         }

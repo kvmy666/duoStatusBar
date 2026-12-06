@@ -359,6 +359,8 @@ class DuoProbeTest {
         val fake = FakeInstaller()
         DuoProbe.setInstallerForTest { fake }
         setProbe(1)
+        // F6: apply now logs the required `DuoProbe enabled=true` transition; isolate the battery line.
+        L.clearRecentForTest()
         val host = View(context)
 
         DuoProbe.batteryHostForTest("home", host, 1, intArrayOf(107, 121))

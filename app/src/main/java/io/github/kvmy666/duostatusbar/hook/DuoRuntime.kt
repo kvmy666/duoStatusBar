@@ -1,5 +1,6 @@
 package io.github.kvmy666.duostatusbar.hook
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -62,6 +63,16 @@ internal class DuoRuntime(
     private val startMonitor: Boolean = true,
     private val monitorFactory: (Context, DuoStateHost) -> DuoMonitorControl =
         { c, h -> DuoStateMonitor(c, h) },
+    /**
+     * R36b-F6: the keyguard lock state the keyguard row reads on transitions. `null` (unknown or an
+     * unreadable provider) must draw, never blank the lock ring; tests supply a fixture.
+     */
+    private val keyguardShowingProvider: () -> Boolean? = {
+        runCatching {
+            (context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)
+                ?.isKeyguardLocked
+        }.getOrNull()
+    },
 ) : ModeRuntime, DuoStateHost {
 
     override val mode: Mode = Mode.DUO
@@ -403,7 +414,8 @@ internal class DuoRuntime(
             initialRing = painter,
             state = state,
             initialTint = BarTint.fgColor(context, host),
-            skipWhilePanelOpen = candidate.surface == "home"
+            skipWhilePanelOpen = candidate.surface == "home",
+            skipWhileKeyguardHidden = candidate.surface == "keyguard"
         )
         val row = DuoRow(host, node.row, container, candidate.surface, renderer)
         // R36b-F1: only the home window is short enough to clip the ring's bottom; the keyguard,
@@ -422,6 +434,7 @@ internal class DuoRuntime(
         DuoProbe.clip(candidate.surface, host)
         DuoProbe.registerRow(candidate.surface, container ?: node.row, host)
         applyRowGeometry(row)
+        refreshKeyguardHidden()
         host.invalidate()
         reportHostDraws()
         ensureMonitor()
@@ -551,6 +564,7 @@ internal class DuoRuntime(
         handler.removeCallbacks(lockRunnable)
         handler.post(lockRunnable)
         for (row in rows) applyRowGeometry(row)
+        refreshKeyguardHidden()
         invalidateAll()
         runCatching { monitor?.apply(featuresProvider()) }
     }
@@ -569,7 +583,22 @@ internal class DuoRuntime(
             row.renderer.panelOpen = open
             row.host.invalidate()
         }
+        refreshKeyguardHidden()
         if (!open) reportHostDraws()
+    }
+
+    /**
+     * R36b-F6: stops the keyguard host painting while the keyguard is not showing. The draw counter
+     * proved the invisible keyguard host was still repainted (`p151 keyguard draw=735`, ~14.6 fps), a
+     * C8-style idle cost. The provider is evaluated only on a real transition (adopt/settings/render/
+     * panel/unlock), never per frame and never in [DuoHostRenderer.draw]. `null` means unknown and
+     * draws, so an unreadable lock state can never blank the ring.
+     */
+    private fun refreshKeyguardHidden() {
+        val hidden = keyguardShowingProvider() == false
+        for (row in rows) {
+            if (row.surface == "keyguard") row.renderer.keyguardHidden = hidden
+        }
     }
 
     fun onTintChanged() {
@@ -598,6 +627,7 @@ internal class DuoRuntime(
         visual = stepped
         // One state instance, one visual, every row: the row renderers get this exact frame.
         state.adopt(stepped)
+        refreshKeyguardHidden()
         invalidateAll()
         reportHostDraws()
         if (painter.isAnimating()) scheduleTick()
@@ -704,6 +734,7 @@ internal class DuoRuntime(
 
     fun onUnlock() {
         monitor?.onUnlock()
+        refreshKeyguardHidden()
     }
 
     fun onScreenshot(source: String = "TakeScreenshotExecutorImpl") {

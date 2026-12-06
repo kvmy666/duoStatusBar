@@ -20,6 +20,12 @@ internal class DuoHostRenderer(
     initialTint: Int = BarTint.WHITE,
     /** D1-A: only the home host skips while the panel moves. */
     private val skipWhilePanelOpen: Boolean = false,
+    /**
+     * R36b-F6: only the keyguard host skips while the keyguard is not showing. The keyguard host was
+     * being repainted while it was invisible (`p151 keyguard draw=735`); the runtime owns the state and
+     * flips it on transitions only, so [draw] never reads the platform.
+     */
+    private val skipWhileKeyguardHidden: Boolean = false,
     private val tintPicker: (Array<Any?>) -> Int = BarTint::pickTint,
 ) : HostRenderer, DuoState.Subscriber, AutoCloseable {
 
@@ -36,6 +42,10 @@ internal class DuoHostRenderer(
     /** D1-A: true while the panel is not fully closed; only a skip row stops drawing. */
     @Volatile
     var panelOpen: Boolean = false
+
+    /** R36b-F6: true while the keyguard is not showing; only the keyguard skip row stops drawing. */
+    @Volatile
+    var keyguardHidden: Boolean = false
 
     /** The lock/burn-in drawing translation inside the host canvas. */
     @Volatile
@@ -67,6 +77,9 @@ internal class DuoHostRenderer(
 
     /** True when this row is the panel-skip host (home). */
     internal val skipsForPanelForTest: Boolean get() = skipWhilePanelOpen
+
+    /** True when this row is the keyguard-skip host (keyguard). */
+    internal val skipsForKeyguardForTest: Boolean get() = skipWhileKeyguardHidden
 
     /** Installs the per-row drawing geometry; called on adopt/settings/lock/burn-in changes only. */
     fun configure(dx: Float, dy: Float, split: Boolean, indicatorShift: Float) {
@@ -107,6 +120,7 @@ internal class DuoHostRenderer(
 
     override fun draw(canvas: Canvas, width: Int, height: Int) {
         if (panelOpen && skipWhilePanelOpen) return
+        if (keyguardHidden && skipWhileKeyguardHidden) return
         val painter = ring
         val visual = cachedVisual
         val color = cachedTint

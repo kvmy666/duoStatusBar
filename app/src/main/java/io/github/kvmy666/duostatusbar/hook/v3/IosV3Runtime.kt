@@ -9,6 +9,7 @@ import android.widget.TextView
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.hook.ActiveRegistry
 import io.github.kvmy666.duostatusbar.hook.BarTint
+import io.github.kvmy666.duostatusbar.hook.DuoProbe
 import io.github.kvmy666.duostatusbar.hook.LogOnce
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import io.github.kvmy666.duostatusbar.hook.Mode
@@ -213,6 +214,7 @@ internal class IosV3Runtime(
      */
     @Synchronized
     fun attachPass() {
+        DuoProbe.noteEntry("ios", "attachPass")
         if (!started) return
         // R31 fix 1: DuoHook.addShadeLayoutListener -> refreshKeyguardRoot -> v3Attach reaches this
         // from inside View.layout. Touching roots there is what the crash dump shows; defer the whole
@@ -717,6 +719,7 @@ internal class IosV3Runtime(
      */
     @Synchronized
     fun onPanelState(qsExpanded: Boolean, notificationExpanded: Boolean) {
+        DuoProbe.noteEntry("ios", "onPanelState")
         if (!started) return
         runCatching { learnRoles(qsExpanded, notificationExpanded) }
     }

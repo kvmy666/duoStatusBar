@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.DuoProbe
 import io.github.kvmy666.duostatusbar.hook.LogOnce
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -746,6 +747,7 @@ internal class IosV3ViewHider(
      * currently visible leaves are read.
      */
     fun rowHideIsCurrent(surface: IosV3Surface, row: ViewGroup): Boolean {
+        DuoProbe.noteEntry("ios", "rowHideIsCurrent")
         val state = synchronized(rowStates) { rowStates[row] } ?: return false
         if (state.surface != surface || state.lastApplied != true) return false
         val container = state.container.takeIf {
