@@ -23,6 +23,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.Breadcrumb
+import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import io.github.kvmy666.duostatusbar.hook.events.flashlightStateFromDispatch
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityTable
@@ -262,7 +263,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         { surfaceSnapshotForDiagnostics() },
         { emptyList() },
         // R36b-P1: the pending owner word for the app status line (`off` for NONE).
-        { modePending?.let { ModeFreeze.modeName(it) } }
+        { modePending?.let { ModeFreeze.modeName(it) } },
+        // R37-A1: the frozen owner (non-null only after a real freeze) and the Duo row facts.
+        { modeFreeze.current()?.let { ModeFreeze.modeName(it) } },
+        { duoRuntime?.diagnosticRows().orEmpty() }
     )
 
     /**
@@ -296,7 +300,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      */
     private val settingsApply = Runnable {
         val ctx = app ?: return@Runnable
-        L.guard("DuoHook settings changed") {
+        L.guardStack("DuoHook settings changed") guard@{
             // R36 P0: the only other switch read (a settings change), never per frame.
             DuoProbe.apply(ctx, lp.classLoader)
             // R34/B4: a newer apply owns the decision; a pending live Duo->iOS start must not fire
@@ -717,7 +721,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     }
 
     fun install() {
-        L.guard("DuoHook install") {
+        L.guardStack("DuoHook install") guard@{
             // MainHook owns the per-process install claim. This is only a same-instance guard, so a
             // direct call cannot run the install body twice; it deliberately does not touch
             // ProcessState.installed (a second class-loader load is MainHook's duplicate skip).
@@ -900,6 +904,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         val decision = modeFreeze.decide(derived.owner, snap.authoritative, snap.revision)
         modePending = decision.pending
         val frozen = decision.frozen
+        if (decision.firstFreeze && frozen != null) {
+            L.i("mode frozen owner=${ModeFreeze.modeName(frozen)} rev=${snap.revision}")
+        }
         if (decision.logPending && frozen != null) {
             L.i(
                 "mode change pending restart: frozen=${ModeFreeze.modeName(frozen)} " +
@@ -1031,8 +1038,15 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             IosV3Surface.KEYGUARD -> keyguardHeader
             IosV3Surface.SHADE, IosV3Surface.QS -> shadeRoot
         }
-        view as? ViewGroup
+        val root = view as? ViewGroup
+        if (root == null) {
+            StageTrace.stop("v3_root_${surface.name.lowercase()}", "no_window_root")
+        } else {
+            StageTrace.clear("v3_root_${surface.name.lowercase()}")
+        }
+        root
     } catch (_: Throwable) {
+        StageTrace.stop("v3_root_${surface.name.lowercase()}", "root_lookup_throw")
         null
     }
 
@@ -1074,7 +1088,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         v3AttachRunning = true
         try {
             v3?.attachPass()
-        } catch (_: Throwable) {
+            StageTrace.clear("v3_attach")
+        } catch (t: Throwable) {
+            StageTrace.stop("v3_attach", "attach_throw")
+            L.stack("DuoHook.v3Attach", t)
             // R31b fix 4: a caught throw in the v3 attach path is counted by the crash guard. A
             // single failure is tolerated; once the guard says stop, drop the runtime so the next
             // settings apply re-evaluates the guard and keeps the stock bar instead of repeating the
@@ -1187,6 +1204,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             return
         }
         if (attempt >= MAX_BOOTSTRAP_ATTEMPTS) {
+            StageTrace.stop("bootstrap", "no_context")
             L.w("no Application context after $MAX_BOOTSTRAP_ATTEMPTS attempts - waiting for the status-bar window")
             return
         }
@@ -1387,6 +1405,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      */
     private fun start(ctx: Context) {
         if (!ProcessState.started.compareAndSet(false, true)) return
+        StageTrace.clear("bootstrap")
         Breadcrumb.bind(ctx)
         Breadcrumb.step("start")
         // First statement, before RomDetection: the new process must be detectable immediately.
@@ -1432,7 +1451,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      * treating that as "off" is what made the element silently never appear (stage 0, no report).
      */
     private fun enable(ctx: Context, attempt: Int) {
-        L.guard("DuoHook enable #$attempt") {
+        L.guardStack("DuoHook enable #$attempt") guard@{
             // R34 fix 4: a boot/retry pass owns the decision; never let a queued live-switch start
             // fire after it and duplicate the iOS runtime.
             cancelDeferredIosStart()
@@ -1806,11 +1825,14 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 }
             }
         }
-        L.guard("DuoHook hook addView") {
+        try {
             XposedHelpers.findAndHookMethod(
                 "android.view.WindowManagerImpl", lp.classLoader, "addView",
                 View::class.java, ViewGroup.LayoutParams::class.java, callback
             )
+        } catch (t: Throwable) {
+            StageTrace.stop("window_hook", "addview_hook_failed")
+            L.stack("DuoHook hook addView", t)
         }
     }
 
@@ -1818,6 +1840,7 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
     private fun scheduleAttach(attempt: Int) {
         if (attempt > MAX_ATTEMPTS) {
             attachPending = false
+            StageTrace.stop("attach", "attempts_exhausted")
             L.i("giving up after $MAX_ATTEMPTS attempts - status bar left untouched")
             // A ROM the module could not attach on must still leave evidence: send the same diagnostic
             // dump as a successful attach, so a report names the ids/probes that were tried. Without
@@ -1895,6 +1918,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                     runtime.requestAttach()
                     // Installs the Duo-only layout listener and touch hook through the same diff.
                     applyDuoRegistrations()
+                    StageTrace.clear("attach")
+                    StageTrace.clear("duo_attach")
                     L.i("Duo attached on attempt $attempt")
                     reporter.report(ctx, snap.stage, null, features.owner)
                 } catch (t: Throwable) {

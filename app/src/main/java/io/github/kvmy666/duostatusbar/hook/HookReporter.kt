@@ -5,6 +5,7 @@ import android.view.View
 import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.ProcessIdentity
+import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.trace.PullTrace
@@ -36,7 +37,11 @@ internal class HookReporter(
      * R36b-P1: the owner a live settings change asked for but this process keeps frozen until a
      * SystemUI restart; null when the live request matches the frozen owner.
      */
-    private val modePending: () -> String? = { null }
+    private val modePending: () -> String? = { null },
+    /** R37-A1: the owner frozen for this process; null until the first authoritative read. */
+    private val frozenMode: () -> String? = { null },
+    /** R37-A1: the Duo runtime's host/row facts, empty when Duo is not the owner. */
+    private val duoRows: () -> List<String> = { emptyList() }
 ) {
 
     /** The debug diagnostic dump is written to the log once per process, not on every settings change. */
@@ -120,7 +125,12 @@ internal class HookReporter(
             keyguardRoot = keyguardRoot(),
             hideFacts = hideFacts(),
             hookSurfaces = hookSurfaces(),
-            hostSurfaces = hostSurfaces()
+            hostSurfaces = hostSurfaces(),
+            stageTrace = StageTrace.lines(),
+            frozenMode = frozenMode(),
+            requestedMode = modePending(),
+            duoRows = duoRows(),
+            rendererReason = element?.rendererReason
         )
         // The module's own log rides along, so the report carries the module's lines even on a device
         // where the app cannot run `su` to read LSPosed's log file. Read before logging the tree, so the

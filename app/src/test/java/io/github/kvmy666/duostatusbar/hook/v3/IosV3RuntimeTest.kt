@@ -17,6 +17,7 @@ import io.github.kvmy666.duostatusbar.hook.Mode
 import io.github.kvmy666.duostatusbar.hook.ModeFactory
 import io.github.kvmy666.duostatusbar.hook.ModeKeyController
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
+import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import org.junit.After
 import org.junit.Before
 import org.junit.Assert.assertEquals
@@ -263,6 +264,34 @@ class IosV3RuntimeTest {
         val log = L.recentText()
         assertTrue(log, log.contains("v3 attach: none surface=qs reason=no_battery_row"))
         assertTrue(log, log.contains("v3 attach: none surface=shade reason=no_shade_battery"))
+    }
+
+    @Test
+    fun `an absent home root logs root missing once`() {
+        StageTrace.resetForTest()
+        L.clearRecentForTest()
+        enterIos(
+            mapOf(
+                IosV3Surface.HOME to null,
+                IosV3Surface.KEYGUARD to null,
+                IosV3Surface.SHADE to null,
+                IosV3Surface.QS to null
+            )
+        )
+        val needle =
+            "attach: stage=v3_root_home state=stop candidate=- size=- reason=root_missing"
+
+        runtime!!.attachPass()
+        assertEquals(needle, 1, count(L.recentText(), needle))
+
+        runtime!!.attachPass()
+        assertEquals(
+            "a second pass must not repeat the stop: ${L.recentText()}",
+            1,
+            count(L.recentText(), needle)
+        )
+
+        runtime!!.stop()
     }
 
     @Test

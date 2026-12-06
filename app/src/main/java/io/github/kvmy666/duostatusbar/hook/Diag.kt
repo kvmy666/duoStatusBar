@@ -16,6 +16,7 @@ import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 
 
 /** One attached iOS surface that can describe what it did without another tree walk (R3 A5.3). */
@@ -151,7 +152,17 @@ internal object Diag {
         hideFacts: List<HideSlotFact> = emptyList(),
         /** R27: the hook-owned and host-owned surface registry snapshots (gated `ios surface registry`). */
         hookSurfaces: List<SurfaceSnapshot> = emptyList(),
-        hostSurfaces: List<SurfaceSnapshot> = emptyList()
+        hostSurfaces: List<SurfaceSnapshot> = emptyList(),
+        /** R37-A1: the StageTrace ledger; empty when the process is healthy. */
+        stageTrace: List<String> = emptyList(),
+        /** R37-A1: the owner frozen for this process; null until the first authoritative read. */
+        frozenMode: String? = null,
+        /** R37-A1: the owner a live settings change asked for. */
+        requestedMode: String? = null,
+        /** R37-A1: the Duo runtime's host/row facts; empty when Duo is not the owner. */
+        duoRows: List<String> = emptyList(),
+        /** R37-A1: why the element is on Canvas, when it reports one. */
+        rendererReason: String? = null
     ): String = try {
         val profiles = RomProfiles.load(context)
         val rom = RomResolver.resolve(context)
@@ -294,8 +305,31 @@ internal object Diag {
                 }
             )
             appendLine("  provider=${if (DuoSettingsClient.providerUnreachable) "unreachable" else "ok"}")
+            // R37-A1: the frozen owner is non-null only after a real freeze, so a healthy pre-freeze
+            // dump gains no line.
+            if (frozenMode != null) {
+                appendLine("  mode: frozen=$frozenMode requested=${requestedMode ?: frozenMode}")
+            }
             appendLine("  renderer=${element?.rendererName ?: "none"} ready=${element?.isReady ?: false}")
+            // R37-A1: only a real reason is written; a Rive/no-element bar adds nothing.
+            rendererReason?.takeIf { it.isNotBlank() }?.let { appendLine("  rendererReason=$it") }
             if (attachPending) appendLine("  attachPending=true")
+            // R37-A1: the stage ledger (empty when healthy) and the Duo host/row facts (Duo only).
+            for (line in stageTrace) appendLine("  $line")
+            for (line in duoRows) appendLine("  $line")
+            // R37-A1: an iOS refusal published as a non-attached surface must be visible even though
+            // the runtime is not touched here. Only a live runtime's statuses may look current: a
+            // stopped runtime's last published statuses must not be reported as a current stop.
+            // Bounded to the map and never more than four lines.
+            if (iosEnabled && IosV3Status.active) {
+                var v3AttachLines = 0
+                for ((name, status) in IosV3Status.surfaces) {
+                    if (status.attached) continue
+                    if (v3AttachLines++ >= 4) break
+                    val reason = status.reason.takeIf { it.isNotBlank() } ?: "unknown"
+                    appendLine("  attach: stage=v3_$name state=stop candidate=- size=- reason=$reason")
+                }
+            }
             // B3: one line, absent while Rive bound or before Rive is attempted. Stage gating keeps a
             // stage 0/1 dump from printing a stale failure from a stopped runtime.
             RiveBindReport.lastForStage(stage)?.let { appendLine("  " + riveBindDiagLine(it)) }

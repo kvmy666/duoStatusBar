@@ -10,6 +10,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.diag.HostFacts
+import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import io.github.kvmy666.duostatusbar.hook.events.LiveEventType
 import io.github.kvmy666.duostatusbar.hook.v3.HostGateRegistry
 import io.github.kvmy666.duostatusbar.hook.v3.HostGateRuntime
@@ -99,6 +101,15 @@ internal class DuoRuntime(
 
     private val rows = ArrayList<DuoRow>()
     private val adopted: MutableMap<View, DuoRow> = IdentityHashMap()
+
+    /** Last `state|reason|hostToken` written per surface name, so `duo host:` logs only transitions. */
+    private val hostStates = HashMap<String, String>()
+
+    /** The last `duo host:` line per surface name, read by [diagnosticRows] without another walk. */
+    private val hostLineBySurface = LinkedHashMap<String, String>()
+
+    /** The last `duo size:` line, so it is written once per real geometry change. */
+    private var lastSizeLine = ""
 
     private var settings: ModuleSettings =
         runCatching { settingsProvider() }.getOrNull() ?: ModuleSettings.DEFAULT
@@ -333,8 +344,11 @@ internal class DuoRuntime(
             // Animated mode: start the one offscreen renderer once the size is captured and rows are
             // adopted. It is a no-op when the engine is Canvas or the process already latched a failure.
             syncRive()
+            StageTrace.clear("duo_attach")
         } catch (t: Throwable) {
             onPathFailure(t.javaClass.simpleName)
+            StageTrace.stop("duo_attach", "attach_throw")
+            L.stack("DuoRuntime.attachNow", t)
             L.w("duo attach: ${t.javaClass.simpleName}: ${t.message}")
         }
     }
@@ -348,20 +362,63 @@ internal class DuoRuntime(
         val out = ArrayList<Candidate>()
         val seen = IdentityHashMap<View, Boolean>()
         val seenRoots = IdentityHashMap<View, Boolean>()
+        val rootsSeen = HashMap<String, Boolean>()
         // Read only the roots the phase enabled. SHADE and QS share one shade window, so the second
         // surface hits the seen-root guard instead of walking the same tree twice.
         for (surface in surfaces) {
+            val name = surfaceName(surface)
             val root = when (surface) {
                 IosV3Surface.HOME -> roots.home()
                 IosV3Surface.KEYGUARD -> roots.keyguard()
                 IosV3Surface.SHADE, IosV3Surface.QS -> roots.shade()
             }
+            // A SHADE/QS shared root counts for "shade": both spell the same surface name.
+            rootsSeen[name] = root != null
             if (root == null || seenRoots.put(root, true) != null) continue
             for (node in IosV3RowDiscovery.rows(root)) {
-                if (seen.put(node.view, true) == null) out += Candidate(node, surfaceName(surface))
+                if (seen.put(node.view, true) == null) out += Candidate(node, name)
             }
         }
-        return filterSurfaces(out)
+        val filtered = filterSurfaces(out)
+        logHostStates(rootsSeen, filtered)
+        return filtered
+    }
+
+    /**
+     * Writes one `duo host:` line per enabled surface, on a real transition only. [rootsSeen] says
+     * whether each named surface had a root; [filtered] is the candidate list that will be adopted, so
+     * the host named is the one the caller will use. Per-transition, never per frame.
+     */
+    private fun logHostStates(rootsSeen: Map<String, Boolean>, filtered: List<Candidate>) {
+        for (name in listOf("home", "keyguard", "shade")) {
+            if (surfaces.none { surfaceName(it) == name }) continue
+            val candidate = filtered.firstOrNull { it.surface == name }
+            val host = candidate?.node?.view
+            val row = candidate?.node?.row
+            val state: String
+            val reason: String
+            when {
+                rootsSeen[name] != true -> {
+                    state = "not_found"
+                    reason = "root_missing"
+                }
+                candidate == null -> {
+                    state = "not_found"
+                    reason = "no_battery_row"
+                }
+                else -> {
+                    state = "found"
+                    reason = "none"
+                }
+            }
+            val line = HostFacts.hostLine(name, state, host, row, reason)
+            val key = "$state|$reason|${HostFacts.viewToken(host)}"
+            if (hostStates[name] != key) {
+                hostStates[name] = key
+                hostLineBySurface[name] = line
+                L.i(line)
+            }
+        }
     }
 
     /**
@@ -408,7 +465,10 @@ internal class DuoRuntime(
         if (home != null) {
             if (sizeOwnerIsHome) return
             val base = home.node.view.width.takeIf { it > 0 } ?: home.node.row.width
-            if (base <= 0) return
+            if (base <= 0) {
+                StageTrace.retry("duo_size", "base_zero", home.node.view)
+                return
+            }
             val previous = sidePx
             sizeBasePx = base
             sizeOwnerIsHome = true
@@ -419,7 +479,10 @@ internal class DuoRuntime(
         if (sizeBasePx > 0) return
         val provisional = discovered.firstOrNull() ?: return
         val base = provisional.node.view.width.takeIf { it > 0 } ?: provisional.node.row.width
-        if (base <= 0) return
+        if (base <= 0) {
+            StageTrace.retry("duo_size", "base_zero", provisional.node.view)
+            return
+        }
         sizeBasePx = base
         sizeOwnerIsHome = false
         recomputeSize()
@@ -444,12 +507,23 @@ internal class DuoRuntime(
             ?: (roots.home()?.height ?: 0)
         sidePx = DuoSeat.sidePx(sizeBasePx, settings.sizePercent, settings.designStyle, cap)
         heightPx = DuoSeat.heightPx(sidePx)
+        val capValue = cap ?: 0
+        val owner = if (sizeOwnerIsHome) "home" else "provisional"
+        val line = HostFacts.sizeLine(sidePx, heightPx, sizeBasePx, capValue, owner)
+        if (line != lastSizeLine) {
+            lastSizeLine = line
+            L.i(line)
+        }
+        StageTrace.clear("duo_size")
     }
 
     private fun adopt(candidate: Candidate) {
         val node = candidate.node
         val host = node.view
-        if (sidePx <= 0) return
+        if (sidePx <= 0) {
+            StageTrace.stop("duo_size", "no_side", host)
+            return
+        }
         val container = IosV3IgnoredSlots.findRowContainer(node.row)
         val renderer = DuoHostRenderer(
             initialRing = painter,
@@ -465,9 +539,12 @@ internal class DuoRuntime(
         // shade and QS roots are full-screen, so their historical seat must stay byte-identical.
         val placement = duoPlacement(clampToWindow = candidate.surface == "home")
         if (!gate.register(host, hostRenderer, sidePx, heightPx, "duo-${candidate.surface}", placement)) {
+            StageTrace.stop("duo_host_gate", "register_refused", host)
             renderer.close()
             return
         }
+        StageTrace.clear("duo_size")
+        StageTrace.clear("duo_host_gate")
         adoptCalls++
         row.tint = renderer.tint
         rows += row
@@ -1337,6 +1414,33 @@ internal class DuoRuntime(
         "duo runtime rows=${rows.size} side=$sidePx height=$heightPx " +
             "gate=${gate.count()} gateEmpty=${gate.isEmpty()} registryEmpty=${registry.empty} " +
             "renderer=$rendererName reason=$rendererReason"
+
+    /**
+     * Report-only: the host/row facts this runtime last observed. Called from the diagnostics dump,
+     * never from a frame. The host lines are the last transition per surface; the row lines read the
+     * pinned seat and the gate's draw count live.
+     */
+    internal fun diagnosticRows(): List<String> {
+        return try {
+            val out = ArrayList<String>()
+            out += hostLineBySurface.values
+            val snapshot = rows.toList()
+            for (row in snapshot) {
+                out += HostFacts.rowLine(
+                    row.surface,
+                    row.host,
+                    sidePx,
+                    heightPx,
+                    gate.drawCalls(row.host),
+                    row.container
+                )
+            }
+            if (snapshot.isEmpty()) out += "duo row: none"
+            out
+        } catch (_: Throwable) {
+            listOf("duo row: unavailable")
+        }
+    }
 
     /** The renderer actually drawing; `Rive` only when the offscreen sink initialized. */
     internal fun rendererNameForTest(): String = rendererName

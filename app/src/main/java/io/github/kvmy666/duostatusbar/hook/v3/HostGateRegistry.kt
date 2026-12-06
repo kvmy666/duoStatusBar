@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedHelpers
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -144,6 +145,7 @@ internal class HostGateRegistry {
     ): Boolean {
         if (!available()) {
             if (unavailableLogged.compareAndSet(false, true)) {
+                StageTrace.stop("host_gate", "unavailable", view)
                 runCatching { L.w("v3 host: unavailable") }
             }
             return false
@@ -163,6 +165,8 @@ internal class HostGateRegistry {
             snapshot = entries.keys.toSet()
             runCatching { view.setWillNotDraw(false) }
         }
+        StageTrace.clear("duo_host_gate")
+        StageTrace.clear("host_gate")
         return true
     }
 
@@ -314,6 +318,8 @@ internal class HostGateRegistry {
     /** Records a failed size write once; the hook then lets the original measure run. */
     internal fun noteMeasureFailure(error: Throwable?) {
         if (measureFailureLogged.compareAndSet(false, true)) {
+            StageTrace.stop("host_gate", "measure_failed")
+            L.stack("HostGateRegistry.measure", error)
             runCatching {
                 L.w(
                     "v3 host gate: setMeasuredDimension failed " +
@@ -423,6 +429,8 @@ internal object HostGateRuntime {
         } catch (t: Throwable) {
             installed = false
             unhooks.forEach { runCatching { it.unhook() } }
+            StageTrace.stop("host_gate", "install_failed")
+            L.stack("HostGateRuntime.install", t)
             runCatching { L.w("v3 host gate: install failed ${t.javaClass.simpleName}") }
         }
     }

@@ -14,6 +14,7 @@ import io.github.kvmy666.duostatusbar.hook.LogOnce
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import io.github.kvmy666.duostatusbar.hook.Mode
 import io.github.kvmy666.duostatusbar.hook.ModeRuntime
+import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import io.github.kvmy666.duostatusbar.hook.v3.trace.PullTrace
 
 /**
@@ -235,6 +236,9 @@ internal class IosV3Runtime(
                 val engine = engines[surface] ?: continue
                 val root = resolveRoot(surface)
                 if (root == null) {
+                    if (surface == IosV3Surface.HOME) {
+                        StageTrace.stop("v3_root_home", "root_missing")
+                    }
                     // R31 review fix 6: the surface root disappeared while the engine is still
                     // attached. Release the stale block/listeners instead of leaving them on a
                     // detached tree. Safe/idempotent when nothing is attached.
@@ -244,6 +248,7 @@ internal class IosV3Runtime(
                     continue
                 }
                 roots[surface] = root
+                if (surface == IosV3Surface.HOME) StageTrace.clear("v3_root_home")
             }
 
             for (surface in listOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD)) {
@@ -274,7 +279,10 @@ internal class IosV3Runtime(
                 )
             }
             logPendingRoles()
-        } catch (_: Throwable) {
+            StageTrace.clear("v3_attach")
+        } catch (t: Throwable) {
+            StageTrace.stop("v3_attach", "attach_pass_throw")
+            L.stack("IosV3Runtime.attachPass", t)
             runCatching { onPathFailure("attach_pass_throw") }
         } finally {
             publishSurfaces()
@@ -326,10 +334,18 @@ internal class IosV3Runtime(
         val effectiveRows = (rows.map { it.row } + assignedHere).distinctByIdentity()
         if (rows.isEmpty() && assignedHere.isEmpty()) {
             IosV3Status.sharedShadeQs = false
-            if (!isAttached(shadeEngine)) runCatching { shadeEngine.noteUnavailable("no_shade_battery") }
-            if (!isAttached(qsEngine)) runCatching { qsEngine.noteUnavailable("no_battery_row") }
+            if (!isAttached(shadeEngine)) {
+                StageTrace.stop("v3_rows_shade", "no_shade_battery")
+                runCatching { shadeEngine.noteUnavailable("no_shade_battery") }
+            }
+            if (!isAttached(qsEngine)) {
+                StageTrace.stop("v3_rows_qs", "no_battery_row")
+                runCatching { qsEngine.noteUnavailable("no_battery_row") }
+            }
             return
         }
+        StageTrace.clear("v3_rows_shade")
+        StageTrace.clear("v3_rows_qs")
 
         val shared = shadePresent && qsPresent && effectiveRows.size == 1
         IosV3Status.sharedShadeQs = shared
@@ -468,6 +484,7 @@ internal class IosV3Runtime(
             if (attachedNow) {
                 if ((rowHostCreations[row] ?: 0) == 0) noteHostCreated(row, surface)
                 seedTint(engine, root)
+                StageTrace.clear("v3_host_${surface.name.lowercase()}")
             } else if (applied) {
                 // Late vendor icons (Wi-Fi/mobile) can appear after the one-shot attach pass. This is
                 // the only path that re-hides, and only when discovery could not name the row.
@@ -476,6 +493,11 @@ internal class IosV3Runtime(
             }
         } else {
             surfaceRows.remove(surface)
+            if (!attachedNow && !applied) {
+                val why = runCatching { engine.snapshot().reason }
+                    .getOrNull().orEmpty().ifBlank { "no_attach" }
+                StageTrace.stop("v3_host_${surface.name.lowercase()}", why)
+            }
         }
     }
 
@@ -516,6 +538,8 @@ internal class IosV3Runtime(
             engine.attach(ownerSurface, window, node.view, placement, config)
         }.getOrNull()
         if (result != AttachResult.Attached) return false
+        StageTrace.clear("v3_host_${ownerSurface.name.lowercase()}")
+        StageTrace.clear("v3_host_${surface.name.lowercase()}")
         val actualRow = runCatching { engine.attachedRow() }.getOrNull() ?: row
         recordAssignment(actualRow, ownerSurface, engine)
         runCatching { engine.attachedBatteryView() }.getOrNull()

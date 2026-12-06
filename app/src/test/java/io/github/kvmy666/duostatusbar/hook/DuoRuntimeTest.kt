@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.hook.v3.BatteryMeterView
 import io.github.kvmy666.duostatusbar.hook.v3.FixedResourcesContext
 import io.github.kvmy666.duostatusbar.hook.v3.HostGateRuntime
@@ -406,6 +407,46 @@ class DuoRuntimeTest {
             duo.stop()
         }
         assertEquals("the vendor list is restored", listOf("alarm_clock"), tree.rows[0].container.mIgnoredSlots)
+    }
+
+    @Test
+    fun `adoption logs the found home host once and the row facts`() {
+        val tree = tree()
+        val (duo, _) = runtime(tree)
+        val battery = tree.rows[0].battery
+        try {
+            L.clearRecentForTest()
+            duo.start()
+            val log = L.recentText()
+            assertEquals(
+                "one host line per real transition",
+                1,
+                log.lineSequence().count { it.contains("duo host: stage=duo_host_home state=found") }
+            )
+            val rows = duo.diagnosticRows()
+            assertTrue("the adopted home row is reported", rows.any { it.startsWith("duo row: surface=home ") })
+            assertTrue("the pinned seat is the 107x121 140 box", rows.any { it.contains("seat=107x121") })
+
+            pixels(duo, battery)
+            assertTrue("the gate draw count is reported", duo.diagnosticRows().any { it.contains("draw=1") })
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `an empty home root logs not_found`() {
+        val tree = tree(rows = 0)
+        val (duo, _) = runtime(tree)
+        try {
+            L.clearRecentForTest()
+            duo.start()
+            val log = L.recentText()
+            assertTrue(log.contains("duo host: stage=duo_host_home state=not_found"))
+            assertTrue(log.contains("reason=no_battery_row"))
+        } finally {
+            duo.stop()
+        }
     }
 
     @Test

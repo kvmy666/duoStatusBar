@@ -57,7 +57,7 @@ class MainHook : IXposedHookLoadPackage {
                 throw t
             }
         } catch (t: Throwable) {
-            L.e("MainHook.handleLoadPackage", t)
+            L.stack("MainHook.handleLoadPackage", t)
         }
     }
 }

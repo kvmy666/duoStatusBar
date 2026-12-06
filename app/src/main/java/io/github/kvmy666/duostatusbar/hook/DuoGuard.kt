@@ -4,6 +4,7 @@ import android.content.Context
 import android.provider.Settings
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.ProcessIdentity
+import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import java.util.UUID
 
@@ -219,12 +220,19 @@ internal class DuoGuard(private val context: Context) {
         if (!resolved.authoritative) {
             // Exactly one warning per process, whichever outage state we are in first (C11).
             when (resolved.source) {
-                SettingsSource.LAST_GOOD -> if (settingsWarningLogged.compareAndSet(false, true)) {
-                    L.w("settings unreachable - keeping last good snapshot (rev ${resolved.revision})")
+                SettingsSource.LAST_GOOD -> {
+                    StageTrace.retry("settings", "provider_unreachable")
+                    if (settingsWarningLogged.compareAndSet(false, true)) {
+                        L.w("settings unreachable - keeping last good snapshot (rev ${resolved.revision})")
+                    }
                 }
-                SettingsSource.NONE -> if (settingsWarningLogged.compareAndSet(false, true)) {
-                    L.w("no settings yet - waiting for the provider/bridge")
+                SettingsSource.NONE -> {
+                    StageTrace.retry("settings", "no_answer")
+                    if (settingsWarningLogged.compareAndSet(false, true)) {
+                        L.w("no settings yet - waiting for the provider/bridge")
+                    }
                 }
+                SettingsSource.REJECTED -> StageTrace.stop("settings", "schema_rejected")
                 else -> Unit
             }
         }
@@ -282,6 +290,7 @@ internal class DuoGuard(private val context: Context) {
             }
             return true
         }
+        StageTrace.stop("rive", "breaker_$attempts")
         L.w("Rive refused: $attempts failed attempts recorded - clear with: adb shell settings put global $KEY_ATTEMPTS 0")
         return false
     }

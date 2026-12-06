@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -157,5 +159,27 @@ class HostGateRegistryTest {
             ?: throw AssertionError("a registered host must rewrite its layout")
         assertArrayEquals(intArrayOf(410, 30, 640, 71), edges)
         assertEquals("the vendor end edge is still captured", 500, registry.stockEnd(hostB))
+    }
+
+    @Test
+    fun `an unavailable gate names the stop once`() {
+        StageTrace.resetForTest()
+        L.clearRecentForTest()
+        val fresh = HostGateRegistry()
+        try {
+            val host = View(context)
+            assertFalse("the first registration is refused", fresh.register(host, renderer, 10, 20))
+            assertFalse("the second registration is refused", fresh.register(host, renderer, 10, 20))
+
+            val log = L.recentText()
+            assertTrue(log, log.contains("attach: stage=host_gate state=stop"))
+            assertEquals(
+                "reason=unavailable must be named exactly once: $log",
+                1,
+                Regex("reason=unavailable").findAll(log).count()
+            )
+        } finally {
+            fresh.clear()
+        }
     }
 }
