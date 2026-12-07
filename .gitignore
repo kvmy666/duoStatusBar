@@ -80,3 +80,11 @@ opencode-arabic/
 
 # ---- vendored agent tooling binary (22 MB; keep locally, not in git) ----
 .github/skills/impeccable/scripts/bin/
+
+# Private working notes (owner + agents) — never published
+AGENTS.md
+CLAUDE.md
+**/AGENTS.md
+**/CLAUDE.md
+agent/
+weapons/
