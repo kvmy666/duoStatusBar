@@ -66,6 +66,8 @@ internal object IosV3DrawGate {
     /** True when the `draw` hook installed in this process. */
     fun installedForTest(): Boolean = installed
 
+    internal fun markInstalledForTest() { installed = true }
+
     /**
      * Installs the one draw hook once. Every failure is contained: the module continues with the
      * hold-only route, and exactly one warning names the failure class.

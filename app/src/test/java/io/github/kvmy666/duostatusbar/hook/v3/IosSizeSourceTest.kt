@@ -75,26 +75,60 @@ class IosSizeSourceTest {
         assertTrue(size.detail.contains("24"))
     }
 
+    // R38 item 2: with no measurable stock ink the row's own clock cap is the size source. The old
+    // status-bar dimen and bar-height ladder stays ignored; only the clock cap may step in.
     @Test
-    fun `missing stock ink is NONE even with status bar bar height and clock inputs`() {
+    fun `missing stock ink uses the row clock cap`() {
         assertEquals(
-            IosV3SizeSource.NONE,
+            IosV3SizeSource.CLOCK,
             IosV3SizeChain.resolve(null, 63, 70f, 63, 28f).source
         )
         assertEquals(
-            IosV3SizeSource.NONE,
+            IosV3SizeSource.CLOCK,
             IosV3SizeChain.resolve(null, 63, 30f, 126, 28f).source
         )
         assertEquals(
-            IosV3SizeSource.NONE,
+            IosV3SizeSource.CLOCK,
             IosV3SizeChain.resolve(null, 63, null, null, 28f).source
+        )
+    }
+
+    // R38 item 2 (RED): the measured stock ink is absent, so the row's clock cap is the owner.
+    // 27 * 1.08 = 29.16 -> 29 whole pixels; boxPx is carried for the log only.
+    @Test
+    fun `stock ink absent uses the row clock cap`() {
+        val size = IosV3SizeChain.resolve(null, 53, null, null, 27f)
+        assertEquals(IosV3SizeSource.CLOCK, size.source)
+        assertEquals(29, size.inkPx)
+        assertEquals(29f, size.px, 0f)
+        assertEquals(53, size.boxPx)
+        assertTrue("the detail names the clock cap: ${size.detail}", size.detail.contains("27"))
+    }
+
+    // The measured stock ink always wins over the row clock cap.
+    @Test
+    fun `stock ink wins over the row clock cap`() {
+        val size = IosV3SizeChain.resolve(33, 53, null, null, 27f)
+        assertEquals(IosV3SizeSource.STOCK_INK, size.source)
+        assertEquals(33, size.inkPx)
+        assertEquals(33f, size.px, 0f)
+    }
+
+    // A zero or non-finite cap is not a size; the chain still refuses.
+    @Test
+    fun `zero and non finite clock cap is NONE`() {
+        assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(null, 53, null, null, 0f).source)
+        assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(null, 53, null, null, Float.NaN).source)
+        assertEquals(
+            IosV3SizeSource.NONE,
+            IosV3SizeChain.resolve(null, 53, null, null, Float.POSITIVE_INFINITY).source
         )
     }
 
     @Test
     fun `zero negative and non finite ink is NONE`() {
-        assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(0, 63, 70f, 63, 28f).source)
-        assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(-5, 63, 70f, 63, 28f).source)
+        assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(0, 63, 70f, 63, null).source)
+        assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(-5, 63, 70f, 63, null).source)
         assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(null, null, Float.NaN, 63, null).source)
         assertEquals(
             IosV3SizeSource.NONE,

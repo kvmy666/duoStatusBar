@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -264,6 +265,39 @@ class IosV3AttachTest {
 
         val none = result as IosV3FindResult.None
         assertEquals("no_battery_row", none.reason)
+    }
+
+    // R38 item 1 (RED): the battery sits under an INVISIBLE end-side wrapper, so the visible-only
+    // locator cannot see it. Row discovery must still find the measured row, and the finder must use
+    // that same discovery instead of reporting no_battery_node.
+    @Test
+    fun `a hidden-chain battery still resolves through row discovery`() {
+        val window = FrameLayout(context)
+        val statusBar = LinearLayout(context)
+        val endSide = FrameLayout(context).apply {
+            visibility = View.INVISIBLE
+            alpha = 1f
+        }
+        val icons = LinearLayout(context)
+        val battery = BatteryMeterView(context)
+        icons.addView(battery)
+        endSide.addView(icons)
+        statusBar.addView(endSide)
+        window.addView(statusBar)
+
+        laidOut(window, 400, 120)
+        laidOut(statusBar, 400, 120)
+        laidOut(endSide, 400, 120)
+        laidOut(icons, 200, 60)
+        laidOut(battery, 64, 53)
+
+        val rows = IosV3RowDiscovery.rows(window)
+        assertTrue("row discovery must find the measured row: $rows", rows.isNotEmpty())
+
+        val result = IosV3BatteryFinder.find(IosV3Surface.HOME, window)
+        assertTrue("the finder must resolve the discovered battery: $result", result is IosV3FindResult.Found)
+        val found = result as IosV3FindResult.Found
+        assertSame(battery, found.node.view)
     }
 
     // A3 proof: `typeName`/`idName` were 22-35% of the shade-window walk. Both are cached per

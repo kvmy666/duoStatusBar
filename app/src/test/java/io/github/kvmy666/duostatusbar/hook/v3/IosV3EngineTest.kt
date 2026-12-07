@@ -31,6 +31,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -141,7 +142,16 @@ private class HostBatteryMeterView(context: Context) : View(context) {
 }
 
 /** A host with a real child subtree, used to prove only descendants are hidden. */
-private class HostBatteryMeterViewGroup(context: Context) : FrameLayout(context)
+private class HostBatteryMeterViewGroup(context: Context) : FrameLayout(context) {
+    override fun draw(canvas: Canvas) {
+        // Mirror the production draw hook so `drawCalls` records a real host draw.
+        if (IosV3HostGate.drawViaHook(this, canvas)) return
+        super.draw(canvas)
+    }
+}
+
+/** An anonymous battery-position Compose host: a FrameLayout whose simple name ends `ComposeView`. */
+private class AnonymousComposeView(context: Context) : FrameLayout(context)
 
 /** A host whose simple name still reads as a battery but which deliberately ignores the gate policy. */
 private class UngatedBatteryMeterView(context: Context) : View(context)
@@ -639,6 +649,35 @@ class IosV3EngineTest {
         assertEquals(View.VISIBLE, compose.visibility)
     }
 
+    // R38 item 3 (RED): an anonymous Compose host in the battery position of an icon row is a valid
+    // host. It is not battery-named, so the base treats it as a shared node and refuses node_shared.
+    @Test
+    fun `a battery-position anonymous Compose is a valid host`() {
+        val engine = build(familyProvider = { "aosp" }, stockHeight = 44, prover = { true })
+        enterIos()
+        val row = LinearLayout(context)
+        val icons = StatusIconContainer(context)
+        val stub = BatteryMeterView(context).apply { visibility = View.GONE }
+        val compose = AnonymousComposeView(context)
+        row.addView(icons)
+        row.addView(stub)
+        row.addView(compose)
+        row.layout(0, 0, 232, 67)
+        icons.layout(0, 0, 153, 39)
+        stub.layout(0, 0, 0, 0)
+        compose.layout(153, 0, 232, 67)
+
+        assertTrue(engine.start())
+        IosV3HostGate.markInstalledForTest()
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, compose))
+
+        assertSame("the positional Compose is the host", compose, engine.attachedHostForTest())
+        assertTrue("the Compose host is registered", IosV3HostGate.isHost(compose))
+        assertEquals("nothing is inserted into the row", 3, row.childCount)
+        assertEquals("no IosBlockView exists anywhere in the row", 0, countBlocks(row))
+        assertEquals("the stock node stays visible", View.VISIBLE, compose.visibility)
+    }
+
     @Test
     fun `a state push redraws the same host renderer and never creates a block`() {
         val gateway = FakeGateway(raw())
@@ -991,6 +1030,82 @@ class IosV3EngineTest {
         assertEquals(View.VISIBLE, host.visibility)
         assertEquals("the stock row is whole", 1, row.childCount)
         assertEquals(0, countBlocks(row))
+    }
+
+    // R38 item 4a (RED): the row is hidden at birth, so the host proof cannot be proven yet. A visible
+    // descendant on a hidden row is pending, never host_unproven (which would detach and lose the host).
+    @Test
+    fun `a failing host proof on a hidden row stays pending never host_unproven`() {
+        val pending = ArrayDeque<Runnable>()
+        val engine = build(prover = { true }, proofPost = { _, runnable -> pending += runnable })
+        enterIos()
+        val host = HostBatteryMeterViewGroup(context)
+        val child = View(context).apply {
+            layoutParams = ViewGroup.LayoutParams(20, 20)
+            layout(0, 0, 20, 20)
+        }
+        host.addView(child)
+        val row = LinearLayout(context).apply {
+            visibility = View.INVISIBLE
+            alpha = 0f
+        }
+        row.addView(host)
+        row.layout(0, 0, 64, 53)
+        host.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        IosV3HostGate.markInstalledForTest()
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, host))
+        val block = engine.metricsForTest()!!
+        applyHostLayout(host, stockWidth = 64, stockHeight = 53, blockW = block.drawWidth, blockH = block.drawHeight)
+        // The hold hid the child at attach; re-show it to reproduce the visible-descendant proof.
+        child.visibility = View.VISIBLE
+        runPending(pending)
+        runPending(pending)
+
+        assertTrue("a hidden row stays attached: ${engine.snapshot()}", engine.snapshot().attached)
+        assertNotEquals("host_unproven", engine.snapshot().reason)
+        assertFalse(engine.snapshot().hideFailures.contains("battery:host_unproven"))
+        assertTrue(engine.snapshot().proof.startsWith("pending"))
+    }
+
+    // R38 item 4b (RED): the vendor restores a held child, but the draw gate suppresses it, so it
+    // cannot draw over the block. That child must not fail the host proof.
+    @Test
+    fun `a vendor-restored child that the draw gate suppresses does not fail the host proof`() {
+        val pending = ArrayDeque<Runnable>()
+        val engine = build(prover = { true }, proofPost = { _, runnable -> pending += runnable })
+        enterIos()
+        val host = HostBatteryMeterViewGroup(context)
+        val child = View(context).apply {
+            layoutParams = ViewGroup.LayoutParams(20, 20)
+            layout(0, 0, 20, 20)
+        }
+        host.addView(child)
+        val row = LinearLayout(context)
+        row.addView(host)
+        row.layout(0, 0, 64, 53)
+        host.layout(0, 0, 64, 53)
+
+        assertTrue(engine.start())
+        IosV3HostGate.markInstalledForTest()
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, row, host))
+        assertEquals("the hold makes the child invisible", View.INVISIBLE, child.visibility)
+
+        val block = engine.metricsForTest()!!
+        applyHostLayout(host, stockWidth = 64, stockHeight = 53, blockW = block.drawWidth, blockH = block.drawHeight)
+        drawHost(host, block.drawWidth, block.drawHeight)
+
+        // The vendor restores the child after the layout pass; the draw gate still owns it.
+        child.visibility = View.VISIBLE
+        IosV3DrawGate.markInstalledForTest()
+        IosV3DrawGate.register(listOf(child))
+        runPending(pending)
+
+        assertTrue("the host stays attached: ${engine.snapshot()}", engine.snapshot().attached)
+        assertTrue("the draw-suppressed child does not fail the proof", engine.snapshot().hostProven)
+        assertFalse(engine.snapshot().hideFailures.contains("battery:host_unproven"))
+        assertTrue("a real host draw was recorded", IosV3HostGate.drawCalls(host) > 0)
     }
 
     @Test
