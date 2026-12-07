@@ -708,7 +708,10 @@ internal class DuoRiveOffscreen(
                 surfaceValid = surfaceIsValid()
             )
             when (DuoRiveState.noFrame.onMiss(facts)) {
-                NoFrameDecision.IGNORED -> return@Runnable
+                NoFrameDecision.IGNORED -> {
+                    stopAfterNoFrameMiss()
+                    return@Runnable
+                }
                 NoFrameDecision.RETRY -> {
                     stopAfterNoFrameMiss()
                     return@Runnable

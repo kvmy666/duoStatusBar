@@ -123,10 +123,29 @@ class DuoRiveNoFrameTest {
         val code = stripComments(source("DuoRiveOffscreen.kt"))
         val noFrame = block(code, "private val noFrameRunnable", "private fun stopAfterNoFrameMiss")
 
-        assertTrue("a miss must stop the renderer and cancel the timers", noFrame.contains("stopAfterNoFrameMiss()"))
-        assertTrue("the final miss falls back", noFrame.contains("NoFrameDecision.FALLBACK"))
+        val retry = noFrame.indexOf("NoFrameDecision.RETRY")
+        val fallback = noFrame.indexOf("NoFrameDecision.FALLBACK")
+        assertTrue("RETRY is present", retry >= 0)
+        assertTrue("RETRY comes before FALLBACK", retry < fallback)
+
+        assertEquals(
+            "IGNORED, RETRY and FALLBACK all stop the renderer",
+            3,
+            count(noFrame, "stopAfterNoFrameMiss()")
+        )
+        assertEquals("the final miss falls back", 1, count(noFrame, "NoFrameDecision.FALLBACK"))
         assertFalse("no timer-driven retry", noFrame.contains("startNextBurst"))
         assertFalse("no timer-driven retry", noFrame.contains("postDelayed"))
+
+        assertEquals("onDead is emitted exactly once", 1, count(noFrame, "onDead(\"no_frame\")"))
+        assertTrue("onDead only fires from the fallback branch", noFrame.indexOf("onDead(\"no_frame\")") > fallback)
+
+        assertEquals("the one-arg fail is emitted exactly once", 1, count(noFrame, "fail(\"no_frame\")"))
+        assertTrue("the failure only fires after FALLBACK", noFrame.indexOf("fail(\"no_frame\")") > fallback)
+        assertTrue(
+            "the IGNORED/RETRY branches never kill or latch",
+            noFrame.indexOf("fail(\"") > fallback
+        )
 
         val stop = block(code, "private fun stopAfterNoFrameMiss", "private fun surfaceIsValid")
         assertTrue("C8: the renderer is stopped after a miss", stop.contains("renderer?.stop()"))
@@ -160,6 +179,16 @@ class DuoRiveNoFrameTest {
         val end = text.indexOf(endMarker, start)
         assertTrue("$endMarker after $startMarker", end >= 0)
         return text.substring(start, end)
+    }
+
+    private fun count(text: String, needle: String): Int {
+        var found = 0
+        var at = text.indexOf(needle)
+        while (at >= 0) {
+            found++
+            at = text.indexOf(needle, at + needle.length)
+        }
+        return found
     }
 
     private fun source(name: String): String {
