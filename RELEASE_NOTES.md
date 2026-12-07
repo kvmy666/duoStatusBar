@@ -1,6 +1,6 @@
 # Duo Status Bar 2.2.0
 
-Version 2.2.0 (122) hardens the opt-in iOS v3 (beta) status-bar block with the owner-phone-test fixes and keeps the 2.1.9 diagnostic/logging improvements. This is a test build; results are not yet device-proven.
+Version 2.2.0 (155) hardens the opt-in iOS v3 (beta) status-bar block with the owner-phone-test fixes and keeps the 2.1.9 diagnostic and logging improvements.
 
 ## Changes
 
