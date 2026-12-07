@@ -1,0 +1,127 @@
+# source: .pm/evidence/u1202b/samsung/view-tree-status-bar-window
+# source-id: wek7q6l24u
+# tree: 0
+# section: view tree (status bar window):
+# root: StatusBarWindowView
+# window: 0,0-1080,2340
+# pruned: row-subtrees
+# surface: home
+# row_id: status_bar
+# row_class: PhoneStatusBarView
+# row_instances: 1
+# row_bounds: 0,0-1080,101
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: BatteryMeterView
+# battery_id: battery
+# battery_bounds: 803,24-803,24
+# battery_vis: 8
+# battery_alpha: 1
+# visible_descendants: 0
+# max_visible_descendants: 0
+# candidates: 1
+# reason: battery=battery; hold=proven
+0|StatusBarWindowView|-|0,0-1080,101|0|1
+1|FrameLayout|status_bar_container|0,0-1080,101|0|1
+2|ComposeView|-|0,0-1080,101|0|1
+3|AndroidComposeView|-|0,0-1080,101|0|1
+4|AndroidViewsHandler|-|0,0-1080,101|0|1
+5|ViewFactoryHolder|-|0,0-1080,101|0|1
+6|PhoneStatusBarView|status_bar|0,0-1080,101|0|1
+7|ImageView|notification_lights_out|0,0-0,0|8|1
+7|RelativeLayout|status_bar_contents|0,24-1080,91|0|1
+8|IndicatorGardenMaxWidthFrameLayout|status_bar_left_container|53,24-493,91|0|1
+9|FrameLayout|status_bar_start_side_content|53,24-493,91|0|1
+10|LinearLayout|status_bar_start_side_except_heads_up|53,24-493,91|0|1
+11|AlphaOptimizedFrameLayout|operator_name_frame|53,24-53,24|8|1
+12|OperatorNameView|operator_name|53,24-53,24|0|1
+11|LinearLayout|carrier_logo_container|53,24-53,91|0|1
+12|AlphaOptimizedFrameLayout|carrier_logo_frame|53,24-53,24|8|1
+13|FrameLayout|carrier_logo_wrap_for_hun|53,24-53,24|0|1
+14|CarrierLogoView|carrier_logo|53,24-53,24|0|1
+11|LinearLayout|left_clock_container|53,24-350,91|0|1
+12|FrameLayout|ongoing_activity_chip_primary|53,24-53,24|8|1
+13|ChipBackgroundContainer|ongoing_activity_chip_background|53,24-53,24|0|1
+14|ImageView|ongoing_activity_chip_icon|53,24-53,24|0|1
+14|ChipChronometer|ongoing_activity_chip_time|53,24-53,24|0|1
+14|ChipTextView|ongoing_activity_chip_text|53,24-53,24|8|1
+14|ChipDateTimeView|ongoing_activity_chip_short_time_delta|53,24-53,24|8|1
+12|SecondaryOngoingActivityChip|ongoing_activity_chip_secondary|53,24-53,24|8|1
+13|ChipBackgroundContainer|ongoing_activity_chip_background|53,24-53,24|0|1
+14|ImageView|ongoing_activity_chip_icon|53,24-53,24|0|1
+14|ChipChronometer|ongoing_activity_chip_time|53,24-53,24|0|1
+14|ChipTextView|ongoing_activity_chip_text|53,24-53,24|8|1
+14|ChipDateTimeView|ongoing_activity_chip_short_time_delta|53,24-53,24|8|1
+12|QSClockIndicatorView|clock|53,24-350,91|0|1
+11|LinearLayout|samsung_status_bar_chips_container|361,24-361,91|0|1
+12|TouchInterceptFrameLayout|ongoing_call_chip|361,24-361,24|8|1
+13|SamsungOngoingCallBackgroundGuidingLightEffectContainer|ongoing_call_chip_background_ai_effect_under|361,24-361,24|8|1
+13|OngoingCallBackgroundContainer|ongoing_call_chip_background|361,24-361,24|0|1
+14|ImageView|ongoing_call_chip_icon|361,24-361,24|0|1
+14|OngoingCallChronometer|ongoing_call_chip_time|361,24-361,24|0|1
+12|TouchInterceptFrameLayout|samsung_ongoing_cast_chip|361,24-361,24|8|1
+13|ChipBackgroundContainer|samsung_ongoing_cast_chip_background|361,24-361,24|0|1
+14|ImageView|samsung_ongoing_cast_chip_icon|361,24-361,24|0|1
+11|LinearLayout|samsung_notification_indicator_container|361,24-493,91|0|1
+12|LinearLayout|samsung_ongoing_activity_chip_container|361,57-361,57|0|1
+13|TouchInterceptFrameLayout|ongoing_activity_capsule|367,84-378,137|8|1
+14|RecyclerView|capsule_recyclerview|367,84-367,137|0|1
+12|FrameLayout|start_side_notif_and_chip_container|361,24-408,91|0|1
+13|AlphaOptimizedFrameLayout|notification_icon_area|361,24-408,91|0|1
+14|AlphaOptimizedLinearLayout|notification_icon_area_inner|361,24-408,91|0|1
+11|ComposeView|-|493,24-493,91|0|1
+12|AndroidComposeView|-|493,24-493,91|0|1
+13|View|-|493,24-493,24|0|1
+8|IndicatorGardenMaxWidthLinearLayout|status_bar_center_container|540,24-540,91|0|1
+9|Space|cutout_space_view|540,24-540,91|4|1
+9|LinearLayout|middle_clock_container|540,24-540,24|8|1
+8|IndicatorGardenMaxWidthLinearLayout|system_icon_area|803,24-1035,91|0|1
+9|AlphaOptimizedLinearLayout|status_bar_end_side_content|803,24-1035,91|0|1
+10|StatusBarUserSwitcherContainer|user_switcher_container|803,24-803,24|8|1
+11|ImageView|current_user_avatar|803,24-803,24|0|1
+11|TextView|current_user_name|803,24-803,24|0|1
+10|LinearLayout|knox_status_bar_custom_text_container|803,24-803,91|0|1
+11|KnoxStatusBarTextView|knox_custom_text|803,24-803,24|8|1
+10|FrameLayout|-|803,24-1035,91|0|1
+11|LinearLayout|system_icons|803,24-1035,91|0|1
+12|NetspeedView|networkSpeed|803,24-861,91|0|1
+13|SwitchableDoubleShadowTextView|network_speed_contentview|810,36-861,79|0|1
+12|StatusIconContainer|statusIcons|861,38-972,77|0|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|SingleBindableStatusBarIconView|-|861,57-861,57|0|1
+14|ImageView|icon_view|861,57-861,57|4|1
+14|StatusBarIconView|status_bar_dot|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|ModernStatusBarWifiView|wifi_combo|872,38-922,77|0|1
+14|AlphaOptimizedLinearLayout|wifi_group|872,38-922,77|0|1
+14|StatusBarIconView|status_bar_dot|872,29-930,87|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+13|ModernStatusBarMobileView|mobile_combo|927,38-961,77|0|1
+14|AlphaOptimizedLinearLayout|mobile_group|927,38-961,77|0|1
+14|StatusBarIconView|status_bar_dot|927,29-985,87|8|1
+13|SingleBindableStatusBarComposeIconView|-|861,57-861,57|0|1
+14|ComposeView|compose_view|861,57-861,57|4|1
+14|StatusBarIconView|status_bar_dot|861,57-861,57|8|1
+13|StatusBarIconView|-|861,57-861,57|8|1
+12|BatteryMeterView|battery|803,24-803,24|8|1
+13|ImageView|-|803,24-803,24|0|1
+12|ComposeView|-|972,24-1035,91|0|1
+13|AndroidComposeView|-|972,24-1035,91|0|1
+14|View|-|972,24-972,24|0|1
+10|LinearLayout|right_clock_container|803,24-803,24|8|1
+10|TwoPhoneModeIconView|-|803,24-803,24|8|1

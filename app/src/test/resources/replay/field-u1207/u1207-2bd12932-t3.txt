@@ -1,0 +1,27 @@
+# source: .pm/evidence/u1202b/hyperos/view-tree-shade-header
+# source-id: mjkdlrktke
+# tree: 3
+# section: view tree (shade header):
+# root: NoRemeasureMotionLayout
+# window: 0,0-1280,2772
+# pruned: row-subtrees
+# surface: shade+qs
+# row_id: shade_header_system_icons
+# row_class: FrameLayout
+# row_instances: 1
+# row_bounds: 0,0-0,0
+# expected_blocks: 0
+# present_blocks: 0
+# battery_class: -
+# battery_id: -
+# battery_bounds: -
+# battery_vis: -
+# battery_alpha: -
+# visible_descendants: 0
+# max_visible_descendants: 0
+# candidates: 0
+# reason: no_battery
+0|NoRemeasureMotionLayout|split_shade_status_bar|0,0-0,0|8|1
+1|FrameLayout|shade_header_system_icons|0,0-0,0|0|1
+2|LinearLayout|hover_system_icons_container|0,0-0,0|0|1
+3|StatusIconContainer|statusIcons|0,0-0,0|0|1
