@@ -228,6 +228,11 @@ internal object ModuleLoadDiagnosis {
  * capture's safe-mode/scope words and the load stamp age, and never changes System UI behaviour. Every
  * value is a single token with a fixed vocabulary; no package id beyond the framework names is printed.
  * [of] is guarded and returns a factual line even when a read throws, so the report always carries it.
+ *
+ * Positive load proof is the stored stamp (the caller's [of] `moduleLoadAt`, or `health.loadedAt` that
+ * [ModuleHealthCheck] just read), a fresh heartbeat, or a non-blank live status. Field fact (u1207,
+ * 50/51 reports): trusting only the caller's `moduleLoadAt` printed `loaded=no … reason=none` while the
+ * module was demonstrably drawing, because the auto-report path passes 0 and ignores `health.loadedAt`.
  */
 internal object ModuleLoadReport {
 
@@ -244,7 +249,8 @@ internal object ModuleLoadReport {
         captureFailure: String?,
         moduleLoadAt: Long,
         heartbeatAt: Long,
-        now: Long = System.currentTimeMillis()
+        now: Long = System.currentTimeMillis(),
+        status: String = ""
     ): String = try {
         val sdk = Build.VERSION.SDK_INT
         val diagnosis = runCatching {
@@ -252,35 +258,51 @@ internal object ModuleLoadReport {
         }.getOrNull()
         val scope = runCatching { scopeOf(capture) }.getOrNull()
         val safeMode = runCatching { safeModeOf(capture, captureText) }.getOrDefault(false)
-        val loadedAt = if (health == null) 0L else moduleLoadAt
-        val loaded = loadedAt > 0L
+        // Positive load proof: the stored stamp (the caller's value or the health read), a fresh
+        // heartbeat, or a non-blank live status. The caller's `moduleLoadAt` is 0 on the auto-report
+        // path, so it alone cannot prove a load; `health.loadedAt` is the stamp ModuleHealthCheck read.
+        val stamp = maxOf(moduleLoadAt, health?.loadedAt ?: 0L)
+        val freshHeartbeat = heartbeatAt > 0L &&
+            (now <= 0L || now - heartbeatAt <= STALE_HEARTBEAT_MS)
+        val loadProof = stamp > 0L || freshHeartbeat || status.isNotBlank()
+        val proofAt = when {
+            stamp > 0L -> stamp
+            freshHeartbeat -> heartbeatAt
+            else -> 0L
+        }
         val frameworkToken = framework(
             diagnosis?.lsposedInstalled,
             captureText,
-            loaded,
+            loadProof,
             installedFork = runCatching { installedLsposedManager(context)?.fork }.getOrNull()
         )
-        val scopeToken = scopeState(scope)
-        val stampAge = if (loaded) (now - loadedAt).coerceAtLeast(0L).toString() else "-"
-        val reasonToken = when {
-            health == null -> if (moduleLoadAt <= 0L) "no_load_stamp" else "stale_stamp"
-            else -> reason(
-                diagnosis?.cause ?: LoadCause.ENABLE_OR_SCOPE_UNKNOWN,
-                loadedAt,
-                heartbeatAt,
-                now,
-                safeMode
-            )
-        }
-        render(loaded, stampAge, scopeToken, frameworkToken, sdk, reasonToken)
+        format(
+            loadedAt = proofAt,
+            heartbeatAt = heartbeatAt,
+            now = now,
+            sdk = sdk,
+            lsposedInstalled = diagnosis?.lsposedInstalled,
+            scope = scope,
+            framework = frameworkToken,
+            safeMode = safeMode,
+            cause = diagnosis?.cause ?: LoadCause.ENABLE_OR_SCOPE_UNKNOWN,
+            loadProof = loadProof,
+            healthKnown = health != null
+        )
     } catch (_: Throwable) {
+        // A health read that throws can still carry `health.loadedAt`, and a fresh heartbeat is
+        // proof too. Recompute with no throwing calls so the fallback line does not repeat the
+        // field false negative.
+        val stamp = maxOf(moduleLoadAt, health?.loadedAt ?: 0L)
+        val fresh = heartbeatAt > 0L && (now <= 0L || now - heartbeatAt <= STALE_HEARTBEAT_MS)
+        val loaded = stamp > 0L || fresh || status.isNotBlank()
         render(
-            loaded = moduleLoadAt > 0L,
+            loaded = loaded,
             stampAge = "-",
             scopeState = "unknown",
             framework = "unknown",
             sdk = runCatching { Build.VERSION.SDK_INT }.getOrDefault(0),
-            reason = "unknown"
+            reason = if (loaded) "none" else "unknown"
         )
     }
 
@@ -294,17 +316,26 @@ internal object ModuleLoadReport {
         scope: RootLogs.ModuleScope?,
         framework: String,
         safeMode: Boolean?,
-        cause: LoadCause
+        cause: LoadCause,
+        loadProof: Boolean = false,
+        healthKnown: Boolean = true
     ): String {
-        val loaded = loadedAt > 0L
-        val stampAge = if (loaded) (now - loadedAt).coerceAtLeast(0L).toString() else "-"
+        val loaded = loadedAt > 0L || loadProof
+        val stampAge = if (loadedAt > 0L) (now - loadedAt).coerceAtLeast(0L).toString() else "-"
+        val reasonToken = when {
+            loaded -> "none"
+            // No health read at all: keep the legacy no_load_stamp/stale_stamp wording, but only
+            // after `loadProof` was found false. A proof would already have set `loaded = true`.
+            !healthKnown -> if (loadedAt <= 0L) "no_load_stamp" else "stale_stamp"
+            else -> reason(cause, loadedAt, heartbeatAt, now, safeMode)
+        }
         return render(
             loaded = loaded,
             stampAge = stampAge,
             scopeState = scopeState(scope),
             framework = framework,
             sdk = sdk,
-            reason = reason(cause, loadedAt, heartbeatAt, now, safeMode)
+            reason = reasonToken
         )
     }
 
@@ -346,7 +377,10 @@ internal object ModuleLoadReport {
         if (loadedAt > 0L) return "none"
         if (safeMode == true) return "safe_mode"
         return when (cause) {
-            LoadCause.NOT_NEEDED -> "none"
+            // A non-loaded NOT_NEEDED used to print `reason=none`, which read as "nothing wrong"
+            // beside `loaded=no`. Report the honest stamp/heartbeat state instead.
+            LoadCause.NOT_NEEDED ->
+                if (heartbeatAt <= 0L) "no_load_stamp" else "stale_stamp"
             LoadCause.LSPOSED_MISSING -> "framework_unsupported"
             LoadCause.NOT_ENABLED -> "user_disabled"
             LoadCause.NOT_SCOPED -> "scope_missing"

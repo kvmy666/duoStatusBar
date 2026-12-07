@@ -335,9 +335,13 @@ internal fun buildDiagnostics(
                 capture = capture,
                 captureText = captureText,
                 captureFailure = captureFailure,
-                moduleLoadAt = moduleLoadAt,
+                // The caller's value is 0 on the auto-report path; a stored stamp read here still
+                // proves the load. ReportFacts already read this stamp, so a health read failure
+                // must not discard it.
+                moduleLoadAt = if (moduleLoadAt > 0L) moduleLoadAt else loadAt,
                 heartbeatAt = heartbeatAt,
-                now = now
+                now = now,
+                status = evidenceStatus
             )
         )
         // Only a never-loaded module needs an explanation; every other state keeps the old header.

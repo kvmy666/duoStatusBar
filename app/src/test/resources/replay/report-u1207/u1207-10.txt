@@ -1,0 +1,15 @@
+# fixture u1207-10: trimmed u1207 report facts; no device/user/install identifiers
+app=2.2.0
+health=NEVER_LOADED
+load_stamp=0
+heartbeat=none
+status=absent
+diagnosis_before=loaded=no reason=framework_unsupported
+scope=unknown
+framework=unknown
+lsposed=0
+dump=absent
+dump_build=0
+attached=missing
+stage=missing
+last_failure=evidence-thin:not-loaded

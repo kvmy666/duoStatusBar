@@ -604,4 +604,83 @@ class ReportFactsTest {
         assertTrue(out.contains("attach stage: missing:$why"))
         assertTrue(out.contains("duo row: missing:$why"))
     }
+
+    // R38-C: an early `settings state=retry reason=no_answer` is superseded by the real attach; it must
+    // not be presented as the current stage (22 of 36 attached u1207 reports).
+    @Test
+    fun `an attached report hides a superseded settings retry`() {
+        val dump = """
+            Duo Status Bar diagnostic dump
+            module:
+              attach: stage=settings state=retry candidate=- size=- reason=no_answer
+        """.trimIndent()
+        val out = facts(dump = dump)
+
+        assertFalse(out, out.contains("attach: stage=settings"))
+        assertTrue(
+            out,
+            out.contains("attach stage: none:attached stage=2 (early settings retry superseded)")
+        )
+    }
+
+    // A detached report's settings retry is the real stop, so it stays verbatim.
+    @Test
+    fun `a detached report keeps its real settings retry`() {
+        val dump = """
+            Duo Status Bar diagnostic dump
+            module:
+              attach: stage=settings state=retry candidate=- size=- reason=no_answer
+        """.trimIndent()
+        val out = facts(
+            status = "process=com.android.systemui pid=7525 · owner=ios · stage=0 · attached=false",
+            dump = dump
+        )
+
+        assertTrue(
+            out,
+            out.contains("attach: stage=settings state=retry candidate=- size=- reason=no_answer")
+        )
+    }
+
+    // Only the latest attach line per surface is the current one; another surface's stop remains.
+    @Test
+    fun `only the latest attach line per surface is printed`() {
+        val dump = """
+            Duo Status Bar diagnostic dump
+            module:
+              attach: stage=v3_host_home state=stop candidate=- size=- reason=no_battery_node
+              attach: stage=v3_home state=stop candidate=- size=- reason=no_battery_node
+              attach: stage=v3_host_keyguard state=stop candidate=- size=- reason=no_battery_node
+        """.trimIndent()
+        val out = facts(
+            status = "process=com.android.systemui pid=7525 · owner=ios · stage=0 · attached=false",
+            dump = dump
+        )
+
+        assertTrue(out, out.contains("attach: stage=v3_home state=stop"))
+        assertTrue(
+            "another surface's stop must stay: $out",
+            out.contains("attach: stage=v3_host_keyguard state=stop")
+        )
+        assertFalse(
+            "the superseded home host line must be dropped:\n$out",
+            out.contains("attach: stage=v3_host_home")
+        )
+    }
+
+    // Dropping the superseded settings line must not drop a real stop on another surface.
+    @Test
+    fun `an attached report keeps a real stop on another surface`() {
+        val dump = """
+            Duo Status Bar diagnostic dump
+            module:
+              attach: stage=settings state=retry candidate=- size=- reason=no_answer
+              attach: stage=v3_home state=stop candidate=- size=- reason=no_battery_node
+        """.trimIndent()
+        val out = facts(dump = dump)
+
+        assertTrue(out, out.contains("attach: stage=v3_home state=stop"))
+        assertFalse(out, out.contains("attach: stage=settings"))
+        assertFalse(out, out.contains("none:attached"))
+    }
 }

@@ -1,0 +1,15 @@
+# fixture u1207-09: trimmed u1207 report facts; no device/user/install identifiers
+app=2.1.9
+health=OK
+load_stamp=1
+heartbeat=fresh
+status=present
+diagnosis_before=loaded=no reason=none
+scope=unknown
+framework=unknown
+lsposed=0
+dump=present
+dump_build=119
+attached=true
+stage=2
+last_failure=evidence-thin:not-loaded

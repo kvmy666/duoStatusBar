@@ -1,0 +1,71 @@
+# schema: duo-report-replay/1
+# source: u1207 field evidence (trimmed; no device/user/install identifiers)
+# columns: fixture,app,health,load_stamp,heartbeat,status,diagnosis_before,attached,stage,dump,dump_build,attach_lines,last_failure
+# mapping: app=manifest appVersion name; health=raw 'module state:' token;
+#   load_stamp=1 iff 'module load:' is a timestamp or starts 'update installed';
+#   heartbeat=fresh iff 'module load:' carries (heartbeat) without 'module not running now',
+#   or health in {OK,IOS_ACTIVE,IOS_UNSUPPORTED,DISABLED,NOT_REPORTING}; stale if not fresh
+#   and (load_stamp=1 or health=NEEDS_RESTART); else none.
+#   status=present iff the first 'duo attach:' line exists without 'missing:';
+#   diagnosis_before/scope/framework from 'module load diagnosis:' (missing/unknown if absent);
+#   lsposed=1 iff 'lsposed manager installed: true'; dump=present iff completeness says so;
+#   dump_build=code from diagnostics-dump.txt 'version:' header (0 if none);
+#   attached/stage from the first 'duo attach:' line (missing if absent or 'missing:');
+#   attach= each '^attach: ' line in order with a stable 6-token form;
+#   last_failure=raw lastFailure= value (none when absent/none).
+# counts: total=51 loaded_before_no=50 loaded_before_no_reason_none=48
+# counts: attached_true=36 attached_true_with_settings_retry=22
+# counts: evidence_thin app=2.2.0 total=39 stale=10 unknown=11 not-loaded=9 fresh-dump-blank=7 fresh-status-blank=2
+# note: these derived counts differ from the brief's expected 41/11/11/10/9; the fixtures are the source of truth.
+fixture	app	health	load_stamp	heartbeat	status	diagnosis_before	attached	stage	dump	dump_build	attach_lines	last_failure
+u1207-01	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	1	evidence-thin:fresh-dump-blank
+u1207-02	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	8	evidence-thin:stale
+u1207-03	2.2.0	NEVER_LOADED	1	stale	present	loaded=no reason=framework_unsupported	true	2	present	155	1	upload:UnknownHostException:connect
+u1207-04	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	7	evidence-thin:unknown
+u1207-05	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:stale
+u1207-06	2.1.9	OK	1	fresh	present	loaded=no reason=none	true	2	present	119	0	evidence-thin:fresh-dump-blank
+u1207-07	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	0	evidence-thin:not-loaded
+u1207-08	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:not-loaded
+u1207-09	2.1.9	OK	1	fresh	present	loaded=no reason=none	true	2	present	119	0	evidence-thin:not-loaded
+u1207-10	2.2.0	NEVER_LOADED	0	none	absent	loaded=no reason=framework_unsupported	missing	missing	absent	0	0	evidence-thin:not-loaded
+u1207-11	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	0	none
+u1207-12	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:fresh-dump-blank
+u1207-13	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	0	evidence-thin:fresh-dump-blank
+u1207-14	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:unknown
+u1207-15	2.1.9	OK	1	fresh	present	loaded=no reason=none	true	2	present	119	0	evidence-thin:stale
+u1207-16	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:unknown
+u1207-17	2.2.0	OK	1	fresh	present	loaded=no reason=none	false	2	present	155	1	evidence-thin:stale
+u1207-18	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	3	evidence-thin:fresh-dump-blank
+u1207-19	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:stale
+u1207-20	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:stale
+u1207-21	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	0	evidence-thin:unknown
+u1207-22	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	6	evidence-thin:fresh-status-blank
+u1207-23	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	6	evidence-thin:fresh-dump-blank
+u1207-24	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:unknown
+u1207-25	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:not-loaded
+u1207-26	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:unknown
+u1207-27	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	0	evidence-thin:not-loaded
+u1207-28	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	5	evidence-thin:fresh-dump-blank
+u1207-29	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	3	evidence-thin:not-loaded
+u1207-30	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	0	evidence-thin:stale
+u1207-31	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:unknown
+u1207-32	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	3	evidence-thin:unknown
+u1207-33	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:stale
+u1207-34	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:not-loaded
+u1207-35	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	0	upload:ConnectException:connect
+u1207-36	2.1.9	OK	1	fresh	present	loaded=no reason=none	true	2	present	119	0	evidence-thin:stale
+u1207-37	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	6	evidence-thin:fresh-status-blank
+u1207-38	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	none
+u1207-39	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:unknown
+u1207-40	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:stale
+u1207-41	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:unknown
+u1207-42	2.1.9	OK	1	fresh	present	loaded=no reason=none	true	2	present	119	0	evidence-thin:stale
+u1207-43	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	6	evidence-thin:fresh-dump-blank
+u1207-44	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:not-loaded
+u1207-45	2.1.7	OK	1	fresh	present	loaded=missing reason=missing	true	2	present	117	0	evidence-thin:unknown
+u1207-46	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	0	evidence-thin:stale
+u1207-47	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:unknown
+u1207-48	2.2.0	IOS_ACTIVE	1	fresh	present	loaded=no reason=none	false	0	present	155	2	evidence-thin:not-loaded
+u1207-49	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	upload:UnknownHostException:connect
+u1207-50	2.2.0	OK	1	fresh	present	loaded=no reason=none	true	2	present	155	1	evidence-thin:stale
+u1207-51	2.1.9	OK	1	fresh	present	loaded=no reason=none	true	2	present	119	0	evidence-thin:fresh-dump-blank

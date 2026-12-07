@@ -152,11 +152,41 @@ class ModuleLoadReportTest {
         assertTrue(line.endsWith("framework=unknown android=35 reason=stale_stamp"))
         assertEquals(6, line.substringAfter("diagnosis: ").split(' ').size)
     }
+
+    @Test
+    fun `load proof with no stamp prints loaded yes and a dash age`() {
+        val line = ModuleLoadReport.format(
+            loadedAt = 0L,
+            heartbeatAt = 0L,
+            now = 10_000L,
+            sdk = 35,
+            lsposedInstalled = false,
+            scope = null,
+            framework = "unknown",
+            safeMode = false,
+            cause = LoadCause.NOT_NEEDED,
+            loadProof = true
+        )
+        assertTrue(line, line.contains("loaded=yes stampAgeMs=- "))
+        assertTrue(line, line.endsWith("reason=none"))
+    }
+
+    @Test
+    fun `a non loaded not needed cause never prints none`() {
+        assertEquals(
+            "no_load_stamp",
+            ModuleLoadReport.reason(LoadCause.NOT_NEEDED, 0L, 0L, 10_000L, false)
+        )
+        assertEquals(
+            "stale_stamp",
+            ModuleLoadReport.reason(LoadCause.NOT_NEEDED, 0L, 1L, 10_000L, false)
+        )
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
-class ModuleLoadReportContextTest {
+class ModuleLoadReportTestContext {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -188,9 +218,61 @@ class ModuleLoadReportContextTest {
             heartbeatAt = 0L,
             now = 10_000L
         )
-        assertTrue(stale, stale.contains("loaded=no stampAgeMs=- "))
+        // A readable stamp is positive load proof even without a health read (the legacy code printed
+        // `loaded=no reason=stale_stamp` here; the field bug was exactly that false negative).
+        assertTrue(stale, stale.contains("loaded=yes stampAgeMs=5000 "))
         assertTrue(stale, stale.contains("framework=lspatch "))
-        assertTrue(stale, stale.endsWith("reason=stale_stamp"))
+        assertTrue(stale, stale.endsWith("reason=none"))
+    }
+
+    @Test
+    fun `a live status alone proves the module loaded`() {
+        val line = ModuleLoadReport.of(
+            context = context,
+            health = ModuleHealth(ModuleState.NEVER_LOADED, 0L, 0L),
+            capture = null,
+            captureText = "",
+            captureFailure = null,
+            moduleLoadAt = 0L,
+            heartbeatAt = 0L,
+            now = 10_000L,
+            status = "process=com.android.systemui pid=1 · attached=true stage=2"
+        )
+        assertTrue(line, line.contains("loaded=yes stampAgeMs=- "))
+        assertTrue(line, line.endsWith("reason=none"))
+    }
+
+    @Test
+    fun `a fresh heartbeat alone proves the module loaded`() {
+        val line = ModuleLoadReport.of(
+            context = context,
+            health = null,
+            capture = null,
+            captureText = "",
+            captureFailure = null,
+            moduleLoadAt = 0L,
+            heartbeatAt = 9_000L,
+            now = 10_000L
+        )
+        assertTrue(line, line.contains("loaded=yes stampAgeMs=1000 "))
+        assertTrue(line, line.endsWith("reason=none"))
+    }
+
+    @Test
+    fun `no proof keeps the never-loaded reason without a health read`() {
+        val line = ModuleLoadReport.of(
+            context = context,
+            health = ModuleHealth(ModuleState.NEVER_LOADED, 0L, 0L),
+            capture = null,
+            captureText = "",
+            captureFailure = null,
+            moduleLoadAt = 0L,
+            heartbeatAt = 0L,
+            now = 10_000L,
+            status = ""
+        )
+        assertTrue(line, line.contains("loaded=no stampAgeMs=- "))
+        assertTrue(line, line.endsWith("reason=framework_unsupported"))
     }
 
     @Test
