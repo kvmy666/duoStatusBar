@@ -235,7 +235,7 @@ class V3FieldU1207ReplayTest {
         )
     }
 
-    /** `u1207-<user8>-t<n>.txt` / the fixture body carries the user; fall back to the file name. */
+    /** `u1207-<NN>-t<n>.txt` / the fixture body carries the user; fall back to the file name. */
     private fun userFromSource(source: String, name: String): String {
         // The privacy-checked extract drops the report id; the user is the file-name token.
         val match = USER_FROM_NAME.find(name)
@@ -555,10 +555,10 @@ class V3FieldU1207ReplayTest {
         const val CLOCK_INK_PX = 32
 
         val BOUNDS = Regex("""^(-?\d+),(-?\d+)-(-?\d+),(-?\d+)$""")
-        val USER_FROM_NAME = Regex("""^u1207-([0-9a-fA-F]{8})-t\d+\.txt$""")
+        val USER_FROM_NAME = Regex("""^u1207-(\d{2})-t\d+\.txt$""")
 
         /** The four Samsung iOS users whose battery slot is an anonymous Compose (item 3). */
-        val SAMSUNG_USERS = setOf("ecee7342", "3110d64c", "1a571614", "ed5221c1")
+        val SAMSUNG_USERS = setOf("11", "05", "02", "12")
 
         fun simpleName(className: String): String =
             className.substringAfterLast('.').substringBefore('$')
