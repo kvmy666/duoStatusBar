@@ -486,6 +486,54 @@ private fun SectionState.toReportState(): ReportSectionState = when (this) {
 }
 
 /**
+ * Selects the attach line a report should present as the *current* stage, app-side only. The module's
+ * dump keeps every `attach: …` line in order (frozen: the hook package stays byte-identical); this
+ * picks the latest one per surface/stage, so an early `stage=settings state=retry reason=no_answer`
+ * that a later attach superseded does not read as the current state (22 of 36 attached u1207 reports).
+ */
+internal object AttachTrace {
+
+    private val SURFACES = setOf("home", "keyguard", "shade", "qs")
+
+    fun stageOf(line: String): String? =
+        Regex("""\bstage=(\S+)""").find(line)?.groupValues?.get(1)
+
+    fun stateOf(line: String): String? =
+        Regex("""\bstate=(\S+)""").find(line)?.groupValues?.get(1)
+
+    fun reasonOf(line: String): String? =
+        Regex("""\breason=(\S+)""").find(line)?.groupValues?.get(1)
+
+    /** A settings connect attempt the real attach later superseded. */
+    fun isSupersededSettings(line: String): Boolean =
+        stageOf(line) == "settings" &&
+            stateOf(line) == "retry" &&
+            reasonOf(line) in setOf("no_answer", "provider_unreachable")
+
+    /**
+     * The last line per key, in latest-occurrence order. A surface key is the last underscore token
+     * (`home`/`keyguard`/`shade`/`qs`); any other stage is keyed by its stage name. Lines without a
+     * stage are ignored. When [attached] is true, a superseded settings retry is dropped: the attach
+     * it precedes proves it is no longer the current state.
+     */
+    fun select(lines: List<String>, attached: Boolean): List<String> {
+        val selected = LinkedHashMap<String, String>()
+        for (line in lines) {
+            val stage = stageOf(line) ?: continue
+            val surface = stage.substringAfterLast('_')
+            val key = if (surface in SURFACES) "surface:$surface" else "stage:$stage"
+            // remove+put: a later line for the same key replaces the earlier one and moves to the end.
+            selected.remove(key)
+            selected[key] = line
+        }
+        if (attached) {
+            selected.entries.removeAll { isSupersededSettings(it.value) }
+        }
+        return selected.values.toList()
+    }
+}
+
+/**
  * The per-piece evidence block. It only parses facts the module already wrote (status line and the
  * diagnostic dump); it never re-runs the Rive/iOS engines. Any absent fact prints `missing:<why>`.
  */
@@ -625,13 +673,21 @@ internal object ReportFacts {
         val stages = dump.lineSequence().map { it.trim() }
             .filter { it.startsWith("attach: ") }
             .toList()
+        val selected = AttachTrace.select(stages, attached == "true")
         if (stages.isEmpty()) {
             appendLine("attach stage: missing:no stopping stage recorded (module healthy or old build)")
-        } else {
-            stages.take(MAX_ATTACH_LINES).forEach { appendLine(it) }
-            if (stages.size > MAX_ATTACH_LINES) {
-                appendLine("attach stage: truncated:${stages.size - MAX_ATTACH_LINES} more line(s)")
+        } else if (selected.isNotEmpty()) {
+            selected.take(MAX_ATTACH_LINES).forEach { appendLine(it) }
+            if (selected.size > MAX_ATTACH_LINES) {
+                appendLine("attach stage: truncated:${selected.size - MAX_ATTACH_LINES} more line(s)")
             }
+        } else if (attached == "true" && stages.any { AttachTrace.isSupersededSettings(it) }) {
+            appendLine(
+                "attach stage: none:attached stage=${stage ?: "?"} " +
+                    "(early settings retry superseded)"
+            )
+        } else {
+            appendLine("attach stage: missing:no stopping stage recorded (module healthy or old build)")
         }
 
         val duoLines = dump.lineSequence().map { it.trim() }
