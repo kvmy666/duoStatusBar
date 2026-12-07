@@ -63,7 +63,11 @@ class ReportTruthReplayTest {
                 capture = null,
                 captureText = "",
                 captureFailure = null,
-                moduleLoadAt = if (fixture.loadStamp == 1) 1_000L else 0L,
+                // Field path: the auto-report passes moduleLoadAt = 0 and the stored stamp is only
+                // reachable as health.loadedAt (1_000L when load_stamp=1). This is the call shape
+                // that produced the real `loaded=no` bug, so the replay must not mask it by
+                // forwarding the stamp; the fix must read health.loadedAt itself.
+                moduleLoadAt = 0L,
                 heartbeatAt = when (fixture.heartbeat) {
                     "fresh" -> 9_000L
                     "stale" -> 1L // now=10_000L -> older than the 90s stale window

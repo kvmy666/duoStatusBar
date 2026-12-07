@@ -290,7 +290,12 @@ internal object ModuleLoadReport {
             healthKnown = health != null
         )
     } catch (_: Throwable) {
-        val loaded = moduleLoadAt > 0L || status.isNotBlank()
+        // A health read that throws can still carry `health.loadedAt`, and a fresh heartbeat is
+        // proof too. Recompute with no throwing calls so the fallback line does not repeat the
+        // field false negative.
+        val stamp = maxOf(moduleLoadAt, health?.loadedAt ?: 0L)
+        val fresh = heartbeatAt > 0L && (now <= 0L || now - heartbeatAt <= STALE_HEARTBEAT_MS)
+        val loaded = stamp > 0L || fresh || status.isNotBlank()
         render(
             loaded = loaded,
             stampAge = "-",
