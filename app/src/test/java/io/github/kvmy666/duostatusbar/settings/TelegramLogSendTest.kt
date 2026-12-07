@@ -43,7 +43,11 @@ class TelegramLogSendTest {
             context = context,
             file = file,
             caption = "caption",
-            connectionFactory = { connection }
+            connectionFactory = { connection },
+            // Fixed test values: the build's relay secrets exist in the release job and on the
+            // developer machine but not in plain CI, so the test must not read BuildConfig.
+            relay = "https://relay.invalid/",
+            relayKey = "test-relay-key"
         )
 
     @Test
