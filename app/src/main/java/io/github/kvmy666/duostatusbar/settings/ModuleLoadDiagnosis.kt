@@ -5,6 +5,7 @@ import android.os.Build
 import io.github.kvmy666.duostatusbar.RootLogs
 import io.github.kvmy666.duostatusbar.diagnostics.RootCapture
 import io.github.kvmy666.duostatusbar.diagnostics.SectionState
+import io.github.kvmy666.duostatusbar.ui.installedLsposedManager
 
 /**
  * Why LSPosed never injected the module, as far as the app can prove it without guessing.
@@ -253,7 +254,12 @@ internal object ModuleLoadReport {
         val safeMode = runCatching { safeModeOf(capture, captureText) }.getOrDefault(false)
         val loadedAt = if (health == null) 0L else moduleLoadAt
         val loaded = loadedAt > 0L
-        val frameworkToken = framework(diagnosis?.lsposedInstalled, captureText, loaded)
+        val frameworkToken = framework(
+            diagnosis?.lsposedInstalled,
+            captureText,
+            loaded,
+            installedFork = runCatching { installedLsposedManager(context)?.fork }.getOrNull()
+        )
         val scopeToken = scopeState(scope)
         val stampAge = if (loaded) (now - loadedAt).coerceAtLeast(0L).toString() else "-"
         val reasonToken = when {
@@ -302,9 +308,19 @@ internal object ModuleLoadReport {
         )
     }
 
-    /** `lsposed` when the manager is visible, else the capture's loader word, else `other`/`unknown`. */
-    fun framework(lsposedInstalled: Boolean?, captureText: String, loaded: Boolean): String {
-        if (lsposedInstalled == true) return "lsposed"
+    /**
+     * The installed fork table wins for the report token, so a Vector bench says `vector` instead of
+     * `unknown`. Without a table hit, the manager visibility and then the capture's loader word decide,
+     * exactly as before. This is report text only: the load diagnosis decisions stay unchanged.
+     */
+    fun framework(
+        lsposedInstalled: Boolean?,
+        captureText: String,
+        loaded: Boolean,
+        installedFork: String? = null
+    ): String {
+        if (installedFork == "vector") return "vector"
+        if (installedFork == "lsposed" || lsposedInstalled == true) return "lsposed"
         val lower = captureText.lowercase()
         if (lower.contains("lspatch")) return "lspatch"
         if (lower.contains("vector")) return "vector"

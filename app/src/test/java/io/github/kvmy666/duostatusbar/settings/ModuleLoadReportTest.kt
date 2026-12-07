@@ -123,6 +123,19 @@ class ModuleLoadReportTest {
     }
 
     @Test
+    fun `framework prefers the installed fork table over the official probe`() {
+        assertEquals(
+            "vector",
+            ModuleLoadReport.framework(false, "", loaded = false, installedFork = "vector")
+        )
+        assertEquals(
+            "lsposed",
+            ModuleLoadReport.framework(false, "Vector 2.0", loaded = false, installedFork = "lsposed")
+        )
+        assertEquals("unknown", ModuleLoadReport.framework(false, "", loaded = false))
+    }
+
+    @Test
     fun `format is idempotent token shape with the exact prefix`() {
         val line = ModuleLoadReport.format(
             loadedAt = 0L,

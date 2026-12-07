@@ -550,10 +550,10 @@ internal fun appEnvironment(context: Context, dump: String = ""): String = build
             adapterSummary(rom)
         }
     )
-    val lsposed = hasPackage(context, "org.lsposed.manager")
+    val lsposed = installedLsposedManager(context) != null
     appendLine("lsposed manager installed: $lsposed")
     // R37: LSPosed fork identity (official LSPosed vs a maintainer's build), bounded to one safe line.
-    appendLine(lsposedManagerLine(context, lsposed))
+    appendLine(lsposedManagerLine(context))
     val health = runCatching { ModuleHealthCheck.of(context) }.getOrNull()
     append(
         "module state: " + if (health != null) {
@@ -571,37 +571,60 @@ private fun packageVersion(context: Context, pkg: String): String? = try {
     null
 }
 
-private fun hasPackage(context: Context, pkg: String): Boolean =
-    runCatching { context.packageManager.getApplicationInfo(pkg, 0) }.isSuccess
+/**
+ * R37: one known LSPosed manager package and the fork it identifies.
+ *
+ * Evidence: `/home/abdulkarim/duoStatusBar/.pm/evidence/r37-rel/REPORT.md:63` — the R37-REL e2e bench
+ * ran Vector (`org.matrix.vector.manager`) while the report probed only the official package, so it
+ * printed `installed=false` and lost the fork identity. This table is the only place those ids live.
+ */
+internal data class LsposedManagerFork(val packageName: String, val fork: String)
+
+internal val LSPOSED_MANAGER_FORKS = listOf(
+    LsposedManagerFork("org.lsposed.manager", "lsposed"),
+    LsposedManagerFork("org.matrix.vector.manager", "vector")
+)
+
+/** The first installed manager from [LSPOSED_MANAGER_FORKS], or null. Every probe is guarded. */
+internal fun installedLsposedManager(context: Context): LsposedManagerFork? {
+    val pm = context.packageManager
+    return LSPOSED_MANAGER_FORKS.firstOrNull {
+        runCatching { pm.getPackageInfo(it.packageName, 0) }.isSuccess
+    }
+}
 
 /**
  * R37: one bounded identity line for the LSPosed manager, so a report can tell the official manager
- * from a maintainer's fork. Pure and bounded (label ≤ 64, version ≤ 32, no newline/control chars), so
- * a hostile or noisy label can never break the report's line format. Absent is an explicit
- * `installed=false`, not a missing line.
+ * from a maintainer's fork. Pure and bounded (fork ≤ 16, label ≤ 64, version ≤ 32, no newline/control
+ * chars), so a hostile or noisy label can never break the report's line format. Absent is an explicit
+ * `package=none installed=false`, not a missing line.
  */
 internal fun lsposedManagerLine(
     installed: Boolean,
     packageName: String = "org.lsposed.manager",
+    fork: String = "lsposed",
     label: String? = null,
     versionName: String? = null,
     versionCode: Long = 0L
 ): String {
-    if (!installed) return "lsposed manager: package=$packageName installed=false"
-    return "lsposed manager: package=$packageName label=${safeField(label, 64)} " +
-        "version=${safeField(versionName, 32)} (code $versionCode)"
+    if (!installed) return "lsposed manager: package=none installed=false"
+    return "lsposed manager: package=$packageName fork=${safeField(fork, 16)} " +
+        "label=${safeField(label, 64)} version=${safeField(versionName, 32)} (code $versionCode)"
 }
 
-private fun lsposedManagerLine(context: Context, installed: Boolean): String {
-    val pkg = "org.lsposed.manager"
-    if (!installed) return lsposedManagerLine(installed = false, packageName = pkg)
-    val info = runCatching { context.packageManager.getPackageInfo(pkg, 0) }.getOrNull()
+private fun lsposedManagerLine(context: Context): String {
+    val manager = installedLsposedManager(context)
+        ?: return lsposedManagerLine(installed = false)
+    val info = runCatching {
+        context.packageManager.getPackageInfo(manager.packageName, 0)
+    }.getOrNull()
     val label = runCatching {
         info?.applicationInfo?.let { context.packageManager.getApplicationLabel(it).toString() }
     }.getOrNull()
     return lsposedManagerLine(
         installed = true,
-        packageName = pkg,
+        packageName = manager.packageName,
+        fork = manager.fork,
         label = label,
         versionName = info?.versionName,
         versionCode = info?.longVersionCode ?: 0L

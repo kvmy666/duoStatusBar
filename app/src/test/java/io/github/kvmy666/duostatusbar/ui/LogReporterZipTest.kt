@@ -21,6 +21,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
@@ -372,10 +373,57 @@ class LogReporterZipTest {
     }
 
     @Test
-    fun `an absent lsposed manager reads installed false`() {
+    fun `an absent lsposed manager reads package none and installed false`() {
         assertEquals(
-            "lsposed manager: package=org.lsposed.manager installed=false",
+            "lsposed manager: package=none installed=false",
             lsposedManagerLine(installed = false)
+        )
+    }
+
+    @Test
+    fun `the official manager selects the lsposed fork`() {
+        assertEquals(
+            "lsposed manager: package=org.lsposed.manager fork=lsposed label=LSPosed " +
+                "version=1.9.2 (code 7024)",
+            lsposedManagerLine(
+                installed = true,
+                packageName = "org.lsposed.manager",
+                fork = "lsposed",
+                label = "LSPosed",
+                versionName = "1.9.2",
+                versionCode = 7024
+            )
+        )
+    }
+
+    @Test
+    fun `the vector manager selects the vector fork`() {
+        assertEquals(
+            "lsposed manager: package=org.matrix.vector.manager fork=vector label=Vector " +
+                "version=2.0 (code 7024)",
+            lsposedManagerLine(
+                installed = true,
+                packageName = "org.matrix.vector.manager",
+                fork = "vector",
+                label = "Vector",
+                versionName = "2.0",
+                versionCode = 7024
+            )
+        )
+    }
+
+    @Test
+    fun `a vector only package manager is detected`() {
+        val context = RuntimeEnvironment.getApplication()
+        shadowOf(context.packageManager).addPackage("org.matrix.vector.manager")
+
+        assertEquals("vector", installedLsposedManager(context)?.fork)
+        val environment = appEnvironment(context)
+        assertTrue(
+            "the environment must name the vector fork: $environment",
+            environment.contains(
+                "lsposed manager: package=org.matrix.vector.manager fork=vector"
+            )
         )
     }
 
@@ -387,14 +435,18 @@ class LogReporterZipTest {
             versionName = "1." + "2".repeat(80),
             versionCode = 7024
         )
-        assertTrue(line.startsWith("lsposed manager: package=org.lsposed.manager label="))
+        assertTrue(
+            line.startsWith("lsposed manager: package=org.lsposed.manager fork=lsposed label=")
+        )
         assertFalse("the line must carry no newline or control char: $line", line.contains("\n"))
         assertFalse("the line must carry no tab: $line", line.contains("\t"))
+        assertFalse("the line must carry no control char: $line", line.any { it < ' ' })
         val label = line.substringAfter("label=").substringBefore(" version=")
         val version = line.substringAfter("version=").substringBefore(" (code")
         assertTrue("the label must be at most 64 chars: ${label.length}", label.length <= 64)
         assertTrue("the version must be at most 32 chars: ${version.length}", version.length <= 32)
         assertTrue(line.endsWith(" (code 7024)"))
+        assertTrue("the whole line must stay bounded: ${line.length}", line.length <= 200)
     }
 
     @Test
