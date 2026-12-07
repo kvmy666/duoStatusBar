@@ -1,0 +1,176 @@
+package io.github.kvmy666.duostatusbar.hook
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * R38-B: a burst that hits the no-frame deadline is a miss, not death. The policy retries only on the
+ * next real state change, bounded per process, then falls back exactly as before. Also pins the source
+ * architecture: no timer-driven retry, the renderer is stopped after a miss (C8), the budget survives
+ * sink recreation, and recovery is proven by a real published frame.
+ */
+class DuoRiveNoFrameTest {
+
+    private fun facts(
+        elapsedMs: Long = 1_500L,
+        frames: Int = 0,
+        surfaceWidth: Int = 84,
+        surfaceHeight: Int = 95,
+        surfaceValid: Boolean = true
+    ) = NoFrameFacts(elapsedMs, frames, surfaceWidth, surfaceHeight, surfaceValid)
+
+    @Test
+    fun `one miss retries, then a published frame recovers`() {
+        val policy = DuoRiveNoFramePolicy(3)
+
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.RETRY, policy.onMiss(facts()))
+        assertEquals(1, policy.missCount)
+
+        policy.onBurstStart()
+        val line = policy.onFramePublished()
+        assertNotNull("a frame after a miss proves the retry", line)
+        assertTrue("the recovery line records the outcome", line!!.contains("outcome=recovered"))
+        assertNull("recovery is not Canvas", policy.onFallback())
+        assertEquals(1, policy.missCount)
+    }
+
+    @Test
+    fun `the miss budget falls back on the third miss with the exact facts line`() {
+        val policy = DuoRiveNoFramePolicy(3)
+
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.RETRY, policy.onMiss(facts()))
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.RETRY, policy.onMiss(facts()))
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.FALLBACK, policy.onMiss(facts()))
+
+        assertEquals(
+            "DuoRiveOff no_frame ms=1500 frames=0 surface=84x95 valid=true retry=3/3 outcome=canvas",
+            policy.onFallback()
+        )
+    }
+
+    @Test
+    fun `a missed burst is closed and a stale deadline spends no budget`() {
+        val policy = DuoRiveNoFramePolicy(3)
+
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.RETRY, policy.onMiss(facts()))
+
+        repeat(10) {
+            assertEquals("no open burst means a stale deadline", NoFrameDecision.IGNORED, policy.onMiss(facts()))
+        }
+        assertEquals("an idle/stale deadline never spends the budget", 1, policy.missCount)
+    }
+
+    @Test
+    fun `a retry needs a real change, not repeated deadlines`() {
+        val policy = DuoRiveNoFramePolicy(3)
+
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.RETRY, policy.onMiss(facts()))
+
+        repeat(20) {
+            assertEquals(NoFrameDecision.IGNORED, policy.onMiss(facts()))
+        }
+        assertEquals(1, policy.missCount)
+
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.RETRY, policy.onMiss(facts()))
+        assertEquals("only a real change opens the next counted burst", 2, policy.missCount)
+    }
+
+    @Test
+    fun `the budget survives recovery and is cleared only by the test reset`() {
+        val policy = DuoRiveNoFramePolicy(3)
+
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.RETRY, policy.onMiss(facts()))
+        policy.onBurstStart()
+        assertNotNull("recovered", policy.onFramePublished())
+
+        // Recovery does not refund the miss: the next real change can still fall back.
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.RETRY, policy.onMiss(facts()))
+        assertEquals("the per-process count carries across sink recreation", 2, policy.missCount)
+
+        DuoRiveState.resetForTest()
+        assertEquals(0, DuoRiveState.noFrame.missCount)
+        assertEquals(3, DuoRiveState.NO_FRAME_MISS_BUDGET)
+    }
+
+    @Test
+    fun `the facts line is emitted once per process`() {
+        val policy = DuoRiveNoFramePolicy(3)
+
+        policy.onBurstStart()
+        policy.onMiss(facts())
+        assertNotNull("the first report wins", policy.onFramePublished())
+        assertNull("the second report is suppressed", policy.onFramePublished())
+    }
+
+    // --------------------------------------------------------------------------- source checks
+
+    @Test
+    fun `a frame-less burst stops the renderer and retries only on a real change`() {
+        val code = stripComments(source("DuoRiveOffscreen.kt"))
+        val noFrame = block(code, "private val noFrameRunnable", "private fun stopAfterNoFrameMiss")
+
+        assertTrue("a miss must stop the renderer and cancel the timers", noFrame.contains("stopAfterNoFrameMiss()"))
+        assertTrue("the final miss falls back", noFrame.contains("NoFrameDecision.FALLBACK"))
+        assertFalse("no timer-driven retry", noFrame.contains("startNextBurst"))
+        assertFalse("no timer-driven retry", noFrame.contains("postDelayed"))
+
+        val stop = block(code, "private fun stopAfterNoFrameMiss", "private fun surfaceIsValid")
+        assertTrue("C8: the renderer is stopped after a miss", stop.contains("renderer?.stop()"))
+        assertTrue("C8: the burst window is closed after a miss", stop.contains("burst.stop()"))
+    }
+
+    @Test
+    fun `the miss budget lives on the process state and survives sink recreation`() {
+        val code = stripComments(source("DuoRiveOffscreen.kt"))
+
+        assertTrue(
+            "the policy is a process-wide field, not per sink",
+            code.contains("val noFrame = DuoRiveNoFramePolicy")
+        )
+        assertEquals(
+            "only the test reset clears the budget",
+            1,
+            Regex("noFrame\\.resetForTest\\(\\)").findAll(code).count()
+        )
+
+        val onImage = code.substring(code.indexOf("private fun onImageAvailable"))
+        assertTrue(
+            "recovery is proven by a real published frame",
+            onImage.contains("DuoRiveState.noFrame.onFramePublished()")
+        )
+    }
+
+    private fun block(text: String, startMarker: String, endMarker: String): String {
+        val start = text.indexOf(startMarker)
+        assertTrue("$startMarker present", start >= 0)
+        val end = text.indexOf(endMarker, start)
+        assertTrue("$endMarker after $startMarker", end >= 0)
+        return text.substring(start, end)
+    }
+
+    private fun source(name: String): String {
+        val rel = "src/main/java/io/github/kvmy666/duostatusbar/hook/$name"
+        val file = listOf(File(rel), File("app/$rel"), File("../$rel")).firstOrNull { it.isFile }
+            ?: throw AssertionError("$rel not found from ${File(".").absolutePath}")
+        return file.readText()
+    }
+
+    /** A comment that mentions a forbidden class is not a reference; strip both comment forms. */
+    private fun stripComments(text: String): String =
+        text.replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
+            .replace(Regex("//[^\\n]*"), "")
+}
