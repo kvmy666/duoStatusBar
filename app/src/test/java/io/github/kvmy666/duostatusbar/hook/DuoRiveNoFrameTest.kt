@@ -21,8 +21,12 @@ class DuoRiveNoFrameTest {
         frames: Int = 0,
         surfaceWidth: Int = 84,
         surfaceHeight: Int = 95,
-        surfaceValid: Boolean = true
-    ) = NoFrameFacts(elapsedMs, frames, surfaceWidth, surfaceHeight, surfaceValid)
+        surfaceValid: Boolean = true,
+        surfaceDrawable: Boolean = true
+    ) = NoFrameFacts(elapsedMs, frames, surfaceWidth, surfaceHeight, surfaceValid, surfaceDrawable)
+
+    private fun pendingFacts() =
+        facts(surfaceWidth = 1, surfaceHeight = 1, surfaceDrawable = false)
 
     @Test
     fun `one miss retries, then a published frame recovers`() {
@@ -116,6 +120,109 @@ class DuoRiveNoFrameTest {
         assertNull("the second report is suppressed", policy.onFramePublished())
     }
 
+    // --------------------------------------------------------------------------- drawable surface
+
+    @Test
+    fun `the geometry minimum rejects a 1x1 surface and accepts the field sizes`() {
+        assertEquals("smallest side whose 8/120 stroke covers a pixel", 15, DuoRiveSurface.minSidePx)
+        assertEquals("the minimum side's element height", 17, DuoRiveSurface.minHeightPx)
+
+        for ((w, h, valid) in listOf(
+            Triple(1, 1, true),
+            Triple(0, 0, true),
+            Triple(84, 10, true),
+            Triple(10, 95, true),
+            Triple(84, 95, false)
+        )) {
+            assertFalse(
+                "a ${w}x$h valid=$valid surface cannot draw",
+                DuoRiveSurface.canDraw(w, h, valid)
+            )
+        }
+        for ((w, h) in listOf(
+            15 to 17,
+            43 to 48,
+            80 to 90,
+            82 to 92,
+            84 to 95,
+            120 to 136
+        )) {
+            assertTrue(
+                "a ${w}x$h surface can draw",
+                DuoRiveSurface.canDraw(w, h, true)
+            )
+        }
+    }
+
+    @Test
+    fun `a degenerate-surface miss is pending and spends no budget`() {
+        val policy = DuoRiveNoFramePolicy(3)
+
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.PENDING, policy.onMiss(pendingFacts()))
+        assertEquals("pending spends no budget", 0, policy.missCount)
+        assertNull("pending is not Canvas", policy.onFallback())
+        assertEquals(0, policy.missCount)
+    }
+
+    @Test
+    fun `degenerate deadlines never fill the budget and valid misses still fall back on the third`() {
+        val policy = DuoRiveNoFramePolicy(3)
+
+        repeat(2) {
+            policy.onBurstStart()
+            assertEquals(NoFrameDecision.PENDING, policy.onMiss(pendingFacts()))
+        }
+        assertEquals("pending deadlines never fill the budget", 0, policy.missCount)
+
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.RETRY, policy.onMiss(facts()))
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.RETRY, policy.onMiss(facts()))
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.FALLBACK, policy.onMiss(facts()))
+
+        val line = policy.onFallback()
+        assertNotNull(line)
+        assertTrue("only counted valid misses are reported", line!!.contains("retry=3/3"))
+    }
+
+    @Test
+    fun `a degenerate surface that becomes valid draws and stays Rive`() {
+        val policy = DuoRiveNoFramePolicy(3)
+
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.PENDING, policy.onMiss(pendingFacts()))
+
+        policy.onBurstStart()
+        assertNull("no miss yet, so nothing to report", policy.onFramePublished())
+        assertEquals("pending is not a miss", 0, policy.missCount)
+        assertNull("pending never falls back", policy.onFallback())
+
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.RETRY, policy.onMiss(facts()))
+        policy.onBurstStart()
+        val line = policy.onFramePublished()
+        assertNotNull("a valid miss still recovers on a real frame", line)
+        assertTrue(line!!.contains("outcome=recovered"))
+    }
+
+    @Test
+    fun `pending facts are never logged`() {
+        val policy = DuoRiveNoFramePolicy(3)
+
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.PENDING, policy.onMiss(pendingFacts()))
+        policy.onBurstStart()
+        assertEquals(NoFrameDecision.RETRY, policy.onMiss(facts()))
+        policy.onBurstStart()
+
+        val line = policy.onFramePublished()
+        assertNotNull(line)
+        assertTrue("the counted miss carries its real surface", line!!.contains("surface=84x95"))
+        assertFalse("a pending surface is never logged", line.contains("surface=1x1"))
+    }
+
     // --------------------------------------------------------------------------- source checks
 
     @Test
@@ -129,13 +236,38 @@ class DuoRiveNoFrameTest {
         assertTrue("RETRY comes before FALLBACK", retry < fallback)
 
         assertEquals(
-            "IGNORED, RETRY and FALLBACK all stop the renderer",
-            3,
+            "IGNORED, PENDING, RETRY and FALLBACK all stop the renderer",
+            4,
             count(noFrame, "stopAfterNoFrameMiss()")
         )
         assertEquals("the final miss falls back", 1, count(noFrame, "NoFrameDecision.FALLBACK"))
         assertFalse("no timer-driven retry", noFrame.contains("startNextBurst"))
         assertFalse("no timer-driven retry", noFrame.contains("postDelayed"))
+
+        val pending = block(noFrame, "NoFrameDecision.PENDING", "NoFrameDecision.RETRY")
+        assertFalse("pending does not log", pending.contains("L."))
+        assertFalse("pending does not fall back", pending.contains("onFallback"))
+        assertFalse("pending does not fail", pending.contains("fail("))
+        assertFalse("pending does not kill the sink", pending.contains("onDead"))
+
+        assertTrue(
+            "the facts carry the drawable check, not a size literal",
+            noFrame.contains("surfaceDrawable = surfaceCanDraw()")
+        )
+
+        val onState = block(code, "override fun onState(", "private fun startNextBurst")
+        assertTrue("onState does not open a burst on a degenerate surface", onState.contains("!surfaceCanDraw()"))
+        val startNext = block(code, "private fun startNextBurst", "private fun normalizeTints")
+        assertTrue(
+            "the finishOrNextTint path also refuses a degenerate surface",
+            startNext.contains("!surfaceCanDraw()")
+        )
+
+        val surfaceCanDraw = block(code, "private fun surfaceCanDraw", "private fun finishOrNextTint")
+        assertTrue(
+            "the sink derives drawability from the geometry rule",
+            surfaceCanDraw.contains("DuoRiveSurface.canDraw(")
+        )
 
         assertEquals("onDead is emitted exactly once", 1, count(noFrame, "onDead(\"no_frame\")"))
         assertTrue("onDead only fires from the fallback branch", noFrame.indexOf("onDead(\"no_frame\")") > fallback)
@@ -143,7 +275,7 @@ class DuoRiveNoFrameTest {
         assertEquals("the one-arg fail is emitted exactly once", 1, count(noFrame, "fail(\"no_frame\")"))
         assertTrue("the failure only fires after FALLBACK", noFrame.indexOf("fail(\"no_frame\")") > fallback)
         assertTrue(
-            "the IGNORED/RETRY branches never kill or latch",
+            "the IGNORED/PENDING/RETRY branches never kill or latch",
             noFrame.indexOf("fail(\"") > fallback
         )
 
