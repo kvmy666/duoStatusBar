@@ -179,6 +179,12 @@ internal class IosV3Engine(
     private val gatewayFactory: () -> IosV3Gateway = { AndroidIosV3Gateway(context) },
     private val surfaceProver: () -> Boolean = { false },
     private val clockViewProvider: () -> TextView? = { null },
+    /**
+     * R38 item 2: the clock inside the battery's own row. It is the no-ink size fallback, so it is
+     * read from the row itself before falling back to the surface clock (which may be a different
+     * surface's view).
+     */
+    private val rowClockViewProvider: (ViewGroup) -> TextView? = { null },
     private val barRootProvider: () -> View? = { null },
     private val stockHeightProvider: () -> Int? = { null },
     private var percentInside: Boolean = false,
@@ -208,6 +214,9 @@ internal class IosV3Engine(
     private val attachOnce = LogOnce()
     private val proofOnce = LogOnce()
     private val holdLatchOnce = LogOnce()
+
+    /** R38 item 4: one bounded probe line per host key while the row is hidden. */
+    private val hostProbeOnce = LogOnce()
 
     /**
      * Test seam: a direct executor makes the source dispatch synchronously. Production leaves this
@@ -261,6 +270,13 @@ internal class IosV3Engine(
 
     private var hostPlacement: HostPlacementState? = null
     private val hostProofKeys = HashSet<String>()
+
+    /**
+     * R38 item 4: a host proof that could not run because its row is hidden (or 0x0) stays pending.
+     * [hostPendingProbes] bounds how often the host key re-arms the probe for a re-layout.
+     */
+    private var hostPending: String? = null
+    private var hostPendingProbes = 0
 
     /**
      * R31g: the stock battery's end edge captured before the host gate owns its layout. The host proof
@@ -401,6 +417,8 @@ internal class IosV3Engine(
         lastMetrics = null
         lastFollow = null
         lastProof = null
+        hostPending = null
+        hostPendingProbes = 0
         selectedSize = IosV3Size(IosV3SizeSource.NONE, 0f, "none")
         holdFailedRoot = null
         holdFailedReason = null
@@ -550,7 +568,7 @@ internal class IosV3Engine(
         hideRoutes = hideRoutesSnapshot,
         hideFailures = hideFailuresSnapshot,
         tintSource = tintSourceSnapshot,
-        proof = lastProof?.verdict ?: "unavailable"
+        proof = hostPending?.let { "pending:$it" } ?: (lastProof?.verdict ?: "unavailable")
     )
 
     /**
@@ -716,6 +734,9 @@ internal class IosV3Engine(
         config: IosV3LayoutConfig = IosV3LayoutConfig()
     ): AttachResult {
         if (!active) return AttachResult.Refused("not_active")
+        // R38 item 4: a fresh attach starts with no pending host proof.
+        hostPending = null
+        hostPendingProbes = 0
         // R31 review R4: never re-hold a root whose subtree proof already failed. A different root
         // clears the instance latch; the stock row is not touched on the refused pass.
         val failedRoot = holdFailedRoot
@@ -793,7 +814,8 @@ internal class IosV3Engine(
         } catch (_: Throwable) {
             return refuseAttach(surface, "state_unavailable")
         }
-        val size = resolvedSize()
+        // R38 item 2: attachedNode is not set yet, so pass this row for its clock fallback.
+        val size = resolvedSize(node.row)
         selectedSize = size
         if (size.source == IosV3SizeSource.NONE) return refuseAttach(surface, "size_none")
 
@@ -1303,6 +1325,8 @@ internal class IosV3Engine(
         lastConfig = null
         lastSizeKey = null
         lastProof = null
+        hostPending = null
+        hostPendingProbes = 0
         hideRoutesSnapshot = emptyMap()
         hideReasonsSnapshot = emptyMap()
         hideFailuresSnapshot = emptyList()
@@ -1397,7 +1421,9 @@ internal class IosV3Engine(
         postProof = proofPost ?: { view, runnable ->
             view.post(runnable)
             Unit
-        }
+        },
+        // R38 item 4: diagnostic only — a width failure names whether the row was actually shown.
+        rowShown = { rowShown(attachedNode) }
     ).also { hider = it }
 
     /**
@@ -1643,8 +1669,27 @@ internal class IosV3Engine(
         }
         if (abs(hostEnd - stockEnd) > HOST_END_TOLERANCE_PX) return false
         val node = attachedNode?.view
-        if (node != null && (hider?.heldVisibleDescendants(node) ?: 0) != 0) return false
+        // R38 item 4: only a visible descendant that can actually draw defeats the gate. A child the
+        // draw gate suppresses cannot paint over the block.
+        if (node != null && (hider?.heldDrawableDescendants(node) ?: 0) != 0) return false
         return true
+    }
+
+    /**
+     * R38 item 4: true when the attached row is really shown — non-null, measured, and VISIBLE with a
+     * positive alpha from the row up to the attached root. A hidden/0x0 row is pending, never failed.
+     */
+    private fun rowShown(node: IosV3BatteryNode?): Boolean {
+        val row = node?.row ?: return false
+        if (row.width <= 0 || row.height <= 0) return false
+        val root = attachedRoot ?: return false
+        var current: View? = row
+        while (current != null) {
+            if (current.visibility != View.VISIBLE || current.alpha <= 0f) return false
+            if (current === root) return true
+            current = current.parent as? View
+        }
+        return false
     }
 
     private fun scheduleHostProof(
@@ -1753,16 +1798,43 @@ internal class IosV3Engine(
         val calls = IosV3HostGate.drawCalls(host)
         val drawn = if (IosV3HostGate.isHost(host) && calls > 0) "block" else "stock"
         val node = attachedNode?.view
-        val hidden = node == null || (hider?.heldVisibleDescendants(node) ?: 0) == 0
+        val rawVisible = if (node == null) 0 else hider?.heldVisibleDescendants(node) ?: 0
+        val drawable = if (node == null) 0 else hider?.heldDrawableDescendants(node) ?: 0
+        val gated = rawVisible - drawable
+        val hidden = rawVisible == 0
+        val shown = rowShown(attachedNode)
         val proven = hostProofNow(host)
+        val gatedField = if (gated > 0) " gated=$gated" else ""
         val line = "v3 host: surface=${surface.name.lowercase()} " +
             "class=${IosV3NodeNames.typeName(host)} " +
             "measured=${measuredWidth}x${measuredHeight} " +
             "blockSize=${blockWidth}x${blockHeight} " +
             "rowWidth=${attachedNode?.row?.width ?: -1} " +
-            "drawn=$drawn children=${if (hidden) "hidden" else "visible"} calls=$calls"
+            "drawn=$drawn children=${if (hidden) "hidden" else "visible"}$gatedField calls=$calls"
         L.i(line)
-        if (!proven && IosV3HostGate.installedForTest()) {
+        if (proven) {
+            hostPending = null
+            return
+        }
+        if (!shown) {
+            // R38 item 4: a hidden/0x0 row is pending, never a failed host. Do not detach; let a later
+            // layout or state pass prove the same host once the row is actually shown.
+            hostPending = "host_hidden"
+            if (hostPendingProbes < 3) {
+                hostPendingProbes++
+                hostProofKeys.remove(key)
+            }
+            hostProbeOnce.once(key) {
+                L.i(
+                    "v3 host probe: surface=${surface.name.lowercase()} state=pending " +
+                        "reason=row_hidden row=${IosV3Identity.of(attachedNode?.row)} " +
+                        "visible=$rawVisible gated=$gated"
+                )
+            }
+            return
+        }
+        hostPending = null
+        if (IosV3HostGate.installedForTest()) {
             // A registered host that did not measure/lay out as the block cannot draw it without
             // hiding the stock children. Fail silent: restore the whole stock bar.
             runCatching { onHostUnproven(host) }
@@ -1832,10 +1904,11 @@ internal class IosV3Engine(
      *
      * A non-HOME surface reuses the owner's size (home first, else the first measured surface). A
      * surface with no owner resolves its own stock ink. Every own STOCK_INK resolution is published to
-     * the sink so the next surface can reuse it. NONE means no stock ink was measurable anywhere; the
-     * caller refuses to attach and the stock icons stay whole.
+     * the sink so the next surface can reuse it. R38 item 2: with no stock ink the row's own clock cap
+     * (else the surface clock) produces the size; NONE means neither was measurable anywhere, so the
+     * caller refuses to attach and the stock icons stay whole. Only STOCK_INK is an owner.
      */
-    private fun resolvedSize(): IosV3Size {
+    private fun resolvedSize(row: ViewGroup? = attachedNode?.row): IosV3Size {
         if (surface != IosV3Surface.HOME) {
             val owner = runCatching { sizeOwnerProvider() }.getOrNull()
             if (owner != null && owner.source != IosV3SizeSource.NONE) {
@@ -1847,7 +1920,9 @@ internal class IosV3Engine(
                 return reused
             }
         }
-        val own = resolver().resolve(appContext, barRootProvider(), clockViewProvider())
+        val clock = row?.let { runCatching { rowClockViewProvider(it) }.getOrNull() }
+            ?: clockViewProvider()
+        val own = resolver().resolve(appContext, barRootProvider(), clock)
         val size = if (own.source == IosV3SizeSource.STOCK_INK) {
             own.copy(
                 ownerSurface = if (surface == IosV3Surface.HOME) "home" else "first",

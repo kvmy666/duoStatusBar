@@ -9,10 +9,12 @@ import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,6 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * R31 fix 5: one size owner, no 70 px fallback.
@@ -169,6 +172,22 @@ class IosSizeSourceTest {
         val resolver = IosV3SizeResolver("com.android.systemui", { null }, { 63 })
         val size = resolver.resolve(context, null, null)
         assertEquals(IosV3SizeSource.NONE, size.source)
+    }
+
+    // R38 item 2 wiring: the resolver reads the row clock's cap through [IosV3ClockCap] and the chain
+    // turns it into `round(1.08 x cap)` ink; boxPx is carried from the stock box for the log only.
+    @Test
+    fun `resolver uses the row clock cap when no stock ink is measurable`() {
+        val clock = TextView(context).apply { textSize = 27f }
+        val cap = IosV3ClockCap.of(clock)
+        assertNotNull("the clock cap is measurable", cap)
+        val expected = (cap!! * 1.08f).roundToInt().coerceAtLeast(1)
+        val size = IosV3SizeResolver("com.android.systemui", { null }, { 53 })
+            .resolve(context, null, clock)
+        assertEquals(IosV3SizeSource.CLOCK, size.source)
+        assertEquals(expected, size.inkPx)
+        assertEquals(expected.toFloat(), size.px, 0f)
+        assertEquals(53, size.boxPx)
     }
 
     @Test

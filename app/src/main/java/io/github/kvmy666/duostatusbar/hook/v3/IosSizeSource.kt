@@ -1,22 +1,29 @@
 package io.github.kvmy666.duostatusbar.hook.v3
 
 import android.content.Context
+import android.graphics.Rect
 import android.view.View
 import android.widget.TextView
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.hook.LogOnce
+import kotlin.math.roundToInt
 
 /**
- * The v3 ink size source (brainstorm Q5, design §8, contract R29-L1 task A, R30 fix 3, R31 fix 5).
+ * The v3 ink size source (brainstorm Q5, design §8, contract R29-L1 task A, R30 fix 3, R31 fix 5,
+ * R38 item 2).
  *
  * R31 fix 5 makes the decided rule literal: **only** the measured stock Wi-Fi/mobile ink may produce
- * a block size. [IosV3SizeSource.STATUS_BAR_ICON_SIZE], [IosV3SizeSource.BAR_HEIGHT_RATIO] and
- * [IosV3SizeSource.CLOCK] stay in the enum for wire compatibility but are never chosen. The old
- * 70 px `status_bar_icon_size` fallback is the forbidden value; when no ink is measurable the source
- * is [IosV3SizeSource.NONE] and the caller refuses to attach so the stock icons stay whole.
+ * a block size. R38 item 2 supersedes it for the no-ink case: the row's own clock cap steps in there
+ * (R11 `icon ink = 1.08 x clock cap`), because the stock Wi-Fi/mobile leaf is not measured while the
+ * row has a clock (six field users: `owner=- source=NONE`). [IosV3SizeSource.STATUS_BAR_ICON_SIZE]
+ * and [IosV3SizeSource.BAR_HEIGHT_RATIO] stay in the enum for wire compatibility but are never
+ * chosen. The old 70 px `status_bar_icon_size` fallback is the forbidden value; with neither ink nor
+ * a clock cap the source is [IosV3SizeSource.NONE] and the caller refuses to attach so the stock
+ * icons stay whole. Stock ink always wins over the clock cap.
  *
- * The chain is pure and does no rounding: the caller rounds to pixels. Non-finite and non-positive
- * inputs are rejected so a broken read never becomes a zero-pixel element.
+ * The chain is pure and does no rounding except the documented `1.08 x cap` ink: the caller rounds
+ * the returned size to pixels. Non-finite and non-positive inputs are rejected so a broken read never
+ * becomes a zero-pixel element.
  */
 internal enum class IosV3SizeSource { STOCK_INK, STATUS_BAR_ICON_SIZE, BAR_HEIGHT_RATIO, CLOCK, NONE }
 
@@ -42,8 +49,15 @@ internal object IosV3SizeChain {
     private const val MAX_DETAIL = 64
 
     /**
+     * Production target ink as a multiple of the row clock cap (R11: iPhone 41/38 = 1.079).
+     */
+    private const val CLOCK_INK_RATIO = 1.08f
+
+    /**
      * [stockInkPx] is the drawn stock icon ink; [boxPx] is the stock icon box for the log only (0 when
-     * unknown). R31 fix 5: every other input is ignored; a missing/zero ink is [IosV3SizeSource.NONE].
+     * unknown). [clockCapPx] is the row clock's `"0"`/`"H"` text height. R31 fix 5 / R38 item 2: the
+     * measured stock ink wins; with no ink a finite, positive clock cap produces `1.08 x cap` ink;
+     * otherwise the source is [IosV3SizeSource.NONE].
      */
     @Suppress("UNUSED_PARAMETER")
     fun resolve(
@@ -59,6 +73,16 @@ internal object IosV3SizeChain {
                 IosV3SizeSource.STOCK_INK,
                 ink.toFloat(),
                 "stock-ink ${ink}px box ${box}px".take(MAX_DETAIL),
+                ink,
+                box
+            )
+        }
+        clockCapPx?.takeIf { it.isFinite() && it > 0f }?.let { cap ->
+            val ink = (cap * CLOCK_INK_RATIO).roundToInt().coerceAtLeast(1)
+            return IosV3Size(
+                IosV3SizeSource.CLOCK,
+                ink.toFloat(),
+                "clock-cap ${cap.roundToInt()}px".take(MAX_DETAIL),
                 ink,
                 box
             )
@@ -89,6 +113,22 @@ internal object IosV3SizeChain {
 }
 
 /**
+ * R38 item 2 / R11: the row clock's cap, measured exactly as v2 did it
+ * (`TextView.paint.getTextBounds("0")`, fallback `"H"`). The text size is already set by the row, so
+ * the bounds height is the cap in pixels. Null when the clock is missing or the read throws/zeros.
+ */
+internal object IosV3ClockCap {
+    fun of(view: TextView): Float? = runCatching {
+        val rect = Rect()
+        view.paint.getTextBounds("0", 0, 1, rect)
+        val zero = rect.height().toFloat()
+        if (zero > 0f) return@runCatching zero
+        view.paint.getTextBounds("H", 0, 1, rect)
+        rect.height().toFloat().takeIf { it > 0f }
+    }.getOrNull()
+}
+
+/**
  * Reads the chain inputs from the live Android objects. The engine calls [resolve] only while iOS v3
  * is active, so a healthy OxygenOS v3 path never pays for it and never logs (Q5).
  *
@@ -106,14 +146,15 @@ internal class IosV3SizeResolver(
     private val once = LogOnce()
 
     /**
-     * R31 fix 5: production resolution reads only the measured stock ink. The bar root/clock are kept
-     * in the signature for callers, but they can never produce a size (the 70 px fallback is gone).
+     * R31 fix 5 / R38 item 2: production resolution reads the measured stock ink, else the row
+     * clock's cap. The bar root stays in the signature for callers; the 70 px dimen fallback is gone.
      */
     @Suppress("UNUSED_PARAMETER")
     fun resolve(context: Context, barRoot: View?, clockView: TextView?): IosV3Size {
         val stockInk = runCatching { stockInkPx() }.getOrNull()
         val stockBox = runCatching { stockBoxPx() }.getOrNull()
-        return IosV3SizeChain.resolve(stockInk, stockBox, null, null, null)
+        val cap = runCatching { clockView?.let(IosV3ClockCap::of) }.getOrNull()
+        return IosV3SizeChain.resolve(stockInk, stockBox, null, null, cap)
     }
 
     /**
