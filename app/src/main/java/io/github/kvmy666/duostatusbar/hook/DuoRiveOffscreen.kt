@@ -21,6 +21,7 @@ import io.github.kvmy666.duostatusbar.RiveInit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.ceil
 
 /**
  * The renderer-agnostic handle the Duo runtime holds for the Animated mode.
@@ -45,14 +46,20 @@ internal interface DuoRiveSink {
 }
 
 /**
- * The process-wide "the offscreen renderer failed once - stop trying" latch.
+ * The process-wide "the offscreen renderer failed once - stop trying" latch and the per-process
+ * frame-less burst budget.
  *
  * A failure falls back to the Canvas painter for the rest of the process instead of rebuilding the
- * native runtime on every settings change. Reset only by tests.
+ * native runtime on every settings change. The miss budget ([noFrame]) must survive sink recreation and
+ * release: only the test reset clears it. Reset only by tests.
  */
 internal object DuoRiveState {
 
+    const val NO_FRAME_MISS_BUDGET = 3
+
     val failedThisProcess = AtomicBoolean(false)
+
+    val noFrame = DuoRiveNoFramePolicy(NO_FRAME_MISS_BUDGET)
 
     @Volatile
     var reason: String = ""
@@ -83,6 +90,7 @@ internal object DuoRiveState {
     fun resetForTest() {
         failedThisProcess.set(false)
         reason = ""
+        noFrame.resetForTest()
         synchronized(this) { sharedGuard = null }
     }
 }
@@ -130,17 +138,116 @@ internal class DuoRiveBurst(private val quietMs: Long) {
     }
 }
 
+internal enum class NoFrameDecision { IGNORED, PENDING, RETRY, FALLBACK }
+
+internal data class NoFrameFacts(
+    val elapsedMs: Long,
+    val frames: Int,
+    val surfaceWidth: Int,
+    val surfaceHeight: Int,
+    val surfaceValid: Boolean,
+    val surfaceDrawable: Boolean
+)
+
+/**
+ * Drawability derived from the ring geometry, never a vendor literal: the smallest side whose
+ * [RingGeometry.RING_STROKE] still covers one pixel is `ceil(ARTBOARD_SIZE / RING_STROKE)`, and its
+ * element is [RingGeometry.elementHeightPx] tall.
+ */
+internal object DuoRiveSurface {
+
+    val minSidePx: Int = ceil(RingGeometry.ARTBOARD_SIZE / RingGeometry.RING_STROKE).toInt()
+    val minHeightPx: Int = RingGeometry.elementHeightPx(minSidePx)
+
+    fun canDraw(width: Int, height: Int, surfaceValid: Boolean): Boolean =
+        surfaceValid && width >= minSidePx && height >= minHeightPx
+}
+
+/**
+ * A frame-less burst is a miss, not death: keep the sink, stop the renderer, and retry only on the next
+ * real state change ([onBurstStart] is called from [DuoRiveOffscreen.startNextBurst]). The budget is
+ * per process, so recreating the sink never refunds it; the final miss falls back to Canvas. A
+ * hidden/missing/zero-size surface is [NoFrameDecision.PENDING], never failure: it spends no budget,
+ * sets no facts and logs nothing, because there is nothing to draw on.
+ */
+internal class DuoRiveNoFramePolicy(private val budget: Int) {
+
+    init {
+        require(budget >= 1)
+    }
+
+    private val misses = AtomicInteger(0)
+    private val reported = AtomicBoolean(false)
+
+    @Volatile
+    private var burstOpen = false
+
+    @Volatile
+    private var lastFacts: NoFrameFacts? = null
+
+    val missCount: Int get() = misses.get()
+    val maxMisses: Int get() = budget
+
+    /** A real change opened a new burst; only then may a miss be counted (no timer retry). */
+    fun onBurstStart() {
+        burstOpen = true
+    }
+
+    /**
+     * A burst hit NO_FRAME_MS with zero frames. IGNORED when no burst is open (a stale/late deadline,
+     * e.g. hidden host with no real change) and spends no budget. PENDING when the surface could not
+     * draw at all (hidden/missing/zero-size): no budget, no facts, no log. Closes the burst in all
+     * counted cases.
+     */
+    fun onMiss(facts: NoFrameFacts): NoFrameDecision {
+        if (!burstOpen) return NoFrameDecision.IGNORED
+        burstOpen = false
+        if (!facts.surfaceDrawable) return NoFrameDecision.PENDING
+        lastFacts = facts
+        return if (misses.incrementAndGet() < budget) NoFrameDecision.RETRY else NoFrameDecision.FALLBACK
+    }
+
+    /** A frame was actually published after at least one miss: the retry is proven. */
+    fun onFramePublished(): String? {
+        if (misses.get() == 0) return null
+        return report("recovered")
+    }
+
+    fun onFallback(): String? = report("canvas")
+
+    private fun report(outcome: String): String? {
+        if (!reported.compareAndSet(false, true)) return null
+        val f = lastFacts
+        if (f == null) {
+            reported.set(false)
+            return null
+        }
+        return "DuoRiveOff no_frame ms=${f.elapsedMs} frames=${f.frames} " +
+            "surface=${f.surfaceWidth}x${f.surfaceHeight} valid=${f.surfaceValid} " +
+            "retry=${misses.get()}/$budget outcome=$outcome"
+    }
+
+    fun resetForTest() {
+        misses.set(0)
+        reported.set(false)
+        burstOpen = false
+        lastFacts = null
+    }
+}
+
 /**
  * Renders the unchanged `duo.riv`/`duo_old.riv` into an offscreen [ImageReader] surface and hands
  * software bitmaps to the runtime through [DuoRiveSink]. The size is the runtime's DuoSeat px size,
  * never a hard-coded one; there is no `TextureView` anywhere.
  *
  * The renderer is only started for a real state change. While frames are flowing the burst is paused
- * [QUIET_MS] after the last *change*; frames never extend that window. [NO_FRAME_MS] is the hard
- * deadline that fails a frame-less burst, independent of how long the started animation is; it also
- * settles a burst whose first frame arrived after the animation-aware settle already passed, so a
- * looping idle state machine cannot render forever (C8). The `ImageReader` is a single instance for the
- * whole sink; the hosts draw the resulting bitmap.
+ * [QUIET_MS] after the last *change*; frames never extend that window. [NO_FRAME_MS] is the hard miss
+ * deadline for a frame-less burst, independent of how long the started animation is. On a drawable
+ * surface a miss keeps the sink, stops the renderer (C8), and retries only on the next real state
+ * change, up to a per-process budget before Canvas. A non-drawable surface (hidden/missing/zero-size) is
+ * pending instead: no budget, no log, no fallback. It also settles a burst whose first frame arrived after
+ * the animation-aware settle already passed, so a looping idle state machine cannot render forever (C8).
+ * The `ImageReader` is a single instance for the whole sink; the hosts draw the resulting bitmap.
  *
  * Tint: the visual's `tint` is the battery-state colour (green/yellow/red) and is never overwritten.
  * The per-row bar colour is `fgColor`, and every view-model write happens on the main thread only. A
@@ -162,7 +269,10 @@ internal class DuoRiveBurst(private val quietMs: Long) {
  * - `DuoRiveOff frame ms=<per-render cost> n=<frames> settle=<false|true>`
  * - `DuoRiveOff idle frames=<frames>` (the 10 s window, plus one `frames=0` confirmation after a
  *   burst has fully settled)
- * - `DuoRiveOff fail reason=<token>` (once per process via [L]; a failure diagnostic, not a probe)
+ * - `DuoRiveOff no_frame ms=<elapsed> frames=<n> surface=<w>x<h> valid=<bool>
+ *   retry=<n>/<budget> outcome=<recovered|canvas>` (once per process via [L])
+ * - `DuoRiveOff fail reason=<token>` (once per process via [L]; a failure diagnostic, not a probe,
+ *   written only when the final fallback did not already emit the `no_frame` facts line)
  *
  * `frame ms=` is the native advance+draw cost of that frame, measured by the renderer itself, not the
  * copy and not the gap between frames.
@@ -215,6 +325,8 @@ internal class DuoRiveOffscreen(
     private val deadline = DuoRiveDeadline(QUIET_MS)
     /** When the current burst's settle is due ([startNextBurst]); the C8 backstop in [noFrameRunnable]. */
     private var settleAtMs = 0L
+    /** When the current burst opened ([startNextBurst]); the no-frame facts line reports the elapsed. */
+    private var burstStartedMs = 0L
     private val framesInWindow = AtomicInteger(0)
     private val publishLock = Any()
 
@@ -409,6 +521,12 @@ internal class DuoRiveOffscreen(
             if (!hasFrame(tint)) pendingTints.add(tint)
         }
         if (pendingTints.isEmpty()) return
+        // A non-drawable surface cannot produce a frame; never open a burst on it. Pending spends no
+        // miss budget and waits for a real change (C8: stop the renderer now).
+        if (!surfaceCanDraw()) {
+            stopAfterNoFrameMiss()
+            return
+        }
         // A real change restarts the window and binds the first pending tint. All view-model writes
         // below happen on this (main) thread; the reader thread never touches the view model.
         burst.stop()
@@ -421,6 +539,12 @@ internal class DuoRiveOffscreen(
      */
     private fun startNextBurst() {
         if (released) return
+        // The finishOrNextTint path also comes here; a non-drawable surface must not restart the
+        // renderer (C8) or bind a tint it can never draw.
+        if (!surfaceCanDraw()) {
+            stopAfterNoFrameMiss()
+            return
+        }
         val v = lastVisual ?: return
         var tint = pendingTints.removeFirstOrNull() ?: return
         while (tint !in activeTints || hasFrame(tint)) {
@@ -461,6 +585,9 @@ internal class DuoRiveOffscreen(
         }
         val now = SystemClock.uptimeMillis()
         burst.onChange(now)
+        // A real change opened this burst; only now may a frame-less deadline count as a miss.
+        burstStartedMs = now
+        DuoRiveState.noFrame.onBurstStart()
         // The window is bounded by the last *real change*, never by frames: an idle state machine loops
         // and would otherwise keep re-arming settle forever (C8).
         renderNanos.set(0L)
@@ -599,16 +726,48 @@ internal class DuoRiveOffscreen(
 
     /**
      * Hard deadline, [NO_FRAME_MS] after the last real change, independent of [settleMs]: a frame-less
-     * burst fails here even while a longer timeline is still ahead. The animation-aware [settleRunnable]
+     * burst misses here even while a longer timeline is still ahead. The animation-aware [settleRunnable]
      * owns the normal stop; if its instant already passed with 0 frames (a late first frame) this
      * settles the burst here at the hard deadline instead, so idle frames stay 0 (C8).
      */
     private val noFrameRunnable: Runnable = Runnable {
         if (released || !burst.active) return@Runnable
         if (burst.frames == 0) {
-            fail("no_frame")
-            onDead("no_frame")
-            return@Runnable
+            val now = SystemClock.uptimeMillis()
+            val facts = NoFrameFacts(
+                elapsedMs = now - burstStartedMs,
+                frames = burst.frames,
+                surfaceWidth = width,
+                surfaceHeight = height,
+                surfaceValid = surfaceIsValid(),
+                surfaceDrawable = surfaceCanDraw()
+            )
+            when (DuoRiveState.noFrame.onMiss(facts)) {
+                NoFrameDecision.IGNORED -> {
+                    stopAfterNoFrameMiss()
+                    return@Runnable
+                }
+                NoFrameDecision.PENDING -> {
+                    stopAfterNoFrameMiss()
+                    return@Runnable
+                }
+                NoFrameDecision.RETRY -> {
+                    stopAfterNoFrameMiss()
+                    return@Runnable
+                }
+                NoFrameDecision.FALLBACK -> {
+                    stopAfterNoFrameMiss()
+                    val line = DuoRiveState.noFrame.onFallback()
+                    if (line != null) {
+                        L.w(line)
+                        fail("no_frame", logLine = false)
+                    } else {
+                        fail("no_frame")
+                    }
+                    onDead("no_frame")
+                    return@Runnable
+                }
+            }
         }
         // Frames are flowing: keep rendering while the animation-aware settle is still ahead.
         if (SystemClock.uptimeMillis() < settleAtMs) return@Runnable
@@ -618,6 +777,34 @@ internal class DuoRiveOffscreen(
         }
         burst.stop()
         finishOrNextTint()
+    }
+
+    /**
+     * C8 after a miss or while the surface is pending: no renderer and no timers may keep drawing
+     * while waiting for a real change.
+     */
+    private fun stopAfterNoFrameMiss() {
+        mainHandler.removeCallbacks(settleRunnable)
+        mainHandler.removeCallbacks(noFrameRunnable)
+        try {
+            renderer?.stop()
+        } catch (_: Throwable) {
+        }
+        burst.stop()
+        settleAtMs = 0L
+        framesInWindow.set(0)
+    }
+
+    private fun surfaceIsValid(): Boolean = try {
+        reader?.surface?.isValid == true
+    } catch (_: Throwable) {
+        false
+    }
+
+    private fun surfaceCanDraw(): Boolean = try {
+        DuoRiveSurface.canDraw(width, height, reader?.surface?.isValid == true)
+    } catch (_: Throwable) {
+        false
     }
 
     /**
@@ -744,6 +931,7 @@ internal class DuoRiveOffscreen(
                     DuoRiveProbe.frame(lastFrameDurationMs, frameNumber, settle = false)
                 )
             }
+            DuoRiveState.noFrame.onFramePublished()?.let { L.w(it) }
             onFrame(publishTint, copy)
             // Frames never schedule timers: the burst is bounded by the last real change, so a looping
             // idle state machine cannot keep the renderer alive (C8).
@@ -765,12 +953,12 @@ internal class DuoRiveOffscreen(
     // ------------------------------------------------------------------------------- failure
 
     /** Drops the frames and writes the one process-wide failure line; never throws. */
-    private fun fail(reason: String) {
+    private fun fail(reason: String, logLine: Boolean = true) {
         synchronized(publishLock) {
             frames = emptyMap()
             renderedTints.clear()
         }
-        if (failLogged.compareAndSet(false, true)) {
+        if (logLine && failLogged.compareAndSet(false, true)) {
             L.w("DuoRiveOff fail reason=${DuoRiveProbe.token(reason)}")
         }
     }
