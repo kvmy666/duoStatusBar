@@ -1154,6 +1154,14 @@ internal class IosV3Runtime(
                 runCatching { rootFor(surface) }.getOrNull()?.findViewById<TextView>(id)
             }
         },
+        // R38 item 2: the battery's own row clock wins for the no-ink size; the surface clock above
+        // stays the fallback. This also finds GONE/0x0 TextViews (Samsung QSClock/
+        // QSClockIndicatorView, Xiaomi MiuiClock and AOSP Clock are TextView subclasses).
+        rowClockViewProvider = { row ->
+            clockId.takeIf { it != 0 }?.let { id ->
+                runCatching { row.findViewById<TextView>(id) }.getOrNull()
+            }
+        },
         barRootProvider = { runCatching { rootFor(surface) }.getOrNull() },
         stockHeightProvider = stockHeightProvider,
         percentInside = current.iosPercentInside,

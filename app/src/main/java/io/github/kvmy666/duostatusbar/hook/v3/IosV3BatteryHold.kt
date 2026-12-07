@@ -138,6 +138,25 @@ internal class IosV3BatteryHold {
         count
     }
 
+    /**
+     * R38 item 4: counts the held descendants that are visible **and can actually draw**. A child the
+     * draw gate suppresses (a vendor restore the gate answers) cannot paint over the block, so it must
+     * not fail the host proof. Read-only: no refresh, no adoption, no visibility write.
+     */
+    fun visibleDrawableDescendants(view: View, drawGateInstalled: Boolean): Int =
+        synchronized(held) {
+            val entry = held[view] ?: return 0
+            var count = 0
+            walkLive(view) { d ->
+                if (d !== view && d.visibility == View.VISIBLE && d.width > 0 && d.height > 0 &&
+                    visibleBetween(d, view)
+                ) {
+                    if (!(drawGateInstalled && IosV3DrawGate.shouldSkip(d))) count++
+                }
+            }
+            count
+        }
+
     /** True only when the node measures 0x0 and nothing in its subtree is still visibly drawing. */
     fun proven(view: View): Boolean {
         val entry = synchronized(held) { held[view] } ?: return false

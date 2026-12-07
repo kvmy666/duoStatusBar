@@ -92,6 +92,14 @@ internal object IosV3BatteryFinder {
         !isOwnBlock(anchor) && !isBatteryContainer(anchor) && isBatteryShape(anchor, row)
 
     fun find(surface: IosV3Surface, root: View): IosV3FindResult {
+        // R38 item 1: one battery locator. DuoRuntime uses the same rows(); a measured row is a battery
+        // even when the node or its end-side ancestor is hidden (Samsung 17 / vivo field trees). A
+        // visible discovered row wins. The visible-only collect below stays the fallback for a tree
+        // with no visible row, and only then the hidden row itself is returned.
+        val rows = runCatching { IosV3RowDiscovery.rows(root) }.getOrNull().orEmpty()
+        rows.firstOrNull { effectivelyVisible(it.view, root) }?.let {
+            return IosV3FindResult.Found(it)
+        }
         val classic = ArrayList<IosV3BatteryNode>()
         val compose = ArrayList<IosV3BatteryNode>()
         val structural = ArrayList<IosV3BatteryNode>()
@@ -100,6 +108,9 @@ internal object IosV3BatteryFinder {
         classic.firstOrNull()?.let { return IosV3FindResult.Found(it) }
         compose.firstOrNull()?.let { return IosV3FindResult.Found(it) }
         structural.firstOrNull()?.let { return IosV3FindResult.Found(it) }
+        // R38 item 1: no visible anchor anywhere, but row discovery measured the battery's own row;
+        // return the discovered node (a hidden-chain battery) instead of refusing the surface.
+        rows.firstOrNull()?.let { return IosV3FindResult.Found(it) }
         return IosV3FindResult.None(
             if (surface == IosV3Surface.QS) "no_battery_row" else "no_battery_node"
         )
@@ -189,6 +200,13 @@ internal object IosV3BatteryFinder {
             return child
         }
         return null
+    }
+
+    /** R38 item 3: an anonymous Compose host in the battery position of an icon row. */
+    internal fun isBatteryPositionCompose(view: View, row: ViewGroup): Boolean {
+        if (!isComposeHost(view)) return false
+        if (!hasIconContainerChild(row)) return false
+        return lastNonIconChild(row) === view
     }
 
     private fun collect(

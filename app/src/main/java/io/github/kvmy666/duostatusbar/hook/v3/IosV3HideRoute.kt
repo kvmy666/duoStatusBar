@@ -459,7 +459,9 @@ internal class IosV3ViewHider(
     private val postProof: (View, Runnable) -> Unit = { view, runnable ->
         view.post(runnable)
         Unit
-    }
+    },
+    /** R38 item 4: true when the attached row is actually visible; diagnostic only. */
+    private val rowShown: () -> Boolean = { true }
 ) {
 
     private val originals: MutableMap<View, Int> =
@@ -707,11 +709,16 @@ internal class IosV3ViewHider(
             // does not prove a pre-existing slot that was merely requested.
             if (shrunk) markProven(container, result.addedSlots)
             logOnce.once("ignored-post|${decision.surface}|${decision.piece}|$state|$reason") {
+                val shown = if (state == "failed" && reason == "width_unchanged") {
+                    " rowShown=${rowShown()}"
+                } else {
+                    ""
+                }
                 L.i(
                     "v3 hide: surface=${decision.surface.name.lowercase()} piece=${decision.piece} " +
                         "route=ignored_slots state=$state reason=$reason slots=${slots.joinToString(",")} " +
                         "widthBefore=$widthBefore widthAfter=$widthAfter childState=$childrenHidden " +
-                        "container=$containerLabel"
+                        "container=$containerLabel$shown"
                 )
             }
             if (state == "failed") {
@@ -1130,11 +1137,16 @@ internal class IosV3ViewHider(
         container: View
     ) {
         logOnce.once("ensure|${surface.name}|$piece|$state|$reason") {
+            val shown = if (state == "failed" && reason == "width_unchanged") {
+                " rowShown=${rowShown()}"
+            } else {
+                ""
+            }
             L.i(
                 "v3 hide: surface=${surface.name.lowercase()} piece=$piece route=ignored_slots " +
                     "state=$state reason=$reason slots=${slots.joinToString(",")} " +
                     "widthBefore=$widthBefore widthAfter=$widthAfter " +
-                    "container=${containerLabel(container)}"
+                    "container=${containerLabel(container)}$shown"
             )
         }
     }
@@ -1224,6 +1236,15 @@ internal class IosV3ViewHider(
      */
     fun heldVisibleDescendants(node: View): Int =
         runCatching { batteryHold.visibleDescendantsForTrace(node) }.getOrDefault(0)
+
+    /**
+     * R38 item 4: the held descendants that can still draw. A visible child the draw gate suppresses is
+     * excluded, so a vendor restore it answers does not fail the host proof.
+     */
+    fun heldDrawableDescendants(node: View): Int =
+        runCatching {
+            batteryHold.visibleDrawableDescendants(node, IosV3DrawGate.installedForTest())
+        }.getOrDefault(0)
 
     fun reasserts(): Int = reassertCount
 

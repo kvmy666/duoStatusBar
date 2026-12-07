@@ -9,10 +9,12 @@ import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,6 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * R31 fix 5: one size owner, no 70 px fallback.
@@ -75,26 +78,60 @@ class IosSizeSourceTest {
         assertTrue(size.detail.contains("24"))
     }
 
+    // R38 item 2: with no measurable stock ink the row's own clock cap is the size source. The old
+    // status-bar dimen and bar-height ladder stays ignored; only the clock cap may step in.
     @Test
-    fun `missing stock ink is NONE even with status bar bar height and clock inputs`() {
+    fun `missing stock ink uses the row clock cap`() {
         assertEquals(
-            IosV3SizeSource.NONE,
+            IosV3SizeSource.CLOCK,
             IosV3SizeChain.resolve(null, 63, 70f, 63, 28f).source
         )
         assertEquals(
-            IosV3SizeSource.NONE,
+            IosV3SizeSource.CLOCK,
             IosV3SizeChain.resolve(null, 63, 30f, 126, 28f).source
         )
         assertEquals(
-            IosV3SizeSource.NONE,
+            IosV3SizeSource.CLOCK,
             IosV3SizeChain.resolve(null, 63, null, null, 28f).source
+        )
+    }
+
+    // R38 item 2 (RED): the measured stock ink is absent, so the row's clock cap is the owner.
+    // 27 * 1.08 = 29.16 -> 29 whole pixels; boxPx is carried for the log only.
+    @Test
+    fun `stock ink absent uses the row clock cap`() {
+        val size = IosV3SizeChain.resolve(null, 53, null, null, 27f)
+        assertEquals(IosV3SizeSource.CLOCK, size.source)
+        assertEquals(29, size.inkPx)
+        assertEquals(29f, size.px, 0f)
+        assertEquals(53, size.boxPx)
+        assertTrue("the detail names the clock cap: ${size.detail}", size.detail.contains("27"))
+    }
+
+    // The measured stock ink always wins over the row clock cap.
+    @Test
+    fun `stock ink wins over the row clock cap`() {
+        val size = IosV3SizeChain.resolve(33, 53, null, null, 27f)
+        assertEquals(IosV3SizeSource.STOCK_INK, size.source)
+        assertEquals(33, size.inkPx)
+        assertEquals(33f, size.px, 0f)
+    }
+
+    // A zero or non-finite cap is not a size; the chain still refuses.
+    @Test
+    fun `zero and non finite clock cap is NONE`() {
+        assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(null, 53, null, null, 0f).source)
+        assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(null, 53, null, null, Float.NaN).source)
+        assertEquals(
+            IosV3SizeSource.NONE,
+            IosV3SizeChain.resolve(null, 53, null, null, Float.POSITIVE_INFINITY).source
         )
     }
 
     @Test
     fun `zero negative and non finite ink is NONE`() {
-        assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(0, 63, 70f, 63, 28f).source)
-        assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(-5, 63, 70f, 63, 28f).source)
+        assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(0, 63, 70f, 63, null).source)
+        assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(-5, 63, 70f, 63, null).source)
         assertEquals(IosV3SizeSource.NONE, IosV3SizeChain.resolve(null, null, Float.NaN, 63, null).source)
         assertEquals(
             IosV3SizeSource.NONE,
@@ -135,6 +172,22 @@ class IosSizeSourceTest {
         val resolver = IosV3SizeResolver("com.android.systemui", { null }, { 63 })
         val size = resolver.resolve(context, null, null)
         assertEquals(IosV3SizeSource.NONE, size.source)
+    }
+
+    // R38 item 2 wiring: the resolver reads the row clock's cap through [IosV3ClockCap] and the chain
+    // turns it into `round(1.08 x cap)` ink; boxPx is carried from the stock box for the log only.
+    @Test
+    fun `resolver uses the row clock cap when no stock ink is measurable`() {
+        val clock = TextView(context).apply { textSize = 27f }
+        val cap = IosV3ClockCap.of(clock)
+        assertNotNull("the clock cap is measurable", cap)
+        val expected = (cap!! * 1.08f).roundToInt().coerceAtLeast(1)
+        val size = IosV3SizeResolver("com.android.systemui", { null }, { 53 })
+            .resolve(context, null, clock)
+        assertEquals(IosV3SizeSource.CLOCK, size.source)
+        assertEquals(expected, size.inkPx)
+        assertEquals(expected.toFloat(), size.px, 0f)
+        assertEquals(53, size.boxPx)
     }
 
     @Test

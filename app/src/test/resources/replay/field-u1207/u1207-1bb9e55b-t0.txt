@@ -1,0 +1,138 @@
+# source: .pm/evidence/u1202b/hyperos/view-tree-status-bar-window
+# source-id: eqqwmh7wk3
+# tree: 0
+# section: view tree (status bar window):
+# root: StatusBarWindowView
+# window: 0,0-1080,2400
+# pruned: row-subtrees
+# surface: home
+# row_id: status_bar
+# row_class: MiuiPhoneStatusBarView
+# row_instances: 1
+# row_bounds: 0,0-1080,93
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: MiuiBatteryMeterView
+# battery_id: battery
+# battery_bounds: 969,28-1029,93
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 2
+# max_visible_descendants: 5
+# candidates: 10
+# reason: battery=battery; hold=nonzero
+0|StatusBarWindowView|-|0,0-1080,93|0|1
+1|FrameLayout|status_bar_container|0,0-1080,93|0|1
+2|MiuiPhoneStatusBarView|status_bar|0,0-1080,93|0|1
+3|BatteryIndicator|battery_indicator|0,0-0,0|8|1
+3|MiuiHomePrivacyView|home_privacy_container|0,0-0,0|8|1
+4|ImageView|privacy_dot_image|0,0-0,0|8|1
+4|LimitedSizeFrameLayout|mini_state_container|0,0-0,0|8|1
+3|LinearLayout|status_bar_contents|47,0-1033,93|0|1
+4|LinearLayout|phone_status_bar_left_container|51,28-503,93|0|1
+5|HeadsUpStatusBarView|heads_up_status_bar_view|51,28-51,28|8|1
+6|Space|icon_placeholder|51,28-51,28|4|1
+6|TextView|text|51,28-51,28|0|1
+5|LimitedSizeFrameLayout|prompt_container|51,38-51,82|4|1
+5|AlphaOptimizedFrameLayout|operator_name_frame|51,28-51,93|4|1
+6|OperatorNameView|operator_name|51,28-51,28|8|1
+5|MiuiClock|clock|56,28-113,93|4|1
+5|ViewStub|pad_clock|51,28-51,28|8|1
+5|AlphaOptimizedFrameLayout|notification_icon_area|122,28-503,93|0|1
+6|NotificationIconContainer|notificationIcons|122,28-122,93|4|1
+4|Space|cutout_space_view|503,14-577,107|0|1
+4|MiuiNotificationStatusContainer|system_icon_area|577,28-1029,93|0|1
+5|AlphaOptimizedFrameLayout|fullscreen_notification_icon_area|577,28-577,28|8|1
+5|StatusBarUserSwitcherContainer|user_switcher_container|577,28-577,28|8|1
+6|ImageView|current_user_avatar|577,28-577,28|0|1
+6|TextView|current_user_name|577,28-577,28|0|1
+5|MiuiStatusBatteryContainer|system_icons|960,28-1029,93|4|1
+6|MiuiStatusIconContainer|statusIcons|964,28-969,93|0|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|NetworkSpeedView|fullscreen_network_speed_view|964,38-969,82|0|1
+8|TextView|network_speed_number|967,41-967,62|0|1
+8|TextView|network_speed_unit|967,57-967,79|0|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,28-964,28|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|ModernStatusBarMobileView|mobile_combo|964,60-964,60|8|1
+8|LinearLayout|-|964,60-964,60|0|1
+9|LinearLayout|mobile_group|964,60-964,60|0|1
+10|AlphaOptimizedImageView|mobile_speech_hd|964,60-964,60|8|1
+10|AlphaOptimizedImageView|mobile_roaming|964,60-964,60|8|1
+10|AlphaOptimizedImageView|mobile_volte|964,60-964,60|8|1
+10|AlphaOptimizedImageView|mobile_volte_no_service|964,60-964,60|8|1
+10|AlphaOptimizedTextView|mobile_type_single|964,60-964,60|8|1
+10|FrameLayout|mobile_container_left|964,60-964,60|8|1
+11|AlphaOptimizedImageView|mobile_type|964,60-964,60|0|1
+11|AlphaOptimizedImageView|mobile_left_mobile_inout|964,60-964,60|8|1
+10|FrameLayout|-|964,60-964,60|0|1
+11|AlphaOptimizedImageView|mobile_small_hd|964,60-964,60|8|1
+11|AlphaOptimizedImageView|mobile_small_roam|964,60-964,60|8|1
+11|AlphaOptimizedImageView|mobile_satellite|964,60-964,60|8|1
+11|AlphaOptimizedImageView|mobile_signal|964,60-964,60|0|1
+10|LinearLayout|mobile_container_right|964,60-964,60|0|1
+11|AlphaOptimizedImageView|mobile_type_image|964,60-964,60|8|1
+11|AlphaOptimizedImageView|mobile_right_mobile_inout|964,60-964,60|8|1
+9|AlphaOptimizedImageView|mobile_vowifi|964,60-964,60|8|1
+8|StatusBarIconView|status_bar_dot|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+7|ModernStatusBarWifiView|wifi_combo|964,28-964,28|0|1
+8|FrameLayout|wifi_group|964,28-964,28|0|1
+9|AlphaOptimizedImageView|wifi_signal|964,28-964,28|0|1
+9|AlphaOptimizedImageView|wifi_activity|964,28-964,28|4|1
+9|AlphaOptimizedTextView|wifi_standard|964,28-964,28|8|1
+8|StatusBarIconView|status_bar_dot|964,28-964,28|8|1
+7|StatusBarIconView|-|964,60-964,60|8|1
+6|MiuiBatteryMeterView|battery|969,28-1029,93|0|1
+7|FrameLayout|battery_icon_container|969,28-1029,93|0|1
+8|MiuiBatteryMeterIconView|battery_image|969,38-1029,82|0|1
+8|ImageView|battery_charge_image|969,28-969,28|8|1
+8|TextView|battery_digit|997,59-997,62|0|1
+7|ImageView|battery_charge_out_image|969,28-969,28|8|1
+7|TextView|battery_percentage_view|969,28-969,28|8|1
+7|TextView|battery_percentage_mark_view|969,28-969,28|8|1
+5|LinearLayout|privacy_container|577,28-577,28|4|1
+6|ImageView|privacy_dot_image|577,28-577,28|8|1
+6|LimitedSizeFrameLayout|mini_state_container|577,28-577,28|8|1
+4|FrameLayout|status_bar_start_side_content|47,0-47,0|8|1
+4|FrameLayout|status_bar_end_side_content|47,0-47,0|8|1
+3|LinearLayout|focused_parent|47,0-503,93|0|1
+4|View|focused_notifi_start|56,59-113,61|4|1
+4|DividerLine|view_line|122,46-125,74|4|1
+4|FocusedNotifPromptView|focused_notif_view|125,41-196,79|0|1
+5|FocusedNotifPromptImageView|focused_notif_icon|138,42-173,77|4|1
+5|FrameLayout|focused_notif_content|179,41-196,79|4|1
+6|FocusedTextView|focused_notif_content_text|179,41-196,79|0|1
+6|LimitedSizeFrameLayout|focused_notif_content_remote|179,41-179,41|8|1

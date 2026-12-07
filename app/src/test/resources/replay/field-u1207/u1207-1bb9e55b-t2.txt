@@ -1,0 +1,212 @@
+# source: .pm/evidence/u1202b/hyperos/view-tree-shade-window
+# source-id: 3qd5kvlkvk
+# tree: 2
+# section: view tree (shade window):
+# root: NotificationShadeWindowView
+# window: 0,0-1080,2400
+# pruned: row-subtrees
+# surface: keyguard
+# row_id: keyguard_header
+# row_class: MiuiKeyguardStatusBarView
+# row_instances: 1
+# row_bounds: 0,0-1080,93
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: MiuiBatteryMeterView
+# battery_id: battery
+# battery_bounds: 969,28-1029,93
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 2
+# max_visible_descendants: 5
+# candidates: 9
+# reason: battery=battery; hold=nonzero
+# surface: shade+qs
+# row_id: shade_header_system_icons
+# row_class: FrameLayout
+# row_instances: 1
+# row_bounds: 0,0-0,0
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: BatteryMeterView
+# battery_id: batteryRemainingIcon
+# battery_bounds: 0,0-0,0
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 0
+# max_visible_descendants: 0
+# candidates: 2
+# reason: battery=batteryRemainingIcon; hold=proven
+0|NotificationShadeWindowView|legacy_window_root|0,0-1080,2400|0|1
+1|NotificationPanelView|notification_panel|0,0-1080,2400|0|1
+2|FrameLayout|keyguard_info_layer|0,0-1080,2400|0|1
+3|FrameLayout|keyguard_translation_info|0,0-1080,2400|0|1
+4|MiuiNQSContainer|notification_container_parent|0,0-1080,2400|0|1
+5|NoRemeasureMotionLayout|split_shade_status_bar|0,0-0,0|8|1
+6|FrameLayout|shade_header_system_icons|0,0-0,0|0|1
+7|LinearLayout|hover_system_icons_container|0,0-0,0|0|1
+8|StatusIconContainer|statusIcons|0,0-0,0|0|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|NetworkSpeedView|fullscreen_network_speed_view|0,0-0,0|0|1
+10|TextView|network_speed_number|0,0-0,0|0|1
+10|TextView|network_speed_unit|0,0-0,0|0|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|ModernStatusBarMobileView|mobile_combo|0,0-0,0|8|1
+10|LinearLayout|-|0,0-0,0|0|1
+11|LinearLayout|mobile_group|0,0-0,0|0|1
+12|AlphaOptimizedImageView|mobile_speech_hd|0,0-0,0|8|1
+12|AlphaOptimizedImageView|mobile_roaming|0,0-0,0|8|1
+12|AlphaOptimizedImageView|mobile_volte|0,0-0,0|8|1
+12|AlphaOptimizedImageView|mobile_volte_no_service|0,0-0,0|8|1
+12|AlphaOptimizedTextView|mobile_type_single|0,0-0,0|8|1
+12|FrameLayout|mobile_container_left|0,0-0,0|8|1
+13|AlphaOptimizedImageView|mobile_type|0,0-0,0|0|1
+13|AlphaOptimizedImageView|mobile_left_mobile_inout|0,0-0,0|8|1
+12|FrameLayout|-|0,0-0,0|0|1
+13|AlphaOptimizedImageView|mobile_small_hd|0,0-0,0|8|1
+13|AlphaOptimizedImageView|mobile_small_roam|0,0-0,0|8|1
+13|AlphaOptimizedImageView|mobile_satellite|0,0-0,0|8|1
+13|AlphaOptimizedImageView|mobile_signal|0,0-0,0|0|1
+12|LinearLayout|mobile_container_right|0,0-0,0|0|1
+13|AlphaOptimizedImageView|mobile_type_image|0,0-0,0|8|1
+13|AlphaOptimizedImageView|mobile_right_mobile_inout|0,0-0,0|8|1
+11|AlphaOptimizedImageView|mobile_vowifi|0,0-0,0|8|1
+10|StatusBarIconView|status_bar_dot|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+9|ModernStatusBarWifiView|wifi_combo|0,0-0,0|0|1
+10|FrameLayout|wifi_group|0,0-0,0|0|1
+11|AlphaOptimizedImageView|wifi_signal|0,0-0,0|0|1
+11|AlphaOptimizedImageView|wifi_activity|0,0-0,0|4|1
+11|AlphaOptimizedTextView|wifi_standard|0,0-0,0|8|1
+10|StatusBarIconView|status_bar_dot|0,0-0,0|8|1
+9|StatusBarIconView|-|0,0-0,0|8|1
+8|BatteryMeterView|batteryRemainingIcon|0,0-0,0|0|1
+9|ImageView|-|0,0-0,0|0|1
+9|TextView|battery_percentage_view|0,0-0,0|0|1
+5|MiuiKeyguardStatusBarView|keyguard_header|0,0-1080,93|0|1
+6|FrameLayout|keyguard_status_bar_left_side|51,0-503,93|0|1
+7|LimitedSizeFrameLayout|prompt_container|51,0-51,0|8|1
+7|CarrierText|keyguard_carrier_text|51,0-51,0|8|1
+7|LinearLayout|ll_alarm_container|51,0-51,0|8|1
+8|ImageView|alarm_icon|51,0-51,0|0|1
+8|Chronometer|alarm_display|51,0-51,0|0|1
+6|Space|cutout_space_view|503,0-577,93|0|1
+6|LinearLayout|status_icon_area|577,0-1029,93|0|1
+7|StatusBarUserSwitcherContainer|user_switcher_container|577,0-577,0|8|1
+8|ImageView|current_user_avatar|577,0-577,0|0|1
+8|TextView|current_user_name|577,0-577,0|0|1
+7|MiuiStatusBatteryContainer|system_icons_container|960,28-1029,93|0|1
+8|MiuiStatusIconContainer|statusIcons|964,28-969,93|0|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|NetworkSpeedView|fullscreen_network_speed_view|964,38-969,82|0|1
+10|TextView|network_speed_number|967,41-967,62|0|1
+10|TextView|network_speed_unit|967,57-967,79|0|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,28-964,28|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|ModernStatusBarMobileView|mobile_combo|964,60-964,60|8|1
+10|LinearLayout|-|964,60-964,60|0|1
+11|LinearLayout|mobile_group|964,60-964,60|0|1
+12|AlphaOptimizedImageView|mobile_speech_hd|964,60-964,60|8|1
+12|AlphaOptimizedImageView|mobile_roaming|964,60-964,60|8|1
+12|AlphaOptimizedImageView|mobile_volte|964,60-964,60|8|1
+12|AlphaOptimizedImageView|mobile_volte_no_service|964,60-964,60|8|1
+12|AlphaOptimizedTextView|mobile_type_single|964,60-964,60|8|1
+12|FrameLayout|mobile_container_left|964,60-964,60|8|1
+13|AlphaOptimizedImageView|mobile_type|964,60-964,60|0|1
+13|AlphaOptimizedImageView|mobile_left_mobile_inout|964,60-964,60|8|1
+12|FrameLayout|-|964,60-964,60|0|1
+13|AlphaOptimizedImageView|mobile_small_hd|964,60-964,60|8|1
+13|AlphaOptimizedImageView|mobile_small_roam|964,60-964,60|8|1
+13|AlphaOptimizedImageView|mobile_satellite|964,60-964,60|8|1
+13|AlphaOptimizedImageView|mobile_signal|964,60-964,60|0|1
+12|LinearLayout|mobile_container_right|964,60-964,60|0|1
+13|AlphaOptimizedImageView|mobile_type_image|964,60-964,60|8|1
+13|AlphaOptimizedImageView|mobile_right_mobile_inout|964,60-964,60|8|1
+11|AlphaOptimizedImageView|mobile_vowifi|964,60-964,60|8|1
+10|StatusBarIconView|status_bar_dot|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+9|ModernStatusBarWifiView|wifi_combo|964,28-964,28|0|1
+10|FrameLayout|wifi_group|964,28-964,28|0|1
+11|AlphaOptimizedImageView|wifi_signal|964,28-964,28|0|1
+11|AlphaOptimizedImageView|wifi_activity|964,28-964,28|4|1
+11|AlphaOptimizedTextView|wifi_standard|964,28-964,28|8|1
+10|StatusBarIconView|status_bar_dot|964,28-964,28|8|1
+9|StatusBarIconView|-|964,60-964,60|8|1
+8|MiuiBatteryMeterView|battery|969,28-1029,93|0|1
+9|FrameLayout|battery_icon_container|969,28-1029,93|0|1
+10|MiuiBatteryMeterIconView|battery_image|969,38-1029,82|0|1
+10|ImageView|battery_charge_image|969,28-969,28|8|1
+10|TextView|battery_digit|997,59-997,62|0|1
+9|ImageView|battery_charge_out_image|969,28-969,28|8|1
+9|TextView|battery_percentage_view|969,28-969,28|8|1
+9|TextView|battery_percentage_mark_view|969,28-969,28|8|1
+7|ImageView|multi_user_avatar|577,0-577,0|8|1
+6|LinearLayout|privacy_area|0,0-0,0|8|1
+7|LinearLayout|privacy_container|0,0-0,0|0|1
+8|ImageView|privacy_dot_image|0,0-0,0|8|1
+8|LimitedSizeFrameLayout|mini_state_container|0,0-0,0|8|1

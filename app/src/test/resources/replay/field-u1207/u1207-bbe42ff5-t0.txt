@@ -1,0 +1,143 @@
+# source: .pm/evidence/u1202b/hyperos/view-tree-status-bar-window
+# source-id: acmo26cht7
+# tree: 0
+# section: view tree (status bar window):
+# root: StatusBarWindowView
+# window: 0,0-1280,2772
+# pruned: row-subtrees
+# surface: home
+# row_id: status_bar
+# row_class: MiuiPhoneStatusBarView
+# row_instances: 1
+# row_bounds: 0,0-1280,152
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: MiuiBatteryMeterView
+# battery_id: battery
+# battery_bounds: 920,60-1197,113
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 0
+# max_visible_descendants: 6
+# candidates: 10
+# reason: battery=battery; hold=nonzero
+0|StatusBarWindowView|-|0,0-1280,152|0|1
+1|FrameLayout|status_bar_container|0,0-1280,152|0|1
+2|ComposeView|-|0,0-1280,152|0|1
+3|AndroidComposeView|-|0,0-1280,152|0|1
+4|AndroidViewsHandler|-|0,0-1280,152|0|1
+5|ViewFactoryHolder|-|0,0-1280,152|0|1
+6|MiuiPhoneStatusBarView|status_bar|0,0-1280,152|0|1
+7|LinearLayout|privacy_area|1193,0-1277,152|0|1
+8|LinearLayout|privacy_container|1203,42-1203,132|4|1
+9|ImageView|privacy_dot_image|1203,42-1203,42|8|1
+9|ConstraintLayout|privacy_chip_container|1203,87-1203,87|0|1
+10|LimitedSizeFrameLayout|mini_state_container|1203,87-1203,87|8|1
+10|ImageView|privacy_chip|1203,87-1203,87|8|1
+7|FrameLayout|status_bar_icons|0,0-1280,152|0|1
+8|BatteryIndicator|battery_indicator|0,0-0,0|8|1
+8|LinearLayout|status_bar_contents|84,0-1196,152|0|1
+9|LinearLayout|phone_status_bar_left_container|100,42-611,132|0|1
+10|AlphaOptimizedFrameLayout|operator_name_frame|100,42-100,132|0|1
+11|OperatorNameView|operator_name|100,42-100,42|8|1
+10|MiuiClock|clock|110,42-242,132|0|1
+10|ViewStub|pad_clock|100,42-100,42|8|1
+10|PriOngoingActivityChip|ongoing_activity_chip_primary|100,42-100,42|8|1
+11|ChipBackgroundContainer|ongoing_activity_chip_background|100,42-100,42|0|1
+12|ImageView|ongoing_activity_chip_icon|100,42-100,42|0|1
+12|ChipChronometer|ongoing_activity_chip_time|100,42-100,42|0|1
+12|ChipTextView|ongoing_activity_chip_text|100,42-100,42|8|1
+12|ChipDateTimeView|ongoing_activity_chip_short_time_delta|100,42-100,42|8|1
+10|ComposeView|-|252,42-252,132|0|1
+11|AndroidComposeView|-|252,42-252,132|0|1
+12|View|-|252,42-252,42|0|1
+10|SecondaryOngoingActivityChip|ongoing_activity_chip_secondary|100,42-100,42|8|1
+11|ChipBackgroundContainer|ongoing_activity_chip_background|100,42-100,42|0|1
+12|ImageView|ongoing_activity_chip_icon|100,42-100,42|0|1
+12|ChipChronometer|ongoing_activity_chip_time|100,42-100,42|0|1
+12|ChipTextView|ongoing_activity_chip_text|100,42-100,42|8|1
+12|ChipDateTimeView|ongoing_activity_chip_short_time_delta|100,42-100,42|8|1
+10|AlphaOptimizedFrameLayout|notification_icon_area|252,42-611,132|0|1
+11|NotificationIconContainer|notificationIcons|252,42-310,132|0|1
+12|StatusBarIconView|-|252,11-310,163|0|1
+9|Space|cutout_space_view|611,11-681,163|0|1
+9|MiuiNotificationStatusContainer|system_icon_area|681,42-1193,132|0|1
+10|AlphaOptimizedFrameLayout|fullscreen_notification_icon_area|681,42-681,42|8|1
+10|StatusBarUserSwitcherContainer|user_switcher_container|681,42-681,42|8|1
+11|ImageView|current_user_avatar|681,42-681,42|0|1
+11|TextView|current_user_name|681,42-681,42|0|1
+10|MiuiStatusBatteryContainer|system_icons|681,42-1193,132|4|1
+11|MiuiStatusIconContainer|statusIcons|697,60-916,113|0|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|SingleBindableStatusBarComposeIconView|-|697,86-697,86|0|1
+13|ComposeView|compose_view|697,86-697,86|4|1
+14|AndroidComposeView|-|697,86-697,86|0|1
+13|StatusBarIconView|status_bar_dot|697,86-697,86|4|1
+12|NetworkSpeedView|fullscreen_network_speed_view|697,86-697,86|8|1
+13|FrameLayout|network_speed_container|697,86-697,86|4|1
+14|TextView|network_speed_number|697,71-697,71|0|1
+14|TextView|network_speed_unit|697,98-697,98|0|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|862,54-916,119|0|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|ModernStatusBarMobileView|mobile_combo|966,74-1031,139|8|1
+13|MobileSignalAnimatorContainer|mobile_group|966,74-1031,139|0|1
+14|MobileSignalAnimatorImageView|mobile_speech_hd|966,74-966,74|8|1
+14|MobileSignalAnimatorImageView|mobile_roaming|966,74-966,74|8|1
+14|MobileSignalAnimatorImageView|mobile_volte|966,74-966,74|8|1
+14|MobileSignalAnimatorImageView|mobile_volte_no_service|966,74-966,74|8|1
+14|MobileSignalAnimatorTextView|mobile_type_single|966,74-966,74|8|1
+14|MobileSignalAnimatorView|mobile_signal_container|966,74-1031,139|0|1
+14|MobileSignalAnimatorImageView|mobile_vowifi|966,74-966,74|8|1
+13|StatusBarIconView|status_bar_dot|966,74-966,74|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+12|StatusBarIconView|-|1037,54-1102,119|8|1
+12|ModernStatusBarWifiView|wifi_combo|1045,74-1126,139|8|1
+13|FrameLayout|wifi_group|1045,74-1126,139|4|1
+14|AlphaOptimizedImageView|wifi_signal|1045,74-1126,139|0|1
+14|AlphaOptimizedImageView|wifi_activity|1078,74-1078,139|0|1
+14|AlphaOptimizedTextView|wifi_standard|1045,74-1045,74|8|1
+13|StatusBarIconView|status_bar_dot|1045,74-1045,74|8|1
+12|StatusBarIconView|-|697,86-697,86|8|1
+11|MiuiHomePrivacyView|home_privacy_container|1193,42-1193,132|0|1
+12|ImageView|privacy_dot_image|1193,42-1193,42|8|1
+12|ConstraintLayout|privacy_chip_container|1193,87-1193,87|0|1
+13|LimitedSizeFrameLayout|mini_state_container|1193,87-1193,87|8|1
+13|ImageView|privacy_chip|1193,87-1193,87|0|1
+11|MiuiBatteryMeterView|battery|920,60-1197,113|0|1
+12|FrameLayout|battery_icon_container|920,60-1011,113|4|1
+13|MiuiBatteryMeterIconView|battery_image|920,86-920,86|4|1
+13|MiuiHollowBatteryMeterIconView|hollow_battery_image|920,54-1011,119|4|1
+12|ImageView|battery_charge_out_image|1011,86-1011,86|4|1
+12|LinearLayout|battery_percentage_container|1011,86-1011,86|4|1
+13|TextView|battery_percentage_view|1011,86-1011,86|4|1
+13|TextView|battery_percentage_mark_view|1011,86-1011,86|4|1
+11|ComposeView|-|681,42-681,42|0|1
+12|AndroidComposeView|-|681,42-681,42|0|1
+13|View|-|681,42-681,42|0|1
+9|FrameLayout|status_bar_start_side_content|84,0-84,0|8|1
+9|FrameLayout|status_bar_end_side_content|84,0-84,0|8|1

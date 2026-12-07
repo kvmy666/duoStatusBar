@@ -1,0 +1,103 @@
+# source: .pm/evidence/u1202b/aosp/view-tree-status-bar-window
+# source-id: w4waizpgvz
+# tree: 0
+# section: view tree (status bar window):
+# root: StatusBarWindowView
+# window: 0,0-1080,2400
+# pruned: row-subtrees
+# surface: home
+# row_id: status_bar
+# row_class: PhoneStatusBarView
+# row_instances: 1
+# row_bounds: 0,0-1080,104
+# expected_blocks: 1
+# present_blocks: 0
+# battery_class: BatteryMeterView
+# battery_id: battery
+# battery_bounds: 895,37-1044,67
+# battery_vis: 0
+# battery_alpha: 1
+# visible_descendants: 0
+# max_visible_descendants: 0
+# candidates: 4
+# reason: battery=battery; hold=nonzero
+0|StatusBarWindowView|-|0,0-1080,104|0|1
+1|FrameLayout|status_bar_container|0,0-1080,104|0|1
+2|PhoneStatusBarView|status_bar|0,0-1080,104|0|1
+3|ImageView|notification_lights_out|0,0-0,0|8|1
+3|LinearLayout|status_bar_contents|0,0-1080,104|0|1
+4|FrameLayout|-|36,0-427,104|0|1
+5|HeadsUpStatusBarView|heads_up_status_bar_view|36,0-427,104|4|1
+6|Space|icon_placeholder|36,35-70,69|4|1
+6|TextView|text|70,25-427,79|0|1
+5|LinearLayout|status_bar_left_side|36,0-427,104|0|1
+6|ViewStub|operator_name|36,0-36,0|8|1
+6|PrivacyIconView|privacy_icon|36,52-36,52|0|1
+6|Clock|clock|47,0-155,104|0|1
+6|FrameLayout|ongoing_call_chip|36,0-36,0|8|1
+7|LinearLayout|ongoing_call_chip_background|36,0-36,0|0|1
+8|ImageView|-|36,0-36,0|0|1
+8|OngoingCallChronometer|ongoing_call_chip_time|36,0-36,0|0|1
+6|AlphaOptimizedFrameLayout|notification_icon_area|155,0-427,104|0|1
+7|AlphaOptimizedLinearLayout|notification_icon_area_inner|155,0-427,104|0|1
+8|LinearLayout|-|155,0-289,104|0|1
+9|StatusIconContainer|system_icons_left|155,0-289,104|0|1
+10|StatusBarIconView|-|155,28-185,76|0|1
+10|StatusBarIconView|-|155,52-155,52|8|1
+10|StatusBarIconView|-|155,52-155,52|8|1
+10|StatusBarIconView|-|196,28-230,76|0|1
+10|StatusBarIconView|-|155,52-155,52|8|1
+10|StatusBarIconView|-|241,28-289,76|0|1
+10|StatusBarIconView|-|155,52-155,52|8|1
+10|StatusBarIconView|-|155,52-155,52|8|1
+10|StatusBarIconView|-|155,52-155,52|8|1
+10|StatusBarIconView|-|155,52-155,52|8|1
+10|StatusBarIconView|-|155,52-155,52|8|1
+10|StatusBarIconView|-|155,52-155,52|8|1
+10|StatusBarIconView|-|155,52-155,52|8|1
+8|NotificationIconContainer|notificationIcons|300,0-427,104|0|1
+9|StatusBarIconView|-|300,0-348,104|0|1
+4|Space|cutout_space_view|427,0-653,68|0|1
+4|AlphaOptimizedLinearLayout|system_icon_area|653,0-1044,104|0|1
+5|StatusBarUserSwitcherContainer|user_switcher_container|653,0-653,0|8|1
+6|ImageView|current_user_avatar|653,0-653,0|0|1
+6|TextView|current_user_name|653,0-653,0|0|1
+5|LinearLayout|system_icons|784,0-1044,104|0|1
+6|StatusIconContainer|statusIcons|784,0-895,104|0|1
+7|StatusBarIconView|-|784,52-784,52|8|1
+7|StatusBarIconView|-|784,52-784,52|8|1
+7|NetSpeedGroupView|net_speed_combo|784,28-837,76|0|1
+8|AlphaOptimizedLinearLayout|net_speed_group|784,28-837,76|0|1
+9|NetSpeedView|netspeed|784,27-837,76|0|1
+8|StatusBarIconView|-|784,28-784,28|8|1
+7|StatusBarWifiView|wifi_combo|784,52-784,52|8|1
+8|AlphaOptimizedLinearLayout|wifi_group|784,52-784,52|8|1
+9|FrameLayout|inout_container|784,52-784,52|8|1
+10|ImageView|wifi_in|784,52-784,52|8|1
+10|ImageView|wifi_out|784,52-784,52|8|1
+9|FrameLayout|wifi_combo|784,52-784,52|0|1
+10|AlphaOptimizedImageView|wifi_signal|784,52-784,52|0|1
+10|AlphaOptimizedImageView|wifi_inout|784,52-784,52|0|1
+9|View|wifi_signal_spacer|784,52-784,52|0|1
+9|ViewStub|connected_device_signals_stub|784,52-784,52|8|1
+9|View|wifi_airplane_spacer|784,52-784,52|8|1
+8|StatusBarIconView|-|784,52-784,52|8|1
+7|StatusBarIconView|-|848,28-884,76|0|1
+7|StatusBarIconView|-|784,52-784,52|8|1
+7|StatusBarMobileView|mobile_combo|883,28-932,76|8|1
+8|AlphaOptimizedLinearLayout|mobile_group|883,28-932,76|4|1
+9|ImageView|mobile_roaming|883,28-883,28|8|1
+9|Space|mobile_roaming_space|883,28-883,28|8|1
+9|FrameLayout|signal_group|883,39-932,64|0|1
+10|ImageView|mobile_type|883,39-904,52|0|1
+10|LinearLayout|-|890,39-932,64|0|1
+11|ImageView|mobile_inout|890,53-896,64|0|1
+11|AnimatedImageView|mobile_signal|902,39-932,64|0|1
+9|ImageView|mobile_roaming_large|883,28-883,28|8|1
+8|StatusBarIconView|-|883,28-883,28|4|1
+7|StatusBarIconView|-|784,52-784,52|8|1
+7|StatusBarIconView|-|784,52-784,52|8|1
+6|BatteryMeterView|battery|895,37-1044,67|0|1
+7|TextView|battery_percentage_view|895,33-968,72|4|1
+7|BatteryIconView|-|970,38-1026,66|4|1
+7|BatteryChargingFlashView|-|1028,52-1028,52|4|1
