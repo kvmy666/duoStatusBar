@@ -10,6 +10,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.hook.v3.FixedResourcesContext
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3BatteryFinder
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3FindResult
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3HostPolicy
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3NodeNames
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3RowDiscovery
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3SizeChain
@@ -36,7 +37,9 @@ import java.io.File
  *  - item 1: [IosV3RowDiscovery] proves a battery row exists in the tree, so [IosV3BatteryFinder.find]
  *    must return `Found` (never `None` when a row exists), on the same view;
  *  - item 2: a fixture with a clock documents the fallback size source: the pure size chain must pick
- *    `CLOCK` with inkPx = round(30 * 1.08) = 32 when the stock ink is not measurable.
+ *    `CLOCK` with inkPx = round(30 * 1.08) = 32 when the stock ink is not measurable;
+ *  - item 3: for the four Samsung iOS users, every discovered row must pass the host-shape policy, so
+ *    an anonymous battery-slot Compose is a valid host and never a shared one.
  *
  * Visibility is the ground truth: the dump was captured with the old module active, so a Samsung home /
  * keyguard battery is GONE inside an INVISIBLE end-side row. The test never restores it; the hidden
@@ -86,6 +89,18 @@ class V3FieldU1207ReplayTest {
                 val iosSurface = surface.iosSurface
                 val rows = IosV3RowDiscovery.rows(surfaceRoot)
                 val found = IosV3BatteryFinder.find(iosSurface, surfaceRoot)
+
+                // Assertion C (item 3): on the Samsung trees an anonymous Compose in the battery slot
+                // must be a valid host, never a shared node.
+                if (fixture.user in SAMSUNG_USERS) {
+                    for (node in rows) {
+                        if (IosV3HostPolicy.isShared(node)) {
+                            violations += "${fixture.user} ${fixture.name}/${surface.name}: " +
+                                "row ${IosV3NodeNames.typeName(node.view)}#${node.idName} is a " +
+                                "shared host"
+                        }
+                    }
+                }
 
                 // Assertion A (item 1): a discovered row proves the battery is in this tree, so the
                 // visible-node locator must not refuse it.
@@ -541,6 +556,9 @@ class V3FieldU1207ReplayTest {
 
         val BOUNDS = Regex("""^(-?\d+),(-?\d+)-(-?\d+),(-?\d+)$""")
         val USER_FROM_NAME = Regex("""^u1207-([0-9a-fA-F]{8})-t\d+\.txt$""")
+
+        /** The four Samsung iOS users whose battery slot is an anonymous Compose (item 3). */
+        val SAMSUNG_USERS = setOf("ecee7342", "3110d64c", "1a571614", "ed5221c1")
 
         fun simpleName(className: String): String =
             className.substringAfterLast('.').substringBefore('$')

@@ -59,6 +59,7 @@ internal object IosV3DrawGate {
             identities.clear()
             snapshot = emptySet()
         }
+        installed = false
     }
 
     fun shouldSkip(view: View): Boolean = snapshot.contains(view)
