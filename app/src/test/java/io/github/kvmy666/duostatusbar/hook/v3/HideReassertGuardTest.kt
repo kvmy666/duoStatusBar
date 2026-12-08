@@ -77,4 +77,21 @@ class HideReassertGuardTest {
         assertEquals(Decision.Reassert(1), guard.onVendorReshow(0L))
         assertEquals(Decision.VendorFight(1), guard.onVendorReshow(1L))
     }
+
+    /**
+     * R41 owner-path safety: the owner's real iOS QS reasserts (3 flips spread over 6.583 s / 15.873 s
+     * on CPH2747) are far outside the 1000 ms fight window. Each flip starts a fresh window, so the
+     * normal owner cycle must never be reported as a vendor fight.
+     */
+    @Test
+    fun `the owner three-flip cycle over seconds is three single reasserts never a fight`() {
+        val guard = guard()
+        val decisions = listOf(0L, 6583L, 15873L).map { guard.onVendorReshow(it) }
+        assertEquals(
+            listOf(Decision.Reassert(1), Decision.Reassert(1), Decision.Reassert(1)),
+            decisions
+        )
+        assertTrue("the owner cycle never fights", decisions.none { it is Decision.VendorFight })
+        assertEquals(1, guard.reasserts)
+    }
 }

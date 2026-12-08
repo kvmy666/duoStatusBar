@@ -11,6 +11,7 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.diag.SurfaceFacts
 import io.github.kvmy666.duostatusbar.hook.v3.BatteryMeterView
 import io.github.kvmy666.duostatusbar.hook.v3.FixedResourcesContext
 import io.github.kvmy666.duostatusbar.hook.v3.HostGateRuntime
@@ -58,6 +59,7 @@ class DuoRuntimeTest {
         DuoIgnoredSlots.resetReflectionCacheForTest()
         DuoProbe.resetForTest()
         BarTint.reset()
+        SurfaceFacts.resetForTest()
     }
 
     @After
@@ -67,6 +69,7 @@ class DuoRuntimeTest {
         DuoIgnoredSlots.resetReflectionCacheForTest()
         DuoProbe.resetForTest()
         BarTint.reset()
+        SurfaceFacts.resetForTest()
     }
 
     // --------------------------------------------------------------------------- fakes/tree
@@ -277,21 +280,22 @@ class DuoRuntimeTest {
     private fun shadeTree(
         includeZero: Boolean = true,
         includeShadeRole: Boolean = false,
+        includeExpanded: Boolean = true,
         batteryFactory: (Context) -> View = { BatteryMeterView(it) }
     ): ShadeTree {
         val ctx = namedShadeContext()
         val window = FrameLayout(context)
         val simple = shadeRow(ctx, QS_ROW_ID, batteryFactory)
-        val expanded = shadeRow(ctx, QS_ROW_ID, batteryFactory)
+        val expanded = if (includeExpanded) shadeRow(ctx, QS_ROW_ID, batteryFactory) else simple
         val zero = if (includeZero) shadeRow(ctx, QS_ROW_ID, batteryFactory) else null
         val shadeRole = if (includeShadeRole) shadeRow(ctx, SHADE_ROW_ID, batteryFactory) else null
         zero?.let { window.addView(it.row) }
         shadeRole?.let { window.addView(it.row) }
         window.addView(simple.row)
-        window.addView(expanded.row)
+        if (includeExpanded) window.addView(expanded.row)
         window.layout(0, 0, 1272, 2772)
         layoutShadeRow(simple, 22, 112, 0, 22, x = 1096)
-        layoutShadeRow(expanded, 268, 63, 172, 268, x = 748)
+        if (includeExpanded) layoutShadeRow(expanded, 268, 63, 172, 268, x = 748)
         zero?.let { layoutShadeRow(it, 0, 0, 0, 0) }
         shadeRole?.let { layoutShadeRow(it, 268, 63, 172, 268, y = 200) }
         return ShadeTree(window, simple, expanded, zero, shadeRole)
@@ -1421,6 +1425,221 @@ class DuoRuntimeTest {
             assertTrue(duo.gateForTest().isEmpty())
             assertEquals(View.VISIBLE, tree.rows[0].battery.visibility)
             assertEquals(0, duo.sizeBaseForTest())
+        } finally {
+            duo.stop()
+        }
+    }
+
+    // --------------------------------------------------------------------------- R41 merge wiring
+
+    @Test
+    fun `a home vendor fight detaches the home element and suppresses re-adoption`() {
+        val home = tree()
+        val kg = keyguardTree()
+        val (duo, _) = runtime(
+            home = home,
+            keyguard = kg,
+            surfaces = setOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD)
+        )
+        val homeBattery = home.rows[0].battery
+        val kgBattery = kg.battery
+        val originalIgnored = home.rows[0].container.mIgnoredSlots.toList()
+        try {
+            duo.start()
+            assertEquals("home + keyguard", 2, duo.rowCountForTest())
+            assertTrue(duo.gateForTest().isHost(homeBattery))
+            assertTrue(duo.gateForTest().isHost(kgBattery))
+            val kgSpec = duo.gateForTest().spec(kgBattery)!!
+
+            L.clearRecentForTest()
+            duo.onHideVendorFight("home", home.rows[0].container)
+            duo.onHideVendorFight("home", home.rows[0].container)
+
+            assertEquals("the fought surface loses its host", 1, duo.rowCountForTest())
+            assertFalse("the home element leaves that surface", duo.gateForTest().isHost(homeBattery))
+            assertTrue("the keyguard host stays", duo.gateForTest().isHost(kgBattery))
+            assertEquals("the keyguard seat is unchanged", kgSpec.width, duo.gateForTest().spec(kgBattery)!!.width)
+            assertEquals(kgSpec.height, duo.gateForTest().spec(kgBattery)!!.height)
+            assertEquals("the stock battery stays visible", View.VISIBLE, homeBattery.visibility)
+            assertEquals(
+                "the container's ignore list is restored whole",
+                originalIgnored,
+                home.rows[0].container.mIgnoredSlots
+            )
+            assertFalse(
+                "no live home row is reported",
+                duo.diagnosticRows().any { it.startsWith("duo row: surface=home ") }
+            )
+
+            assertEquals("a later pass does not re-adopt home", 1, duo.attachNowForTest())
+            assertEquals(1, duo.rowCountForTest())
+            assertEquals(1, duo.gateForTest().count())
+
+            val log = L.recentText()
+            assertEquals(
+                "one fight line per surface",
+                1,
+                log.lineSequence().count { it.contains("state=vendor_fight") }
+            )
+            assertTrue("the fight line records the detach", log.contains("detached=true"))
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `hide facts publish the guard reasserts and a fought surface stays a vendor fight fact`() {
+        val home = tree()
+        val kg = keyguardTree()
+        val (duo, _) = runtime(
+            home = home,
+            keyguard = kg,
+            surfaces = setOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD)
+        )
+        val homeBattery = home.rows[0].battery
+        try {
+            duo.start()
+            // The hold posts its coalesced reapply through the row container; attach the window so
+            // those posts actually run, then drive vendor flips until the guard fights.
+            val activity = org.robolectric.Robolectric
+                .buildActivity(android.app.Activity::class.java).setup().get()
+            activity.setContentView(home.window)
+            shadowOf(Looper.getMainLooper()).idle()
+            val wifi = home.rows[0].container.getChildAt(0)
+            repeat(10) { index ->
+                wifi.layout(0, 0, 8 + index, 8)
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+
+            assertFalse("the fight detached the home host", duo.gateForTest().isHost(homeBattery))
+            val facts = duo.hideFacts()
+            val fought = facts.firstOrNull {
+                it.surface == "home" && it.culprit == "vendor_fight"
+            }
+            assertNotNull("a fought surface keeps a synthetic fact", fought)
+            assertEquals("the guard's captured count", 3, fought!!.reasserts)
+            assertEquals("vendor_fight", fought.mode)
+            assertEquals("slot:vendor_fight", fought.slot)
+
+            val normal = facts.firstOrNull { it.surface == "keyguard" && it.culprit == "none" }
+            assertNotNull("an untouched surface keeps a normal fact", normal)
+            assertEquals("no fight on the normal row", 0, normal!!.reasserts)
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `a single shade row is marked shared and two distinct rows are not`() {
+        val home = tree()
+        val single = shadeTree(includeZero = false, includeExpanded = false)
+        val (duo, _) = runtime(home = home, shade = single, surfaces = shadeSurfaces)
+        try {
+            duo.start()
+            assertEquals("home + the one shared shade row", 2, duo.rowCountForTest())
+            assertTrue("one physical row serves shade and qs", SurfaceFacts.duoShadeQsShared())
+        } finally {
+            duo.stop()
+        }
+        assertFalse("stop clears the share marker", SurfaceFacts.duoShadeQsShared())
+
+        val home2 = tree()
+        val distinct = shadeTree()
+        val (duo2, _) = runtime(home = home2, shade = distinct, surfaces = shadeSurfaces)
+        try {
+            duo2.start()
+            assertFalse("two distinct rows are not shared", SurfaceFacts.duoShadeQsShared())
+        } finally {
+            duo2.stop()
+        }
+    }
+
+    @Test
+    fun `the dump names each live host and the shared qs borrows the shade host`() {
+        val home = tree()
+        val kg = keyguardTree()
+        val shade = shadeTree()
+        val (duo, _) = runtime(
+            home = home,
+            keyguard = kg,
+            shade = shade,
+            surfaces = shadeSurfaces
+        )
+        try {
+            duo.start()
+            val lines = duo.diagnosticRows()
+            val rowHosts = lines.filter { it.startsWith("duo row: surface=") }.associate { line ->
+                val surface = Regex("""\bsurface=(\S+)""").find(line)!!.groupValues[1]
+                val host = Regex("""\bhost=(\S+)""").find(line)!!.groupValues[1]
+                surface to host
+            }
+            val hostLines = lines.filter { it.startsWith("duo host: ") }
+            assertEquals("home keyguard shade qs", 4, hostLines.size)
+            for (line in hostLines) {
+                val surface = Regex("""stage=duo_host_(\S+)""").find(line)!!.groupValues[1]
+                val candidate = Regex("""candidate=(\S+)""").find(line)!!.groupValues[1]
+                assertEquals("live host for $surface", rowHosts[surface], candidate)
+            }
+        } finally {
+            duo.stop()
+        }
+
+        val home2 = tree()
+        val single = shadeTree(includeZero = false, includeExpanded = false)
+        val (duo2, _) = runtime(
+            home = home2,
+            shade = single,
+            surfaces = setOf(IosV3Surface.HOME, IosV3Surface.SHADE, IosV3Surface.QS)
+        )
+        try {
+            duo2.start()
+            assertTrue(SurfaceFacts.duoShadeQsShared())
+            val lines = duo2.diagnosticRows()
+            assertFalse(lines.any { it.startsWith("duo row: surface=qs") })
+            val shadeHost = Regex("""\bhost=(\S+)""")
+                .find(lines.first { it.startsWith("duo row: surface=shade") })!!
+                .groupValues[1]
+            val qsHost = lines.first { it.startsWith("duo host: stage=duo_host_qs") }
+            assertTrue("qs names the shade host: $qsHost", qsHost.contains("candidate=$shadeHost"))
+            assertTrue("qs reports the shared reason: $qsHost", qsHost.contains("reason=shared"))
+        } finally {
+            duo2.stop()
+        }
+    }
+
+    @Test
+    fun `the size line publishes the ink and a root cap on the owner fixture`() {
+        val tree = shortRootTree(rowHeight = 0, batteryWidth = 0, batteryHeight = 0)
+        val (duo, _) = runtime(tree)
+        try {
+            duo.start()
+            tree.window.layout(0, 0, 1272, 117)
+            tree.rows[0].row.layout(0, 0, 195, 90)
+            tree.rows[0].container.layout(0, 0, 190, 90)
+            tree.rows[0].battery.layout(109, 0, 195, 63)
+            L.clearRecentForTest()
+            assertEquals(1, duo.attachNowForTest())
+            val line = L.recentText().lineSequence().first { it.contains("duo size:") }
+            assertTrue("owner ink and cap: $line", line.contains("base=86 cap=117"))
+            assertTrue("the ink that set the base: $line", line.contains("ink=86x63"))
+            assertTrue("the cap came from the root: $line", line.contains("capSource=root"))
+            assertEquals(107, duo.gateForTest().spec(tree.rows[0].battery)!!.width)
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `a degenerate root uses the row cap and keeps the ink rule`() {
+        val tree = shortRootTree(rowHeight = 63, batteryWidth = 84, batteryHeight = 63)
+        val (duo, _) = runtime(tree, settingsOverride = settings().copy(sizePercent = 100))
+        try {
+            L.clearRecentForTest()
+            duo.start()
+            val line = L.recentText().lineSequence().first { it.contains("duo size:") }
+            assertTrue("row ink and cap: $line", line.contains("base=84 cap=63"))
+            assertTrue("the ink that set the base: $line", line.contains("ink=84x63"))
+            assertTrue("the degenerate root defers to the row: $line", line.contains("capSource=row"))
         } finally {
             duo.stop()
         }

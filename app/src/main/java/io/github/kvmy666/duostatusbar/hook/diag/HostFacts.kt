@@ -40,19 +40,39 @@ object HostFacts {
         "duo host: stage=duo_host_$surface state=$state candidate=${viewToken(host)} " +
             "size=${sizeToken(host)} row=${viewToken(row)} reason=$reason"
 
-    /** The row line: the host, its pinned seat, the draw call count and the container view. */
+    /**
+     * The row line: the host, its pinned seat, the draw call count, the container view and the
+     * measured age of the last host draw. [lastDrawAgeMs] is additive (`unknown` when unmeasured) so
+     * the existing token contract is preserved.
+     */
     fun rowLine(
         surface: String,
         host: View?,
         seatWidth: Int,
         seatHeight: Int,
         drawCalls: Int,
-        container: View?
+        container: View?,
+        lastDrawAgeMs: Long? = null
     ): String =
         "duo row: surface=$surface host=${viewToken(host)} size=${sizeToken(host)} " +
-            "seat=${seatWidth}x${seatHeight} draw=$drawCalls container=${viewToken(container)}"
+            "seat=${seatWidth}x${seatHeight} draw=$drawCalls container=${viewToken(container)} " +
+            "lastDrawAgeMs=${lastDrawAgeMs?.toString() ?: "unknown"}"
 
-    /** The size line: the slot geometry and who owns it. */
-    fun sizeLine(side: Int, height: Int, base: Int, cap: Int, owner: String): String =
-        "duo size: stage=duo_size state=ready side=$side height=$height base=$base cap=$cap owner=$owner"
+    /**
+     * The size line: the slot geometry and who owns it. [inkW]x[inkH] is the ink that set the base and
+     * [capSource] names where the cap came from (`root`, `row` or `none`); both are additive tokens
+     * after `cap=` and before `owner=`.
+     */
+    fun sizeLine(
+        side: Int,
+        height: Int,
+        base: Int,
+        cap: Int,
+        inkW: Int,
+        inkH: Int,
+        capSource: String,
+        owner: String
+    ): String =
+        "duo size: stage=duo_size state=ready side=$side height=$height base=$base cap=$cap " +
+            "ink=${inkW}x${inkH} capSource=$capSource owner=$owner"
 }

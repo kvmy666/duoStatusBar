@@ -324,6 +324,13 @@ internal class IosV3Engine(
      */
     private var holdFailedShape: String? = null
 
+    /**
+     * R41 merge: this engine's surface lost a hide fight with the vendor. The attachment is dropped
+     * and no later attach/bind may re-adopt the same surface for this engine's life (a mode restart
+     * or a new process builds a new engine).
+     */
+    private var vendorFightLatched: Boolean = false
+
     /** R29: how many blocks this engine ever created, carried on every proof line. */
     private var creations: Int = 0
 
@@ -506,6 +513,7 @@ internal class IosV3Engine(
         placement: IosV3Placement,
         config: IosV3LayoutConfig
     ): Boolean {
+        if (vendorFightLatched) return refuse("vendor_fight")
         if (!active || !attached) return false
         val renderer = view ?: return false
         val state = lastState ?: return false
@@ -741,6 +749,7 @@ internal class IosV3Engine(
         config: IosV3LayoutConfig = IosV3LayoutConfig()
     ): AttachResult {
         if (!active) return AttachResult.Refused("not_active")
+        if (vendorFightLatched) return refuseAttach(surface, "vendor_fight")
         // R38 item 4: a fresh attach starts with no pending host proof.
         hostPending = null
         hostPendingProbes = 0
@@ -931,6 +940,7 @@ internal class IosV3Engine(
         placement: IosV3Placement = IosV3Placement.NONE,
         config: IosV3LayoutConfig = IosV3LayoutConfig()
     ): AttachResult {
+        if (vendorFightLatched) return AttachResult.Refused("vendor_fight")
         removeView()
         layoutConfig = config
         val state = lastState ?: ensureSource().snapshot()
@@ -1449,11 +1459,42 @@ internal class IosV3Engine(
     /**
      * R30: a post-layout ignored-slot / battery proof failure must reach the engine's failures and the
      * next proof line, so a silent width non-shrink cannot stay `ok`. Runs on the UI thread.
+     *
+     * R41 merge: a `vendor_fight` is terminal for this surface. After the one proof emission the
+     * attachment is dropped, the engine is latched and every later attach/bind is refused, so the
+     * runtime cannot re-adopt the row the vendor just won. The stock row was already restored by the
+     * hider; no second `v3 hide:` line is written here.
      */
     @Synchronized
-    private fun onHiderProofFailure(failure: String) {
+    internal fun onHiderProofFailure(failure: String) {
         if (!active) return
         addFailure(failure)
+        val vendorFight = failure.contains("vendor_fight")
+        if (vendorFight) {
+            val base = lastProof
+            val node = attachedNode
+            if (base != null && node != null) {
+                val proof = runCatching {
+                    buildProof(
+                        base,
+                        node,
+                        hideRoutesSnapshot,
+                        hideReasonsSnapshot,
+                        hideFailuresSnapshot,
+                        tintSourceSnapshot
+                    )
+                }.getOrNull()
+                if (proof != null) {
+                    lastProof = proof
+                    emitProof(proof)
+                }
+            }
+            runCatching { detachAttachment() }
+            attached = false
+            reason = "vendor_fight"
+            vendorFightLatched = true
+            return
+        }
         val base = lastProof ?: return
         val node = attachedNode ?: return
         val proof = runCatching {

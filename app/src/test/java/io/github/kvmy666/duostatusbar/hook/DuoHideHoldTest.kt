@@ -116,6 +116,34 @@ class DuoHideHoldTest {
     }
 
     @Test
+    fun `the owner three-flip cycle over seconds reapplies three times and never fights`() {
+        val (container, leaf) = tree()
+        var reapplies = 0
+        var now = 0L
+        DuoHideHold.install(
+            surface = "home",
+            container = container,
+            slots = listOf("wifi"),
+            reapply = { reapplies++ },
+            onVendorFight = {},
+            nowMs = { now }
+        )
+        assertEquals(1, DuoHideHold.listenerCountForTest())
+
+        // CPH2747 raw evidence: three iOS QS reassert cycles 6.583 s / 15.873 s apart.
+        for (at in listOf(0L, 6583L, 15873L)) {
+            now = at
+            flip(leaf)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+
+        assertEquals("three vendor flips -> three re-applies", 3, reapplies)
+        assertTrue("the listener set survives the owner cycle", DuoHideHold.listenerCountForTest() > 0)
+        assertFalse("the owner cycle is not a fight", DuoHideHold.vendorFightFor(container))
+        assertEquals(1, DuoHideHold.reassertsFor(container))
+    }
+
+    @Test
     fun `a multi-leaf relayout is one reapply and one reassert event`() {
         // Adversarial review: the posted burst must take one guard decision per container, not one per
         // re-shown leaf. Both leaves re-shown before the post runs is a single vendor event.

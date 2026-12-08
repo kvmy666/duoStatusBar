@@ -2041,6 +2041,61 @@ class IosV3EngineTest {
         assertEquals(1, gateway.stopCount)
     }
 
+    /**
+     * R41 merge (d-iOS): a vendor_fight failure is terminal for that engine's surface. The host is
+     * dropped and the stock row restored, and every later attach/bind is refused with `vendor_fight`;
+     * a second engine on another surface is unaffected.
+     *
+     * The hider's own fight detection/`hide:vendor_fight` emission lives in IosV3HideRoute (not edited
+     * here); this drives the engine's failure callback directly, which is the exact path that callback
+     * calls in production.
+     */
+    @Test
+    fun `a vendor fight detaches and latches that engine and a second engine is unaffected`() {
+        val first = build(prover = { true })
+        enterIos()
+        val host = HostBatteryMeterView(context)
+        val row = hostRow(host)
+        assertTrue(first.start())
+        IosV3HostGate.markInstalledForTest()
+        assertEquals(AttachResult.Attached, first.attach(IosV3Surface.HOME, row, host))
+        assertTrue(first.snapshot().attached)
+        assertTrue(IosV3HostGate.isHost(host))
+
+        first.onHiderProofFailure("hide:vendor_fight")
+
+        val after = first.snapshot()
+        assertFalse("the fought surface is detached", after.attached)
+        assertEquals("vendor_fight", after.reason)
+        assertFalse("the host is unregistered", IosV3HostGate.isHost(host))
+        assertEquals("the stock battery stays visible", View.VISIBLE, host.visibility)
+        assertEquals("no host is left in the row", 0, countHosts(row))
+        assertEquals(
+            "a re-attach is refused for the engine's life",
+            AttachResult.Refused("vendor_fight"),
+            first.attach(IosV3Surface.HOME, row, host)
+        )
+        assertFalse(
+            "a bind pass is refused too",
+            first.applyLayout(row, IosV3Placement.NONE, IosV3LayoutConfig())
+        )
+        first.stop()
+
+        val second = build(prover = { true })
+        enterIos()
+        val host2 = HostBatteryMeterView(context)
+        val row2 = hostRow(host2)
+        assertTrue(second.start())
+        IosV3HostGate.markInstalledForTest()
+        assertEquals(
+            "another engine/surface is unaffected",
+            AttachResult.Attached,
+            second.attach(IosV3Surface.HOME, row2, host2)
+        )
+        assertTrue(second.snapshot().attached)
+        second.stop()
+    }
+
     private fun count(text: String, needle: String): Int {
         var n = 0
         var i = text.indexOf(needle)

@@ -12,6 +12,7 @@ import android.view.ViewGroup
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.hook.diag.HostFacts
 import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
+import io.github.kvmy666.duostatusbar.hook.diag.SurfaceFacts
 import io.github.kvmy666.duostatusbar.hook.events.LiveEventType
 import io.github.kvmy666.duostatusbar.hook.locate.HostChoice
 import io.github.kvmy666.duostatusbar.hook.locate.HostLocator
@@ -123,6 +124,17 @@ internal class DuoRuntime(
     private val rows = ArrayList<DuoRow>()
     private val adopted: MutableMap<View, DuoRow> = IdentityHashMap()
 
+    /**
+     * R41 merge: surfaces detached after a vendor fight. A fought surface is re-adopted only by a new
+     * runtime (a mode restart or a new process), never by a later discovery pass in this runtime.
+     */
+    private val suppressedSurfaces = HashSet<String>()
+
+    /** R41 merge: the fight fact per detached surface, kept after the row/hold is gone. */
+    private data class FightFact(val reasserts: Int, val slots: List<String>)
+
+    private val vendorFights = LinkedHashMap<String, FightFact>()
+
     /** Last `state|reason|hostToken` written per surface name, so `duo host:` logs only transitions. */
     private val hostStates = HashMap<String, String>()
 
@@ -157,6 +169,13 @@ internal class DuoRuntime(
 
     /** The cap the size owner was computed with (`0` = unknown), recomputed from a real layout change. */
     private var sizeCapPx = 0
+
+    /** The ink that set the base, reported additively by the `duo size:` line. */
+    private var sizeInkWidthPx = 0
+    private var sizeInkHeightPx = 0
+
+    /** Where the cap came from: `root`, `row` or `none` (the locator's [HostChoice.capRow]). */
+    private var sizeCapSource = "none"
 
     /** Test seam: how many real layout-driven size recomputes ran. */
     private var sizeRecomputes = 0
@@ -320,6 +339,7 @@ internal class DuoRuntime(
         // fallback (a teardown is not a failure).
         releaseRiveSink()
         panelOpen = false
+        SurfaceFacts.noteDuoShadeQsShared(false)
         monitor?.stop()
         monitor = null
 
@@ -440,6 +460,8 @@ internal class DuoRuntime(
         for (surface in SURFACE_ORDER) {
             if (surface !in surfaces) continue
             val name = surfaceName(surface)
+            // R41 merge: a surface detached after a vendor fight is never re-adopted by this runtime.
+            if (name in suppressedSurfaces) continue
             val root = rootForSurface(surface)
             if (surface != IosV3Surface.QS) rootsSeen[name] = root != null
             if (root == null) continue
@@ -475,6 +497,12 @@ internal class DuoRuntime(
             chosenRows[choice.row] = true
         }
         val filtered = filterSurfaces(out)
+        // R41 merge: the shade and QS names can be the same physical row. Measure that on every pass so
+        // the report never borrows a shade host for a separate QS row (or the reverse).
+        val shade = filtered.firstOrNull { it.surface == "shade" }
+        val qs = filtered.firstOrNull { it.surface == "qs" }
+        val shared = shade != null && qs != null && shade.choice.row === qs.choice.row
+        SurfaceFacts.noteDuoShadeQsShared(shared)
         logHostStates(rootsSeen, filtered)
         return filtered
     }
@@ -609,6 +637,13 @@ internal class DuoRuntime(
             val previous = sidePx
             sizeBasePx = base
             sizeCapPx = cap
+            sizeInkWidthPx = home.choice.ink.widthPx
+            sizeInkHeightPx = home.choice.ink.heightPx
+            sizeCapSource = when {
+                cap <= 0 -> "none"
+                home.choice.capRow === home.choice.row -> "row"
+                else -> "root"
+            }
             sizeOwnerIsHome = true
             recomputeSize()
             if (sidePx != previous) resizeAdoptedRows()
@@ -618,6 +653,9 @@ internal class DuoRuntime(
         val provisional = discovered.firstOrNull { it.choice.ink.widthPx > 0 } ?: return
         sizeBasePx = provisional.choice.ink.widthPx
         sizeCapPx = saneBarCap()
+        sizeInkWidthPx = provisional.choice.ink.widthPx
+        sizeInkHeightPx = provisional.choice.ink.heightPx
+        sizeCapSource = if (sizeCapPx > 0) "root" else "none"
         sizeOwnerIsHome = false
         recomputeSize()
     }
@@ -639,7 +677,16 @@ internal class DuoRuntime(
         heightPx = HostSize.heightPx(sidePx)
         if (sidePx <= 0) return
         val owner = if (sizeOwnerIsHome) "home" else "provisional"
-        val line = HostFacts.sizeLine(sidePx, heightPx, sizeBasePx, sizeCapPx, owner)
+        val line = HostFacts.sizeLine(
+            sidePx,
+            heightPx,
+            sizeBasePx,
+            sizeCapPx,
+            sizeInkWidthPx,
+            sizeInkHeightPx,
+            sizeCapSource,
+            owner
+        )
         if (line != lastSizeLine) {
             lastSizeLine = line
             L.i(line)
@@ -660,6 +707,13 @@ internal class DuoRuntime(
         ) {
             sizeBasePx = home.ink.widthPx
             sizeCapPx = home.capPx
+            sizeInkWidthPx = home.ink.widthPx
+            sizeInkHeightPx = home.ink.heightPx
+            sizeCapSource = when {
+                home.capPx <= 0 -> "none"
+                home.capRow === home.row -> "row"
+                else -> "root"
+            }
             sizeOwnerIsHome = true
             recomputeSize()
             sizeRecomputes++
@@ -749,20 +803,27 @@ internal class DuoRuntime(
         val live = IdentityHashMap<View, Boolean>()
         for (candidate in discovered) live[candidate.node.view] = true
         val stale = rows.filter { !live.containsKey(it.host) }
-        for (row in stale) {
-            unwatchLayout(row.row)
-            row.renderer.close()
-            row.container?.let {
-                DuoHideHold.release(it)
-                ignored.release(it)
-            }
-            DuoProbe.unregisterRow(row.container ?: row.row)
-            clips.release(row.host)
-            gate.unregister(row.host)
-            rows.remove(row)
-            adopted.remove(row.host)
-        }
+        for (row in stale) releaseRow(row)
         if (rows.none { it === homeRow }) {
+            touchRow = null
+            touchPart = null
+        }
+    }
+
+    /** Drops one adopted row/host exactly like [dropStale]; the stock views stay in the tree. */
+    private fun releaseRow(row: DuoRow) {
+        unwatchLayout(row.row)
+        row.renderer.close()
+        row.container?.let {
+            DuoHideHold.release(it)
+            ignored.release(it)
+        }
+        DuoProbe.unregisterRow(row.container ?: row.row)
+        clips.release(row.host)
+        gate.unregister(row.host)
+        rows.remove(row)
+        adopted.remove(row.host)
+        if (row === touchRow) {
             touchRow = null
             touchPart = null
         }
@@ -1379,16 +1440,44 @@ internal class DuoRuntime(
             slots = slots,
             reapply = { containerRef.get()?.let { ignored.apply(it, slots) } },
             onVendorFight = {
-                containerRef.get()?.let { live ->
-                    ignored.release(live)
-                    val line = "duo hide proof: surface=$surface slots=${slots.joinToString(",")} " +
-                        "state=vendor_fight reasserts=${DuoHideHold.reassertsFor(live)}"
-                    recordHideProof(surface, line)
-                    logOnce.once("hideproof|$surface|vendor_fight") { L.i(line) }
-                }
+                containerRef.get()?.let { live -> onHideVendorFight(surface, live) }
             }
         )
         scheduleHideProof(row, container, widthBefore)
+    }
+
+    /**
+     * R41 merge: the vendor fought past the reassert budget. Restore the stock row whole, record the
+     * guard's count (captured before the hold is released), detach the fought surface's element, and
+     * suppress that surface for the rest of this runtime's life.
+     *
+     * The stock battery is never removed; [ignored.release] restores the row's own ignore list. A
+     * shared shade/QS row detaches both names because it is one physical row; other surfaces are
+     * untouched.
+     */
+    internal fun onHideVendorFight(surface: String, container: ViewGroup) {
+        val reasserts = DuoHideHold.reassertsFor(container)
+        val row = rows.firstOrNull { it.surface == surface }
+        val slots = row?.hideSlots ?: vendorFights[surface]?.slots ?: emptyList()
+        // Restore the stock row whole before any bookkeeping.
+        ignored.release(container)
+        val line = "duo hide proof: surface=$surface slots=${slots.joinToString(",")} " +
+            "state=vendor_fight reasserts=$reasserts detached=true"
+        recordHideProof(surface, line)
+        logOnce.once("hideproof|$surface|vendor_fight") { L.i(line) }
+
+        val shared = (surface == "shade" || surface == "qs") &&
+            SurfaceFacts.duoShadeQsShared()
+        val targets = if (shared) setOf("shade", "qs") else setOf(surface)
+        for (target in targets) {
+            vendorFights[target] = FightFact(reasserts, slots)
+            suppressedSurfaces += target
+        }
+        for (fought in rows.filter { it.surface in targets }) releaseRow(fought)
+        if (rows.none { it === touchRow }) {
+            touchRow = null
+            touchPart = null
+        }
     }
 
     /**
@@ -1642,24 +1731,44 @@ internal class DuoRuntime(
         rows.firstOrNull { it.host === host }?.hideResult
 
     /**
-     * The gated `ios hide` dump's recorded facts: the ignored slots this runtime actually added. The
-     * old injected-view reassert/culprit ledger is gone, so `reasserts` stays 0 and `culprit` `none`.
+     * The gated `ios hide` dump's recorded facts: the ignored slots this runtime actually added, with
+     * the C-lane hold's live reassert count and fight culprit. A surface detached after a vendor fight
+     * is no longer a live row, so its fact is emitted from the runtime ledger with the count captured
+     * before the hold was released.
      */
     internal fun hideFacts(): List<HideSlotFact> {
         val out = ArrayList<HideSlotFact>()
         for (row in rows) {
             val result = row.hideResult ?: continue
+            val reasserts = row.container?.let { DuoHideHold.reassertsFor(it) } ?: 0
+            val culprit = if (row.container?.let { DuoHideHold.vendorFightFor(it) } == true) {
+                "vendor_fight"
+            } else {
+                "none"
+            }
             for (slot in result.addedSlots) {
                 out += HideSlotFact(
                     surface = row.surface,
                     slot = "slot:$slot",
                     mode = "gone",
                     applied = result.applied,
-                    reasserts = 0,
-                    culprit = "none",
+                    reasserts = reasserts,
+                    culprit = culprit,
                     atMs = 0L
                 )
             }
+        }
+        val now = SystemClock.uptimeMillis()
+        for ((surface, fight) in vendorFights) {
+            out += HideSlotFact(
+                surface = surface,
+                slot = "slot:vendor_fight",
+                mode = "vendor_fight",
+                applied = false,
+                reasserts = fight.reasserts,
+                culprit = "vendor_fight",
+                atMs = now
+            )
         }
         return out
     }
@@ -1671,24 +1780,47 @@ internal class DuoRuntime(
 
     /**
      * Report-only: the host/row facts this runtime last observed. Called from the diagnostics dump,
-     * never from a frame. The host lines are the last transition per surface; the row lines read the
-     * pinned seat and the gate's draw count live.
+     * never from a frame. A live row's `duo host:` line names the currently adopted host; the stored
+     * transition line is kept only for a surface with no live row (so `not_found` is not lost). The
+     * row lines read the pinned seat, the gate's draw count and the measured draw age live.
      */
     internal fun diagnosticRows(): List<String> {
         return try {
             val out = ArrayList<String>()
-            out += hostLineBySurface.values
+            val snapshot = rows.toList()
+            val liveSurfaces = snapshot.map { it.surface }.toSet()
+            for (name in listOf("home", "keyguard", "shade", "qs")) {
+                val row = snapshot.firstOrNull { it.surface == name }
+                if (row != null) {
+                    out += HostFacts.hostLine(name, "found", row.host, row.row, "none")
+                }
+            }
+            val shade = snapshot.firstOrNull { it.surface == "shade" }
+            val qsShared = "qs" !in liveSurfaces &&
+                SurfaceFacts.duoShadeQsShared() && shade != null
+            if (qsShared) {
+                out += HostFacts.hostLine("qs", "found", shade!!.host, shade.row, "shared")
+            }
+            for ((name, line) in hostLineBySurface) {
+                if (name in liveSurfaces) continue
+                if (name == "qs" && qsShared) continue
+                out += line
+            }
             // R37 B2: the latest leak proof per surface; absent while every requested leaf is hidden.
             out += hideProofBySurface.values
-            val snapshot = rows.toList()
             for (row in snapshot) {
+                val evidence = gate.drawEvidence(row.host)
+                val lastDrawAgeMs = evidence?.lastDrawElapsedMs
+                    ?.takeIf { it > 0L }
+                    ?.let { (SystemClock.elapsedRealtime() - it).coerceAtLeast(0L) }
                 out += HostFacts.rowLine(
                     row.surface,
                     row.host,
                     sidePx,
                     heightPx,
                     gate.drawCalls(row.host),
-                    row.container
+                    row.container,
+                    lastDrawAgeMs
                 )
             }
             if (snapshot.isEmpty()) out += "duo row: none"

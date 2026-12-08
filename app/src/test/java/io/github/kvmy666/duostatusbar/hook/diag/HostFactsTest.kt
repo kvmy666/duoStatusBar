@@ -47,12 +47,23 @@ class HostFactsTest {
             HostFacts.hostLine("home", "ready", null, null, "ok")
         )
         assertEquals(
-            "duo row: surface=home host=- size=- seat=40x40 draw=3 container=-",
+            "duo row: surface=home host=- size=- seat=40x40 draw=3 container=- " +
+                "lastDrawAgeMs=unknown",
             HostFacts.rowLine("home", null, 40, 40, 3, null)
         )
         assertEquals(
-            "duo size: stage=duo_size state=ready side=1 height=2 base=3 cap=4 owner=home",
-            HostFacts.sizeLine(1, 2, 3, 4, "home")
+            "duo size: stage=duo_size state=ready side=1 height=2 base=3 cap=4 " +
+                "ink=5x6 capSource=root owner=home",
+            HostFacts.sizeLine(1, 2, 3, 4, 5, 6, "root", "home")
         )
+    }
+
+    @Test
+    fun `the draw age token carries the measured number and parses back`() {
+        val line = HostFacts.rowLine("home", null, 40, 40, 3, null, 1250L)
+        assertTrue(line.endsWith("lastDrawAgeMs=1250"))
+        val parsed = Regex("""lastDrawAgeMs=(\S+)""").find(line)?.groupValues?.getOrNull(1)
+        assertEquals("1250", parsed)
+        assertEquals(1250L, parsed?.toLong())
     }
 }
