@@ -346,6 +346,7 @@ internal object AutoReportManager {
         // R27/D11: a baseline that is owed waits for attach + first draw + (iOS) a surface sample, then
         // sends anyway with the reason. Bounded by MAX_WAIT_MS and a 1.2 s refresh timeout per step.
         var settleReason = ""
+        var settlePending: List<String> = emptyList()
         if (waitForSettle) {
             val startedAt = System.nanoTime() / 1_000_000L
             while (true) {
@@ -354,6 +355,7 @@ internal object AutoReportManager {
                     AutoReportSettle.facts(status, dump).copy(waitedMs = waited)
                 )
                 settleReason = decision.reason.token
+                settlePending = decision.pendingSurfaces
                 if (decision.ready || waited >= AutoReportSettle.MAX_WAIT_MS) break
                 snapshot = collectorRead("snapshot", failures) {
                     SnapshotRefresh.refresh(context, timeoutMs = 1_200L)
@@ -447,6 +449,11 @@ internal object AutoReportManager {
             },
             baselineVersion = baselineVersion
         )
+        val settle = AutoReportSettle.reportSettle(
+            waiting = waitForSettle,
+            reason = settleReason,
+            pending = settlePending
+        )
         val report = buildFullReport(
             context = context,
             problem = "",
@@ -461,7 +468,8 @@ internal object AutoReportManager {
             dumpAt = evidence.dumpAt,
             evidenceLive = evidenceLive,
             trigger = trigger,
-            dedupKey = dedupKey
+            dedupKey = dedupKey,
+            settle = settle
         )
         return AutoReportCollected(
             report = report,

@@ -97,4 +97,45 @@ class ModuleHealthModeTest {
         assertEquals(ModuleState.DISABLED, health.state)
         assertEquals(ModuleMode.OFF, health.mode)
     }
+
+    // R41-B3: a fresh capability owner is the live truth and outranks the saved switches; owner=none
+    // (or an UNKNOWN/null report) falls back to them.
+    private fun capability(owner: String) = IosCapability(
+        owner = owner,
+        family = "oxygenos",
+        supported = true,
+        route = if (owner == IosCapability.OWNER_IOS) IosCapability.ROUTE_V3 else IosCapability.ROUTE_NONE,
+        revision = 1L,
+        pid = 7,
+        at = System.currentTimeMillis()
+    )
+
+    @Test
+    fun `a live duo owner outranks an ios switch`() {
+        assertEquals(
+            ModuleMode.DUO,
+            ModuleHealthCheck.modeFor(true, true, capability(IosCapability.OWNER_DUO))
+        )
+    }
+
+    @Test
+    fun `a live ios owner wins`() {
+        assertEquals(
+            ModuleMode.IOS,
+            ModuleHealthCheck.modeFor(false, false, capability(IosCapability.OWNER_IOS))
+        )
+    }
+
+    @Test
+    fun `null capability falls back to the ios switch`() {
+        assertEquals(ModuleMode.IOS, ModuleHealthCheck.modeFor(false, true, null))
+    }
+
+    @Test
+    fun `owner none and both switches off is off`() {
+        assertEquals(
+            ModuleMode.OFF,
+            ModuleHealthCheck.modeFor(false, false, capability(IosCapability.OWNER_NONE))
+        )
+    }
 }

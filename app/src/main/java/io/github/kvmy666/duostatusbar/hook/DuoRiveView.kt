@@ -3,6 +3,7 @@ package io.github.kvmy666.duostatusbar.hook
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.SurfaceTexture
+import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -23,6 +24,7 @@ import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.R
 import io.github.kvmy666.duostatusbar.RiveInit
 import io.github.kvmy666.duostatusbar.DeviceFacts
+import io.github.kvmy666.duostatusbar.hook.diag.SurfaceFacts
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -489,6 +491,12 @@ internal class DuoRiveView(
         } catch (t: Throwable) {
             L.e("reveal failed: ${t.javaClass.simpleName}: ${t.message}")
         }
+    }
+
+    /** R41-B1: last-draw evidence for the facts collector; super first, then one timestamp write. */
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        SurfaceFacts.noteDraw(this)
     }
 
     override fun teardown() {

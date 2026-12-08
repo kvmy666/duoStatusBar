@@ -1,0 +1,8 @@
+# source: 2.2.2/157 OOS16 report duo-report-20261208-181411-5492768613814687142
+#   duo row: surface=home ... seat=1x1 draw=0
+#   module log: duo size: stage=duo_size state=ready side=1 height=1 base=79 cap=1 owner=home
+# source: duo-report-20261208-011554-5311173261559613682
+#   module log: duo size: stage=duo_size state=ready side=1 height=1 base=79 cap=1 owner=home
+# trimmed to the facts this test needs; no device identifiers.
+# cols: surface	mode	seatW	seatH	shown	goneAncestor	draws	host	stockHidden	tint	verdict	reason
+home	duo	1	1	true	false	0	ComposeView#0x214b472	unknown	WHITE	attached_not_visible	seat<min

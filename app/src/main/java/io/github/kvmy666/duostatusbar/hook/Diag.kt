@@ -11,7 +11,9 @@ import io.github.kvmy666.duostatusbar.DeviceFacts
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.ProcessIdentity
 import io.github.kvmy666.duostatusbar.hook.diag.BarTintDiag
+import io.github.kvmy666.duostatusbar.hook.diag.FrameSampler
 import io.github.kvmy666.duostatusbar.hook.diag.IosDiagBlock
+import io.github.kvmy666.duostatusbar.hook.diag.SurfaceFacts
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
@@ -171,6 +173,7 @@ internal object Diag {
          */
         hookFacts: List<String> = emptyList()
     ): String = try {
+        FrameSampler.arm()
         val profiles = RomProfiles.load(context)
         val rom = RomResolver.resolve(context)
         // R26 logging upgrade: the new readers/module lines live inside the existing sections only.
@@ -181,10 +184,20 @@ internal object Diag {
         } catch (_: Throwable) {
             false
         }
-        val iosSurfaces = if (iosEnabled) {
+        // R41-B1: resolve the surfaces once (through the block, which is the shared resolver) and
+        // share them with the tint block and the surface facts.
+        val surfaces = try {
             IosDiagBlock.surfaces(context, root, extraRoots, rom, keyguardRoot)
-        } else {
+        } catch (_: Throwable) {
             emptyList()
+        }
+        val iosSurfaces = if (iosEnabled) surfaces else emptyList()
+        val mode: String = when {
+            frozenMode == "ios" -> "ios"
+            frozenMode == "duo" -> "duo"
+            IosV3Status.active -> "ios"
+            element != null -> "duo"
+            else -> "none"
         }
         val fromAsset = profiles.any { it == rom }
         buildString {
@@ -344,8 +357,28 @@ internal object Diag {
             for (line in stageTrace) appendLine("  $line")
             for (line in duoRows) appendLine("  $line")
             // R37 B3: one read-only tint line per resolved surface (Duo and iOS alike). A missing root
-            // writes nothing, and the list is bounded to home/keyguard/shade/qs.
-            for (line in BarTintDiag.lines(context, root, extraRoots, keyguardRoot, rom)) {
+            // writes nothing, and the list is bounded to home/keyguard/shade/qs. R41-B1 shares the
+            // one-time resolved surfaces with the facts collector.
+            val tintLines = BarTintDiag.lines(context, surfaces, rom)
+            for (line in tintLines) {
+                appendLine("  $line")
+            }
+            // R41-B1: additive screen/frames/surface facts, after the tint lines. Unmeasured fields
+            // print `unknown`, never a fabricated 0/false/ok.
+            val screenState = SurfaceFacts.screenState(context, surfaces)
+            appendLine("  " + SurfaceFacts.screenLine(screenState))
+            appendLine("  " + FrameSampler.line())
+            for (line in SurfaceFacts.collect(
+                context = context,
+                mode = mode,
+                surfaces = surfaces,
+                settings = iosSettings,
+                hideFacts = hideFacts,
+                tintLines = tintLines,
+                duoRows = duoRows,
+                v3Status = IosV3Status.surfaces,
+                screen = screenState
+            )) {
                 appendLine("  $line")
             }
             // R37-A1: an iOS refusal published as a non-attached surface must be visible even though

@@ -30,13 +30,13 @@ class AutoReportSettleTest {
     }
 
     @Test
-    fun `attached pending at the deadline sends with its reason`() {
+    fun `attached pending at the deadline sends with the timeout reason`() {
         val facts = AutoReportSettle.facts(pendingStatus, pendingDump)
             .copy(waitedMs = AutoReportSettle.MAX_WAIT_MS)
         val decision = AutoReportSettle.decide(facts)
         assertTrue(decision.ready)
-        assertEquals(SettleReason.ATTACHED_PENDING, decision.reason)
-        assertEquals("attached_pending", decision.reason.token)
+        assertEquals(SettleReason.TIMEOUT, decision.reason)
+        assertEquals("timeout", decision.reason.token)
     }
 
     @Test
@@ -140,19 +140,103 @@ class AutoReportSettleTest {
     }
 
     @Test
-    fun `the deadline keeps the first applicable pending reason`() {
+    fun `the deadline keeps the old logic but reports timeout`() {
         val surface = AutoReportSettle.facts(
             "attached=true",
             "iosMode=true\nrenderer=Canvas ready=true"
         ).copy(waitedMs = AutoReportSettle.MAX_WAIT_MS)
         val decision = AutoReportSettle.decide(surface)
         assertTrue(decision.ready)
-        assertEquals(SettleReason.SURFACE_NOT_OBSERVED, decision.reason)
+        assertEquals(SettleReason.TIMEOUT, decision.reason)
 
         val draw = AutoReportSettle.facts(
             "attached=true",
             "renderer=Canvas ready=false"
         ).copy(waitedMs = AutoReportSettle.MAX_WAIT_MS - 1L)
         assertFalse("just before the deadline still waits", AutoReportSettle.decide(draw).ready)
+    }
+
+    // R41-B3: the new per-surface facts are the truth; any real verdict (visible, attached_not_visible,
+    // pending, absent) settles, only `unknown` keeps waiting, and the deadline names the surfaces.
+    private fun surfaceDump(): String = """
+        module:
+          features: owner=duo renderer=rive stage=2 rev=6
+            surfaces: qs=true shade=true
+          surface: surface=home mode=duo pid=1 host=h seat=20x20 shown=true goneAncestor=false drawsSinceScreenOn=1 lastDrawAgeMs=10 stockHidden=yes tint=white shared=app hosts=1 verdict=visible reason=none
+          surface: surface=keyguard mode=duo pid=1 host=h seat=20x20 shown=true goneAncestor=false drawsSinceScreenOn=1 lastDrawAgeMs=10 stockHidden=yes tint=white shared=app hosts=1 verdict=attached_not_visible reason=not_shown
+          surface: surface=shade mode=duo pid=1 host=h seat=20x20 shown=true goneAncestor=false drawsSinceScreenOn=1 lastDrawAgeMs=10 stockHidden=yes tint=white shared=app hosts=1 verdict=pending reason=surface_hidden
+          surface: surface=qs mode=duo pid=1 host=h seat=20x20 shown=true goneAncestor=false drawsSinceScreenOn=1 lastDrawAgeMs=10 stockHidden=yes tint=white shared=app hosts=1 verdict=absent reason=disabled
+    """.trimIndent()
+
+    @Test
+    fun `every enabled surface with a real verdict is ready`() {
+        val facts = AutoReportSettle.facts("owner=duo", surfaceDump())
+        assertTrue(facts.hasSurfaceFacts)
+        assertEquals(setOf("home", "keyguard", "shade", "qs"), facts.enabledSurfaces)
+        assertEquals(SettleDecision(true, SettleReason.NONE), AutoReportSettle.decide(facts))
+    }
+
+    @Test
+    fun `an unknown verdict waits and the deadline names the pending surfaces`() {
+        val dump = surfaceDump().replace("verdict=visible", "verdict=unknown")
+        val facts = AutoReportSettle.facts("owner=duo", dump)
+        assertEquals(mapOf("home" to "unknown", "keyguard" to "attached_not_visible",
+            "shade" to "pending", "qs" to "absent"), facts.surfaceVerdicts)
+        val waiting = AutoReportSettle.decide(facts)
+        assertFalse(waiting.ready)
+        assertEquals(SettleReason.TIMEOUT, waiting.reason)
+        assertEquals(listOf("home"), waiting.pendingSurfaces)
+
+        val deadline = AutoReportSettle.decide(
+            facts.copy(waitedMs = AutoReportSettle.MAX_WAIT_MS)
+        )
+        assertTrue(deadline.ready)
+        assertEquals(SettleReason.TIMEOUT, deadline.reason)
+        assertEquals(listOf("home"), deadline.pendingSurfaces)
+    }
+
+    @Test
+    fun `owner none and surface switches off enable nothing new`() {
+        val dump = surfaceDump().replace("features: owner=duo", "features: owner=none")
+            .replace("surfaces: qs=true shade=true", "surfaces: qs=false shade=false")
+        val facts = AutoReportSettle.facts("", dump)
+        assertEquals(emptySet<String>(), facts.enabledSurfaces)
+        assertTrue(AutoReportSettle.decide(facts).ready)
+    }
+
+    @Test
+    fun `surface facts without an owner still wait for home and keyguard`() {
+        val dump = surfaceDump()
+            .replace("features: owner=duo", "features: renderer=rive")
+            .replace("verdict=visible", "verdict=unknown")
+        val facts = AutoReportSettle.facts("", dump)
+        assertTrue(facts.hasSurfaceFacts)
+        assertTrue("home must stay enabled without an owner line", "home" in facts.enabledSurfaces)
+        assertTrue("keyguard must stay enabled without an owner line", "keyguard" in facts.enabledSurfaces)
+        val waiting = AutoReportSettle.decide(facts)
+        assertFalse(waiting.ready)
+        assertEquals(SettleReason.TIMEOUT, waiting.reason)
+        assertEquals(listOf("home"), waiting.pendingSurfaces)
+        val deadline = AutoReportSettle.decide(
+            facts.copy(waitedMs = AutoReportSettle.MAX_WAIT_MS)
+        )
+        assertTrue(deadline.ready)
+        assertEquals(listOf("home"), deadline.pendingSurfaces)
+    }
+
+    @Test
+    fun `the report settle token names timeout surfaces or ready`() {
+        assertEquals("", AutoReportSettle.reportSettle(false, "", emptyList()))
+        assertEquals("ready", AutoReportSettle.reportSettle(true, "none", emptyList()))
+        assertEquals("ready", AutoReportSettle.reportSettle(true, "", emptyList()))
+        assertEquals(
+            "timeout surfaces=home,shade",
+            AutoReportSettle.reportSettle(true, "timeout", listOf("home", "shade"))
+        )
+        // An old dump has no surface list; a timeout must not read as if no surface was pending.
+        assertEquals(
+            "timeout surfaces=unknown",
+            AutoReportSettle.reportSettle(true, "timeout", emptyList())
+        )
     }
 }

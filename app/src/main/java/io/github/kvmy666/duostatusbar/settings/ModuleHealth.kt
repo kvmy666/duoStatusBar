@@ -109,7 +109,7 @@ internal object ModuleHealthCheck {
             ),
             loadedAt,
             updatedAt,
-            modeFor(duoEnabled, iosEnabled),
+            modeFor(duoEnabled, iosEnabled, capability),
             runningVersion,
             unsupportedPieces = capability?.unsupportedPieces().orEmpty()
         )
@@ -207,11 +207,22 @@ internal object ModuleHealthCheck {
         else -> null
     }
 
-    /** The configured owner: iOS takes precedence over Duo, matching the runtime feature gate. */
-    fun modeFor(duoEnabled: Boolean, iosEnabled: Boolean): ModuleMode = when {
-        iosEnabled -> ModuleMode.IOS
-        duoEnabled -> ModuleMode.DUO
-        else -> ModuleMode.OFF
+    /**
+     * The configured owner: a fresh capability report outranks the switches; when it has no owner
+     * (UNKNOWN, or `owner=none`) the iOS switch wins over Duo, matching the runtime feature gate.
+     */
+    fun modeFor(
+        duoEnabled: Boolean,
+        iosEnabled: Boolean,
+        capability: IosCapability? = null
+    ): ModuleMode = when (capability?.owner) {
+        IosCapability.OWNER_IOS -> ModuleMode.IOS
+        IosCapability.OWNER_DUO -> ModuleMode.DUO
+        else -> when {
+            iosEnabled -> ModuleMode.IOS
+            duoEnabled -> ModuleMode.DUO
+            else -> ModuleMode.OFF
+        }
     }
 
     @Suppress("DEPRECATION")

@@ -295,6 +295,11 @@ class SystemListenerOwnerGateTest {
             "DuoRuntime size watcher (one instance): watchLayout L674 added per adopted row + bar root; " +
                 "removed by unwatchLayout/unwatchAllLayouts on stop and dropStale"),
 
+        // R41-B1: the screen-on draw sampler, one process-lifetime registration.
+        Allow("hook/diag/SurfaceFacts.kt", "registerReceiver", 1,
+            "process singleton, registered once from SurfaceFacts.ensureMonitor, SystemUI process " +
+                "lifetime, no framework handle retained"),
+
         // In-process listener list: not a system registration. The definition is the only owner and
         // every returned Handle removes its exact callback; stop() clears the list.
         Allow("hook/v3/IosV3StateSource.kt", "addListener", 1,

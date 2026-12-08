@@ -354,6 +354,70 @@ class LogReporterZipTest {
         )
         assertFalse("a blank trigger must not print a trigger line", report.contains("report trigger:"))
         assertTrue("dedup must always print: $report", report.contains("dedup=none"))
+        assertFalse("no wait means no settle line: $report", report.contains("report settle:"))
+    }
+
+    // R41-B3: the settle result follows dedup= and never appears when the report did not wait.
+    @Test
+    fun `the settle result follows dedup and precedes settings`() {
+        val report = buildDiagnostics(
+            context = RuntimeEnvironment.getApplication(),
+            settings = DuoSettings(),
+            status = "",
+            history = emptyList(),
+            dump = "",
+            moduleLoadAt = 0L,
+            dedupKey = "0123456789abcdef",
+            settle = "timeout surfaces=home,shade"
+        )
+        val dedup = report.indexOf("dedup=0123456789abcdef")
+        val settle = report.indexOf("report settle: timeout surfaces=home,shade")
+        val settings = report.indexOf("settings:")
+        assertTrue("the settle line must be present: $report", settle > dedup)
+        assertTrue("the settle line must precede settings: $report", settle < settings)
+    }
+
+    // R41-B3: a current dump's module panel facts are authoritative; an old dump falls back to the
+    // app adapter and says so.
+    private fun panelManifest(dump: String): JSONObject {
+        val context = RuntimeEnvironment.getApplication()
+        val file = writeReportZip(context, "diag", "logs", "status", dump)
+        assertNotNull(file)
+        return ZipFile(file!!).use { zf ->
+            JSONObject(zf.getInputStream(zf.getEntry("manifest.json")).bufferedReader().readText())
+                .getJSONObject("adapter")
+        }
+    }
+
+    @Test
+    fun `a current dump module panel facts win and do not contradict`() {
+        val dump = "Duo Status Bar diagnostic dump\n" +
+            "version: ${BuildConfig.VERSION_NAME} (code 1, debug=false)\n" +
+            "rom adapter:\n  id=aosp label=AOSP measured=false\n" +
+            "  shadeMeasured=true coverHook=false panelExpansionKind=panel_type_5arg " +
+            "panelHookMeasured=true panelOwnerAvailable=false\n"
+
+        val adapter = panelManifest(dump)
+
+        assertEquals("module", adapter.getString("panelFactsSource"))
+        assertEquals("true", adapter.getString("shadeMeasured"))
+        assertEquals("false", adapter.getString("coverHook"))
+        assertEquals("panel_type_5arg", adapter.getString("panelExpansionKind"))
+        assertEquals("true", adapter.getString("panelHookMeasured"))
+        assertEquals("false", adapter.getString("panelOwnerAvailable"))
+    }
+
+    @Test
+    fun `an old dump panel line falls back to the app adapter`() {
+        val dump = "Duo Status Bar diagnostic dump\n" +
+            "version: 1.4.2 (code 23, debug=false)\n" +
+            "rom adapter:\n  id=aosp label=AOSP measured=false\n" +
+            "  shadeMeasured=true coverHook=false panelExpansionKind=panel_type_5arg " +
+            "panelHookMeasured=true panelOwnerAvailable=false\n"
+
+        val adapter = panelManifest(dump)
+
+        assertEquals("app", adapter.getString("panelFactsSource"))
     }
 
     @Test

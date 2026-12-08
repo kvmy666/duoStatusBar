@@ -1,0 +1,8 @@
+# source: duo-report-20261208-112939-2452006231748922884
+#   duo host: stage=duo_host_shade state=found candidate=BatteryMeterView#0x2bc9d61
+#     size=0x0 row=SecKeyguardStatusView#keyguard_status_view reason=none
+#   view tree: SecKeyguardStatusView id=keyguard_status_view 1080x2340 vis=8
+# source: duo-report-20261208-160609-324076586518938165 (same shade row shape under the keyguard view)
+# trimmed to the facts this test needs; no device identifiers.
+# cols: surface	mode	seatW	seatH	shown	goneAncestor	draws	host	stockHidden	tint	verdict	reason
+shade	duo	52	58	unknown	true	0	BatteryMeterView#0x2bc9d61	unknown	none	attached_not_visible	gone_ancestor

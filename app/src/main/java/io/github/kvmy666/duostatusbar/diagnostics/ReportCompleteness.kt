@@ -626,8 +626,26 @@ internal object ReportFacts {
             return@buildString
         }
 
+        // R41-B3: the live status and the stored dump can come from two different System UI
+        // processes (a stale dump from a killed pid). Compare them before printing the per-piece
+        // facts: a differing pid is stale evidence, so nothing below is taken from it.
+        val statusPid = field(status, "pid")
+        val dumpPid = dumpSystemUiPid(dump)
+        val epochLine = epochMismatchLine(status, dump)
+        if (statusPid != null && dumpPid != null && statusPid != dumpPid) {
+            appendLine(liveStatusBlock(status))
+            appendLine("dump: stale pid=$dumpPid current=$statusPid")
+            epochLine?.let { appendLine(it) }
+            appendLine("mode: ${reportedState(status, health)} (${liveMode(status, health).label})")
+            appendR37Unavailable(
+                status,
+                "stored dump is from pid $dumpPid; current System UI pid is $statusPid"
+            )
+            return@buildString
+        }
+
         val process = field(status, "process") ?: dumpField(dump, "process")
-        val pid = field(status, "pid") ?: dumpField(dump, "pid")
+        val pid = statusPid ?: dumpField(dump, "pid")
         if (process == null && pid == null) {
             appendLine("process: missing:no module status or dump systemui line (module never reported)")
         } else {
@@ -636,6 +654,7 @@ internal object ReportFacts {
                     "pid=${pid ?: "missing:not in status/dump"}"
             )
         }
+        epochLine?.let { appendLine(it) }
 
         val attached = field(status, "attached")
         val stage = field(status, "stage") ?: dumpField(dump, "stage")
@@ -701,6 +720,7 @@ internal object ReportFacts {
                 appendLine("duo row: truncated:${duoLines.size - MAX_DUO_LINES} more line(s)")
             }
         }
+        hostTruthLines(dump).forEach { appendLine(it) }
 
         val bind = field(status, "riveBind")
             ?: dumpLine(dump, "rive bind:")?.removePrefix("rive bind:")?.trim()
@@ -717,9 +737,7 @@ internal object ReportFacts {
         // `v3 attach:` lines carry surface/creations/verdict/hide, `v3 hide:` lines carry the route
         // decision per piece, and `ios verdict:` summarises the run. Missing evidence is an explicit
         // `missing:...` token, never a blank line.
-        val attaches = dump.lineSequence().map { it.trim() }
-            .filter { it.startsWith("v3 attach:") }
-            .toList()
+        val attaches = v3Lines(dump, "v3 attach:")
         if (attaches.isEmpty()) {
             appendLine("v3 attach: missing:no v3 attach line in dump (iOS inactive or old build)")
         } else {
@@ -729,9 +747,7 @@ internal object ReportFacts {
             }
         }
 
-        val hides = dump.lineSequence().map { it.trim() }
-            .filter { it.startsWith("v3 hide:") }
-            .toList()
+        val hides = v3Lines(dump, "v3 hide:")
         if (hides.isEmpty()) {
             appendLine("v3 hide: missing:no v3 hide line in dump (iOS inactive or no replaced stock)")
         } else {
@@ -747,6 +763,7 @@ internal object ReportFacts {
             verdict
                 ?: "ios verdict: missing:no ios verdict line in dump (iOS inactive or old build)"
         )
+        appendLine(visibilityLine(dump))
 
         appendLine(
             "mode: " + if (health != null || status.isNotBlank()) {
@@ -796,6 +813,12 @@ internal object ReportFacts {
                         "systemui deaths this boot: " +
                             "missing:${count.removePrefix("unreadable:")}"
                     )
+                    // R41-B3: an unprivileged capture honestly knows the count is unknown; that is a
+                    // readable fact, not a missing section.
+                    count.startsWith("unknown") -> {
+                        val shown = if (count.contains('(')) count else "$count(no-root)"
+                        appendLine("systemui deaths this boot: deaths=$shown")
+                    }
                     else -> appendLine("systemui deaths this boot: deaths=$count")
                 }
             }
@@ -865,6 +888,103 @@ private fun liveMode(status: String, health: ModuleHealth?): ModuleMode =
 private fun field(line: String, key: String): String? =
     Regex("""(?:^|[\s·])${Regex.escape(key)}=([^\s·]+)""")
         .find(line)?.groupValues?.get(1)
+
+private fun dumpSystemUiPid(dump: String): String? {
+    val lines = dump.lineSequence().map { it.trim() }.toList()
+    val preferred = lines.firstOrNull {
+        it.startsWith("uid=") && it.contains("process=com.android.systemui")
+    } ?: lines.firstOrNull { it.contains("process=com.android.systemui") }
+    return preferred?.let { Regex("""\bpid=(\d+)""").find(it)?.groupValues?.get(1) }
+}
+
+/** One `epoch:` line only when both revisions are present and differ; absent means no claim. */
+private fun epochMismatchLine(status: String, dump: String): String? {
+    val statusRev = field(status, "rev")?.takeIf { it.isNotEmpty() } ?: return null
+    val dumpRev = dumpSettingsRev(dump) ?: return null
+    if (statusRev == dumpRev) return null
+    return "epoch: statusRev=$statusRev dumpRev=$dumpRev mismatch=yes"
+}
+
+/** The settings block's `rev=…` (the line after `settings: enabled=…`), never a log timestamp. */
+private fun dumpSettingsRev(dump: String): String? {
+    val lines = dump.lineSequence().map { it.trim() }.toList()
+    val start = lines.indexOfFirst { it.startsWith("settings: enabled=") }
+    if (start < 0) return null
+    for (index in start until minOf(start + 4, lines.size)) {
+        Regex("""\brev=(\d+)""").find(lines[index])?.groupValues?.get(1)?.let { return it }
+    }
+    return null
+}
+
+/**
+ * R41-B3: the dump can write the same v3 fact many times (75 repeats in the field). Deduplicate by
+ * the payload after the marker so one report line survives per distinct fact, and never print
+ * `missing` while a real line exists.
+ */
+private fun v3Lines(dump: String, marker: String): List<String> {
+    val seen = LinkedHashSet<String>()
+    val out = ArrayList<String>()
+    for (raw in dump.lineSequence()) {
+        val line = raw.trim()
+        val at = line.indexOf(marker)
+        if (at < 0) continue
+        val payload = line.substring(at + marker.length).trim()
+        if (seen.add(payload)) out.add(line)
+    }
+    return out
+}
+
+/**
+ * R41-B3: `duo host:` names the discovery candidate while `duo row:` names the live host. When they
+ * disagree for one surface the report says so once instead of printing two lines that look like the
+ * same fact.
+ */
+private fun hostTruthLines(dump: String): List<String> {
+    val discovery = LinkedHashMap<String, String>()
+    val live = HashMap<String, String>()
+    for (raw in dump.lineSequence()) {
+        val line = raw.trim()
+        when {
+            line.startsWith("duo host: ") -> {
+                val surface = Regex("""\bstage=duo_host_(\w+)""")
+                    .find(line)?.groupValues?.get(1) ?: continue
+                val candidate = Regex("""\bcandidate=(\S+)""")
+                    .find(line)?.groupValues?.get(1)?.takeIf { it != "-" } ?: continue
+                discovery.putIfAbsent(surface, candidate)
+            }
+            line.startsWith("duo row: ") -> {
+                val surface = Regex("""\bsurface=(\S+)""")
+                    .find(line)?.groupValues?.get(1) ?: continue
+                val host = Regex("""\bhost=(\S+)""")
+                    .find(line)?.groupValues?.get(1)?.takeIf { it != "-" } ?: continue
+                live[surface] = host
+            }
+        }
+    }
+    return discovery.entries.mapNotNull { (surface, candidate) ->
+        val host = live[surface] ?: return@mapNotNull null
+        if (host == candidate) return@mapNotNull null
+        "duo host truth: surface=$surface discovery=$candidate live=$host state=stale_discovery"
+    }.take(4)
+}
+
+/**
+ * R41-B3: the new surface-fact line is the only visibility vocabulary. An old dump has none, so the
+ * report says so instead of deriving visibility from `ios verdict`.
+ */
+private fun visibilityLine(dump: String): String {
+    val verdicts = LinkedHashMap<String, String>()
+    for (raw in dump.lineSequence()) {
+        val line = raw.trim()
+        if (!line.startsWith("surface: surface=")) continue
+        val surface = Regex("""\bsurface=(\S+)""").find(line)?.groupValues?.get(1) ?: continue
+        val verdict = Regex("""\bverdict=(\S+)""").find(line)?.groupValues?.get(1) ?: continue
+        verdicts[surface] = verdict
+    }
+    if (verdicts.isEmpty()) return "visibility: unknown:no surface facts (old build)"
+    val names = listOf("home", "keyguard", "shade", "qs")
+    return "visibility: " + names.joinToString(",") { "$it=${verdicts[it] ?: "unknown"}" }
+}
 
 private fun dumpField(dump: String, key: String): String? =
     dump.lineSequence().map { it.trim() }

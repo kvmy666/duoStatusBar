@@ -249,7 +249,9 @@ internal fun buildDiagnostics(
     /** R37: the stable token naming what triggered this report; blank for callers that do not know. */
     trigger: String = "",
     /** R37: the dedup key, or blank to print `none`. Hex only. */
-    dedupKey: String = ""
+    dedupKey: String = "",
+    /** R41-B3: the settle token (`ready`, or `timeout surfaces=…`), blank when the report did not wait. */
+    settle: String = ""
 ): String {
     val loadAt = DuoPrefs.moduleLoadTime(context)
     val heartbeatAt = DuoPrefs.heartbeat(context)
@@ -317,6 +319,9 @@ internal fun buildDiagnostics(
         // settings. The auto block below shows the previous pulse; this line is the current one.
         trigger.trim().takeIf { it.isNotEmpty() }?.let { appendLine("report trigger: $it") }
         appendLine("dedup=${dedupKey.trim().ifBlank { "none" }}")
+        // R41-B3: the settle result belongs next to the dedup key: both describe this pulse, not the
+        // module's stored state. Omitted entirely when nothing waited.
+        settle.trim().takeIf { it.isNotEmpty() }?.let { appendLine("report settle: $it") }
         // The user's message follows the header immediately, so a reader sees the complaint before the
         // settings; the completeness header stays the first block of the report.
         val message = userMessage?.trim().orEmpty()
@@ -356,7 +361,8 @@ internal fun buildDiagnostics(
                 )
             }
         }
-        appendLine("module: ").append(evidenceStatus.ifEmpty { "no report yet" })
+        append("module: ")
+        appendLine(evidenceStatus.ifEmpty { "no report yet" })
         if (evidenceHistory.isNotEmpty()) {
             appendLine("history:")
             evidenceHistory.forEach { appendLine("  $it") }
@@ -504,6 +510,37 @@ private val MODULE_ADAPTER_MEASURED =
 
 internal fun moduleAdapterMeasured(dump: String): Boolean? =
     MODULE_ADAPTER_MEASURED.find(dump)?.groupValues?.getOrNull(1)?.toBooleanStrictOrNull()
+
+/**
+ * R41-B3: the module's panel facts from the `shadeMeasured=… coverHook=… panelExpansionKind=…`
+ * line. The app's own resolved adapter can disagree with the module that is actually drawing; when
+ * the dump is this build, those measured facts win.
+ */
+internal data class ModulePanelFacts(
+    val shadeMeasured: Boolean,
+    val coverHook: Boolean,
+    val panelExpansionKind: String,
+    val panelHookMeasured: Boolean,
+    val panelOwnerAvailable: Boolean
+)
+
+private val MODULE_PANEL_LINE = Regex(
+    """(?m)^\s*shadeMeasured=(true|false)\s+coverHook=(true|false)\s+""" +
+        """panelExpansionKind=(\S+)\s+panelHookMeasured=(true|false)\s+""" +
+        """panelOwnerAvailable=(true|false)"""
+)
+
+internal fun modulePanelFacts(dump: String): ModulePanelFacts? {
+    val match = MODULE_PANEL_LINE.find(dump) ?: return null
+    val values = match.groupValues
+    return ModulePanelFacts(
+        shadeMeasured = values[1].toBooleanStrictOrNull() ?: return null,
+        coverHook = values[2].toBooleanStrictOrNull() ?: return null,
+        panelExpansionKind = values[3],
+        panelHookMeasured = values[4].toBooleanStrictOrNull() ?: return null,
+        panelOwnerAvailable = values[5].toBooleanStrictOrNull() ?: return null
+    )
+}
 
 /** The adapter id the report should print/ZIP: the module's when present, else the local one. */
 internal fun reportAdapterId(rom: RomAdapter?, dump: String): String =
@@ -659,7 +696,9 @@ internal fun buildFullReport(
     /** R37: the trigger token; see [ReportTrigger]. */
     trigger: String = "",
     /** R37: the dedup key shared with the relay caption. */
-    dedupKey: String = ""
+    dedupKey: String = "",
+    /** R41-B3: the settle token printed after `dedup=`; blank when the report did not wait. */
+    settle: String = ""
 ): String {
     val raw = buildString {
         append(
@@ -677,7 +716,8 @@ internal fun buildFullReport(
                 userMessage = problem,
                 evidenceLive = evidenceLive,
                 trigger = trigger,
-                dedupKey = dedupKey
+                dedupKey = dedupKey,
+                settle = settle
             )
         )
         append("\n\n===== device capture =====\n")
@@ -801,6 +841,10 @@ internal fun writeReportZip(
                 RomMarkerSource.read(context)
             )
         }.getOrNull()
+        // A module line is trusted only while the dump is this build; an old build's panel facts
+        // describe another System UI.
+        val dumpCurrent = dumpVersion(evidenceDump)?.trim() == BuildConfig.VERSION_NAME
+        val panel = if (dumpCurrent) modulePanelFacts(evidenceDump) else null
 
         val device = mapOf(
             "manufacturer" to android.os.Build.MANUFACTURER.orEmpty(),
@@ -819,11 +863,17 @@ internal fun writeReportZip(
             // R37: the module's measured token wins when the dump carries it; an old dump falls back.
             "measured" to (moduleAdapterMeasured(evidenceDump) ?: rom?.measured ?: false).toString(),
             "marker" to (moduleAdapterMarker(evidenceDump) ?: rom?.marker ?: ""),
-            "shadeMeasured" to (rom?.shadeMeasured ?: false).toString(),
-            "coverHook" to (rom?.coverHook ?: false).toString(),
-            "panelExpansionKind" to (rom?.panelExpansionKind ?: "unknown"),
-            "panelHookMeasured" to (rom?.panelHookMeasured ?: false).toString(),
-            "panelOwnerAvailable" to (rom?.panelOwnerAvailable ?: false).toString()
+            // R41-B3: the module's panel facts win only when the dump is this build; otherwise the
+            // app's adapter values stand and the manifest says which source it used.
+            "shadeMeasured" to (panel?.shadeMeasured ?: rom?.shadeMeasured ?: false).toString(),
+            "coverHook" to (panel?.coverHook ?: rom?.coverHook ?: false).toString(),
+            "panelExpansionKind" to (panel?.panelExpansionKind
+                ?: rom?.panelExpansionKind ?: "unknown"),
+            "panelHookMeasured" to (panel?.panelHookMeasured
+                ?: rom?.panelHookMeasured ?: false).toString(),
+            "panelOwnerAvailable" to (panel?.panelOwnerAvailable
+                ?: rom?.panelOwnerAvailable ?: false).toString(),
+            "panelFactsSource" to if (panel != null) "module" else "app"
         )
 
         // The module pushed its own log inside the dump; the app's ring here is only this process.

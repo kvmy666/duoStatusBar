@@ -321,7 +321,7 @@ internal object IosDiagBlock {
                             surface = fact.name,
                             root = fact.rootClass,
                             attached = fact.attached,
-                            row = false,
+                            row = rowFactForTest(scans.firstOrNull { it.surface == fact.name }),
                             hide = hide,
                             reason = reason
                         )
@@ -374,6 +374,15 @@ internal object IosDiagBlock {
     internal fun setReadersForTest(fact: IosReadersFact) {
         lastReaders = fact
     }
+
+    /**
+     * R41-B3: `row=yes` means the measured tree really carries a battery slot (a stock battery or a
+     * battery compose entry), so the surface line stops hard-coding `row=no` over a real row.
+     */
+    internal fun rowFactForTest(scan: IosScan?): Boolean =
+        scan != null &&
+            (scan.slots.any { it.fact.role == "battery" } ||
+                scan.compose.any { it.slot == "battery" })
 
     fun resetForTest() {
         try {

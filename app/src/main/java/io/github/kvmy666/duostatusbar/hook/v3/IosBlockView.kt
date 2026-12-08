@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.view.View
 import io.github.kvmy666.duostatusbar.hook.IosMapping
+import io.github.kvmy666.duostatusbar.hook.diag.SurfaceFacts
 
 /**
  * The v3 block canvas: one view per surface, attached once and drawn on state change only.
@@ -89,6 +90,8 @@ internal class IosBlockView(context: Context) : View(context), HostRenderer {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        // R41-B1: one last-draw timestamp; the host-draw path is proven by the registry draw count.
+        SurfaceFacts.noteDraw(this)
         val currentState = state
         val currentMetrics = metrics
         if (currentState == null || currentMetrics == null) return

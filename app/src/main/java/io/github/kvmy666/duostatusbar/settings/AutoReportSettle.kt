@@ -12,7 +12,8 @@ internal enum class SettleReason(val token: String) {
     NONE("none"),
     ATTACHED_PENDING("attached_pending"),
     FIRST_DRAW_PENDING("first_draw_pending"),
-    SURFACE_NOT_OBSERVED("surface_not_observed")
+    SURFACE_NOT_OBSERVED("surface_not_observed"),
+    TIMEOUT("timeout")
 }
 
 internal data class SettleFacts(
@@ -21,10 +22,20 @@ internal data class SettleFacts(
     val iosRequested: Boolean,
     val keyguard: Boolean,
     val shade: Boolean,
-    val waitedMs: Long
+    val waitedMs: Long,
+    /** R41-B3: the new `surface: surface=… verdict=…` facts, per surface. */
+    val surfaceVerdicts: Map<String, String> = emptyMap(),
+    /** The surfaces whose verdict this report must wait for. */
+    val enabledSurfaces: Set<String> = emptySet(),
+    /** True when the dump carries the new surface facts (not an old build). */
+    val hasSurfaceFacts: Boolean = false
 )
 
-internal data class SettleDecision(val ready: Boolean, val reason: SettleReason)
+internal data class SettleDecision(
+    val ready: Boolean,
+    val reason: SettleReason,
+    val pendingSurfaces: List<String> = emptyList()
+)
 
 internal object AutoReportSettle {
 
@@ -48,7 +59,17 @@ internal object AutoReportSettle {
     private val SLOTS_KEYGUARD = Regex("""(?m)^\s*slots keyguard:""")
     private val SLOTS_SHADE = Regex("""(?m)^\s*slots shade_window:""")
 
-    /** Parse the status (then the dump) into the four settling facts. Missing values fail safe. */
+    /** R41-B3 surface facts: `surface: surface=home … verdict=visible reason=none`. */
+    private val SURFACE_LINE = Regex("""(?m)^\s*surface: surface=(\S+)\b""")
+    private val SURFACE_VERDICT = Regex("""\bverdict=(\S+)""")
+    private val OWNER = Regex("""\bowner=(none|duo|ios)\b""")
+    private val SHOW_IN_QS = Regex("""\bshowInQs=(true|false)\b""")
+    private val SHOW_IN_SHADE = Regex("""\bshowInShade=(true|false)\b""")
+    private val SURFACES_LINE = Regex("""(?m)^\s*surfaces: qs=(true|false) shade=(true|false)\b""")
+
+    private val SURFACE_ORDER = listOf("home", "keyguard", "shade", "qs")
+
+    /** Parse the status (then the dump) into the settling facts. Missing values fail safe. */
     fun facts(status: String, dump: String): SettleFacts {
         val attached = ATTACHED.find(status)?.groupValues?.get(1)
             ?: ATTACHED.find(dump)?.groupValues?.get(1)
@@ -63,6 +84,22 @@ internal object AutoReportSettle {
                 SLOTS_HOME.containsMatchIn(dump)
             else -> true
         }
+        val surfaceVerdicts = surfaceVerdicts(dump)
+        val owner = OWNER.find(status)?.groupValues?.get(1)
+            ?: OWNER.find(dump)?.groupValues?.get(1)
+        val showInQs = SHOW_IN_QS.find(dump)?.groupValues?.get(1)?.toBooleanStrictOrNull()
+            ?: SURFACES_LINE.find(dump)?.groupValues?.get(1)?.toBooleanStrictOrNull()
+        val showInShade = SHOW_IN_SHADE.find(dump)?.groupValues?.get(1)?.toBooleanStrictOrNull()
+            ?: SURFACES_LINE.find(dump)?.groupValues?.get(2)?.toBooleanStrictOrNull()
+        val enabled = LinkedHashSet<String>()
+        // `home`/`keyguard` follow the module owner, but an old dump without an `owner=` line must not
+        // silently drop them: only a measured `owner=none` disables them (owner null => enabled).
+        if (owner != "none") {
+            enabled.add("home")
+            enabled.add("keyguard")
+        }
+        if (showInShade != false) enabled.add("shade")
+        if (showInQs != false) enabled.add("qs")
         return SettleFacts(
             attached = attached,
             firstDraw = firstDraw,
@@ -71,15 +108,44 @@ internal object AutoReportSettle {
                 SLOTS_KEYGUARD.containsMatchIn(dump),
             shade = ROOTS_SHADE.containsMatchIn(dump) ||
                 SLOTS_SHADE.containsMatchIn(dump),
-            waitedMs = 0L
+            waitedMs = 0L,
+            surfaceVerdicts = surfaceVerdicts,
+            enabledSurfaces = enabled,
+            hasSurfaceFacts = surfaceVerdicts.isNotEmpty()
         )
     }
 
+    private fun surfaceVerdicts(dump: String): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (line in dump.lineSequence()) {
+            if (!SURFACE_LINE.containsMatchIn(line)) continue
+            val surface = SURFACE_LINE.find(line)?.groupValues?.get(1) ?: continue
+            val verdict = SURFACE_VERDICT.find(line)?.groupValues?.get(1) ?: continue
+            out[surface] = verdict
+        }
+        return out
+    }
+
     /**
-     * Wait for attach, then the first draw, then a keyguard/shade sample. At the deadline the caller
-     * sends anyway with the first pending reason, so a ROM that never shows a surface is not silenced.
+     * Wait for attach, then the first draw, then a keyguard/shade sample. When the dump carries the
+     * new per-surface facts, wait until every enabled surface has a real verdict (any token other
+     * than `unknown`); at the deadline send anyway with [SettleReason.TIMEOUT].
      */
     fun decide(facts: SettleFacts): SettleDecision {
+        if (facts.hasSurfaceFacts) {
+            val pending = SURFACE_ORDER.filter {
+                it in facts.enabledSurfaces &&
+                    (facts.surfaceVerdicts[it] ?: "unknown") == "unknown"
+            }
+            if (pending.isEmpty()) {
+                return SettleDecision(ready = true, reason = SettleReason.NONE)
+            }
+            return if (facts.waitedMs >= MAX_WAIT_MS) {
+                SettleDecision(ready = true, reason = SettleReason.TIMEOUT, pendingSurfaces = pending)
+            } else {
+                SettleDecision(ready = false, reason = SettleReason.TIMEOUT, pendingSurfaces = pending)
+            }
+        }
         val pending = when {
             facts.attached == "pending" -> SettleReason.ATTACHED_PENDING
             !facts.firstDraw -> SettleReason.FIRST_DRAW_PENDING
@@ -88,9 +154,24 @@ internal object AutoReportSettle {
             else -> null
         } ?: return SettleDecision(ready = true, reason = SettleReason.NONE)
         return if (facts.waitedMs >= MAX_WAIT_MS) {
-            SettleDecision(ready = true, reason = pending)
+            SettleDecision(ready = true, reason = SettleReason.TIMEOUT)
         } else {
             SettleDecision(ready = false, reason = pending)
         }
+    }
+
+    /**
+     * The one `report settle:` token. Empty when the report did not wait; `ready` when it sent with no
+     * pending surface, else the reason token plus the surfaces still unknown.
+     */
+    fun reportSettle(waiting: Boolean, reason: String, pending: List<String>): String {
+        if (!waiting) return ""
+        val token = reason.trim()
+        if (token.isEmpty() || token.equals("none", ignoreCase = true)) return "ready"
+        if (pending.isNotEmpty()) return "$token surfaces=${pending.joinToString(",")}"
+        // A timeout on an old dump has no per-surface list. Say the surfaces were never measured rather
+        // than print a bare `timeout` that reads as if there were none to wait for.
+        if (token.equals("timeout", ignoreCase = true)) return "$token surfaces=unknown"
+        return token
     }
 }

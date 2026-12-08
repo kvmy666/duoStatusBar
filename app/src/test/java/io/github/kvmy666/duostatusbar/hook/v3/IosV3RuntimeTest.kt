@@ -137,6 +137,22 @@ class IosV3RuntimeTest {
         return n
     }
 
+    /**
+     * Counts log occurrences, expanding a deduped rendered line (`… ×N first=… last=…`) by its
+     * recurrence, so two identical pending lines still prove two occurrences after the ring folds them.
+     */
+    private fun countOccurrences(text: String, needle: String): Int {
+        val recurrence = Regex(""" ×(\d+) first=""")
+        return text.lineSequence().sumOf { line ->
+            val hits = count(line, needle)
+            if (hits == 0) {
+                0
+            } else {
+                hits * (recurrence.find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 1)
+            }
+        }
+    }
+
     private fun build(
         registry: ActiveRegistry,
         roots: Map<IosV3Surface, ViewGroup?>,
@@ -327,7 +343,7 @@ class IosV3RuntimeTest {
         assertTrue(qs.snapshot().attached)
         assertFalse("two distinct rows are not shared", IosV3Status.sharedShadeQs)
         val log = L.recentText()
-        assertEquals("two pending rows log once each: $log", 2, count(log, "role=pending evidence=not_shown"))
+        assertEquals("two pending rows log once each: $log", 2, countOccurrences(log, "role=pending evidence=not_shown"))
     }
 
     @Test

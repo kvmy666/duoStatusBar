@@ -1,0 +1,9 @@
+# source: acceptance input, not a field draw. The owner 2.2.2/157 OOS16 report is iOS-only, so
+#   there is no measured Duo draw of four healthy surfaces; these rows fix the acceptance contract:
+#   seat >= 15x17, shown, and at least one draw after screen-on => visible.
+# trimmed to the facts this test needs; no device identifiers.
+# cols: surface	mode	seatW	seatH	shown	goneAncestor	draws	host	stockHidden	tint	verdict	reason
+home	duo	49	63	true	false	1	ComposeView#0x1	yes	WHITE	visible	none
+keyguard	duo	49	63	true	false	1	ComposeView#0x2	yes	WHITE	visible	none
+shade	duo	49	63	true	false	1	ComposeView#0x3	yes	WHITE	visible	none
+qs	duo	49	63	true	false	1	ComposeView#0x3	yes	WHITE	visible	none

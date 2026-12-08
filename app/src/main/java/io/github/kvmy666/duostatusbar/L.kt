@@ -2,6 +2,7 @@ package io.github.kvmy666.duostatusbar
 
 import android.util.Log
 import de.robv.android.xposed.XposedBridge
+import io.github.kvmy666.duostatusbar.hook.LogDedupe
 
 /**
  * Minimal logger used everywhere in the module.
@@ -38,9 +39,14 @@ object L {
 
     /** Keys already reported by [stack]: `where|exceptionClass`, once per process (m2). */
     private val stackSeen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private val ring = ArrayDeque<String>(MAX_RECENT_LINES)
+    /**
+     * Bounded, insertion-ordered fold of the recent log. The key is the line without its leading
+     * epoch, so identical messages collapse instead of filling the ring (a field report was 82.3% one
+     * repeated line). A value update keeps its insertion position, so the first occurrence never moves.
+     */
+    private val ring = LinkedHashMap<String, LogDedupe.Entry>(MAX_RECENT_LINES)
 
-    /** Tracked UTF-8 byte size of the joined recent log (lines plus their separators). */
+    /** Tracked UTF-8 byte size of the rendered recent log (lines plus their separators). */
     private var recentBytes = 0
 
     /**
@@ -96,23 +102,47 @@ object L {
     private fun record(msg: String) {
         try {
             val line = System.currentTimeMillis().toString() + " " + msg
-            val lineBytes = line.toByteArray(Charsets.UTF_8).size
+            val key = LogDedupe.key(line)
             synchronized(ringLock) {
-                val wasEmpty = ring.isEmpty()
-                ring.addLast(line)
-                recentBytes += lineBytes + if (wasEmpty) 0 else 1
-                while (ring.isNotEmpty() && (ring.size > MAX_RECENT_LINES || recentBytes > MAX_RECENT_BYTES)) {
-                    val removed = ring.removeFirst()
-                    val removedBytes = removed.toByteArray(Charsets.UTF_8).size
-                    if (ring.isEmpty()) {
-                        recentBytes -= removedBytes
-                    } else {
-                        recentBytes -= removedBytes + 1
-                    }
-                    if (recentBytes < 0) recentBytes = 0
+                val existing = ring[key]
+                if (existing == null) {
+                    val lineBytes = line.toByteArray(Charsets.UTF_8).size
+                    val wasEmpty = ring.isEmpty()
+                    val at = LogDedupe.epoch(line)
+                    ring[key] = LogDedupe.Entry(line, 1, at, at)
+                    recentBytes += lineBytes + if (wasEmpty) 0 else 1
+                } else {
+                    val before = LogDedupe.render(existing)
+                    val updated = existing.copy(
+                        count = existing.count + 1,
+                        lastAt = LogDedupe.epoch(line)
+                    )
+                    ring[key] = updated
+                    // A repeat only grows the rendered line by the new suffix.
+                    recentBytes += LogDedupe.render(updated).toByteArray(Charsets.UTF_8).size -
+                        before.toByteArray(Charsets.UTF_8).size
                 }
+                evict()
             }
         } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * Enforces the line and byte bounds by dropping the oldest entry. Removing the key is deliberate:
+     * a later occurrence of the same message then starts a fresh entry instead of reviving a stale one.
+     */
+    private fun evict() {
+        val iterator = ring.entries.iterator()
+        while (ring.isNotEmpty() &&
+            (ring.size > MAX_RECENT_LINES || recentBytes > MAX_RECENT_BYTES) &&
+            iterator.hasNext()
+        ) {
+            val removed = iterator.next().value
+            iterator.remove()
+            val removedBytes = LogDedupe.render(removed).toByteArray(Charsets.UTF_8).size
+            recentBytes -= if (ring.isEmpty()) removedBytes else removedBytes + 1
+            if (recentBytes < 0) recentBytes = 0
         }
     }
 
@@ -168,7 +198,7 @@ object L {
 
     /** The recent module log, oldest first, as one text block. Empty when nothing was logged yet. */
     fun recentText(): String = try {
-        synchronized(ringLock) { ring.joinToString("\n") }
+        synchronized(ringLock) { ring.values.joinToString("\n") { LogDedupe.render(it) } }
     } catch (_: Throwable) {
         ""
     }

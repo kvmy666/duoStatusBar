@@ -245,6 +245,9 @@ internal object RootLogs {
         val usableRoot = rootOutput?.takeUnless(::isRootCaptureFailure)
         val usableShizuku = shizukuOutput?.takeUnless(::isShizukuCaptureFailure)
         val evidence = usableRoot ?: usableShizuku ?: ""
+        // Whether any privileged route produced real evidence. A missing route is not a measured zero:
+        // its death count and crash count are unknown(no-root), never 0.
+        val privilegedCapture = usableRoot != null || usableShizuku != null
         val failureReason = when {
             evidence.isNotBlank() -> null
             rootOutput != null && usableRoot == null ->
@@ -341,12 +344,18 @@ internal object RootLogs {
         }
         val counter = if (safe.readable) safe.counter ?: 0 else null
         val uptime = uptimeSeconds()
+        val crashRecords = crashRecordSummary(
+            privileged = privilegedCapture,
+            failure = failureReason,
+            unreadable = !crashReadable,
+            currentCount = scoped.currentCount
+        )
         val deaths = buildString {
-            appendLine(deathSummary(counter, deathUnreadable))
+            appendLine(deathSummary(counter, deathUnreadable, noRoot = !privilegedCapture))
             appendLine("safeMode=${safeModeLabel(safe)}")
             appendLine("safeModeCounter=${counter?.toString() ?: "unknown"}")
             appendLine("uptime=${uptime?.let { "${it}s" } ?: "unreadable"}")
-            appendLine("crashRecords=${scoped.currentCount}")
+            appendLine("crashRecords=$crashRecords")
         }.trimEnd()
         sections += CaptureSection("systemui deaths", SectionState.PRESENT, "", deaths)
 
@@ -1440,13 +1449,34 @@ internal object RootLogs {
     }
 
     /**
-     * `deaths=<counter|unknown|unreadable:reason>`; a refused capture must never read as zero deaths,
-     * and an unknown counter is never dressed up as `records`.
+     * `deaths=<counter|unknown|unknown(no-root)|unreadable:reason>`; a refused capture must never read
+     * as zero deaths, an unknown counter is never dressed up as `records`, and a missing privileged route
+     * is `unknown(no-root)` rather than a bare `unknown` that could be mistaken for a measured value.
      */
-    internal fun deathSummary(counter: Int?, unreadable: String?): String = when {
-        !unreadable.isNullOrBlank() -> "deaths=unreadable:$unreadable"
-        counter != null -> "deaths=$counter"
-        else -> "deaths=unknown"
+    internal fun deathSummary(counter: Int?, unreadable: String?, noRoot: Boolean = false): String =
+        when {
+            !unreadable.isNullOrBlank() -> "deaths=unreadable:$unreadable"
+            counter != null -> "deaths=$counter"
+            noRoot -> "deaths=unknown(no-root)"
+            else -> "deaths=unknown"
+        }
+
+    /**
+     * `crashRecords=<count|unreadable:reason|unknown(no-root)|unknown(unreadable)>`. A privileged capture
+     * may report a real measured zero only when its crash sections were actually read; with skipped or
+     * unreadable crash sections the count is unknown, never a fabricated 0. Without any privileged route
+     * the count is unknown(no-root), and a failed read is unreadable with its reason.
+     */
+    internal fun crashRecordSummary(
+        privileged: Boolean,
+        failure: String?,
+        unreadable: Boolean,
+        currentCount: Int
+    ): String = when {
+        failure != null && unreadable -> "unreadable:$failure"
+        !privileged -> "unknown(no-root)"
+        unreadable -> "unknown(unreadable)"
+        else -> currentCount.toString()
     }
 
     internal fun bounded(text: String, max: Int = MAX_SECTION_CHARS): String =
