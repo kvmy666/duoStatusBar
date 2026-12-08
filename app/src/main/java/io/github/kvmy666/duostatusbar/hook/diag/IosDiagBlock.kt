@@ -14,6 +14,8 @@ import io.github.kvmy666.duostatusbar.hook.readStickyBattery
 import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Capabilities
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3GatewayHub
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3HostCreates
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3SurfaceStatus
 import java.lang.ref.WeakReference
@@ -333,6 +335,9 @@ internal object IosDiagBlock {
 
             // The verdict is the current report's summary (reason/hide/doubled move with the dump).
             IosDiag.note("m:verdict", verdict, IosDiag.MAX_VERDICT)
+            // R39 hotfix: one bounded line per dump with the process-wide gateway listener facts and
+            // the monotonic host-create total. No per-registration log line.
+            IosDiag.note("m:listeners", v3ListenerLine(), IosDiag.MAX_LINE)
 
             val out = ArrayList<String>()
             out.addAll(IosDiag.snapshot("m:root:"))
@@ -345,11 +350,21 @@ internal object IosDiagBlock {
             out.addAll(IosDiag.snapshot("m:tint:"))
             out.addAll(IosDiag.snapshot("m:surface:"))
             out.addAll(IosDiag.snapshot("m:verdict"))
+            out.addAll(IosDiag.snapshot("m:listeners"))
             out
         }
     } catch (_: Throwable) {
         storedModule()
     }
+
+    /**
+     * R39 hotfix: the one listener/host-create line per dump. It is built from the process-wide hub
+     * facts plus the monotonic host-create total and bounded by [IosDiag.MAX_LINE], so a stuck QS
+     * churn is visible without logging every registration.
+     */
+    internal fun v3ListenerLine(): String =
+        (IosV3GatewayHub.currentLine() + " hostCreates=" + IosV3HostCreates.count)
+            .take(IosDiag.MAX_LINE)
 
     /** Test seam: publish the readers fact the verdict should consume, without a live device read. */
     internal fun setReadersForTest(fact: IosReadersFact) {

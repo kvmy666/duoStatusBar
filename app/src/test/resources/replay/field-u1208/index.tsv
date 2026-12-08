@@ -1,0 +1,2 @@
+# columns: fixture	source	source_id	tree	surface	expected_blocks	present_blocks	visible_descendants	battery_id
+u1208-01-t0.txt	.pm/evidence/u1208/r156/samsung/view-tree-shade-window	u1208-r156	0	shade+qs	1	0	0	-

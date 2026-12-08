@@ -24,6 +24,30 @@ import android.view.ViewGroup
  */
 internal object IosV3HostPolicy {
 
+    /**
+     * R39 hotfix (C6): a row is adoptable only when neither the row nor any ancestor up to [root] is
+     * [View.GONE].
+     *
+     * A vendor lays a widget out but never draws it under a GONE ancestor. Samsung A17 keeps a dead
+     * `common_statusbar_battery_container_internal` (vis=8) inside `keyguard_status_view` (vis=8) in
+     * the QS window and attaches it every ~550 ms; adopting it hides the wrong stock bar and draws
+     * nothing. INVISIBLE and 0x0 rows stay adoptable: the u1207 frozen trees show a hidden battery
+     * leaf in a shown/INVISIBLE row (R38-A), and a row merely hidden while the panel is closed is
+     * still the real host once it is shown. Only GONE is a hard no.
+     */
+    fun hasGoneAncestor(row: View, root: View?): Boolean {
+        var node: View? = row
+        while (node != null) {
+            if (node.visibility == View.GONE) return true
+            if (node === root) break
+            node = node.parent as? View
+        }
+        return false
+    }
+
+    /** The adoption gate for a discovered row; see [hasGoneAncestor]. */
+    fun isAdoptableRow(row: View, root: View?): Boolean = !hasGoneAncestor(row, root)
+
     fun isShared(node: IosV3BatteryNode): Boolean {
         if (node.kind == IosV3BatteryKind.COMPOSE) return isSharedCompose(node)
         val group = node.view as? ViewGroup ?: return false
