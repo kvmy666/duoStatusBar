@@ -246,6 +246,9 @@ internal class DuoGuard(private val context: Context) {
         if (resolved.authoritative) {
             val settings = resolved.settings
             if (settings != null) {
+                // A successful authoritative read is the recovery: an earlier `settings` retry line
+                // in the StageTrace ledger is no longer the current state.
+                StageTrace.clear("settings")
                 if (effectiveIosMode(settings.iosMode, iosAvailable)) {
                     L.i("stage ${resolved.stage} (iOS mode on - Duo element off)")
                 } else {
@@ -348,9 +351,6 @@ internal class DuoGuard(private val context: Context) {
         put(KEY_ATTEMPTS, 0)
         putLong(KEY_ATTEMPT_AT, 0L)
     }
-
-    /** Set once per process; see [noteRiveAttempt]. */
-    private val notedThisProcess = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * Records that the module's code actually ran inside SystemUI, with the wall-clock time.
@@ -473,6 +473,12 @@ internal class DuoGuard(private val context: Context) {
         /** The previous authoritative snapshot, kept across reads inside this process. C11. */
         @Volatile
         private var lastGood: SettingsSnapshot? = null
+
+        /**
+         * Set once per process, not once per [DuoGuard] instance: the risk is per process (a native
+         * fault kills every bar), so the keyguard/shade bars must see the main bar's attempt.
+         */
+        private val notedThisProcess = java.util.concurrent.atomic.AtomicBoolean(false)
 
         /** Owner of the last-good read→resolve→write; the @Volatile copy is only a fast companion. */
         private val lastGoodLock = Any()
@@ -627,6 +633,7 @@ internal class DuoGuard(private val context: Context) {
                 lastGood = null
             }
             settingsWarningLogged.set(false)
+            notedThisProcess.set(false)
             synchronized(installIdLock) {
                 cachedInstallId = null
             }

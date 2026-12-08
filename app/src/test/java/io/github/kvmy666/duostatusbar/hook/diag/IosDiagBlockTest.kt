@@ -172,6 +172,27 @@ class IosDiagBlockTest {
         assertTrue(module.any { it.startsWith("ios compose:") && it.contains("whole=yes") })
     }
 
+    // R41-B3: the surface line used to hard-code row=no even when the measured tree held a battery.
+    @Test
+    fun `the surface row fact follows the measured battery slot`() {
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val withBattery = IosDiagBlock.moduleLines(
+            context, settings, surfaces(home()), rom("samsung")
+        )
+        val surfaceLine = withBattery.firstOrNull { it.startsWith("ios surface: surface=home ") }
+        assertNotNull("the home surface line must exist: $withBattery", surfaceLine)
+        assertTrue("a measured battery slot is a row: $surfaceLine", surfaceLine!!.contains("row=yes"))
+
+        val empty = FrameLayout(context)
+        val withoutBattery = IosDiagBlock.moduleLines(
+            context, settings, surfaces(empty), rom("samsung")
+        )
+        val emptyLine = withoutBattery.firstOrNull { it.startsWith("ios surface: surface=home ") }
+        assertNotNull("the empty home surface line must exist: $withoutBattery", emptyLine)
+        assertFalse("an empty tree has no battery row: $emptyLine", emptyLine!!.contains("row=yes"))
+        assertTrue(emptyLine.contains("row=no"))
+    }
+
     @Test
     fun `an oxygenos duo dump is disabled and emits no new lines`() {
         // R39-KG item 2: the frozen contract is Duo on OxygenOS (iosMode=false). The hide toggles must
