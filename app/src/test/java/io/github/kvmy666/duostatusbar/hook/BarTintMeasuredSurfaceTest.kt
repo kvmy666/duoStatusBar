@@ -242,6 +242,38 @@ class BarTintMeasuredSurfaceTest {
     }
 
     @Test
+    fun `owner U9 home and shade seed the same WHITE as the 2_2_2 owner dump`() {
+        // Owner 2.2.2 dump (157 / CPH2747 OxygenOS 16, report
+        // duo-report-20261208-204203-2851261963566511309, diagnostics-dump.txt:1592-1594), dark bar:
+        //   bar tint: surface=home source=none commit=none color=WHITE stock=WHITE shadeMeasured=false commits=0 mismatch=0
+        //   bar tint: surface=keyguard source=seed commit=WHITE color=WHITE stock=WHITE shadeMeasured=false commits=1 mismatch=0
+        //   bar tint: surface=shade source=none commit=none color=WHITE stock=WHITE shadeMeasured=false commits=0 mismatch=0
+        //
+        // 2.2.2 effective home/shade tint: commit=none, color=WHITE, stock=WHITE. That WHITE was the
+        // day/night fallback on the dark bar, because HOME/SHADE were not registered there.
+        // Post-U9: HOME/SHADE register and seed from their own measured stock at birth, so the
+        // committed colour must still be WHITE: commit=WHITE, stock=WHITE, effective WHITE - the same
+        // number 2.2.2 read.
+        val (home, _) = surface(BarTint.WHITE)
+        val (shade, _) = surface(BarTint.WHITE)
+        assertTrue(BarTint.registerSurfaceIfVisible(home))
+        assertTrue(BarTint.registerSurfaceIfVisible(shade))
+
+        for ((name, root) in listOf("home" to home, "shade" to shade)) {
+            val fact = factFor(root)
+            val stock = BarTint.readSurfaceTint(root)
+            assertEquals("$name: 2.2.2 effective WHITE", BarTint.WHITE, fact.color)
+            assertEquals("$name: 2.2.2 stock WHITE", BarTint.WHITE, stock)
+            assertEquals("$name: U9 seeds its own stock", "seed", fact.source)
+            assertTrue("$name: a U9 seed commits at least once", fact.commits >= 1)
+            assertFalse(
+                "$name: WHITE seed against WHITE stock is not a mismatch",
+                BarTint.measuredMismatch(fact.color, stock, fact.commits)
+            )
+        }
+    }
+
+    @Test
     fun `a home attached but invisible at birth seeds its own stock once shown`() {
         // 2412/CPH2691: home draw=0 at birth is PENDING even though it is attached and sized; once it is
         // shown an explicit forced seed commits its own stock tint.
