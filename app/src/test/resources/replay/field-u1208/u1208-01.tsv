@@ -1,0 +1,11 @@
+# source: u1208-01
+# family: lineage
+# sdk: 35
+# note: keyguard size_none is emitted before any clock; home and qs clocks follow
+home|NONE|0|0
+keyguard|NONE|0|0
+shade|NONE|0|0
+qs|NONE|0|0
+home|CLOCK|22|0
+qs|CLOCK|22|35
+shade|CLOCK|22|0

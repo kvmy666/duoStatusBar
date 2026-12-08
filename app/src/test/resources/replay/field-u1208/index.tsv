@@ -1,0 +1,6 @@
+# columns: fixture	family	sdk	events	surfaces
+u1208-01.tsv	lineage	35	7	4
+u1208-02.tsv	vivo	37	6	4
+u1208-03.tsv	samsung	34	7	4
+u1208-04.tsv	hyperos	36	6	4
+u1208-05.tsv	hyperos	34	4	4

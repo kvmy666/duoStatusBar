@@ -1,0 +1,10 @@
+# source: u1208-02
+# family: vivo
+# sdk: 37
+# note: home clock 38 with box 128, keyguard size_none repeats with box 128
+home|CLOCK|38|128
+keyguard|NONE|0|128
+qs|CLOCK|38|59
+shade|CLOCK|38|0
+qs|CLOCK|38|59
+shade|CLOCK|38|63
