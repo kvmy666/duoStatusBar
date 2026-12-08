@@ -32,6 +32,11 @@ internal object IosV3HostCreates {
     }
 
     val count: Long get() = total.get()
+
+    /** Test isolation: the process counter starts at zero for a replay's delta assertion. */
+    fun resetForTest() {
+        total.set(0L)
+    }
 }
 
 /**
@@ -112,11 +117,28 @@ internal class IosV3Runtime(
     private val rowAssignments: MutableMap<ViewGroup, IosV3Surface> = java.util.IdentityHashMap()
     /** R31h: the actual engine that owns each row (canonical surfaces plus extra per-row engines). */
     private val rowEngines: MutableMap<ViewGroup, IosV3Engine> = java.util.IdentityHashMap()
-    /** R31h: how many hosts were created for each row instance; must stay 1 for a session. */
-    private val rowHostCreations: MutableMap<ViewGroup, Int> = java.util.IdentityHashMap()
+    /**
+     * R41-C U6: the per-row ledgers are weak-keyed. A row left parented under a detached/old root is
+     * never removed from an identity map, which leaked the whole abandoned row+subtree for the process
+     * life; a weak key ages out with the row instance, while a re-added live row keeps its history.
+     * R31h: how many hosts were created for each row instance; must stay 1 for a session.
+     */
+    private val rowHostCreations: MutableMap<ViewGroup, Int> =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap<ViewGroup, Int>())
     /** R31h: reattaches/re-hides after the first attach, so a test can prove the steady state is silent. */
-    private val rowReattaches: MutableMap<ViewGroup, Int> = java.util.IdentityHashMap()
-    private val rowRehides: MutableMap<ViewGroup, Int> = java.util.IdentityHashMap()
+    private val rowReattaches: MutableMap<ViewGroup, Int> =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap<ViewGroup, Int>())
+    private val rowRehides: MutableMap<ViewGroup, Int> =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap<ViewGroup, Int>())
+    /**
+     * R41-C U6: the engine that created this row's host and the renderer generation it had then. A
+     * re-attach may only count as a reuse when it is the same engine with the same renderer; a stopped/
+     * replaced extra engine that built a new renderer is a real creation, not a reattach.
+     */
+    private val rowHostOwner: MutableMap<ViewGroup, IosV3Engine> =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap<ViewGroup, IosV3Engine>())
+    private val rowHostCreationGen: MutableMap<ViewGroup, Int> =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap<ViewGroup, Int>())
     /**
      * R34 A3: a discovery walk is expensive (full shade window, battery shape + resource-name per
      * node). The same root on two attach passes with no tree change must reuse its row list. The key
@@ -143,6 +165,13 @@ internal class IosV3Runtime(
     /** R39-KG item 1: one clock-resolved size reused where a surface measures no ink and no clock. */
     private var clockSizeOwner: IosV3Size? = null
     private var sharedLog: LogOnce = LogOnce()
+    /**
+     * R41-C U6: the bounded `v3 host reuse` proof. One line per row per process, never per pass, so a
+     * 500 ms re-attach churn cannot flood the log.
+     */
+    private var hostReuseLog: LogOnce = LogOnce()
+    /** R41-C U6: the executed `attachPass` sequence, included in the reuse proof. */
+    private var attachPassSeq: Int = 0
     private var removal: (() -> Unit)? = null
     private var started: Boolean = false
 
@@ -213,11 +242,15 @@ internal class IosV3Runtime(
         rowHostCreations.clear()
         rowReattaches.clear()
         rowRehides.clear()
+        rowHostOwner.clear()
+        rowHostCreationGen.clear()
         rowCaches.clear()
         settingsApplies.clear()
         sizeOwner = null
         clockSizeOwner = null
         sharedLog = LogOnce()
+        hostReuseLog = LogOnce()
+        attachPassSeq = 0
         removal?.invoke()
         removal = null
         started = false
@@ -250,6 +283,7 @@ internal class IosV3Runtime(
             return
         }
         attachQueued = false
+        attachPassSeq++
         try {
             val roots = HashMap<IosV3Surface, ViewGroup>(SURFACES.size)
             for (surface in SURFACES) {
@@ -345,7 +379,11 @@ internal class IosV3Runtime(
             if (rowAlive(row) && isUnder(row, window)) continue
             val owner = rowEngines[row]
             if (owner != null && engineAttachedTo(owner, row)) {
-                runCatching { owner.releaseAttachment("row_gone") }
+                if (rowAttached(row)) {
+                    runCatching { owner.releaseForRowAlive("row_gone") }
+                } else {
+                    runCatching { owner.releaseAttachment("row_gone") }
+                }
             }
             forgetRow(row)
             if (surfaceRows[surface] === row) surfaceRows.remove(surface)
@@ -505,7 +543,9 @@ internal class IosV3Runtime(
             runCatching { engine.attachedBatteryView() }.getOrNull()
                 ?.let { anchors[surface] = it }
             if (attachedNow) {
-                if ((rowHostCreations[row] ?: 0) == 0) noteHostCreated(row, surface)
+                // R41-C U6: [noteHostCreated] owns the one-create-per-row rule, so a legacy re-attach
+                // after a transient release is counted as a reuse instead of being silently dropped.
+                noteHostCreated(row, surface, engine)
                 seedTint(engine, root)
                 StageTrace.clear("v3_host_${surface.name.lowercase()}")
             } else if (applied) {
@@ -567,7 +607,7 @@ internal class IosV3Runtime(
         recordAssignment(actualRow, ownerSurface, engine)
         runCatching { engine.attachedBatteryView() }.getOrNull()
             ?.let { anchors[ownerSurface] = it }
-        noteHostCreated(actualRow, ownerSurface)
+        noteHostCreated(actualRow, ownerSurface, engine)
         seedTint(engine, window)
         return true
     }
@@ -628,7 +668,11 @@ internal class IosV3Runtime(
                 engineAttachedTo(engine, row)
             if (live) continue
             if (row != null) {
-                runCatching { engine.releaseAttachment("row_gone") }
+                if (rowAttached(row)) {
+                    runCatching { engine.releaseForRowAlive("row_gone") }
+                } else {
+                    runCatching { engine.releaseAttachment("row_gone") }
+                }
                 forgetRow(row)
             }
             runCatching { engine.stop() }
@@ -636,14 +680,41 @@ internal class IosV3Runtime(
         }
     }
 
-    /** Records the one host creation per row and counts any later reattach honestly. */
-    private fun noteHostCreated(row: ViewGroup, surface: IosV3Surface) {
+    /**
+     * R41-C U6: one host per row instance for the process life. The first attach by an engine increments
+     * the process counter and emits the one `v3 host create` line; a later re-attach of the same row is
+     * only a reuse when the *same* engine still owns the row, its renderer generation (`creations`) has
+     * not grown, and the re-registered host is live. Then it counts the reattach and emits one bounded
+     * `v3 host reuse` line per row (never per pass). A different engine (an extra engine was stopped and
+     * replaced) or a grown renderer generation is a real creation, so the counter and the log never lie.
+     */
+    private fun noteHostCreated(row: ViewGroup, surface: IosV3Surface, engine: IosV3Engine) {
+        val generation = runCatching { engine.snapshot().creations }.getOrNull()
+        val host = runCatching { engine.attachedHostForTest() }.getOrNull()
+        val hostRegistered = host != null &&
+            runCatching { IosV3HostGate.isHost(host) }.getOrDefault(false)
+        val sameOwner = rowHostOwner[row] === engine
+        val sameGeneration = generation != null && rowHostCreationGen[row] == generation
+        if (sameOwner && sameGeneration && hostRegistered) {
+            rowHostCreations[row] = 1
+            val reattaches = (rowReattaches[row] ?: 0) + 1
+            rowReattaches[row] = reattaches
+            hostReuseLog.once("v3 host reuse: ${IosV3Identity.of(row)}") {
+                L.i(
+                    "v3 host reuse: row=${IosV3Identity.of(row)} " +
+                        "surface=${surface.name.lowercase()} reattaches=$reattaches pass=$attachPassSeq"
+                )
+            }
+            return
+        }
         IosV3HostCreates.increment()
-        val previous = rowHostCreations[row] ?: 0
-        val count = previous + 1
-        rowHostCreations[row] = count
-        if (previous > 0) rowReattaches[row] = (rowReattaches[row] ?: 0) + 1
-        L.i("v3 host create: row=${IosV3Identity.of(row)} surface=${surface.name.lowercase()} count=$count")
+        rowHostCreations[row] = 1
+        rowHostOwner[row] = engine
+        if (generation != null) rowHostCreationGen[row] = generation
+        L.i(
+            "v3 host create: row=${IosV3Identity.of(row)} " +
+                "surface=${surface.name.lowercase()} count=1"
+        )
     }
 
     /** Binds a row to its one engine; canonical surfaces also keep [surfaceRows] current. */
@@ -653,24 +724,37 @@ internal class IosV3Runtime(
         if (engines[surface] === engine) surfaceRows[surface] = row
     }
 
-    /** Drops every assignment/role/counter for a row instance that no longer exists. */
+    /**
+     * Drops the assignment/role for a row. R41-C U6: the per-row host ledger is weak-keyed, so it does
+     * not need (and must not use) a liveness condition here — a row momentarily unparented and re-added
+     * keeps its one-host history, and a row that is truly gone ages out of the weak map with its key.
+     */
     private fun forgetRow(row: ViewGroup) {
         rowAssignments.remove(row)
         rowEngines.remove(row)
-        rowHostCreations.remove(row)
-        rowReattaches.remove(row)
-        rowRehides.remove(row)
         rowRoles.remove(row)
         rowEvidence.remove(row)
         seenShadeRows.remove(row)
     }
 
-    /** Releases one surface's host and forgets the rows that engine owned. */
+    /**
+     * Releases one surface's host and forgets the rows that engine owned. R41-C U6: when an owned row
+     * is still attached to the window (a root flicker or shade re-share), the engine only drops its
+     * attachment bookkeeping while keeping the offscreen renderer; the HostGate host itself is still
+     * unregistered and its stock children/margins restored, so a forgotten row cannot stay a host. A
+     * detached row keeps the full [releaseAttachment]. Either way the weak ledger survives, so the next
+     * attach on the same row reuses the renderer instead of reporting a second creation.
+     */
     private fun releaseSurface(surface: IosV3Surface, engine: IosV3Engine, reason: String) {
-        runCatching { engine.releaseAttachment(reason) }
-        for (entry in rowAssignments.entries.toList()) {
-            if (rowEngines[entry.key] === engine) forgetRow(entry.key)
+        val owned = rowAssignments.entries
+            .filter { rowEngines[it.key] === engine }
+            .map { it.key }
+        if (owned.any { rowAttached(it) }) {
+            runCatching { engine.releaseForRowAlive(reason) }
+        } else {
+            runCatching { engine.releaseAttachment(reason) }
         }
+        for (row in owned) forgetRow(row)
         surfaceRows.remove(surface)
     }
 
@@ -679,6 +763,10 @@ internal class IosV3Runtime(
 
     private fun rowAlive(row: View): Boolean =
         runCatching { row.isAttachedToWindow || row.parent != null }.getOrDefault(false)
+
+    /** A row genuinely in a live window; a detached row never keeps its host Entry across a release. */
+    private fun rowAttached(row: View): Boolean =
+        runCatching { row.isAttachedToWindow }.getOrDefault(false)
 
     private fun isShadeSurface(surface: IosV3Surface?): Boolean =
         surface == IosV3Surface.SHADE || surface == IosV3Surface.QS

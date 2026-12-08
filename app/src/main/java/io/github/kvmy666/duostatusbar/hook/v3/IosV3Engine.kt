@@ -1514,11 +1514,41 @@ internal class IosV3Engine(
     }
 
     /**
+     * R41-C U6: transient release for a row that is still alive (a root flicker, a shade re-share, a
+     * reparent) but whose host the runtime has forgotten. Unlike [releaseAttachment], the offscreen
+     * renderer [view] is kept so the next attach re-adopts the same block. The host teardown is still
+     * complete — [releaseHostOnly] unregisters the HostGate host, releases the held stock children and
+     * restores the v3 margins/translation, so a stale host can never stay registered against a
+     * forgotten row. (An extra-engine reap calls [stop] afterwards, so that engine cannot reuse it.)
+     */
+    @Synchronized
+    internal fun releaseForRowAlive(reason: String) {
+        if (!attached && view == null) return
+        runCatching { rowWatcher?.detach() }
+        rowWatcher = null
+        runCatching { tintReceiver?.detach() }
+        tintReceiver = null
+        releaseHostOnly()
+        // [releaseHostOnly] returns early when no host was recorded; clear every attachment field so a
+        // cleared host can never leave a half-attached row behind.
+        attached = false
+        attachedSurface = null
+        attachedRoot = null
+        attachedNode = null
+        attachedHost = null
+        attachedRowContainer = null
+        lastPlacement = null
+        lastConfig = null
+        lastSizeKey = null
+        this.reason = reason
+    }
+
+    /**
      * R31g: release the host but keep the offscreen renderer for an immediate re-adopt after a vendor
      * row replacement. The stock children/placement are restored exactly; no inserted view exists.
      */
     private fun releaseHostOnly() {
-        val host = attachedHost ?: return
+        val host = attachedHost ?: attachedNode?.view ?: return
         runCatching { IosV3HostGate.unregister(host) }
         runCatching { hider?.releaseHost(host) }
         restoreHostPlacement()
@@ -1535,7 +1565,9 @@ internal class IosV3Engine(
     }
 
     private fun removeView() {
-        val host = attachedHost
+        // R41-C U6: unregister the recorded host, or a still-attached node that a transient release may
+        // have detached from the bookkeeping. Unregistering a non-host is an identity-only no-op.
+        val host = attachedHost ?: attachedNode?.view
         if (host != null) {
             runCatching { IosV3HostGate.unregister(host) }
             runCatching { hider?.releaseHost(host) }

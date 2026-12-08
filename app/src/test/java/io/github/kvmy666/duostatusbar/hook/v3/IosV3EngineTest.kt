@@ -852,6 +852,50 @@ class IosV3EngineTest {
     }
 
     @Test
+    fun `releaseForRowAlive unregisters the host and restores the stock placement`() {
+        val gateway = FakeGateway(raw())
+        val engine = build(gateway, prover = { true })
+        enterIos()
+        val root = FrameLayout(context)
+        val row = LinearLayout(context)
+        val host = HostBatteryMeterView(context)
+        row.addView(host)
+        root.addView(row)
+        root.layout(0, 0, 300, 100)
+        row.layout(0, 0, 125, 53)
+        host.layout(0, 0, 64, 53)
+        val params = host.layoutParams as ViewGroup.MarginLayoutParams
+        val rightBefore = params.rightMargin
+        val endBefore = params.marginEnd
+        val translationBefore = host.translationY
+
+        assertTrue(engine.start())
+        assertEquals(
+            AttachResult.Attached,
+            engine.attach(
+                IosV3Surface.HOME,
+                root,
+                host,
+                IosV3Placement(10f, 2f),
+                IosV3LayoutConfig()
+            )
+        )
+        val renderer = engine.rendererForTest()!!
+        assertTrue("the host is registered before the release", IosV3HostGate.isHost(host))
+
+        engine.releaseForRowAlive("row_gone")
+
+        assertFalse("the transient release unregisters the host", IosV3HostGate.isHost(host))
+        assertNull("no host is recorded", engine.attachedHostForTest())
+        assertNull("no row is attached", engine.attachedRow())
+        assertSame("the renderer survives for the re-adopt", renderer, engine.rendererForTest())
+        assertEquals("the stock translation is restored", translationBefore, host.translationY, 0f)
+        assertEquals("the stock right margin is restored", rightBefore, params.rightMargin)
+        assertEquals("the stock end margin is restored", endBefore, params.marginEnd)
+        engine.stop()
+    }
+
+    @Test
     fun `attachForTest keeps the renderer offscreen and replaces it without leaking`() {
         val engine = build()
         enterIos()

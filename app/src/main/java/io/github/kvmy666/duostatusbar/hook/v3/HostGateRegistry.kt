@@ -108,7 +108,7 @@ internal class HostGateRegistry {
         /** The vendor's own WILL_NOT_DRAW value, restored exactly on unregister/clear. */
         val savedWillNotDraw: Boolean,
         /** Optional non-iOS anchor; null keeps [HostPlacements.IOS]. */
-        val placement: HostPlacement? = null,
+        @Volatile var placement: HostPlacement? = null,
         @Volatile var stockEnd: Int? = null,
         @Volatile var drawCalls: Int = 0,
         @Volatile var lastDrawWidth: Int = 0,
@@ -159,14 +159,25 @@ internal class HostGateRegistry {
             // A re-register of the same host keeps the original vendor flag; replacing an entry that
             // already cleared WILL_NOT_DRAW must not save `false` as the value to restore.
             val savedWillNotDraw = entries[view]?.savedWillNotDraw ?: view.willNotDraw()
-            entries[view] = Entry(
-                renderer,
-                width.coerceAtLeast(1),
-                height.coerceAtLeast(1),
-                label,
-                savedWillNotDraw,
-                placement = placement ?: entries[view]?.placement
-            )
+            val existing = entries[view]
+            if (existing != null && existing.renderer === renderer) {
+                // R41-C U6: one host per row instance. A re-attach on the same row re-registers the
+                // same view+renderer, so keep the Entry (and its stockEnd/draw proof) and only refresh
+                // the size/label/placement; replacing it would reset the draw counter every churn.
+                existing.width = width.coerceAtLeast(1)
+                existing.height = height.coerceAtLeast(1)
+                existing.label = label
+                existing.placement = placement ?: existing.placement
+            } else {
+                entries[view] = Entry(
+                    renderer,
+                    width.coerceAtLeast(1),
+                    height.coerceAtLeast(1),
+                    label,
+                    savedWillNotDraw,
+                    placement = placement ?: existing?.placement
+                )
+            }
             snapshot = entries.keys.toSet()
             runCatching { view.setWillNotDraw(false) }
         }
