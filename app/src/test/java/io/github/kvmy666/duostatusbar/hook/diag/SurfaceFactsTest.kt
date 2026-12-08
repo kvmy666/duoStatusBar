@@ -226,6 +226,18 @@ class SurfaceFactsTest {
         assertEquals("vendor_fight", SurfaceFacts.iosStockHiddenForTest(fight))
     }
 
+    @Test
+    fun `an ios vendor fight reason alone is stockHidden vendor_fight`() {
+        val fight = io.github.kvmy666.duostatusbar.hook.v3.IosV3SurfaceStatus(
+            attached = true,
+            reason = "vendor_fight",
+            creations = 1,
+            hideFailures = emptyList(),
+            proof = "unavailable"
+        )
+        assertEquals("vendor_fight", SurfaceFacts.iosStockHiddenForTest(fight))
+    }
+
     private fun hideFact(applied: Boolean = true) = HideSlotFact(
         surface = "home",
         slot = "slot:battery",

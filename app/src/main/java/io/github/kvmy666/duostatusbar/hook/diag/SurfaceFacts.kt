@@ -571,7 +571,8 @@ internal object SurfaceFacts {
      */
     private fun iosStockHidden(status: IosV3SurfaceStatus?): String {
         if (status == null) return "unknown"
-        if (status.hideFailures.any { it.contains("vendor_fight") } ||
+        if (status.reason == "vendor_fight" ||
+            status.hideFailures.any { it.contains("vendor_fight") } ||
             status.proof.contains("vendor_fight")
         ) {
             return "vendor_fight"

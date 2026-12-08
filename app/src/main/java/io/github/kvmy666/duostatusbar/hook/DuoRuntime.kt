@@ -135,6 +135,15 @@ internal class DuoRuntime(
 
     private val vendorFights = LinkedHashMap<String, FightFact>()
 
+    /**
+     * R41 merge: this runtime's own shade/QS share measurement. Kept locally so a runtime that owns
+     * neither surface cannot overwrite the process-wide marker or trust another runtime's decision.
+     */
+    private var shadeQsShared: Boolean = false
+
+    /** True once this runtime published a share decision, so only its owner may clear the marker. */
+    private var ownsShadeQsDecision: Boolean = false
+
     /** Last `state|reason|hostToken` written per surface name, so `duo host:` logs only transitions. */
     private val hostStates = HashMap<String, String>()
 
@@ -339,7 +348,9 @@ internal class DuoRuntime(
         // fallback (a teardown is not a failure).
         releaseRiveSink()
         panelOpen = false
-        SurfaceFacts.noteDuoShadeQsShared(false)
+        // Only the runtime that owns the decision may clear the process marker; a non-owner stop leaves
+        // a genuinely shared QS row's decision for its owner.
+        if (ownsShadeQsDecision) SurfaceFacts.noteDuoShadeQsShared(false)
         monitor?.stop()
         monitor = null
 
@@ -360,6 +371,11 @@ internal class DuoRuntime(
         val gateAfterUnregister = gate.count()
         rows.clear()
         adopted.clear()
+        // R41 merge: a stop+start of the same instance is a clean mode restart.
+        shadeQsShared = false
+        ownsShadeQsDecision = false
+        suppressedSurfaces.clear()
+        vendorFights.clear()
         clips.clear()
         clips.uninstall()
         clipHookRemoval = null
@@ -502,7 +518,13 @@ internal class DuoRuntime(
         val shade = filtered.firstOrNull { it.surface == "shade" }
         val qs = filtered.firstOrNull { it.surface == "qs" }
         val shared = shade != null && qs != null && shade.choice.row === qs.choice.row
-        SurfaceFacts.noteDuoShadeQsShared(shared)
+        shadeQsShared = shared
+        // Only a runtime that owns SHADE or QS may write the process-wide marker; one that owns neither
+        // (e.g. HOME+KEYGUARD) must leave a genuinely shared QS row's decision untouched.
+        if (surfaces.any { it == IosV3Surface.SHADE || it == IosV3Surface.QS }) {
+            SurfaceFacts.noteDuoShadeQsShared(shared)
+            ownsShadeQsDecision = true
+        }
         logHostStates(rootsSeen, filtered)
         return filtered
     }
@@ -1466,8 +1488,7 @@ internal class DuoRuntime(
         recordHideProof(surface, line)
         logOnce.once("hideproof|$surface|vendor_fight") { L.i(line) }
 
-        val shared = (surface == "shade" || surface == "qs") &&
-            SurfaceFacts.duoShadeQsShared()
+        val shared = (surface == "shade" || surface == "qs") && shadeQsShared
         val targets = if (shared) setOf("shade", "qs") else setOf(surface)
         for (target in targets) {
             vendorFights[target] = FightFact(reasserts, slots)
@@ -1796,8 +1817,7 @@ internal class DuoRuntime(
                 }
             }
             val shade = snapshot.firstOrNull { it.surface == "shade" }
-            val qsShared = "qs" !in liveSurfaces &&
-                SurfaceFacts.duoShadeQsShared() && shade != null
+            val qsShared = "qs" !in liveSurfaces && shadeQsShared && shade != null
             if (qsShared) {
                 out += HostFacts.hostLine("qs", "found", shade!!.host, shade.row, "shared")
             }

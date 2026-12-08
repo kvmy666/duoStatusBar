@@ -1555,6 +1555,33 @@ class DuoRuntimeTest {
     }
 
     @Test
+    fun `a runtime without shade or qs never overwrites the share marker`() {
+        SurfaceFacts.noteDuoShadeQsShared(true)
+        val home = tree()
+        val kg = keyguardTree()
+        val (duo, _) = runtime(
+            home = home,
+            keyguard = kg,
+            surfaces = setOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD)
+        )
+        try {
+            duo.start()
+            assertTrue(
+                "a runtime that owns neither surface leaves the share marker",
+                SurfaceFacts.duoShadeQsShared()
+            )
+        } finally {
+            duo.stop()
+        }
+        assertTrue(
+            "a non-owner stop does not clear the share marker",
+            SurfaceFacts.duoShadeQsShared()
+        )
+        SurfaceFacts.noteDuoShadeQsShared(false)
+        assertFalse("isolation reset", SurfaceFacts.duoShadeQsShared())
+    }
+
+    @Test
     fun `the dump names each live host and the shared qs borrows the shade host`() {
         val home = tree()
         val kg = keyguardTree()
@@ -1624,6 +1651,8 @@ class DuoRuntimeTest {
             assertTrue("the ink that set the base: $line", line.contains("ink=86x63"))
             assertTrue("the cap came from the root: $line", line.contains("capSource=root"))
             assertEquals(107, duo.gateForTest().spec(tree.rows[0].battery)!!.width)
+            assertEquals(121, duo.gateForTest().spec(tree.rows[0].battery)!!.height)
+            assertTrue("the frozen seat is published: $line", line.contains("side=107 height=121"))
         } finally {
             duo.stop()
         }
