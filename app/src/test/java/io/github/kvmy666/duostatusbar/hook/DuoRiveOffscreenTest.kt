@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.hook.v3.BatteryMeterView
 import io.github.kvmy666.duostatusbar.hook.v3.HostGateRuntime
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3IgnoredSlots
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -201,16 +202,27 @@ class DuoRiveOffscreenTest {
         home: Tree,
         renderer: () -> DuoRenderer,
         factory: (Context, String, Int, Int, (Int, Bitmap) -> Unit, (String) -> Unit) -> DuoRiveSink,
-        settingsOverride: ModuleSettings = settings()
+        settingsOverride: ModuleSettings = settings(),
+        keyguard: Tree? = null
     ): Pair<DuoRuntime, ActiveRegistry> {
         val registry = ActiveRegistry()
+        val surfaces = buildSet {
+            add(IosV3Surface.HOME)
+            if (keyguard != null) add(IosV3Surface.KEYGUARD)
+        }
         val created = DuoRuntime(
             context = context,
             classLoader = context.classLoader,
             registry = registry,
-            roots = DuoRoots(home = { home.window }, bar = { home.window }),
+            roots = DuoRoots(
+                home = { home.window },
+                keyguard = { keyguard?.window },
+                bar = { home.window }
+            ),
             settingsProvider = { settingsOverride },
             featuresProvider = { features(renderer()) },
+            surfaces = surfaces,
+            keyguardShowingProvider = { null },
             installHooks = false,
             startMonitor = false,
             riveFactory = factory
@@ -313,9 +325,10 @@ class DuoRiveOffscreenTest {
 
     @Test
     fun `two tints are both rendered and each row draws its own`() {
-        val home = tree(rows = 2)
+        val home = tree()
+        val keyguard = tree()
         val fakes = FakeFactory()
-        val (duo, _) = runtime(home, { DuoRenderer.RIVE }, fakes.factory)
+        val (duo, _) = runtime(home, { DuoRenderer.RIVE }, fakes.factory, keyguard = keyguard)
         try {
             duo.start()
             var index = 0
@@ -333,7 +346,7 @@ class DuoRiveOffscreenTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             val light = drawHost(duo, home.rows[0].battery)
-            val dark = drawHost(duo, home.rows[1].battery)
+            val dark = drawHost(duo, keyguard.rows[0].battery)
             assertEquals("the white-tint row draws its frame", Color.MAGENTA, light.getPixel(53, 60))
             assertEquals("the black-tint row draws its frame", Color.CYAN, dark.getPixel(53, 60))
             light.recycle()
@@ -519,22 +532,23 @@ class DuoRiveOffscreenTest {
 
     @Test
     fun `a newly adopted row is fed to the live sink immediately`() {
-        val home = tree(rows = 2)
-        // The second row starts 0x0, so the first attach refuses it (C6), exactly like a late row.
-        home.rows[1].row.layout(0, 0, 0, 0)
-        home.rows[1].container.layout(0, 0, 0, 0)
-        home.rows[1].battery.layout(0, 0, 0, 0)
+        val home = tree()
+        val keyguard = tree()
+        // The keyguard row starts 0x0, so the first attach refuses it (pending), exactly like a late row.
+        keyguard.rows[0].row.layout(0, 0, 0, 0)
+        keyguard.rows[0].container.layout(0, 0, 0, 0)
+        keyguard.rows[0].battery.layout(0, 0, 0, 0)
         val fakes = FakeFactory(dedupe = false)
-        val (duo, _) = runtime(home, { DuoRenderer.RIVE }, fakes.factory)
+        val (duo, _) = runtime(home, { DuoRenderer.RIVE }, fakes.factory, keyguard = keyguard)
         try {
             duo.start()
             assertEquals(1, duo.rowCountForTest())
             val sink = fakes.last!!
             val before = sink.stateCalls
 
-            home.rows[1].row.layout(0, 0, 300, 63)
-            home.rows[1].container.layout(0, 0, 190, 63)
-            home.rows[1].battery.layout(300 - 86, 0, 300, 63)
+            keyguard.rows[0].row.layout(0, 0, 300, 63)
+            keyguard.rows[0].container.layout(0, 0, 190, 63)
+            keyguard.rows[0].battery.layout(300 - 86, 0, 300, 63)
             duo.attachNowForTest()
             assertEquals(2, duo.rowCountForTest())
             assertEquals("adoption feeds the live sink once", before + 1, sink.stateCalls)
@@ -545,9 +559,10 @@ class DuoRiveOffscreenTest {
 
     @Test
     fun `the home tint leaves the scene while the panel is open`() {
-        val home = tree(rows = 2)
+        val home = tree()
+        val keyguard = tree()
         val fakes = FakeFactory()
-        val (duo, _) = runtime(home, { DuoRenderer.RIVE }, fakes.factory)
+        val (duo, _) = runtime(home, { DuoRenderer.RIVE }, fakes.factory, keyguard = keyguard)
         try {
             duo.start()
             var index = 0
@@ -557,8 +572,8 @@ class DuoRiveOffscreenTest {
             assertEquals(setOf(BarTint.WHITE, BarTint.BLACK), duo.currentTintsForTest())
 
             duo.onPanelOpen(true)
-            // Both rows in this tree are home rows (D1-A), so the scene keeps only the white default.
-            assertEquals(setOf(BarTint.WHITE), duo.currentTintsForTest())
+            // Only the home row stops drawing (D1-A); the keyguard row keeps its BLACK tint.
+            assertEquals(setOf(BarTint.BLACK), duo.currentTintsForTest())
 
             duo.onPanelOpen(false)
             assertEquals(setOf(BarTint.WHITE, BarTint.BLACK), duo.currentTintsForTest())

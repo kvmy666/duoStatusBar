@@ -237,6 +237,9 @@ class IosV3AttachTest {
     // position, so that sibling is the STRUCTURAL battery.
     @Test
     fun `structural find needs a battery stub beside the visible sibling`() {
+        // The production root is the window, with the icon row under it: row discovery resolves the
+        // structural battery from the row view, exactly as it does on a device.
+        val window = FrameLayout(context)
         val row = LinearLayout(context)
         val icons = StatusIconContainer(context)
         val stub = BatteryMeterView(context).apply { visibility = View.GONE }
@@ -244,11 +247,13 @@ class IosV3AttachTest {
         row.addView(icons)
         row.addView(stub)
         row.addView(trailing)
+        window.addView(row)
+        laidOut(window, 400, 120)
         laidOut(row, 105, 53)
         laidOut(icons, 0x53, 53)
         laidOut(trailing, 40, 40)
 
-        val found = IosV3BatteryFinder.find(IosV3Surface.SHADE, row) as IosV3FindResult.Found
+        val found = IosV3BatteryFinder.find(IosV3Surface.SHADE, window) as IosV3FindResult.Found
 
         assertEquals(IosV3BatteryKind.STRUCTURAL, found.node.kind)
         assertEquals(trailing, found.node.view)

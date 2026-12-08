@@ -13,6 +13,11 @@ import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.hook.diag.HostFacts
 import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import io.github.kvmy666.duostatusbar.hook.events.LiveEventType
+import io.github.kvmy666.duostatusbar.hook.locate.HostChoice
+import io.github.kvmy666.duostatusbar.hook.locate.HostLocator
+import io.github.kvmy666.duostatusbar.hook.locate.HostSize
+import io.github.kvmy666.duostatusbar.hook.locate.HostSurface
+import io.github.kvmy666.duostatusbar.hook.locate.toHostSurface
 import io.github.kvmy666.duostatusbar.hook.v3.HostGateRegistry
 import io.github.kvmy666.duostatusbar.hook.v3.HostGateRuntime
 import io.github.kvmy666.duostatusbar.hook.v3.HostPlacement
@@ -20,7 +25,6 @@ import io.github.kvmy666.duostatusbar.hook.v3.HostRenderer
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3BirthWatcher
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3IgnoredSlots
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3NodeNames
-import io.github.kvmy666.duostatusbar.hook.v3.IosV3RowDiscovery
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import java.util.IdentityHashMap
@@ -99,6 +103,14 @@ internal class DuoRuntime(
          * going-away transition runs, so without this grace the row drew through the transition.
          */
         const val KEYGUARD_UNLOCK_GRACE_MS = 700L
+
+        /** The fixed discovery order: home, keyguard, then the shade window (shade before qs). */
+        val SURFACE_ORDER = listOf(
+            IosV3Surface.HOME,
+            IosV3Surface.KEYGUARD,
+            IosV3Surface.SHADE,
+            IosV3Surface.QS
+        )
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -142,6 +154,28 @@ internal class DuoRuntime(
     private var sizeOwnerIsHome = false
     private var sidePx = 0
     private var heightPx = 0
+
+    /** The cap the size owner was computed with (`0` = unknown), recomputed from a real layout change. */
+    private var sizeCapPx = 0
+
+    /** Test seam: how many real layout-driven size recomputes ran. */
+    private var sizeRecomputes = 0
+
+    /** One listener instance added to each adopted row and the status-bar root, removed on stop/stale. */
+    private val layoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+        if (right - left == oldRight - oldLeft && bottom - top == oldBottom - oldTop) {
+            return@OnLayoutChangeListener
+        }
+        postSizeRecheck()
+    }
+    private val watchedViews: MutableMap<View, Boolean> = IdentityHashMap()
+    private var watchedRoot: View? = null
+    private var sizeRecheckQueued = false
+
+    private val sizeRecheckRunnable = Runnable {
+        sizeRecheckQueued = false
+        if (started) recheckSizeFromLayout()
+    }
 
     @Volatile
     private var painter = DuoCanvasRing(settings.designStyle == DuoPrefs.DESIGN_OLD)
@@ -312,8 +346,11 @@ internal class DuoRuntime(
         handler.removeCallbacks(attachRunnable)
         handler.removeCallbacks(tickRunnable)
         handler.removeCallbacks(lockRunnable)
+        handler.removeCallbacks(sizeRecheckRunnable)
+        unwatchAllLayouts()
         attachQueued = false
         tickScheduled = false
+        sizeRecheckQueued = false
         touchRow = null
         touchPart = null
         removal?.invoke()
@@ -345,12 +382,15 @@ internal class DuoRuntime(
         if (!gate.available()) return
         attachPasses++
         try {
+            syncRootWatcher()
             val discovered = discoverRows()
             if (discovered.isEmpty() && rows.isEmpty()) return
             captureSizeOwner(discovered)
             for (candidate in discovered) {
                 val host = candidate.node.view
                 if (adopted.containsKey(host) || gate.isHost(host)) continue
+                if (rows.any { it.surface == candidate.surface }) continue
+                if (candidate.choice.ink.widthPx <= 0) continue
                 adopt(candidate)
             }
             dropStale(discovered)
@@ -373,34 +413,97 @@ internal class DuoRuntime(
     }
 
     private data class Candidate(
-        val node: io.github.kvmy666.duostatusbar.hook.v3.IosV3BatteryNode,
+        val choice: HostChoice,
         val surface: String
-    )
+    ) {
+        val node: io.github.kvmy666.duostatusbar.hook.v3.IosV3BatteryNode get() = choice.node
+    }
 
+    private data class RolePick(val choice: HostChoice?, val unverified: Boolean)
+
+    /**
+     * One locator call per enabled surface, in a fixed order. The chosen rows accumulate so a later
+     * surface (QS) never re-adopts the shade row; the keyguard root is always excluded from the other
+     * surfaces so an AOD/keyguard duplicate never wins a header.
+     */
     private fun discoverRows(): List<Candidate> {
         val out = ArrayList<Candidate>()
-        val seen = IdentityHashMap<View, Boolean>()
-        val seenRoots = IdentityHashMap<View, Boolean>()
         val rootsSeen = HashMap<String, Boolean>()
-        // Read only the roots the phase enabled. SHADE and QS share one shade window, so the second
-        // surface hits the seen-root guard instead of walking the same tree twice.
-        for (surface in surfaces) {
+        val chosenRows = IdentityHashMap<View, Boolean>()
+        val wantedRole = singleRoleWanted()
+        var shadeChoice: HostChoice? = null
+        for (surface in SURFACE_ORDER) {
+            if (surface !in surfaces) continue
             val name = surfaceName(surface)
-            val root = when (surface) {
-                IosV3Surface.HOME -> roots.home()
-                IosV3Surface.KEYGUARD -> roots.keyguard()
-                IosV3Surface.SHADE, IosV3Surface.QS -> roots.shade()
+            val root = rootForSurface(surface)
+            if (surface != IosV3Surface.QS) rootsSeen[name] = root != null
+            if (root == null) continue
+            val excludeRoots = if (surface != IosV3Surface.KEYGUARD) {
+                listOfNotNull(roots.keyguard())
+            } else {
+                emptyList()
             }
-            // A SHADE/QS shared root counts for "shade": both spell the same surface name.
-            rootsSeen[name] = root != null
-            if (root == null || seenRoots.put(root, true) != null) continue
-            for (node in IosV3RowDiscovery.rows(root)) {
-                if (seen.put(node.view, true) == null) out += Candidate(node, name)
+            val excludeRows: Set<View> = chosenRows.keys
+            var choice: HostChoice?
+            if (wantedRole != null && (surface == IosV3Surface.SHADE || surface == IosV3Surface.QS)) {
+                val wantedSurface = if (wantedRole == DuoSurfaceRoles.SHADE) {
+                    IosV3Surface.SHADE
+                } else {
+                    IosV3Surface.QS
+                }
+                val pick = pickRoleChoice(root, wantedRole, excludeRows, excludeRoots)
+                choice = if (pick.unverified) {
+                    // Legacy fallback: roles are unproven, so keep the locator's own candidates.
+                    HostLocator.locate(surface.toHostSurface(), root, excludeRows, excludeRoots)
+                } else {
+                    if (surface != wantedSurface) continue
+                    pick.choice
+                }
+            } else {
+                choice = HostLocator.locate(surface.toHostSurface(), root, excludeRows, excludeRoots)
             }
+            // One row serves both shade surfaces: reuse the shade choice instead of a second host.
+            if (surface == IosV3Surface.QS && choice == null) choice = shadeChoice
+            if (choice == null) continue
+            if (surface == IosV3Surface.SHADE) shadeChoice = choice
+            out += Candidate(choice, name)
+            chosenRows[choice.row] = true
         }
         val filtered = filterSurfaces(out)
         logHostStates(rootsSeen, filtered)
         return filtered
+    }
+
+    private fun rootForSurface(surface: IosV3Surface): View? = when (surface) {
+        IosV3Surface.HOME -> roots.home()
+        IosV3Surface.KEYGUARD -> roots.keyguard()
+        IosV3Surface.SHADE, IosV3Surface.QS -> roots.shade()
+    }
+
+    /** The one-switch case (`showInShade` xor `showInQs`) picks a role; both on keeps the locator order. */
+    private fun singleRoleWanted(): String? {
+        val shadeOn = settings.showInShade
+        val qsOn = settings.showInQs
+        return when {
+            shadeOn && !qsOn -> DuoSurfaceRoles.SHADE
+            qsOn && !shadeOn -> DuoSurfaceRoles.QS
+            else -> null
+        }
+    }
+
+    private fun pickRoleChoice(
+        root: View,
+        wanted: String,
+        excludeRows: Set<View>,
+        excludeRoots: List<View>
+    ): RolePick {
+        val ranked = HostLocator.ranked(root, excludeRows, excludeRoots)
+        val roles = ranked.map { it to DuoSurfaceRoles.of(it.row) }
+        if (roles.any { it.second == null }) {
+            logOnce.once("duo-surfaces-unverified") { L.i("duo surfaces partial=unverified") }
+            return RolePick(null, true)
+        }
+        return RolePick(roles.firstOrNull { it.second == wanted }?.first, false)
     }
 
     /**
@@ -442,67 +545,74 @@ internal class DuoRuntime(
 
     /**
      * `showInShade`/`showInQs` only select the shade-window rows; HOME and KEYGUARD are not surfaces
-     * the user can switch off. Both defaults keep every row (today's behaviour). With exactly one
-     * surface enabled, a row is filtered only when its own ancestry proves the role; an unproven row
-     * keeps the conservative "adopt every shade-root row" path and logs once (archive behaviour).
+     * the user can switch off. Both defaults keep every candidate. With exactly one switch on, a row is
+     * filtered only when its own ancestry proves the role; an unproven row keeps the conservative
+     * fallback and logs once.
      */
     private fun filterSurfaces(discovered: List<Candidate>): List<Candidate> {
-        if (discovered.none { it.surface == "shade" }) return discovered
+        val shadeCandidates = discovered.filter {
+            it.surface == DuoSurfaceRoles.SHADE || it.surface == DuoSurfaceRoles.QS
+        }
+        if (shadeCandidates.isEmpty()) return discovered
         val shadeOn = settings.showInShade
         val qsOn = settings.showInQs
         if (shadeOn && qsOn) return discovered
-        if (!shadeOn && !qsOn) return discovered.filterNot { it.surface == "shade" }
+        if (!shadeOn && !qsOn) {
+            return discovered.filterNot {
+                it.surface == DuoSurfaceRoles.SHADE || it.surface == DuoSurfaceRoles.QS
+            }
+        }
         val wanted = if (qsOn) DuoSurfaceRoles.QS else DuoSurfaceRoles.SHADE
         val roles = IdentityHashMap<View, String?>()
-        for (candidate in discovered) {
-            if (candidate.surface == "shade") {
-                roles[candidate.node.row] = DuoSurfaceRoles.of(candidate.node.row)
-            }
+        for (candidate in shadeCandidates) {
+            roles[candidate.choice.row] = DuoSurfaceRoles.of(candidate.choice.row)
         }
         if (roles.values.any { it == null }) {
             logOnce.once("duo-surfaces-unverified") { L.i("duo surfaces partial=unverified") }
             return discovered
         }
         return discovered.filter {
-            it.surface != "shade" || roles[it.node.row] == wanted
+            (it.surface != DuoSurfaceRoles.SHADE && it.surface != DuoSurfaceRoles.QS) ||
+                roles[it.choice.row] == wanted
         }
     }
 
     private fun surfaceName(surface: IosV3Surface): String = when (surface) {
         IosV3Surface.HOME -> "home"
         IosV3Surface.KEYGUARD -> "keyguard"
-        IosV3Surface.SHADE, IosV3Surface.QS -> "shade"
+        IosV3Surface.SHADE -> "shade"
+        IosV3Surface.QS -> "qs"
     }
 
+    /** The sane status-bar root cap, or `0` when the root is degenerate/unknown. */
+    private fun saneBarCap(): Int =
+        (roots.bar()?.height ?: 0).takeIf { it >= HostSize.MIN_SIDE_PX } ?: 0
+
     /**
-     * Pins the size owner from a **home** row. A first attach without home takes only a provisional
-     * base from the first discovered row; when a home row appears the size is recomputed once and
-     * every adopted host is resized.
+     * Pins the size owner from a **home** row's ink. A first attach without home takes only a
+     * provisional base from the first inked choice; when a home ink appears the size is recomputed once
+     * and every adopted host is resized. A row width is never a base.
      */
     private fun captureSizeOwner(discovered: List<Candidate>) {
-        val home = discovered.firstOrNull { it.surface == "home" }
+        val home = discovered.firstOrNull {
+            it.surface == "home" && it.choice.ink.widthPx > 0
+        }
         if (home != null) {
-            if (sizeOwnerIsHome) return
-            val base = home.node.view.width.takeIf { it > 0 } ?: home.node.row.width
-            if (base <= 0) {
-                StageTrace.retry("duo_size", "base_zero", home.node.view)
-                return
-            }
+            val base = home.choice.ink.widthPx
+            val cap = home.choice.capPx
+            if (sizeOwnerIsHome && base == sizeBasePx && cap == sizeCapPx) return
             val previous = sidePx
             sizeBasePx = base
+            sizeCapPx = cap
             sizeOwnerIsHome = true
             recomputeSize()
             if (sidePx != previous) resizeAdoptedRows()
             return
         }
         if (sizeBasePx > 0) return
-        val provisional = discovered.firstOrNull() ?: return
-        val base = provisional.node.view.width.takeIf { it > 0 } ?: provisional.node.row.width
-        if (base <= 0) {
-            StageTrace.retry("duo_size", "base_zero", provisional.node.view)
-            return
-        }
-        sizeBasePx = base
+        val provisional = discovered.firstOrNull { it.choice.ink.widthPx > 0 } ?: return
+        sizeBasePx = provisional.choice.ink.widthPx
+        sizeCapPx = saneBarCap()
         sizeOwnerIsHome = false
         recomputeSize()
     }
@@ -520,20 +630,67 @@ internal class DuoRuntime(
 
     private fun recomputeSize() {
         if (sizeBasePx <= 0) return
-        // roots.bar() is the 141 px status-bar window on OOS (inventory §C), not the 63 px icon row;
-        // this cap is the existing 140 side rule and must not be reduced to the row.
-        val cap = (roots.bar()?.height ?: 0).takeIf { it > 0 }
-            ?: (roots.home()?.height ?: 0)
-        sidePx = DuoSeat.sidePx(sizeBasePx, settings.sizePercent, settings.designStyle, cap)
-        heightPx = DuoSeat.heightPx(sidePx)
-        val capValue = cap ?: 0
+        sidePx = HostSize.sidePx(sizeBasePx, settings.sizePercent, settings.designStyle, sizeCapPx)
+        heightPx = HostSize.heightPx(sidePx)
+        if (sidePx <= 0) return
         val owner = if (sizeOwnerIsHome) "home" else "provisional"
-        val line = HostFacts.sizeLine(sidePx, heightPx, sizeBasePx, capValue, owner)
+        val line = HostFacts.sizeLine(sidePx, heightPx, sizeBasePx, sizeCapPx, owner)
         if (line != lastSizeLine) {
             lastSizeLine = line
             L.i(line)
         }
         StageTrace.clear("duo_size")
+    }
+
+    /**
+     * One coalesced recompute from a real row/root layout change. It locates HOME again, updates the
+     * base/cap only when a dimension actually moved, and retries adoption while the home host is missing.
+     */
+    private fun recheckSizeFromLayout() {
+        if (!started) return
+        val root = roots.home() ?: roots.bar()
+        val home = root?.let { runCatching { HostLocator.locate(HostSurface.HOME, it) }.getOrNull() }
+        if (home != null && home.ink.widthPx > 0 &&
+            (home.ink.widthPx != sizeBasePx || home.capPx != sizeCapPx)
+        ) {
+            sizeBasePx = home.ink.widthPx
+            sizeCapPx = home.capPx
+            sizeOwnerIsHome = true
+            recomputeSize()
+            sizeRecomputes++
+            resizeAdoptedRows()
+        }
+        if (homeRow == null) requestAttach()
+    }
+
+    private fun postSizeRecheck() {
+        if (!started || sizeRecheckQueued) return
+        sizeRecheckQueued = true
+        handler.post(sizeRecheckRunnable)
+    }
+
+    private fun watchLayout(view: View) {
+        if (watchedViews.put(view, true) != null) return
+        view.addOnLayoutChangeListener(layoutListener)
+    }
+
+    private fun unwatchLayout(view: View) {
+        if (watchedViews.remove(view) == null) return
+        view.removeOnLayoutChangeListener(layoutListener)
+    }
+
+    /** Watches the status-bar root (the cap row) once; a replaced root swaps the listener. */
+    private fun syncRootWatcher() {
+        val root = roots.bar() ?: roots.home()
+        if (root === watchedRoot) return
+        watchedRoot?.let { unwatchLayout(it) }
+        watchedRoot = root
+        if (root != null) watchLayout(root)
+    }
+
+    private fun unwatchAllLayouts() {
+        for (view in ArrayList(watchedViews.keys)) unwatchLayout(view)
+        watchedRoot = null
     }
 
     private fun adopt(candidate: Candidate) {
@@ -568,6 +725,7 @@ internal class DuoRuntime(
         row.tint = renderer.tint
         rows += row
         adopted[host] = row
+        watchLayout(node.row)
         applyHiding(row)
         clips.acquire(host, sidePx.coerceAtLeast(1), heightPx.coerceAtLeast(1)) { row.inkTranslation() }
         DuoProbe.clip(candidate.surface, host)
@@ -587,6 +745,7 @@ internal class DuoRuntime(
         for (candidate in discovered) live[candidate.node.view] = true
         val stale = rows.filter { !live.containsKey(it.host) }
         for (row in stale) {
+            unwatchLayout(row.row)
             row.renderer.close()
             row.container?.let { ignored.release(it) }
             DuoProbe.unregisterRow(row.container ?: row.row)
@@ -1431,6 +1590,9 @@ internal class DuoRuntime(
     }
 
     internal fun sizeOwnerIsHomeForTest(): Boolean = sizeOwnerIsHome
+
+    /** Number of real layout-driven size recomputes (coalesced: at most one per layout pass). */
+    internal fun sizeRecomputesForTest(): Int = sizeRecomputes
 
     internal fun burnedInForTest(): Float = burnInShift
 
