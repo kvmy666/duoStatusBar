@@ -1,13 +1,17 @@
 package io.github.kvmy666.duostatusbar.hook.v3
 
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.L
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 
 /**
  * The process-wide hub registers each system listener once, fans out to every facade, and releases
@@ -69,5 +73,44 @@ class IosV3GatewayHubTest {
             "ios v3 listeners subscribers=0 receiver=0 network=0 subscriptions=0 telephony=0 refused=0",
             IosV3ListenerFacts.EMPTY.line()
         )
+    }
+
+    @Test
+    fun `a duplicate registration is refused once, counted, and logged once`() {
+        ShadowLog.clear()
+        val hub = IosV3GatewayHub.forContext(context)
+        val app = context as Application
+        val before = shadowOf(app).registeredReceivers.size
+
+        // The `already registered` guard is defence-in-depth: the public lifecycle registers exactly
+        // once (registering/registered in subscribe + ensureRegistered), so the private entry point is
+        // exercised directly. Two duplicates must be refused before the platform is touched.
+        val register = IosV3GatewayHub::class.java
+            .getDeclaredMethod("registerBatteryReceiver")
+            .apply { isAccessible = true }
+        val unregister = IosV3GatewayHub::class.java
+            .getDeclaredMethod("unregisterBatteryReceiver")
+            .apply { isAccessible = true }
+
+        try {
+            register.invoke(hub)
+            register.invoke(hub) // duplicate -> refused
+            register.invoke(hub) // duplicate -> refused again, but the log stays one-shot
+
+            val facts = hub.listenerFacts()
+            assertEquals("the platform registered exactly once", 1, facts.receivers)
+            assertEquals("both duplicates are counted", 2, facts.refused)
+            assertEquals(
+                "neither duplicate reached the platform",
+                before + 1,
+                shadowOf(app).registeredReceivers.size
+            )
+
+            val refusals = ShadowLog.getLogsForTag(L.TAG)
+                .filter { it.msg.contains("register-receiver: refused") }
+            assertEquals("the refusal is logged once", 1, refusals.size)
+        } finally {
+            unregister.invoke(hub)
+        }
     }
 }
