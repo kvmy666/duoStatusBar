@@ -266,8 +266,15 @@ internal class IosV3GatewayHub internal constructor(private val appContext: Cont
         }
         val listener = object : SubscriptionManager.OnSubscriptionsChangedListener() {
             override fun onSubscriptionsChanged() {
-                refreshTelephony()
-                fireAll()
+                // A callback queued before the last unsubscribe can run after teardown. Serialize it
+                // with the lifecycle and skip the refresh when nothing is subscribed, so a stale
+                // callback cannot re-register telephony with no facade to serve.
+                val live = synchronized(lifecycleLock) {
+                    val empty = synchronized(subscribersLock) { subscribers.isEmpty() }
+                    if (!empty) refreshTelephony()
+                    !empty
+                }
+                if (live) fireAll()
             }
         }
         try {

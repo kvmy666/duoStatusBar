@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
+import android.telephony.SubscriptionManager
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.L
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -19,6 +20,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowSubscriptionManager.SubscriptionInfoBuilder
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * The process-wide hub registers each system listener once, fans out to every facade, and releases
@@ -80,6 +83,78 @@ class IosV3GatewayHubTest {
             "ios v3 listeners subscribers=0 receiver=0 network=0 subscriptions=0 telephony=0 refused=0",
             IosV3ListenerFacts.EMPTY.line()
         )
+    }
+
+    // ---- no live listener after teardown (review finding, Wave 4b) ----------------------------
+
+    /**
+     * A subscriptions callback queued just before teardown used to run after the last unsubscribe
+     * and call `refreshTelephony()` unconditionally, re-registering one telephony callback per SIM
+     * with zero subscribers. Capture the hub's own listener while subscribed, cancel, then invoke
+     * that stale callback once. On the pre-fix hub the telephony count reappears here; the fix
+     * skips the refresh while the subscriber set is empty.
+     */
+    @Test
+    fun `a queued subscription callback cannot re-register telephony after teardown`() {
+        seedOneSim()
+        val subscriptions =
+            context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
+        val hub = IosV3GatewayHub(context)
+
+        val handle = hub.subscribe { }
+        assertEquals(
+            "the subscribed hub registers the SIM's telephony callback",
+            1,
+            hub.listenerFacts().telephony
+        )
+        val listener = subscriptionsListeners(subscriptions).single()
+
+        handle.cancel()
+        assertEquals("the last unsubscribe releases telephony", 0, hub.listenerFacts().telephony)
+        assertEquals(
+            "the last unsubscribe removes the subscriptions listener",
+            0,
+            subscriptionsListeners(subscriptions).size
+        )
+
+        // The stale callback still holds a reference to the listener after unregistration.
+        listener.onSubscriptionsChanged()
+
+        assertEquals(
+            "no telephony registration reappears after teardown",
+            0,
+            hub.listenerFacts().telephony
+        )
+        assertEquals(
+            "no subscription listener reappears after teardown",
+            0,
+            subscriptionsListeners(subscriptions).size
+        )
+    }
+
+    private fun seedOneSim() {
+        val subscriptions =
+            context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
+        shadowOf(subscriptions).setActiveSubscriptionInfoList(
+            listOf(
+                SubscriptionInfoBuilder.newBuilder()
+                    .setId(1)
+                    .setSimSlotIndex(0)
+                    .setDisplayName("SIM1")
+                    .setCarrierName("Carrier1")
+                    .setIconTint(0xFF000000.toInt())
+                    .buildSubscriptionInfo()
+            )
+        )
+    }
+
+    private fun subscriptionsListeners(
+        subscriptions: SubscriptionManager
+    ): List<SubscriptionManager.OnSubscriptionsChangedListener> {
+        val listeners = ReflectionHelpers.getField<Any?>(shadowOf(subscriptions), "listeners")
+        return (listeners as? Collection<*>)
+            ?.filterIsInstance<SubscriptionManager.OnSubscriptionsChangedListener>()
+            .orEmpty()
     }
 
     @Test
