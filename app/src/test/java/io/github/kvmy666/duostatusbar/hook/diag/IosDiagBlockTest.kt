@@ -36,8 +36,8 @@ import java.io.File
  * The readers/module assembler (R26 logging-upgrade §3, refreshed per dump by R27-A2). A home tree with
  * the measured slot shapes yields the inventory/stock/readers/state lines, a second dump reports the
  * current tree (a colour/hide/visibility change updates the same line), a Compose host produces
- * `ios compose`, OxygenOS stays empty, and a non-OxygenOS family that is not on the v2 route can never
- * be `works`.
+ * `ios compose`, Duo on OxygenOS stays empty while a live iOS mode there emits the verdict, and a
+ * non-OxygenOS family that is not on the v2 route can never be `works`.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -173,14 +173,52 @@ class IosDiagBlockTest {
     }
 
     @Test
-    fun `oxygenos is disabled and emits no new lines`() {
-        val settings = ModuleSettings.DEFAULT.copy(iosMode = true, hideOtherIcons = true)
+    fun `an oxygenos duo dump is disabled and emits no new lines`() {
+        // R39-KG item 2: the frozen contract is Duo on OxygenOS (iosMode=false). The hide toggles must
+        // not open the gate there; only a live iOS mode or a live v3 runtime does.
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = true)
         val surface = surfaces(home())
         val oxygenos = rom("oxygenos")
 
         assertFalse(IosDiagBlock.enabled(context, settings, oxygenos))
         assertTrue(IosDiagBlock.readersLines(context, settings, surface, oxygenos).isEmpty())
         assertTrue(IosDiagBlock.moduleLines(context, settings, surface, oxygenos).isEmpty())
+    }
+
+    @Test
+    fun `an active v3 runtime opens the gate on oxygenos despite a stale ios mode snapshot`() {
+        // A freeze/stale settings snapshot can read iosMode=false while the v3 runtime owns the bar;
+        // the runtime's own active flag is the truthful "iOS is active" fact, so the verdict must exist.
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = false, hideOtherIcons = true)
+        val oxygenos = rom("oxygenos")
+
+        assertTrue(IosDiagBlock.enabled(context, settings, oxygenos))
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), oxygenos)
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("an active v3 run must emit the verdict: $module", verdict)
+        assertTrue("verdict: $verdict", verdict!!.contains("route=v3"))
+        assertFalse("an active v3 run must not read device=n/a: $verdict", verdict.contains("device=n/a"))
+    }
+
+    @Test
+    fun `a replayed oxygenos dump with ios mode on emits the ios verdict line`() {
+        // Field shape (realme RMX5210 A17): the dump resolved to `id=oxygenos` while `iosMode=true`, so
+        // the old gate returned false before the iOS-mode check and no verdict was emitted even though
+        // the v3 runtime was attaching/hiding. The module must emit its own line, not the app sentinel.
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true, hideOtherIcons = false)
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("oxygenos"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("the oxygenos ios-mode dump must carry a verdict: $module", verdict)
+        assertTrue("verdict: $verdict", verdict!!.contains("route=v3"))
+        assertFalse(
+            "the app sentinel must not stand in for the module verdict: $verdict",
+            verdict.contains("missing:no ios verdict line")
+        )
     }
 
     @Test

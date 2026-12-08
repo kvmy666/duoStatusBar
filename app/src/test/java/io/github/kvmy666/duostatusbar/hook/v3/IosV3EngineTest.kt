@@ -5,15 +5,19 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.os.BatteryManager
 import android.telephony.TelephonyManager
+import android.text.TextPaint
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.L
@@ -156,6 +160,19 @@ private class AnonymousComposeView(context: Context) : FrameLayout(context)
 /** A host whose simple name still reads as a battery but which deliberately ignores the gate policy. */
 private class UngatedBatteryMeterView(context: Context) : View(context)
 
+/** A paint whose `getTextBounds("0")` height is a fixed cap, so a clock test is not font-dependent. */
+private class FixedCapPaint(private val capPx: Int) : TextPaint() {
+    override fun getTextBounds(text: String, start: Int, end: Int, bounds: Rect) {
+        bounds.set(0, 0, capPx, capPx)
+    }
+}
+
+/** A real TextView whose clock cap is exactly [capPx], as `IosV3ClockCap` measures it. */
+private class FixedCapTextView(context: Context, private val capPx: Int) : TextView(context) {
+    private val capPaint = FixedCapPaint(capPx)
+    override fun getPaint(): TextPaint = capPaint
+}
+
 /**
  * R31g engine: the adopted stock battery is the **host**; no `IosBlockView` is inserted into any row.
  * The renderer stays offscreen and the gate measures/lays out/draws the host. These tests exercise the
@@ -287,8 +304,11 @@ class IosV3EngineTest {
         proofPost: ((View, Runnable) -> Unit)? = null,
         surface: IosV3Surface = IosV3Surface.HOME,
         stockHeight: Int? = 44,
+        clockViewProvider: () -> TextView? = { null },
         sizeOwnerProvider: () -> IosV3Size? = { null },
-        sizeOwnerSink: (IosV3Size, IosV3Surface) -> Unit = { _, _ -> }
+        sizeOwnerSink: (IosV3Size, IosV3Surface) -> Unit = { _, _ -> },
+        clockSizeProvider: () -> IosV3Size? = { null },
+        clockSizeSink: (IosV3Size, IosV3Surface) -> Unit = { _, _ -> }
     ): IosV3Engine {
         val engine = IosV3Engine(
             context = context,
@@ -297,6 +317,7 @@ class IosV3EngineTest {
             gatewayFactory = { gateway },
             hideFactory = { hide },
             surfaceProver = prover,
+            clockViewProvider = clockViewProvider,
             stockHeightProvider = { stockHeight },
             percentInside = percentInside,
             lowThreshold = lowThreshold,
@@ -306,7 +327,9 @@ class IosV3EngineTest {
             beta = beta,
             proofPost = proofPost,
             sizeOwnerProvider = sizeOwnerProvider,
-            sizeOwnerSink = sizeOwnerSink
+            sizeOwnerSink = sizeOwnerSink,
+            clockSizeProvider = clockSizeProvider,
+            clockSizeSink = clockSizeSink
         )
         engine.stateExecutor = direct
         this.engine = engine
@@ -988,6 +1011,133 @@ class IosV3EngineTest {
         )
     }
 
+    // R39-KG item 1: the field keyguard measured no stock ink and no clock (`owner=- source=NONE` then
+    // `reason=size_none`), so one surface became device broken. It must reuse the published home clock.
+    @Test
+    fun `keyguard reuses the published clock size when it has no ink and no clock`() {
+        val homeClock = IosV3Size(
+            IosV3SizeSource.CLOCK,
+            43f,
+            "clock-cap 40px",
+            43,
+            0,
+            ownerSurface = "home",
+            reusedBy = "home"
+        )
+        val engine = build(
+            surface = IosV3Surface.KEYGUARD,
+            stockHeight = null,
+            clockSizeProvider = { homeClock }
+        )
+        enterIos()
+        val parent = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attachForTest(parent))
+
+        val log = L.recentText()
+        assertTrue(
+            log,
+            log.contains(
+                "v3 size: owner=home source=CLOCK inkPx=43 boxPx=0 " +
+                    "reusedBy=keyguard surface=keyguard"
+            )
+        )
+        assertEquals(IosV3SizeSource.CLOCK, engine.snapshot().sizeSource)
+    }
+
+    @Test
+    fun `a home clock measurement is published to the clock owner sink`() {
+        var published: IosV3Size? = null
+        val clock = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 40f)
+        }
+        val engine = build(
+            stockHeight = null,
+            clockViewProvider = { clock },
+            clockSizeSink = { size, _ -> published = size }
+        )
+        enterIos()
+        val parent = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attachForTest(parent))
+
+        assertNotNull(published)
+        assertEquals(IosV3SizeSource.CLOCK, published?.source)
+        assertEquals("home", published?.ownerSurface)
+        assertTrue("the clock ink is positive", (published?.inkPx ?: 0) > 0)
+        assertEquals(IosV3SizeSource.CLOCK, engine.snapshot().sizeSource)
+    }
+
+    // R39-KG order: a non-home surface's own clock wins over a published process clock owner.
+    @Test
+    fun `a keyguard row clock wins over the published home clock`() {
+        val clock = FixedCapTextView(context, 27).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 27f)
+        }
+        val homeClock = IosV3Size(
+            IosV3SizeSource.CLOCK,
+            43f,
+            "clock-cap 40px",
+            43,
+            0,
+            ownerSurface = "home",
+            reusedBy = "home"
+        )
+        val engine = build(
+            surface = IosV3Surface.KEYGUARD,
+            stockHeight = null,
+            clockViewProvider = { clock },
+            clockSizeProvider = { homeClock }
+        )
+        enterIos()
+        val parent = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attachForTest(parent))
+
+        assertEquals(IosV3SizeSource.CLOCK, engine.snapshot().sizeSource)
+        val log = L.recentText()
+        assertTrue("the row clock cap is 27: $log", log.contains("owner=first source=CLOCK inkPx=29"))
+        assertTrue(log, log.contains("reusedBy=keyguard surface=keyguard"))
+        assertFalse("the published home clock is not adopted here", log.contains("inkPx=43"))
+    }
+
+    // M15 edge: HOME resolves no ink, but another surface already measured the stock ink. The home
+    // bar must keep that stock-ink owner instead of adopting a clock; only HOME reaches this branch.
+    @Test
+    fun `home prefers a published stock ink owner over a clock when it resolves none`() {
+        val keyguardInk = IosV3Size(
+            IosV3SizeSource.STOCK_INK,
+            36f,
+            "stock-ink 36px box 0px",
+            36,
+            0,
+            ownerSurface = "first",
+            reusedBy = "keyguard"
+        )
+        val engine = build(
+            surface = IosV3Surface.HOME,
+            stockHeight = null,
+            sizeOwnerProvider = { keyguardInk }
+        )
+        enterIos()
+        val parent = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attachForTest(parent))
+
+        assertEquals(IosV3SizeSource.STOCK_INK, engine.snapshot().sizeSource)
+        val log = L.recentText()
+        assertTrue(log, log.contains("owner=first source=STOCK_INK inkPx=36"))
+        assertTrue(log, log.contains("reusedBy=home surface=home"))
+    }
+
     @Test
     fun `attach refuses size_none when only the dimension fallback is unavailable`() {
         val engine = build(stockHeight = null, prover = { true })
@@ -1006,6 +1156,63 @@ class IosV3EngineTest {
         assertEquals("no child is inserted", 1, row.childCount)
         assertEquals(View.VISIBLE, battery.visibility)
         assertFalse(engine.snapshot().attached)
+    }
+
+    // R39-KG item 1: prove the u1208 field order through the production attach path. The keyguard
+    // attaches first with no ink and no clock (refused size_none); once the home clock is published,
+    // the same row re-attaches and re-resolves instead of staying broken.
+    @Test
+    fun `a keyguard attach refused size_none re-resolves the published clock on the next attach`() {
+        var clockOwner: IosV3Size? = null
+        val engine = build(
+            surface = IosV3Surface.KEYGUARD,
+            stockHeight = null,
+            clockSizeProvider = { clockOwner },
+            prover = { true }
+        )
+        enterIos()
+        IosV3HostGate.clear()
+        IosV3HostGate.markInstalledForTest()
+        val row = LinearLayout(context)
+        val battery = BatteryMeterView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(64, 53)
+        }
+        row.addView(battery)
+        row.layout(0, 0, 125, 53)
+        battery.layout(0, 0, 64, 53)
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(
+            "the keyguard has no ink and no published clock yet",
+            AttachResult.Refused("size_none"),
+            engine.attach(IosV3Surface.KEYGUARD, row, battery)
+        )
+        assertFalse(engine.snapshot().attached)
+
+        clockOwner = IosV3Size(
+            IosV3SizeSource.CLOCK,
+            43f,
+            "clock-cap 40px",
+            43,
+            0,
+            ownerSurface = "home",
+            reusedBy = "home"
+        )
+        assertEquals(
+            "the same row re-resolves the published clock",
+            AttachResult.Attached,
+            engine.attach(IosV3Surface.KEYGUARD, row, battery)
+        )
+        assertEquals(IosV3SizeSource.CLOCK, engine.snapshot().sizeSource)
+        val log = L.recentText()
+        assertTrue(
+            log,
+            log.contains(
+                "v3 size: owner=home source=CLOCK inkPx=43 boxPx=0 " +
+                    "reusedBy=keyguard surface=keyguard"
+            )
+        )
     }
 
     @Test

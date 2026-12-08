@@ -1,0 +1,10 @@
+# source: u1208-04
+# family: hyperos
+# sdk: 36
+# note: home clock 33, keyguard size_none box 37 after shade and qs clocks
+home|CLOCK|33|0
+keyguard|NONE|0|80
+shade|CLOCK|31|90
+qs|CLOCK|31|90
+keyguard|NONE|0|37
+qs|CLOCK|31|37

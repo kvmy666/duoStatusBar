@@ -66,11 +66,12 @@ class IosOxygenosFullDumpTest {
     }
 
     /**
-     * Emits the two realistic R26 lines only when the gate would let them through. `oxygenos`,
-     * `oneplus` and `oxygen` must therefore get the input back unchanged.
+     * Emits the two realistic R26 lines only when the gate would let them through. In Duo mode
+     * (`iosMode=false`) `oxygenos`, `oneplus` and `oxygen` get the input back unchanged; a live iOS mode
+     * opens the gate on every family, including a misdetected OxygenOS.
      */
-    private fun withUpgrade(dumpBody: String, family: String): String {
-        if (!IosDiagGate.enabled(family, iosMode = true, hideOtherIcons = true, hiddenStockIcons = "")) {
+    private fun withUpgrade(dumpBody: String, family: String, iosMode: Boolean = true): String {
+        if (!IosDiagGate.enabled(family, iosMode, hideOtherIcons = true, hiddenStockIcons = "")) {
             return dumpBody
         }
         val withReaders = insertAfterLastIndentedLine(dumpBody, "readers:", readersUpgrade)
@@ -115,11 +116,16 @@ class IosOxygenosFullDumpTest {
     }
 
     @Test
-    fun `gate is off for every oxygenos alias and on for samsung`() {
+    fun `duo gate is off for every oxygenos alias`() {
         for (family in listOf("oxygenos", "oneplus", "oxygen")) {
             assertFalse(
-                "gate must stay off for $family",
-                IosDiagGate.enabled(family, iosMode = true, hideOtherIcons = true, hiddenStockIcons = "battery")
+                "the Duo gate must stay off for $family",
+                IosDiagGate.enabled(
+                    family,
+                    iosMode = false,
+                    hideOtherIcons = true,
+                    hiddenStockIcons = "battery"
+                )
             )
         }
         assertTrue(
@@ -129,14 +135,48 @@ class IosOxygenosFullDumpTest {
     }
 
     @Test
-    fun `oxygenos full dump is byte-for-byte unchanged by the upgrade`() {
+    fun `ios mode opens the gate for every oxygenos alias`() {
+        // R39-KG item 2: the field realme misdetects as OxygenOS while iOS is on; the gate must open
+        // before the family check so the dump carries the verdict.
+        for (family in listOf("oxygenos", "oneplus", "oxygen")) {
+            assertTrue(
+                "ios mode must open the gate for $family",
+                IosDiagGate.enabled(
+                    family,
+                    iosMode = true,
+                    hideOtherIcons = false,
+                    hiddenStockIcons = ""
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `oxygenos 217 ios dump gains exactly two lines when ios mode opens the gate`() {
+        val dumpBody = body(load("oxygenos-217-ios-full.txt"))
+        for (family in listOf("oxygenos", "oneplus", "oxygen")) {
+            val upgraded = withUpgrade(dumpBody, family, iosMode = true)
+            assertTrue("missing readers upgrade for $family", upgraded.contains(readersUpgrade))
+            assertTrue("missing module upgrade for $family", upgraded.contains(moduleUpgrade))
+            assertEquals(
+                "exactly two new lines must be inserted for $family",
+                dumpBody.count { it == '\n' } + 2,
+                upgraded.count { it == '\n' }
+            )
+            assertInsideSection(upgraded, readersUpgrade, "readers:")
+            assertInsideSection(upgraded, moduleUpgrade, "module:")
+        }
+    }
+
+    @Test
+    fun `oxygenos duo full dump is byte-for-byte unchanged by the upgrade`() {
         for (name in listOf("oxygenos-218-full.txt", "oxygenos-217-ios-full.txt")) {
             val dumpBody = body(load(name))
             for (family in listOf("oxygenos", "oneplus", "oxygen")) {
                 assertEquals(
                     "$name must gain zero lines for $family",
                     dumpBody,
-                    withUpgrade(dumpBody, family)
+                    withUpgrade(dumpBody, family, iosMode = false)
                 )
             }
         }

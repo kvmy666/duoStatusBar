@@ -1,0 +1,11 @@
+# source: u1208-03
+# family: samsung
+# sdk: 34
+# note: shade clock 25 precedes the home clock 27; keyguard size_none box 51
+home|NONE|0|0
+keyguard|NONE|0|0
+shade|CLOCK|25|0
+qs|CLOCK|25|0
+keyguard|NONE|0|51
+qs|CLOCK|27|119
+home|CLOCK|27|51

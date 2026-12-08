@@ -139,6 +139,8 @@ internal class IosV3Runtime(
     private val extraEngines: MutableList<IosV3Engine> = ArrayList()
     /** R31 fix 5: one measured stock-ink size shared by every surface (home always wins). */
     private var sizeOwner: IosV3Size? = null
+    /** R39-KG item 1: one clock-resolved size reused where a surface measures no ink and no clock. */
+    private var clockSizeOwner: IosV3Size? = null
     private var sharedLog: LogOnce = LogOnce()
     private var removal: (() -> Unit)? = null
     private var started: Boolean = false
@@ -213,6 +215,7 @@ internal class IosV3Runtime(
         rowCaches.clear()
         settingsApplies.clear()
         sizeOwner = null
+        clockSizeOwner = null
         sharedLog = LogOnce()
         removal?.invoke()
         removal = null
@@ -1237,6 +1240,11 @@ internal class IosV3Runtime(
             ) {
                 sizeOwner = size
             }
+        },
+        // R39-KG item 1: the clock owner home seeds and a no-ink/no-clock surface reuses.
+        clockSizeProvider = { clockSizeOwner },
+        clockSizeSink = { size, surface ->
+            clockSizeOwner = IosV3SizeShare.publishClock(clockSizeOwner, size, surface)
         }
     )
 

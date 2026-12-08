@@ -145,8 +145,14 @@ class IosReplayCorpusTest {
                 hiddenStockIcons = ""
             )
             when (family.trim().lowercase()) {
+                // R39-KG item 2: a live iOS mode opens the gate even on a misdetected OxygenOS, so the
+                // expected OxygenOS gate is exactly the dump's own iosMode (Duo dumps stay closed).
                 "oxygenos", "oneplus", "oxygen" -> {
-                    assertFalse("${dump.file} ($family) must keep the gate closed", gate)
+                    assertEquals(
+                        "${dump.file} ($family) gate must equal iosMode=$iosMode",
+                        iosMode,
+                        gate
+                    )
                     oxygenos++
                 }
                 "samsung" -> assertTrue("${dump.file} ($family) must open the gate", gate)

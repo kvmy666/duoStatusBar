@@ -15,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -227,6 +228,107 @@ class IosSizeSourceTest {
         assertFalse(text.contains("Choreographer"))
         assertFalse("the 70 px dimen read must be gone", text.contains("getIdentifier"))
         assertFalse("no dp->px fallback read", text.contains("getDimension"))
+    }
+
+    // R39-KG item 1: a clock-resolved size is shared when a surface measures neither ink nor a clock,
+    // so the field keyguard (`owner=- source=NONE ... reason=size_none` on five users) reuses home.
+    @Test
+    fun `home clock is reused by keyguard keeping the exact home ink and line`() {
+        val home = IosV3SizeShare.own(
+            IosV3SizeChain.resolve(null, 0, null, null, 40f),
+            IosV3Surface.HOME,
+            "home"
+        )
+        assertEquals(IosV3SizeSource.CLOCK, home.source)
+        assertEquals(43, home.inkPx)
+        val owner = IosV3SizeShare.publishClock(null, home, IosV3Surface.HOME)
+        assertNotNull(owner)
+        assertEquals(home, owner)
+
+        val reused = IosV3SizeShare.reuseClock(owner, "keyguard")
+        assertNotNull(reused)
+        assertEquals(IosV3SizeSource.CLOCK, reused!!.source)
+        assertEquals(home.inkPx, reused.inkPx)
+        assertEquals(home.px, reused.px, 0f)
+        assertEquals(
+            "v3 size: owner=home source=CLOCK inkPx=43 boxPx=0 " +
+                "reusedBy=keyguard surface=keyguard",
+            IosV3SizeChain.line(reused, "keyguard")
+        )
+    }
+
+    @Test
+    fun `home clock replaces an earlier non-home clock`() {
+        val shade = IosV3SizeShare.own(
+            IosV3SizeChain.resolve(null, 0, null, null, 30f),
+            IosV3Surface.SHADE,
+            "shade"
+        )
+        val home = IosV3SizeShare.own(
+            IosV3SizeChain.resolve(null, 0, null, null, 40f),
+            IosV3Surface.HOME,
+            "home"
+        )
+        var owner = IosV3SizeShare.publishClock(null, shade, IosV3Surface.SHADE)
+        assertEquals(shade, owner)
+        owner = IosV3SizeShare.publishClock(owner, home, IosV3Surface.HOME)
+        assertEquals(home, owner)
+        assertEquals("home", owner!!.ownerSurface)
+    }
+
+    @Test
+    fun `the first non-home clock is kept until home arrives`() {
+        val shade = IosV3SizeShare.own(
+            IosV3SizeChain.resolve(null, 0, null, null, 30f),
+            IosV3Surface.SHADE,
+            "shade"
+        )
+        val qs = IosV3SizeShare.own(
+            IosV3SizeChain.resolve(null, 0, null, null, 50f),
+            IosV3Surface.QS,
+            "qs"
+        )
+        var owner = IosV3SizeShare.publishClock(null, shade, IosV3Surface.SHADE)
+        owner = IosV3SizeShare.publishClock(owner, qs, IosV3Surface.QS)
+        assertEquals(shade, owner)
+        assertEquals("first", owner!!.ownerSurface)
+    }
+
+    @Test
+    fun `reuseClock refuses STOCK_INK NONE and no owner`() {
+        val stock = IosV3Size(
+            IosV3SizeSource.STOCK_INK,
+            38f,
+            "stock",
+            38,
+            63,
+            ownerSurface = "home",
+            reusedBy = "home"
+        )
+        val none = IosV3Size(IosV3SizeSource.NONE, 0f, "none", 0, 0)
+        assertNull(IosV3SizeShare.reuseClock(stock, "keyguard"))
+        assertNull(IosV3SizeShare.reuseClock(none, "keyguard"))
+        assertNull(IosV3SizeShare.reuseClock(null, "keyguard"))
+    }
+
+    @Test
+    fun `publishClock ignores a STOCK_INK candidate`() {
+        val clock = IosV3SizeShare.own(
+            IosV3SizeChain.resolve(null, 0, null, null, 40f),
+            IosV3Surface.HOME,
+            "home"
+        )
+        val stock = IosV3Size(
+            IosV3SizeSource.STOCK_INK,
+            38f,
+            "stock",
+            38,
+            63,
+            ownerSurface = "first",
+            reusedBy = "keyguard"
+        )
+        assertEquals(clock, IosV3SizeShare.publishClock(clock, stock, IosV3Surface.KEYGUARD))
+        assertNull(IosV3SizeShare.publishClock(null, stock, IosV3Surface.KEYGUARD))
     }
 
     private fun read(relative: String): String {

@@ -1,2 +1,6 @@
-# columns: fixture	source	source_id	tree	surface	expected_blocks	present_blocks	visible_descendants	battery_id
-u1208-01-t0.txt	.pm/evidence/u1208/r156/samsung/view-tree-shade-window	u1208-r156	0	shade+qs	1	0	0	-
+# columns: fixture	family	sdk	events	surfaces
+u1208-01.tsv	lineage	35	7	4
+u1208-02.tsv	vivo	37	6	4
+u1208-03.tsv	samsung	34	7	4
+u1208-04.tsv	hyperos	36	6	4
+u1208-05.tsv	hyperos	34	4	4
