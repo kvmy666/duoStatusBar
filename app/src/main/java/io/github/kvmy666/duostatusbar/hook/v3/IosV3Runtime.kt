@@ -18,6 +18,22 @@ import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import io.github.kvmy666.duostatusbar.hook.v3.trace.PullTrace
 
 /**
+ * R39 hotfix: process-wide host creations, monotonic for the process and deliberately **not** zeroed
+ * by a runtime restart ([IosV3Status.reset] leaves it alone). The diagnostics dump reads it next to
+ * the live gateway listener counts so a stuck QS churn (`host create count=84..113`) is visible in one
+ * bounded line without a log per registration.
+ */
+internal object IosV3HostCreates {
+    private val total = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun increment() {
+        total.incrementAndGet()
+    }
+
+    val count: Long get() = total.get()
+}
+
+/**
  * R29 production runtime for the iOS v3 engine.
  *
  * One [IosV3Engine] per surface (HOME, KEYGUARD, SHADE, QS) is created only when the master key enters
@@ -279,6 +295,7 @@ internal class IosV3Runtime(
                 )
             }
             logPendingRoles()
+            reapExtraEngines()
             StageTrace.clear("v3_attach")
         } catch (t: Throwable) {
             StageTrace.stop("v3_attach", "attach_pass_throw")
@@ -308,7 +325,10 @@ internal class IosV3Runtime(
             cachedRoots[IosV3Surface.HOME],
             surfaceRows[IosV3Surface.HOME]
         ).distinctByIdentity()
-        val rows = runCatching { rowsFor(window) }.getOrDefault(emptyList())
+        // R39 hotfix (C6): a row under a GONE ancestor is a dead vendor stub (Samsung A17
+        // `common_statusbar_battery_container_internal` inside `keyguard_status_view`). Filter it
+        // before any assignment/extra-engine so it can never spawn an engine on each pass.
+        val rows = adoptableRows(window)
             .filterNot { node -> excluded.any { isUnder(node.row, it) } }
 
         // Free only rows that really left this window (destroyed, or the window was replaced). A row
@@ -440,7 +460,7 @@ internal class IosV3Runtime(
                 applyRole(assigned, currentRole(assigned) ?: defaultRole(surface))
                 return
             }
-            val node = runCatching { rowsFor(root) }.getOrDefault(emptyList())
+            val node = adoptableRows(root)
                 .firstOrNull { it.row === assigned }
             if (node != null && assignAndAttach(surface, engine, root, node)) return
         } else if (assigned != null) {
@@ -448,8 +468,7 @@ internal class IosV3Runtime(
             releaseSurface(surface, engine, "row_gone")
             rowCaches.remove(root)
         }
-        val node = runCatching { rowsFor(root) }.getOrDefault(emptyList())
-            .firstOrNull()
+        val node = adoptableRows(root).firstOrNull()
         if (node != null && assignAndAttach(surface, engine, root, node)) return
         attachSurfaceLegacy(surface, engine, root, anchor)
     }
@@ -586,8 +605,36 @@ internal class IosV3Runtime(
         return created
     }
 
+    /**
+     * R39 hotfix: an extra engine exists only to own one extra live row. Once its row is forgotten or
+     * released (a GONE stub filtered out, a vendor row replacement, or a detached row) it must be
+     * stopped and dropped: no started extra engine or its gateway subscriber may outlive its row.
+     * Canonical engines are untouched and still stop at [stop].
+     */
+    private fun reapExtraEngines() {
+        if (extraEngines.isEmpty()) return
+        val iterator = extraEngines.iterator()
+        while (iterator.hasNext()) {
+            val engine = iterator.next()
+            val row = runCatching { engine.attachedRow() }.getOrNull()
+            val live = row != null &&
+                rowAssignments[row] != null &&
+                rowEngines[row] === engine &&
+                rowAlive(row) &&
+                engineAttachedTo(engine, row)
+            if (live) continue
+            if (row != null) {
+                runCatching { engine.releaseAttachment("row_gone") }
+                forgetRow(row)
+            }
+            runCatching { engine.stop() }
+            iterator.remove()
+        }
+    }
+
     /** Records the one host creation per row and counts any later reattach honestly. */
     private fun noteHostCreated(row: ViewGroup, surface: IosV3Surface) {
+        IosV3HostCreates.increment()
         val previous = rowHostCreations[row] ?: 0
         val count = previous + 1
         rowHostCreations[row] = count
@@ -674,6 +721,15 @@ internal class IosV3Runtime(
         )
         return rows
     }
+
+    /**
+     * R39 hotfix (C6): discovered rows that may become a host. A row under a GONE ancestor is a dead
+     * vendor stub and is never adopted; INVISIBLE/0x0 rows stay adoptable (R38-A frozen trees). This
+     * filter runs before any assignment or extra-engine creation.
+     */
+    private fun adoptableRows(root: ViewGroup): List<IosV3BatteryNode> =
+        runCatching { rowsFor(root) }.getOrDefault(emptyList())
+            .filter { node -> IosV3HostPolicy.isAdoptableRow(node.row, root) }
 
     private fun rowCacheMatches(cache: RowCache, root: ViewGroup): Boolean {
         if (cache.generation != IosV3Status.rowGeneration) return false

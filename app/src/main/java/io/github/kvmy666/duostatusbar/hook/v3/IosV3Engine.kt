@@ -787,6 +787,13 @@ internal class IosV3Engine(
             is IosV3FindResult.Found -> result.node
             is IosV3FindResult.None -> return refuseAttach(surface, result.reason)
         }
+        // R39 hotfix (C6): never adopt a row under a GONE ancestor. Samsung A17 re-attaches the dead
+        // `common_statusbar_battery_container_internal` (vis=8) inside `keyguard_status_view` (vis=8)
+        // every ~550 ms; refusing before any hold/register/hide keeps the stock bar whole and stops
+        // the host churn. INVISIBLE/0x0 rows are still adoptable (u1207 R38-A frozen trees).
+        if (!IosV3HostPolicy.isAdoptableRow(node.row, parent)) {
+            return refuseAttach(surface, "row_gone")
+        }
         // R31g: a shared Compose/non-battery node draws other icons in the same view. Making it the
         // host would hide those icons, so the stock surface stays whole.
         if (IosV3HostPolicy.isShared(node)) return refuseAttach(surface, "node_shared")
@@ -1006,7 +1013,13 @@ internal class IosV3Engine(
                 val host = attachedHost
                 val node = attachedNode
                 if (root != null && host != null && node != null) {
-                    val hostLive = host.parent === node.row && isInRoot(host, root)
+                    // R39 hotfix: discovery can resolve the row to a header above the host's battery
+                    // container (Samsung's `*_battery_container_internal`). The strict `host.parent ===
+                    // node.row` test then failed on every state pass and released/re-attached the same
+                    // host, creating a new host block each ~550 ms. The host is live while it is still
+                    // under the resolved row and the attached root; never re-create it for a pending
+                    // re-arm.
+                    val hostLive = isInRoot(host, root) && isUnder(host, node.row)
                     if (!hostLive) {
                         // A vendor replaced/detached the row. Drop the stale host and re-adopt the
                         // current one; the renderer is reused, no inserted view is ever involved.
@@ -1951,6 +1964,16 @@ internal class IosV3Engine(
         var node: View? = view
         while (node != null) {
             if (node === root) return true
+            node = node.parent as? View
+        }
+        return false
+    }
+
+    /** True when [view] is [ancestor] or one of its descendants. */
+    private fun isUnder(view: View, ancestor: View): Boolean {
+        var node: View? = view
+        while (node != null) {
+            if (node === ancestor) return true
             node = node.parent as? View
         }
         return false
