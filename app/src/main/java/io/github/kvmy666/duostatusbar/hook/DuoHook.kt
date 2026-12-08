@@ -1286,6 +1286,10 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      * every extra bar belong to the old tree, and the hide/re-assert budget must start fresh (D9).
      */
     private fun adoptHomeRoot(view: View): Boolean {
+        // R41-C U9: the home bar seeds its own tint from its own stock icons, and only when the
+        // surface is actually measured. A hidden/unmeasured home stays pending, never borrowing the
+        // keyguard's or the shade's colour.
+        BarTint.registerSurfaceIfVisible(view)
         val adoption = surfaces.adopt(
             StatusSurface.HOME,
             view.rootView,
@@ -1322,6 +1326,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
      * the old tree, and re-arms the hide budget.
      */
     private fun adoptShadeWindow(view: View) {
+        // R41-C U9: the shade seeds its own tint from its own stock icons when measured. A hidden
+        // shade never commits the keyguard's or the home bar's colour.
+        BarTint.registerSurfaceIfVisible(view)
         val previous = shadeRoot
         if (previous === view) {
             // Same window: only the keyguard strip can have been re-inflated under it.
@@ -1385,8 +1392,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         if (current != null && currentLive) {
             surfaces.adopt(StatusSurface.KEYGUARD, current, true)
             // R27-A1: the keyguard bar owns its own tint fact, seeded from its own icons.
-            BarTint.registerSurface(current)
-            BarTint.seedSurface(current)
+            // R41-C U9: only seed it when it is measured, so a hidden keyguard is not seeded from hidden
+            // icons (the S9380 keyguard was hidden at birth at `BatteryMeterView#battery 0x0`).
+            BarTint.registerSurfaceIfVisible(current)
             return
         }
         val next = resolveKeyguardRoot(shade)
@@ -1399,8 +1407,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         }
         val adoption = surfaces.adopt(StatusSurface.KEYGUARD, next, next.isAttachedToWindow)
         // R27-A1: a new keyguard root gets its own surface fact, seeded from its own stock icons.
-        BarTint.registerSurface(next)
-        BarTint.seedSurface(next)
+        // R41-C U9: hidden at birth -> PENDING; a later visible adoption or callback seeds it.
+        BarTint.registerSurfaceIfVisible(next)
         keyguardRoot = next
         v3Attach()
     }
