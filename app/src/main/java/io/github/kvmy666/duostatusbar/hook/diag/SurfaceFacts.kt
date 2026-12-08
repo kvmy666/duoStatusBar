@@ -571,6 +571,11 @@ internal object SurfaceFacts {
      */
     private fun iosStockHidden(status: IosV3SurfaceStatus?): String {
         if (status == null) return "unknown"
+        if (status.hideFailures.any { it.contains("vendor_fight") } ||
+            status.proof.contains("vendor_fight")
+        ) {
+            return "vendor_fight"
+        }
         val visibleRoutes = setOf("view", "compose", "ignored_slots", "hold", "blacklist", "host")
         val anyVisible = status.hideRoutes.values.any { it in visibleRoutes }
         if (anyVisible) {
@@ -582,6 +587,10 @@ internal object SurfaceFacts {
 
     /** Test seam: the iOS stock-hidden contract, without a live v3 status publication. */
     internal fun iosStockHiddenForTest(status: IosV3SurfaceStatus?): String = iosStockHidden(status)
+
+    /** Test seam: the Duo stock-hidden contract, without a live hide-fact publication. */
+    internal fun stockHiddenForTest(name: String, hideFacts: List<HideSlotFact>): String =
+        stockHidden(name, hideFacts)
 
     // ---- parsing / walking ---------------------------------------------------------------------
 
@@ -647,6 +656,7 @@ internal object SurfaceFacts {
             fact.surface == name || (name == "header" && fact.surface == "shade")
         }
         if (facts.isEmpty()) return "unknown"
+        if (facts.any { it.culprit == "vendor_fight" }) return "vendor_fight"
         val applied = facts.count { it.applied }
         return when {
             applied == facts.size -> "yes"

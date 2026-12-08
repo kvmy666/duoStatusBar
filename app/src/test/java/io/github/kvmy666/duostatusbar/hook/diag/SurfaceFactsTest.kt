@@ -1,5 +1,6 @@
 package io.github.kvmy666.duostatusbar.hook.diag
 
+import io.github.kvmy666.duostatusbar.hook.HideSlotFact
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -189,6 +190,51 @@ class SurfaceFactsTest {
         )
         assertEquals("unknown", SurfaceFacts.iosStockHiddenForTest(null))
     }
+
+    @Test
+    fun `a duo vendor fight fact is stockHidden vendor_fight`() {
+        val fight = HideSlotFact(
+            surface = "home",
+            slot = "slot:vendor_fight",
+            mode = "vendor_fight",
+            applied = false,
+            reasserts = 3,
+            culprit = "vendor_fight",
+            atMs = 1L
+        )
+        assertEquals("vendor_fight", SurfaceFacts.stockHiddenForTest("home", listOf(fight)))
+        assertEquals("yes", SurfaceFacts.stockHiddenForTest("home", listOf(hideFact(applied = true))))
+        assertEquals("no", SurfaceFacts.stockHiddenForTest("home", listOf(hideFact(applied = false))))
+        assertEquals(
+            "partial",
+            SurfaceFacts.stockHiddenForTest(
+                "home",
+                listOf(hideFact(applied = true), hideFact(applied = false))
+            )
+        )
+    }
+
+    @Test
+    fun `an ios vendor fight status is stockHidden vendor_fight`() {
+        val fight = io.github.kvmy666.duostatusbar.hook.v3.IosV3SurfaceStatus(
+            attached = true,
+            reason = "vendor_fight",
+            creations = 1,
+            hideFailures = listOf("hide:vendor_fight"),
+            proof = "failed:hide:vendor_fight"
+        )
+        assertEquals("vendor_fight", SurfaceFacts.iosStockHiddenForTest(fight))
+    }
+
+    private fun hideFact(applied: Boolean = true) = HideSlotFact(
+        surface = "home",
+        slot = "slot:battery",
+        mode = "gone",
+        applied = applied,
+        reasserts = 0,
+        culprit = "none",
+        atMs = 1L
+    )
 
     private fun status(
         routes: Map<String, String> = emptyMap(),
