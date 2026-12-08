@@ -8,12 +8,14 @@ import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.os.BatteryManager
 import android.telephony.TelephonyManager
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.L
@@ -287,8 +289,11 @@ class IosV3EngineTest {
         proofPost: ((View, Runnable) -> Unit)? = null,
         surface: IosV3Surface = IosV3Surface.HOME,
         stockHeight: Int? = 44,
+        clockViewProvider: () -> TextView? = { null },
         sizeOwnerProvider: () -> IosV3Size? = { null },
-        sizeOwnerSink: (IosV3Size, IosV3Surface) -> Unit = { _, _ -> }
+        sizeOwnerSink: (IosV3Size, IosV3Surface) -> Unit = { _, _ -> },
+        clockSizeProvider: () -> IosV3Size? = { null },
+        clockSizeSink: (IosV3Size, IosV3Surface) -> Unit = { _, _ -> }
     ): IosV3Engine {
         val engine = IosV3Engine(
             context = context,
@@ -297,6 +302,7 @@ class IosV3EngineTest {
             gatewayFactory = { gateway },
             hideFactory = { hide },
             surfaceProver = prover,
+            clockViewProvider = clockViewProvider,
             stockHeightProvider = { stockHeight },
             percentInside = percentInside,
             lowThreshold = lowThreshold,
@@ -306,7 +312,9 @@ class IosV3EngineTest {
             beta = beta,
             proofPost = proofPost,
             sizeOwnerProvider = sizeOwnerProvider,
-            sizeOwnerSink = sizeOwnerSink
+            sizeOwnerSink = sizeOwnerSink,
+            clockSizeProvider = clockSizeProvider,
+            clockSizeSink = clockSizeSink
         )
         engine.stateExecutor = direct
         this.engine = engine
@@ -986,6 +994,67 @@ class IosV3EngineTest {
                 "v3 size: owner=home source=STOCK_INK inkPx=38 boxPx=0 reusedBy=home surface=home"
             )
         )
+    }
+
+    // R39-KG item 1: the field keyguard measured no stock ink and no clock (`owner=- source=NONE` then
+    // `reason=size_none`), so one surface became device broken. It must reuse the published home clock.
+    @Test
+    fun `keyguard reuses the published clock size when it has no ink and no clock`() {
+        val homeClock = IosV3Size(
+            IosV3SizeSource.CLOCK,
+            43f,
+            "clock-cap 40px",
+            43,
+            0,
+            ownerSurface = "home",
+            reusedBy = "home"
+        )
+        val engine = build(
+            surface = IosV3Surface.KEYGUARD,
+            stockHeight = null,
+            clockSizeProvider = { homeClock }
+        )
+        enterIos()
+        val parent = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attachForTest(parent))
+
+        val log = L.recentText()
+        assertTrue(
+            log,
+            log.contains(
+                "v3 size: owner=home source=CLOCK inkPx=43 boxPx=0 " +
+                    "reusedBy=keyguard surface=keyguard"
+            )
+        )
+        assertEquals(IosV3SizeSource.CLOCK, engine.snapshot().sizeSource)
+    }
+
+    @Test
+    fun `a home clock measurement is published to the clock owner sink`() {
+        var published: IosV3Size? = null
+        val clock = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 40f)
+        }
+        val engine = build(
+            stockHeight = null,
+            clockViewProvider = { clock },
+            clockSizeSink = { size, _ -> published = size }
+        )
+        enterIos()
+        val parent = LinearLayout(context).apply { gravity = Gravity.RIGHT }
+
+        L.clearRecentForTest()
+        assertTrue(engine.start())
+        assertEquals(AttachResult.Attached, engine.attachForTest(parent))
+
+        assertNotNull(published)
+        assertEquals(IosV3SizeSource.CLOCK, published?.source)
+        assertEquals("home", published?.ownerSurface)
+        assertTrue("the clock ink is positive", (published?.inkPx ?: 0) > 0)
+        assertEquals(IosV3SizeSource.CLOCK, engine.snapshot().sizeSource)
     }
 
     @Test

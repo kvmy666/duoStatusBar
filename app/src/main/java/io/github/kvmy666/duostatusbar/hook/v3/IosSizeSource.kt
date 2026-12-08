@@ -41,6 +41,48 @@ internal data class IosV3Size(
     val reusedBy: String = "-"
 )
 
+/**
+ * R39-KG item 1: shares a clock-resolved size across surfaces the same way [IosV3SizeSource.STOCK_INK]
+ * is shared, so a keyguard with no measurable stock ink and no clock reuses the home clock size
+ * instead of resolving [IosV3SizeSource.NONE].
+ *
+ * Root cause this fixes: [IosV3Engine.resolvedSize] published only STOCK_INK as a process-wide owner
+ * (formerly lines 1911-1938), so a keyguard with no ink and no clock resolved NONE, the attach gate
+ * refused `size_none` (line 820) and [IosVerdict] turned one failed surface into device broken.
+ *
+ * Home wins; otherwise the first measured clock is kept. Pure: no Android objects, no logging.
+ */
+internal object IosV3SizeShare {
+
+    /** Stamps an own STOCK_INK or CLOCK measurement with its owner; anything else is returned unchanged. */
+    fun own(size: IosV3Size, surface: IosV3Surface, surfaceKey: String): IosV3Size {
+        if (size.source != IosV3SizeSource.STOCK_INK && size.source != IosV3SizeSource.CLOCK) {
+            return size
+        }
+        return size.copy(
+            ownerSurface = if (surface == IosV3Surface.HOME) "home" else "first",
+            reusedBy = surfaceKey
+        )
+    }
+
+    /** Publishes a CLOCK candidate: home always wins, else the first clock is kept. */
+    fun publishClock(owner: IosV3Size?, size: IosV3Size, surface: IosV3Surface): IosV3Size? {
+        if (size.source != IosV3SizeSource.CLOCK) return owner
+        if (owner == null || surface == IosV3Surface.HOME) return size
+        return owner
+    }
+
+    /** Reuses a published CLOCK owner for [surfaceKey]; null for any other source or no owner. */
+    fun reuseClock(owner: IosV3Size?, surfaceKey: String): IosV3Size? {
+        val clock = owner ?: return null
+        if (clock.source != IosV3SizeSource.CLOCK) return null
+        return clock.copy(
+            ownerSurface = clock.ownerSurface.takeIf { it != "-" } ?: "first",
+            reusedBy = surfaceKey
+        )
+    }
+}
+
 internal object IosV3SizeChain {
 
     private const val TAG = "v3 size"
