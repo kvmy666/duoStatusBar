@@ -529,6 +529,211 @@ class HostLocatorTest {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // (m) structural percentage text: a visible TextView with no percent token is still eligible
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `structural text subtracts even without a percent token`() {
+        val ids = IdRegistry()
+        val labelId = ids.id("charge_label")
+        val context = context(ids)
+        val root = TestFrame(context)
+        val row = TestFrame(context)
+        val battery = StandBatteryMeterView(context)
+        val label = LabelTextView(context).apply { id = labelId }
+        battery.addView(label)
+        row.addView(battery)
+        root.addView(row)
+        place(root, 0, 0, 1080, 141)
+        place(row, 0, 0, 300, 60)
+        place(battery, 0, 0, 200, 60)
+        place(label, 0, 0, 60, 20)
+
+        val choice = HostLocator.locate(HostSurface.HOME, root)
+        assertNotNull(choice)
+        assertEquals(140, choice!!.ink.widthPx)
+        assertEquals(60, choice.ink.heightPx)
+        assertTrue(choice.ink.evidence.contains("box_minus_percentage"))
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // (n) two visible TextViews: the percent-named one wins the tie-break, not the larger label
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `percent named text wins over a larger label`() {
+        val ids = IdRegistry()
+        val percentId = ids.id("battery_percentage_view")
+        val labelId = ids.id("charge_label")
+        val context = context(ids)
+        val root = TestFrame(context)
+        val row = TestFrame(context)
+        val battery = StandBatteryMeterView(context)
+        val label = LabelTextView(context).apply { id = labelId }
+        val percent = PercentageTextView(context).apply { id = percentId }
+        battery.addView(label)
+        battery.addView(percent)
+        row.addView(battery)
+        root.addView(row)
+        place(root, 0, 0, 1080, 141)
+        place(row, 0, 0, 300, 60)
+        place(battery, 0, 0, 200, 60)
+        place(label, 0, 0, 100, 40)
+        place(percent, 0, 0, 60, 20)
+
+        val choice = HostLocator.locate(HostSurface.HOME, root)
+        assertNotNull(choice)
+        // The 60 px percent text wins over the 100 px label, so the ink is 200 - 60 (not 200 - 100).
+        assertEquals(140, choice!!.ink.widthPx)
+        assertEquals(60, choice.ink.heightPx)
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // (o) structural icon: a non-text leaf with no icon/battery token is the glyph
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `structural leaf with no icon token is the ink child`() {
+        val ids = IdRegistry()
+        val slotId = ids.id("slot")
+        val context = context(ids)
+        val root = TestFrame(context)
+        val row = TestFrame(context)
+        val battery = StandBatteryMeterView(context)
+        val slot = TestFrame(context).apply { id = slotId }
+        battery.addView(slot)
+        row.addView(battery)
+        root.addView(row)
+        place(root, 0, 0, 1080, 141)
+        place(row, 0, 0, 300, 60)
+        place(battery, 0, 0, 150, 60)
+        place(slot, 0, 0, 90, 40)
+
+        val choice = HostLocator.locate(HostSurface.HOME, root)
+        assertNotNull(choice)
+        assertEquals(90, choice!!.ink.widthPx)
+        assertEquals(40, choice.ink.heightPx)
+        assertTrue(choice.ink.evidence.startsWith("icon:"))
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // (p) owner 86x63 with an 82x51 icon and a GONE percentage keeps the frozen box
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `owner icon under four fifths keeps 86 by 63`() {
+        val ids = IdRegistry()
+        val percentId = ids.id("battery_percentage_view")
+        val iconId = ids.id("battery_icon_view")
+        val context = context(ids)
+        val root = TestFrame(context)
+        val row = TestFrame(context)
+        val battery = StandBatteryMeterView(context)
+        val percent = PercentageTextView(context).apply {
+            id = percentId
+            visibility = View.GONE
+        }
+        val icon = StandIconView(context).apply { id = iconId }
+        battery.addView(percent)
+        battery.addView(icon)
+        row.addView(battery)
+        root.addView(row)
+        place(root, 0, 0, 1272, 141)
+        place(row, 0, 0, 200, 63)
+        place(battery, 0, 0, 86, 63)
+        place(percent, 0, 0, 40, 63)
+        place(icon, 0, 6, 82, 51)
+
+        val choice = HostLocator.locate(HostSurface.HOME, root)
+        assertNotNull(choice)
+        assertEquals(86, choice!!.ink.widthPx)
+        assertEquals(63, choice.ink.heightPx)
+        assertTrue(choice.ink.evidence.contains("86x63"))
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // (q) tie-break uses the row offset in the ROOT, not the parent-relative row.top
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `ranked tie-break uses the row offset in the root not row top`() {
+        val context = context(IdRegistry())
+        val root = TestFrame(context)
+        val parentA = TestFrame(context)
+        val rowA = TestFrame(context)
+        val batteryA = StandBatteryMeterView(context)
+        val parentB = TestFrame(context)
+        val rowB = TestFrame(context)
+        val batteryB = StandBatteryMeterView(context)
+        rowA.addView(batteryA)
+        parentA.addView(rowA)
+        rowB.addView(batteryB)
+        parentB.addView(rowB)
+        root.addView(parentA)
+        root.addView(parentB)
+        place(root, 0, 0, 1080, 1600)
+        place(parentA, 0, 500, 400, 63)
+        place(rowA, 0, 0, 300, 63)
+        place(batteryA, 0, 0, 86, 63)
+        place(parentB, 0, 0, 400, 68)
+        place(rowB, 0, 5, 300, 63)
+        place(batteryB, 0, 0, 86, 63)
+
+        assertEquals(0, rowA.top)
+        assertEquals(5, rowB.top)
+        assertEquals(500, HostLocator.topInRoot(rowA, root))
+        assertEquals(5, HostLocator.topInRoot(rowB, root))
+
+        val ranked = HostLocator.ranked(root)
+        assertEquals(2, ranked.size)
+        // The old parent-relative `row.top` order would pick A (0 < 5); the root offset picks B.
+        assertSame(rowB, ranked[0].row)
+        assertSame(rowA, ranked[1].row)
+        assertSame(rowB, HostLocator.locate(HostSurface.HOME, root)!!.row)
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // (r) nested header at 53/141 stays in band; nested AOD row at 1246/2340 is rejected
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `nested header stays in band while a nested aod row is outside`() {
+        val context = context(IdRegistry())
+
+        val headerRoot = TestFrame(context)
+        val headerParent = TestFrame(context)
+        val headerRow = TestFrame(context)
+        val headerBattery = StandBatteryMeterView(context)
+        headerRow.addView(headerBattery)
+        headerParent.addView(headerRow)
+        headerRoot.addView(headerParent)
+        place(headerRoot, 0, 0, 1272, 141)
+        place(headerParent, 0, 53, 400, 88)
+        place(headerRow, 0, 0, 282, 60)
+        place(headerBattery, 0, 0, 86, 60)
+
+        assertEquals(53, HostLocator.topInRoot(headerRow, headerRoot))
+        assertTrue(!HostLocator.isOutsideBand(headerRow, headerRoot))
+        assertNotNull(HostLocator.locate(HostSurface.HOME, headerRoot))
+
+        val aodRoot = TestFrame(context)
+        val aodParent = TestFrame(context)
+        val aodRow = TestFrame(context)
+        val aodBattery = StandBatteryMeterView(context)
+        aodRow.addView(aodBattery)
+        aodParent.addView(aodRow)
+        aodRoot.addView(aodParent)
+        place(aodRoot, 0, 0, 1080, 2340)
+        place(aodParent, 0, 1246, 300, 64)
+        place(aodRow, 0, 0, 300, 64)
+        place(aodBattery, 0, 0, 57, 64)
+
+        assertEquals(1246, HostLocator.topInRoot(aodRow, aodRoot))
+        assertTrue(HostLocator.isOutsideBand(aodRow, aodRoot))
+        assertNull(HostLocator.locate(HostSurface.HOME, aodRoot))
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Tree helpers and stand-ins (generic names only)
     // ---------------------------------------------------------------------------------------------
 
@@ -577,4 +782,6 @@ class HostLocatorTest {
     private class StandProgressBar(context: Context) : ProgressBar(context)
 
     private class PercentageTextView(context: Context) : TextView(context)
+
+    private class LabelTextView(context: Context) : TextView(context)
 }

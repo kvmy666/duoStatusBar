@@ -2,7 +2,6 @@ package io.github.kvmy666.duostatusbar.hook.locate
 
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -74,7 +73,7 @@ internal object HostLocator {
         excludeRows: Set<View> = emptySet(),
         excludeRoots: List<View> = emptyList()
     ): List<HostChoice> = adoptable(nodes, root, excludeRows, excludeRoots)
-        .sortedWith(CHOICE_ORDER)
+        .sortedWith(choiceOrder(root))
 
     /**
      * The surviving choices in **discovery order** (no sort). Callers that assign surfaces by tree
@@ -101,15 +100,11 @@ internal object HostLocator {
             if (IosV3HostPolicy.hasGoneAncestor(node.view.parent as? View ?: row, root)) continue
             if (row.width <= 0 || row.height <= 0) continue
             // Status-bar band: the row must live in the top third of a window that is tall enough for
-            // thirds to mean anything. `row.top` is parent-relative, so use the accumulated offset to
-            // the root; this rejects an AOD row deep in a tall window while accepting a real
-            // status-bar row that sits at 53 px inside a 141 px bar window (root < 3x row).
-            if (root.height >= HostSize.MIN_SIDE_PX &&
-                root.height >= 3 * row.height &&
-                topInRoot(row, root) > root.height / 3
-            ) {
-                continue
-            }
+            // thirds to mean anything. `row.top` is parent-relative, so [isOutsideBand] uses the
+            // accumulated offset to the root; this rejects an AOD row deep in a tall window while
+            // accepting a real status-bar row that sits at 53 px inside a 141 px bar window (root < 3x
+            // row).
+            if (isOutsideBand(row, root)) continue
             choices += buildChoice(node, root)
         }
         val inked = choices.filter { it.ink.widthPx > 0 }
@@ -173,15 +168,18 @@ internal object HostLocator {
     /**
      * Ink rule: the box the battery icon actually draws, measured from the tree.
      *
-     * 1. Prefer a measured icon child of the node (an ImageView/ProgressBar, an `*icon*`/`*image*`
-     *    view, or a `battery` view that is not text/percentage/container/content), horizontally
-     *    starting inside the node. The largest by area wins. That is what the vendor lays out as the
-     *    battery glyph (an icon/image child, a battery view, or a progress-bar battery).
+     * 1. Icon child, structural first: every measured descendant of the node that is not a `TextView`
+     *    and starts inside the node's horizontal span is eligible. Ids/tokens only rank the candidates
+     *    as tie-breaks — an `ImageView`/`ProgressBar` first, then a type/id naming `icon`/`image`/`battery`,
+     *    then a non-wrapper (not text/percentage/container/content), then the larger area, then
+     *    discovery order. A token is never the sole admission rule.
      * 2. A glyph that fills >= 4/5 of an axis keeps the node's box on that axis, so the owner's frozen
      *    86 px (an 82 px icon) is preserved.
-     * 3. Without an icon child, fall back to removing a visible percentage text, but only when it is
-     *    at most 2/3 of the node on that axis (a wider percentage overlays the icon and must not shrink
-     *    the ink to a sliver).
+     * 3. Without an icon child, fall back to removing a visible percentage text (`TextView`, visible,
+     *    w/h > 0), but only when it is at most 2/3 of the node on that axis (a wider percentage overlays
+     *    the icon and must not shrink the ink to a sliver). The text is picked structurally: every
+     *    visible measured `TextView` descendant is eligible; a `percentage`/`percent` type/id is a
+     *    tie-break, then the larger area, then discovery order.
      * 4. A 0x0 node stays unknown (`0`).
      */
     private fun inkOf(node: IosV3BatteryNode): BatteryInk {
@@ -212,16 +210,16 @@ internal object HostLocator {
 
     private data class IconBox(val width: Int, val height: Int, val evidence: String)
 
-    /** The largest measured battery-icon descendant of [node], or `null` when it draws no child glyph. */
+    /** The highest-ranked measured non-text descendant inside [node]'s span, or `null`. */
     private fun findBatteryIcon(node: View): IconBox? {
         val group = node as? ViewGroup ?: return null
         var best: View? = null
         fun visit(parent: ViewGroup) {
             for (index in 0 until parent.childCount) {
                 val child = parent.getChildAt(index) ?: continue
-                if (isBatteryIconChild(child, node)) {
+                if (isStructuralIconChild(child, node)) {
                     val current = best
-                    if (current == null || area(child) > area(current)) best = child
+                    if (current == null || betterIcon(child, current)) best = child
                 }
                 if (child is ViewGroup) visit(child)
             }
@@ -235,24 +233,43 @@ internal object HostLocator {
         )
     }
 
-    private fun isBatteryIconChild(view: View, node: View): Boolean {
+    /**
+     * Structural admission: any descendant that is not text, has a real box and starts inside the
+     * node. Tokens/id names are not part of admission; they only break ties in [betterIcon].
+     */
+    private fun isStructuralIconChild(view: View, node: View): Boolean {
+        if (view is TextView) return false
         if (view.width <= 0 || view.height <= 0) return false
-        if (view is TextView || view is Button) return false
+        val left = horizontalOffsetIn(view, node)
+        return left >= 0 && left < node.width
+    }
+
+    /** Lexicographic icon tie-breaks; true when [candidate] outranks [current]. */
+    private fun betterIcon(candidate: View, current: View): Boolean {
+        val candidatePrimary = candidate is ImageView || candidate is ProgressBar
+        val currentPrimary = current is ImageView || current is ProgressBar
+        if (candidatePrimary != currentPrimary) return candidatePrimary
+        val candidateNamed = isIconNamed(candidate)
+        val currentNamed = isIconNamed(current)
+        if (candidateNamed != currentNamed) return candidateNamed
+        val candidateWrapper = isWrapper(candidate)
+        val currentWrapper = isWrapper(current)
+        if (candidateWrapper != currentWrapper) return !candidateWrapper
+        return area(candidate) > area(current)
+    }
+
+    private fun isIconNamed(view: View): Boolean {
         val name = IosV3NodeNames.typeName(view).lowercase(Locale.ROOT)
         val id = IosV3NodeNames.idName(view).lowercase(Locale.ROOT)
-        // A wrapper/text/percentage is never the glyph, even when its id also says `battery_icon_…`
-        // (e.g. `battery_icon_container`, `battery_content`, `battery_digit`).
-        if (ICON_DENY_TOKENS.any { name.contains(it) || id.contains(it) }) return false
-        // Must start inside the node's horizontal span (some vendor glyphs overflow the right edge).
-        val left = horizontalOffsetIn(view, node)
-        if (left < 0 || left >= node.width) return false
-        if (view is ImageView || view is ProgressBar) return true
-        if (name.contains("icon") || name.contains("image") ||
-            id.contains("icon") || id.contains("image")
-        ) {
-            return true
-        }
-        return name.contains("battery") || id.contains("battery")
+        return name.contains("icon") || name.contains("image") ||
+            id.contains("icon") || id.contains("image") ||
+            name.contains("battery") || id.contains("battery")
+    }
+
+    private fun isWrapper(view: View): Boolean {
+        val name = IosV3NodeNames.typeName(view).lowercase(Locale.ROOT)
+        val id = IosV3NodeNames.idName(view).lowercase(Locale.ROOT)
+        return WRAPPER_TOKENS.any { name.contains(it) || id.contains(it) }
     }
 
     private fun area(view: View): Long = view.width.toLong() * view.height.toLong()
@@ -270,19 +287,40 @@ internal object HostLocator {
         return left
     }
 
+    /**
+     * The visible `TextView` descendant that draws the percentage. Every visible measured `TextView`
+     * is eligible; a `percentage`/`percent` type/id wins a tie, then the larger area, then discovery
+     * order.
+     */
     private fun findPercentageText(view: View): View? {
-        if (view !is ViewGroup) return null
-        for (index in 0 until view.childCount) {
-            val child = view.getChildAt(index) ?: continue
-            if (isVisiblePercentageText(child)) return child
-            findPercentageText(child)?.let { return it }
+        val group = view as? ViewGroup ?: return null
+        val texts = ArrayList<View>(2)
+        fun visit(parent: ViewGroup) {
+            for (index in 0 until parent.childCount) {
+                val child = parent.getChildAt(index) ?: continue
+                if (isVisibleText(child)) texts += child
+                if (child is ViewGroup) visit(child)
+            }
         }
-        return null
+        visit(group)
+        var best: View? = null
+        for (text in texts) {
+            if (best == null || betterPercentage(text, best)) best = text
+        }
+        return best
     }
 
-    private fun isVisiblePercentageText(view: View): Boolean {
-        if (view.visibility != View.VISIBLE) return false
-        if (view.width <= 0 || view.height <= 0) return false
+    private fun isVisibleText(view: View): Boolean =
+        view is TextView && view.visibility == View.VISIBLE && view.width > 0 && view.height > 0
+
+    private fun betterPercentage(candidate: View, current: View): Boolean {
+        val candidatePercent = isPercentNamed(candidate)
+        val currentPercent = isPercentNamed(current)
+        if (candidatePercent != currentPercent) return candidatePercent
+        return area(candidate) > area(current)
+    }
+
+    private fun isPercentNamed(view: View): Boolean {
         val name = IosV3NodeNames.typeName(view).lowercase(Locale.ROOT)
         val id = IosV3NodeNames.idName(view).lowercase(Locale.ROOT)
         return name.contains("percentage") || name.contains("percent") ||
@@ -331,7 +369,7 @@ internal object HostLocator {
     }
 
     /** The vertical offset of [view] inside [root], summing the parent-relative boxes up to it. */
-    private fun topInRoot(view: View, root: View): Int {
+    internal fun topInRoot(view: View, root: View): Int {
         var top = 0
         var node: View? = view
         var depth = 0
@@ -344,17 +382,30 @@ internal object HostLocator {
         return top
     }
 
+    /**
+     * The exact production status-bar band predicate: a row is outside the band only in a root tall
+     * enough for thirds (>= 3x the row) and only when its offset in the root exceeds root/3. Shared
+     * with the replay oracle so the test and the locator cannot drift.
+     */
+    internal fun isOutsideBand(row: View, root: View): Boolean =
+        root.height >= HostSize.MIN_SIDE_PX &&
+            root.height >= 3 * row.height &&
+            topInRoot(row, root) > root.height / 3
+
     private fun effectivelyVisible(view: View, root: View): Boolean =
         runCatching { IosV3BatteryFinder.effectivelyVisible(view, root) }.getOrDefault(false)
 
-    /** Higher score first, then the smaller row top, then the larger box; `sortedWith` is stable. */
-    private val CHOICE_ORDER: Comparator<HostChoice> =
+    /**
+     * Higher score first, then the row offset in the **root** (not the parent-relative `row.top`), then
+     * the larger box; `sortedWith` is stable, so equal choices keep discovery order.
+     */
+    private fun choiceOrder(root: View): Comparator<HostChoice> =
         compareByDescending<HostChoice> { it.score }
-            .thenBy { it.row.top }
+            .thenBy { topInRoot(it.row, root) }
             .thenByDescending { it.node.view.width.toLong() * it.node.view.height.toLong() }
 
-    /** A `battery*` view with one of these tokens is a text/percentage/wrapper, never the glyph. */
-    private val ICON_DENY_TOKENS = listOf(
+    /** A type/id with one of these tokens is a text/percentage/wrapper, never a glyph. */
+    private val WRAPPER_TOKENS = listOf(
         "percentage", "percent", "text", "container", "content"
     )
 
