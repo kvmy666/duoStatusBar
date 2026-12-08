@@ -1,4 +1,13 @@
-# Duo Status Bar 2.2.2
+# Duo Status Bar 2.2.3
+
+- The element size is now measured from the battery icon and the real bar layout, so the ring no longer collapses to a dot when the status bar is briefly 1 px high.
+- One element per surface: no doubled rings when several battery rows exist (home, lock screen, shade, Quick Settings).
+- Quick Settings is its own surface and shares the shade row only when the same row serves both.
+- iOS status bar (beta) is more stable: one host per row, bounded recovery when the vendor re-shows stock icons, and the stock row is restored instead of fighting.
+- Tint is seeded per surface from that surface's own icons, so the element keeps the right colour in light and dark.
+- Reports are more truthful: per-surface visibility and draw evidence, frame timing, and bounded deduplicated logs.
+
+## 2.2.2
 
 - Fixes a System UI freeze with the iOS status bar (beta), mostly on Samsung phones: system listeners are now registered once and released correctly.
 - iOS status bar (beta): no longer attaches to a hidden battery container in Quick Settings.
