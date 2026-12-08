@@ -90,3 +90,68 @@ internal object DuoLog {
         return s
     }
 }
+
+/**
+ * Folds repeated log lines so a flood of the same message consumes one rendered entry, not hundreds.
+ *
+ * A line's key is its text with only the leading 13-digit epoch (`^\d{13} `) removed; the process/pid
+ * prefix and every number in the message are kept, so only genuinely identical messages collapse.
+ * Pure and dependency-free so the in-memory ring and the report tests share exactly one rule.
+ */
+internal object LogDedupe {
+
+    /** An insertion-ordered folded line: the first occurrence plus how often and when it was seen. */
+    internal data class Entry(
+        val first: String,
+        val count: Int,
+        val firstAt: Long,
+        val lastAt: Long
+    )
+
+    /** Length of the epoch field plus its trailing space: `1796726114399 `. */
+    private const val EPOCH_PREFIX_LENGTH = 14
+
+    private fun hasEpoch(line: String): Boolean {
+        if (line.length < EPOCH_PREFIX_LENGTH) return false
+        if (line[13] != ' ') return false
+        for (index in 0 until 13) {
+            if (line[index] !in '0'..'9') return false
+        }
+        return true
+    }
+
+    /** The text used to decide whether two lines are the same message: strip only the epoch. */
+    internal fun key(line: String): String =
+        if (hasEpoch(line)) line.substring(EPOCH_PREFIX_LENGTH) else line
+
+    /** The leading 13-digit epoch millis, or 0 when the line carries no timestamp. */
+    internal fun epoch(line: String): Long =
+        if (hasEpoch(line)) line.substring(0, 13).toLongOrNull() ?: 0L else 0L
+
+    /** Renders one folded entry: an unrepeated line is byte-identical to its first occurrence. */
+    internal fun render(entry: Entry): String =
+        if (entry.count == 1) {
+            entry.first
+        } else {
+            "${entry.first} ×${entry.count} first=${entry.firstAt} last=${entry.lastAt}"
+        }
+
+    /**
+     * Collapses [lines] keeping each key's first occurrence in place and appending a count/window
+     * suffix to repeats. Output order is the order of first appearance.
+     */
+    internal fun collapse(lines: List<String>): List<String> {
+        val entries = LinkedHashMap<String, Entry>()
+        for (line in lines) {
+            val k = key(line)
+            val at = epoch(line)
+            val existing = entries[k]
+            entries[k] = if (existing == null) {
+                Entry(line, 1, at, at)
+            } else {
+                existing.copy(count = existing.count + 1, lastAt = at)
+            }
+        }
+        return entries.values.map(::render)
+    }
+}

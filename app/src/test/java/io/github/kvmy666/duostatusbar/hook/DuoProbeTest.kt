@@ -69,8 +69,19 @@ class DuoProbeTest {
         DuoProbe.apply(context)
     }
 
-    private fun probeLines(): Int =
-        L.recentText().lineSequence().count { it.contains("DuoProbe ") }
+    /**
+     * Counts probe occurrences in the ring, not rendered lines: `L`'s dedupe folds identical messages
+     * into one entry with a ` ×N first=… last=…` suffix, so a line's recurrence counter is how many
+     * times the probe really emitted it. A line without the suffix (or any other line) counts once.
+     */
+    private fun probeLines(): Int {
+        val recurrence = Regex(""" ×(\d+) first=""")
+        return L.recentText().lineSequence()
+            .filter { it.contains("DuoProbe ") }
+            .sumOf { line ->
+                recurrence.find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            }
+    }
 
     private fun text(): String = L.recentText()
 
