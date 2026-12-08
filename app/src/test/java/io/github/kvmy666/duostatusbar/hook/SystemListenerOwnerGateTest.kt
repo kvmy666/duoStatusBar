@@ -81,6 +81,12 @@ class SystemListenerOwnerGateTest {
         // ViewTreeObserver addOnPreDrawListener / addOnGlobalLayoutListener / ... . The specific
         // SubscriptionsChanged listener is its own family above, so it is excluded here.
         Family("addOnViewListener", Regex("""\baddOn(?!SubscriptionsChanged)[A-Za-z]*Listener\s*\(""")),
+        // The bare listener families. `addListener(` is an in-process listener list here (not a
+        // system registration), so only its declaration is a site; a receiver-qualified call such as
+        // `source.addListener(x)` is the use of that one owner and is not double-counted. `listen(`
+        // has no production owner yet; a real site must be added to the allow-list below.
+        Family("addListener", Regex("""\baddListener\s*\("""), declarationOnly = true),
+        Family("listen", Regex("""\blisten\s*\(""")),
     )
 
     /** `fun registerReceiver(` / `override fun registerReceiver(` prefix; a declaration, not a site. */
@@ -102,6 +108,12 @@ class SystemListenerOwnerGateTest {
                     val lineStart = masked.lastIndexOf('\n', start - 1) + 1
                     val prefix = masked.substring(lineStart, start)
                     if (declarationPrefix.containsMatchIn(prefix)) continue
+                }
+                if (family.declarationOnly) {
+                    // Only a declaration (`fun addListener(`) is a site; a call is a use of that owner.
+                    val lineStart = masked.lastIndexOf('\n', start - 1) + 1
+                    val prefix = masked.substring(lineStart, start)
+                    if (!declarationPrefix.containsMatchIn(prefix)) continue
                 }
                 if (family.exempt != null && family.exempt.find(masked.substring(start))
                         ?.range?.first == 0
@@ -270,6 +282,12 @@ class SystemListenerOwnerGateTest {
         Allow("hook/DuoProbe.kt", "addOnViewListener", 1,
             "DuoProbe debug probe (enabled=false default; DuoRuntime L958 gates the caller): battery " +
                 "listener L359 removed by removeOnLayoutChangeListener L784 / unregisterRow L478"),
+
+        // In-process listener list: not a system registration. The definition is the only owner and
+        // every returned Handle removes its exact callback; stop() clears the list.
+        Allow("hook/v3/IosV3StateSource.kt", "addListener", 1,
+            "IosV3StateSource (in-process listener list, not a system registration): addListener L72 " +
+                "returns a Handle whose remove() L74 drops the exact listener; stop() L67 clears all"),
     )
 
     // ---- tests ---------------------------------------------------------------------------------
@@ -417,6 +435,26 @@ class SystemListenerOwnerGateTest {
                 "fun f(rd: ImageReader) { rd.setOnImageAvailableListener(null, null) }\n"
             ).none { it.family == "setOnImageAvailableListener" }
         )
+
+        // `addListener(` is declaration-scoped: the in-process owner is a site, its call is the use of
+        // that owner (not a second registration). `listen(` is a plain call family.
+        val listenerSites = detect(
+            "Listen.kt",
+            buildString {
+                appendLine("class L {")
+                appendLine("    fun addListener(cb: () -> Unit) { }")
+                appendLine("    fun use(src: L) { src.addListener { } }")
+                appendLine("    fun watch(h: Handler) { h.listen(probe) }")
+                appendLine("}")
+            }
+        )
+        assertEquals(
+            "only the declaration is an addListener site",
+            1,
+            listenerSites.count { it.family == "addListener" }
+        )
+        assertEquals(2, listenerSites.first { it.family == "addListener" }.line)
+        assertEquals(1, listenerSites.count { it.family == "listen" })
     }
 
     private companion object {

@@ -33,6 +33,12 @@ import java.util.concurrent.ConcurrentHashMap
  * The hub also owns the telephony caches ([displayOverrideBySub], [serviceBySub], [nrBySub]) because
  * they are filled by the one shared set of callbacks; a facade reads them through the small getters.
  * Callbacks fan out to a snapshot of subscribers and are never invoked while a hub lock is held.
+ *
+ * Lock order (acquire downwards only): [lifecycleLock] -> [subscribersLock] or [registrationLock].
+ * [lifecycleLock] serializes every start/stop transition (subscribe+register, unsubscribe+unregister,
+ * detach) so a fresh registration can never be torn down by an older teardown. [subscribersLock] only
+ * guards the subscriber set; [fireAll] takes it for a snapshot and never takes [lifecycleLock], so a
+ * platform callback cannot deadlock a transition.
  */
 internal class IosV3GatewayHub internal constructor(private val appContext: Context) {
 
@@ -45,11 +51,15 @@ internal class IosV3GatewayHub internal constructor(private val appContext: Cont
         override fun cancel() = unsubscribe(this)
     }
 
+    /**
+     * Serializes lifecycle transitions. Held across the subscriber decision *and* the matching
+     * platform register/unregister, so a subscribe cannot interleave with an unsubscribe's teardown.
+     */
+    private val lifecycleLock = Any()
+
     /** Guards subscriber bookkeeping only; never held while a callback runs. */
     private val subscribersLock = Any()
     private val subscribers = LinkedHashSet<Handle>()
-    private var registering = false
-    private var registered = false
 
     /** Guards registration flags/map; never held while a platform callback can reach a facade. */
     private val registrationLock = Any()
@@ -88,60 +98,58 @@ internal class IosV3GatewayHub internal constructor(private val appContext: Cont
 
     fun subscribe(callback: () -> Unit): Subscription {
         val handle = Handle(callback)
-        val start: Boolean
-        synchronized(subscribersLock) {
-            subscribers.add(handle)
-            start = !registered && !registering
-            if (start) registering = true
+        synchronized(lifecycleLock) {
+            synchronized(subscribersLock) { subscribers.add(handle) }
+            ensureRegisteredLocked()
         }
-        if (start) ensureRegistered()
         return handle
     }
 
     private fun unsubscribe(handle: Handle) {
-        val teardown: Boolean
-        synchronized(subscribersLock) {
-            if (!subscribers.remove(handle)) return
-            teardown = subscribers.isEmpty() && registered
-            if (teardown) registered = false
+        synchronized(lifecycleLock) {
+            val last = synchronized(subscribersLock) {
+                subscribers.remove(handle) && subscribers.isEmpty()
+            }
+            // Serialized with subscribe, so this teardown can never race a fresh registration:
+            // either the set is still empty and we release everything, or a later subscribe runs
+            // after us and registers again from zero.
+            if (last) unregisterAll()
         }
-        if (teardown) unregisterAll()
     }
 
     /**
-     * Registers every system listener once. The `registering` flag closes the window where a second
-     * subscriber could start a duplicate registration while the first is still registering.
+     * Registers only the kinds that are not already live. A failed kind stays "not live", so the
+     * next [subscribe] retries exactly it instead of latching the hub as registered with a hole.
+     * Called only while [lifecycleLock] is held, so it cannot overlap a teardown.
      */
-    private fun ensureRegistered() {
+    private fun ensureRegisteredLocked() {
         try {
-            registerBatteryReceiver()
-            registerNetwork()
-            registerSubscriptions()
-            refreshTelephony()
+            if (!receiverLive()) registerBatteryReceiver()
+            if (!networkLive()) registerNetwork()
+            if (!subscriptionsLive()) {
+                registerSubscriptions()
+                // Telephony is keyed to the subscriptions listener, so refresh only when that
+                // listener is now live; a failed registration is retried on the next subscribe.
+                if (subscriptionsLive()) refreshTelephony()
+            }
         } catch (_: Throwable) {
             // Each registration is contained; this is a last-resort guard for System UI.
-        } finally {
-            var teardown = false
-            synchronized(subscribersLock) {
-                registering = false
-                registered = true
-                if (subscribers.isEmpty()) {
-                    registered = false
-                    teardown = true
-                }
-            }
-            if (teardown) unregisterAll()
         }
     }
 
+    private fun receiverLive(): Boolean = synchronized(registrationLock) { receiverRegistered }
+
+    private fun networkLive(): Boolean = synchronized(registrationLock) { networkRegistered }
+
+    private fun subscriptionsLive(): Boolean =
+        synchronized(registrationLock) { subscriptionsRegistered }
+
     /** Detaches this hub when the application context identity changes (Robolectric test boundaries). */
     internal fun detachForContextChange() {
-        synchronized(subscribersLock) {
-            subscribers.clear()
-            registering = false
-            registered = false
+        synchronized(lifecycleLock) {
+            synchronized(subscribersLock) { subscribers.clear() }
+            unregisterAll()
         }
-        unregisterAll()
     }
 
     // ---- shared telephony caches ------------------------------------------------------------

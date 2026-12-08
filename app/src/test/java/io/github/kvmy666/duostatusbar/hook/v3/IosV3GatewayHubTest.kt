@@ -1,9 +1,16 @@
 package io.github.kvmy666.duostatusbar.hook.v3
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.L
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -112,5 +119,146 @@ class IosV3GatewayHubTest {
         } finally {
             unregister.invoke(hub)
         }
+    }
+
+    // ---- retry after a failed registration (review finding A) ---------------------------------
+
+    /**
+     * A context whose first 3-arg `registerReceiver` throws. The hub must leave that kind not-live,
+     * never latch "registered", and retry exactly the missing kind on the next subscribe.
+     */
+    private class FlakyReceiverContext(base: Context, private val failures: Int) : ContextWrapper(base) {
+        private var attempts = 0
+
+        override fun getApplicationContext(): Context = this
+
+        override fun registerReceiver(
+            receiver: BroadcastReceiver?,
+            filter: IntentFilter?,
+            flags: Int
+        ): Intent? {
+            attempts++
+            if (attempts <= failures) throw SecurityException("flaky registerReceiver")
+            return super.registerReceiver(receiver, filter, flags)
+        }
+    }
+
+    @Test
+    fun `a failed registration is not latched and the next subscribe retries only that kind`() {
+        val flaky = FlakyReceiverContext(context, failures = 1)
+        val hub = IosV3GatewayHub(flaky)
+
+        val first = hub.subscribe { }
+        val failed = hub.listenerFacts()
+        assertEquals(1, failed.subscribers)
+        assertEquals("the failed receiver is not live", 0, failed.receivers)
+        assertEquals("the other kinds did register", 1, failed.networks)
+        assertEquals("the other kinds did register", 1, failed.subscriptions)
+
+        // No latch: a second subscriber while the first is still live must retry the missing kind.
+        // On the pre-fix hub `registered` was latched true, so this stayed 0 here.
+        val second = hub.subscribe { }
+        val retried = hub.listenerFacts()
+        assertEquals(2, retried.subscribers)
+        assertEquals("the missing receiver is retried", 1, retried.receivers)
+        assertEquals("a live kind is not registered twice", 1, retried.networks)
+        assertEquals("a live kind is not registered twice", 1, retried.subscriptions)
+
+        first.cancel()
+        second.cancel()
+        val released = hub.listenerFacts()
+        assertEquals(0, released.subscribers)
+        assertEquals(0, released.receivers)
+        assertEquals(0, released.networks)
+        assertEquals(0, released.subscriptions)
+
+        // A fresh subscribe after the last unsubscribe also re-registers from zero, exactly once.
+        val again = hub.subscribe { }
+        assertEquals(1, hub.listenerFacts().receivers)
+        again.cancel()
+        assertEquals(0, hub.listenerFacts().receivers)
+    }
+
+    // ---- subscribe/teardown serialization (review finding B) -----------------------------------
+
+    /**
+     * A self-contained context that only models the battery receiver. Connectivity, subscriptions and
+     * telephony are null, so the stress loop touches no Robolectric platform state and only exercises
+     * the hub's subscriber/registration bookkeeping from two threads.
+     */
+    private class CountingReceiverContext(base: Context) : ContextWrapper(base) {
+        val liveReceivers = AtomicInteger(0)
+
+        override fun getApplicationContext(): Context = this
+
+        override fun getSystemService(name: String): Any? = when (name) {
+            Context.CONNECTIVITY_SERVICE,
+            Context.TELEPHONY_SUBSCRIPTION_SERVICE,
+            Context.TELEPHONY_SERVICE -> null
+            else -> super.getSystemService(name)
+        }
+
+        override fun registerReceiver(
+            receiver: BroadcastReceiver?,
+            filter: IntentFilter?,
+            flags: Int
+        ): Intent? {
+            liveReceivers.incrementAndGet()
+            return null
+        }
+
+        override fun unregisterReceiver(receiver: BroadcastReceiver?) {
+            liveReceivers.decrementAndGet()
+        }
+    }
+
+    /**
+     * A fully deterministic reproduction of the old window needs a seam between the teardown decision
+     * and `unregisterAll`, which production does not expose (the handle is only returned after the
+     * blocking registration finishes). Per the brief, we therefore use a bounded stress loop: two
+     * threads run subscribe/cancel pairs against one hub and the final state must be internally
+     * consistent — no subscribers, no live registrations, and a later subscribe registers exactly
+     * once instead of staying latched.
+     */
+    @Test
+    fun `concurrent subscribe and cancel never leave a latched hub with no registration`() {
+        val counting = CountingReceiverContext(context)
+        val hub = IosV3GatewayHub(counting)
+        val start = CountDownLatch(1)
+        val errors = ConcurrentLinkedQueue<Throwable>()
+        val workers = List(2) {
+            Thread {
+                try {
+                    start.await()
+                    repeat(200) {
+                        val handle = hub.subscribe { }
+                        handle.cancel()
+                    }
+                } catch (t: Throwable) {
+                    errors.add(t)
+                }
+            }
+        }
+        workers.forEach { it.start() }
+        start.countDown()
+        workers.forEach { it.join(10_000) }
+
+        assertTrue("both workers finished", workers.none { it.isAlive })
+        assertTrue("no worker failed: $errors", errors.isEmpty())
+
+        val finalFacts = hub.listenerFacts()
+        assertEquals("no subscribers remain", 0, finalFacts.subscribers)
+        assertEquals("facts agree with the platform", 0, finalFacts.receivers)
+        assertEquals("the last unsubscribe released the receiver", 0, counting.liveReceivers.get())
+
+        // The hub must not be latched: one live subscribe re-registers exactly once.
+        val handle = hub.subscribe { }
+        val after = hub.listenerFacts()
+        assertEquals(1, after.subscribers)
+        assertEquals(1, after.receivers)
+        assertEquals("exactly one platform registration", 1, counting.liveReceivers.get())
+        handle.cancel()
+        assertEquals(0, counting.liveReceivers.get())
+        assertEquals(0, hub.listenerFacts().receivers)
     }
 }
