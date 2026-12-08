@@ -1,0 +1,54 @@
+# source: u1209-15
+# family: aosp
+# sdk: 37
+# surface: shade+qs
+# window: 0,0-1080,2400
+# battery: ComposeView#battery_meter_composable_view 59x29 vis=0 @976,38
+# percent: -
+# row: LinearLayout#hover_system_icons_container 232x53 vis=0 @803,26
+# duo_size: duo size: stage=duo_size state=ready side=59 height=66 base=59 cap=104 owner=home [diagnostics.txt:841]
+0|NotificationShadeWindowView|legacy_window_root|0,0-1080,2400|0|1.0
+1|NotificationPanelView|notification_panel|0,0-1080,2400|0|1.0
+2|NotificationsQuickSettingsContainer|notification_container_parent|0,0-1080,2400|0|1.0
+3|NoRemeasureMotionLayout|split_shade_status_bar|0,0-1080,261|4|1.0
+4|FrameLayout|shade_header_system_icons|803,26-1035,79|0|1.0
+5|LinearLayout|hover_system_icons_container|803,26-1035,79|0|1.0
+6|StatusIconContainer|statusIcons|803,28-976,77|0|1.0
+7|StatusBarIconView|-|803,28-866,77|0|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+7|SingleBindableStatusBarIconView|-|803,52-803,52|0|1.0
+8|ImageView|icon_view|803,52-803,52|4|1.0
+8|StatusBarIconView|status_bar_dot|803,52-803,52|4|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+7|SingleBindableStatusBarComposeIconView|-|866,28-920,77|0|1.0
+8|ComposeView|compose_view|866,30-920,75|0|1.0
+9|AndroidComposeView|-|866,30-920,75|0|1.0
+10|View|-|866,30-866,30|0|1.0
+10|AndroidViewsHandler|-|866,30-920,75|0|1.0
+8|StatusBarIconView|status_bar_dot|866,28-915,77|8|1.0
+7|ModernStatusBarWifiView|wifi_combo|920,28-969,77|0|1.0
+8|AlphaOptimizedLinearLayout|wifi_group|927,28-941,77|0|1.0
+9|FrameLayout|inout_container|927,33-941,71|0|1.0
+10|ImageView|wifi_in|927,33-941,66|0|1.0
+10|ImageView|wifi_out|927,33-941,66|0|1.0
+9|FrameLayout|wifi_combo|941,39-941,66|0|1.0
+10|AlphaOptimizedImageView|wifi_signal|941,39-941,66|0|1.0
+9|View|wifi_signal_spacer|927,28-927,28|8|1.0
+9|ViewStub|connected_device_signals_stub|927,28-927,28|8|1.0
+9|View|wifi_airplane_spacer|927,28-927,28|8|1.0
+8|StatusBarIconView|status_bar_dot|920,28-969,77|0|1.0
+7|StatusBarIconView|-|803,52-803,52|8|1.0
+6|ComposeView|battery_meter_composable_view|976,38-1035,67|0|1.0
+7|AndroidComposeView|-|976,38-1035,67|0|1.0
+8|View|-|976,38-976,38|0|1.0
+8|AndroidViewsHandler|-|976,38-1035,67|0|1.0

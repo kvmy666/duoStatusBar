@@ -1,0 +1,54 @@
+# source: u1209-02
+# family: samsung
+# sdk: 37
+# surface: keyguard
+# window: 952,14-1026,86
+# battery: BatteryMeterView#battery 0x0 vis=8 @952,14
+# percent: -
+# row: LinearLayout#system_icons 74x72 vis=0 @952,14
+# duo_size: duo size: stage=duo_size state=ready side=1 height=1 base=63 cap=1 owner=home [diagnostics.txt:1081]
+0|LinearLayout|system_icons|952,14-1026,86|0|1.0
+1|NetspeedView|networkSpeed|952,14-952,14|8|1.0
+2|SwitchableDoubleShadowTextView|network_speed_contentview|952,14-952,14|0|1.0
+1|StatusIconContainer|statusIcons|952,50-952,50|0|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|SingleBindableStatusBarIconView|-|952,50-952,50|0|1.0
+3|ImageView|icon_view|952,50-952,50|4|1.0
+3|StatusBarIconView|status_bar_dot|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|ModernStatusBarWifiView|wifi_combo|964,31-1016,70|0|1.0
+3|AlphaOptimizedLinearLayout|wifi_group|964,31-1016,70|4|1.0
+4|FrameLayout|inout_container|964,25-964,76|0|1.0
+5|ImageView|wifi_in|964,25-964,25|8|1.0
+5|ImageView|wifi_out|964,25-964,25|8|1.0
+4|FrameLayout|wifi_iconset|964,31-1016,70|0|1.0
+5|AnimatedImageView|wifi_signal|964,31-1008,70|0|1.0
+5|ImageView|wifi_activity|964,31-1016,70|0|1.0
+4|View|wifi_signal_spacer|964,31-964,31|8|1.0
+4|View|wifi_airplane_spacer|964,31-964,31|8|1.0
+3|StatusBarIconView|status_bar_dot|964,18-1030,84|8|1.0
+2|StatusBarIconView|-|952,50-952,50|8|1.0
+2|ModernStatusBarMobileView|mobile_combo|1022,31-1103,70|0|1.0
+3|AlphaOptimizedLinearLayout|mobile_group|1022,31-1103,70|4|1.0
+4|FrameLayout|inout_container|1022,25-1022,76|8|1.0
+5|ImageView|mobile_in|1022,25-1022,25|8|1.0
+5|ImageView|mobile_out|1022,25-1022,25|8|1.0
+4|FrameLayout|mobile_type_container|1022,31-1067,70|8|1.0
+5|ImageView|mobile_type|1022,31-1061,70|0|1.0
+1|BatteryMeterView|battery|952,14-952,14|8|1.0
+2|ImageView|-|952,14-952,14|0|1.0

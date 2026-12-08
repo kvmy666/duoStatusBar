@@ -1,0 +1,61 @@
+# source: u1209-02
+# family: samsung
+# sdk: 37
+# surface: home
+# window: 0,0-1080,1
+# battery: BatteryMeterView#battery 0x0 vis=8 @955,14
+# percent: -
+# capture_ink: 74x83 (ComposeView#-)
+# row: LinearLayout#system_icons 74x72 vis=0 @955,14
+# duo_size: duo size: stage=duo_size state=ready side=1 height=1 base=63 cap=1 owner=home [diagnostics.txt:1081]
+0|StatusBarWindowView|-|0,0-1080,1|0|1.0
+1|FrameLayout|status_bar_container|0,0-1080,1|0|1.0
+2|ComposeView|-|0,0-1080,1|0|1.0
+3|AndroidComposeView|-|0,0-1080,1|0|1.0
+4|AndroidViewsHandler|-|0,0-1080,1|0|1.0
+5|ViewFactoryHolder|-|0,0-1080,1|0|1.0
+6|PhoneStatusBarView|status_bar|0,0-1080,1|0|1.0
+7|RelativeLayout|status_bar_contents|0,14-1080,86|0|1.0
+8|IndicatorGardenMaxWidthLinearLayout|system_icon_area|955,14-1029,86|0|1.0
+9|AlphaOptimizedLinearLayout|status_bar_end_side_content|955,14-1029,86|4|1.0
+10|FrameLayout|-|955,14-1029,86|0|1.0
+11|LinearLayout|system_icons|955,14-1029,86|0|1.0
+12|NetspeedView|networkSpeed|955,14-955,14|8|1.0
+13|SwitchableDoubleShadowTextView|network_speed_contentview|955,14-955,14|0|1.0
+12|StatusIconContainer|statusIcons|955,50-955,50|0|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|SingleBindableStatusBarIconView|-|955,50-955,50|0|1.0
+14|ImageView|icon_view|955,50-955,50|4|1.0
+14|StatusBarIconView|status_bar_dot|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|ModernStatusBarWifiView|wifi_combo|967,31-1011,70|0|1.0
+14|AlphaOptimizedLinearLayout|wifi_group|967,31-1011,70|4|1.0
+14|StatusBarIconView|status_bar_dot|967,18-1033,84|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+13|ModernStatusBarMobileView|mobile_combo|1017,31-1098,70|0|1.0
+14|AlphaOptimizedLinearLayout|mobile_group|1017,31-1098,70|4|1.0
+14|StatusBarIconView|status_bar_dot|1017,31-1017,31|8|1.0
+13|SingleBindableStatusBarComposeIconView|-|955,50-955,50|0|1.0
+14|ComposeView|compose_view|955,50-955,50|4|1.0
+14|StatusBarIconView|status_bar_dot|955,50-955,50|8|1.0
+13|StatusBarIconView|-|955,50-955,50|8|1.0
+12|BatteryMeterView|battery|955,14-955,14|8|1.0
+13|ImageView|-|955,14-955,14|0|1.0
+12|ComposeView|-|925,9-999,92|0|1.0
+13|AndroidComposeView|-|925,9-999,92|0|1.0
+14|View|-|925,9-925,9|0|1.0

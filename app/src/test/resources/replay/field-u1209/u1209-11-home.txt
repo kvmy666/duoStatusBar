@@ -1,0 +1,67 @@
+# source: u1209-11
+# family: samsung
+# sdk: 34
+# surface: home
+# window: 0,0-800,32
+# battery: BatteryMeterView#battery 32x36 vis=0 @741,-4
+# percent: SwitchableDoubleShadowTextView#battery_percentage_view 52x32 vis=0
+# ink: 32x36 (node box; percentage wider than node)
+# row: LinearLayout#system_icons 80x32 vis=0 @693,0
+# duo_size: duo size: stage=duo_size state=ready side=32 height=36 base=66 cap=32 owner=home [diagnostics.txt:1023]
+0|StatusBarWindowView|-|0,0-800,32|0|1.0
+1|FrameLayout|status_bar_container|0,0-800,32|0|1.0
+2|PhoneStatusBarView|status_bar|0,0-800,32|0|1.0
+3|RelativeLayout|status_bar_contents|0,0-800,32|0|1.0
+4|IndicatorGardenMaxWidthLinearLayout|system_icon_area|693,0-773,32|0|1.0
+5|AlphaOptimizedLinearLayout|status_bar_end_side_content|693,0-773,32|4|1.0
+6|FrameLayout|-|693,0-773,32|0|1.0
+7|LinearLayout|system_icons|693,0-773,32|0|1.0
+8|StatusIconContainer|statusIcons|693,0-741,32|0|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,6-714,26|0|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+9|ModernStatusBarWifiView|wifi_combo|693,16-693,16|0|1.0
+10|AlphaOptimizedLinearLayout|wifi_group|693,16-693,16|0|1.0
+11|FrameLayout|inout_container|693,16-693,16|0|1.0
+12|ImageView|wifi_in|693,16-693,16|8|1.0
+12|ImageView|wifi_out|693,16-693,16|8|1.0
+11|FrameLayout|wifi_iconset|693,16-693,16|0|1.0
+12|AnimatedImageView|wifi_signal|693,16-693,16|0|1.0
+12|ImageView|wifi_activity|693,16-693,16|0|1.0
+11|View|wifi_signal_spacer|693,16-693,16|8|1.0
+11|View|wifi_airplane_spacer|693,16-693,16|8|1.0
+10|StatusBarIconView|status_bar_dot|693,16-693,16|0|1.0
+9|StatusBarIconView|-|715,6-737,26|0|1.0
+9|ModernStatusBarMobileView|mobile_combo|693,16-693,16|0|1.0
+10|AlphaOptimizedLinearLayout|mobile_group|693,16-693,16|4|1.0
+11|FrameLayout|inout_container|693,16-693,16|8|1.0
+12|ImageView|mobile_in|693,16-693,16|8|1.0
+12|ImageView|mobile_out|693,16-693,16|8|1.0
+11|FrameLayout|-|693,16-693,16|0|1.0
+12|ImageView|mobile_type|693,16-693,16|8|1.0
+12|AnimatedImageView|data_activity|693,16-693,16|0|1.0
+11|ImageView|voice_no_service|693,16-693,16|8|1.0
+11|Space|mobile_roaming_space|693,16-693,16|8|1.0
+11|FrameLayout|-|693,16-693,16|0|1.0
+12|AnimatedImageView|mobile_signal|693,16-693,16|0|1.0
+12|ImageView|mobile_roaming|693,16-693,16|8|1.0
+11|ImageView|mobile_roaming_large|693,16-693,16|8|1.0
+10|StatusBarIconView|status_bar_dot|693,16-693,16|4|1.0
+9|StatusBarIconView|-|693,16-693,16|8|1.0
+8|BatteryMeterView|battery|741,-4-773,32|0|1.0
+9|SwitchableDoubleShadowTextView|battery_percentage_view|741,-2-793,30|0|1.0
+9|ImageView|-|796,3-807,22|0|1.0

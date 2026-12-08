@@ -1,0 +1,74 @@
+# source: u1209-10
+# family: oppo
+# sdk: 34
+# surface: home
+# window: 0,0-720,83
+# battery: StatBatteryMeterView#battery 104x53 vis=0 @568,15
+# percent: TextView#battery_percentage_view 53x53 vis=0
+# ink: 48x24 (stat_battery_view)
+# row: LinearLayout#system_icons 184x53 vis=0 @488,15
+# duo_size: duo size: stage=duo_size state=ready side=83 height=94 base=104 cap=83 owner=home [diagnostics.txt:3673]
+0|StatusBarWindowView|-|0,0-720,83|0|1.0
+1|FrameLayout|status_bar_container|0,0-720,83|0|1.0
+2|PhoneStatusBarView|status_bar|0,0-720,83|0|1.0
+3|LinearLayout|status_bar_contents|0,0-720,83|0|1.0
+4|FrameLayout|status_bar_end_side_container|397,15-672,68|0|1.0
+5|AlphaOptimizedLinearLayout|status_bar_end_side_content|488,15-672,68|0|1.0
+6|LinearLayout|system_icons|488,15-672,68|0|1.0
+7|StatusIconContainer|statusIcons|488,15-568,68|0|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatIconView|-|488,41-488,41|8|1.0
+8|StatusBarWifiView|wifi_combo|488,19-526,63|0|1.0
+9|AlphaOptimizedLinearLayout|wifi_group|488,19-526,63|0|1.0
+10|FrameLayout|inout_container|488,19-488,19|8|1.0
+11|ImageView|wifi_in|488,19-488,19|8|1.0
+11|ImageView|wifi_out|488,19-488,19|8|1.0
+10|FrameLayout|wifi_combo|488,29-526,53|0|1.0
+11|AlphaOptimizedImageView|wifi_signal|488,29-526,53|0|1.0
+11|AlphaOptimizedImageView|wifi_inout|488,29-526,53|0|1.0
+11|AlphaOptimizedImageView|wifi_left|488,29-488,29|8|1.0
+10|View|wifi_signal_spacer|488,19-488,19|8|1.0
+10|ViewStub|connected_device_signals_stub|488,19-488,19|8|1.0
+10|View|wifi_airplane_spacer|488,19-488,19|8|1.0
+9|StatusBarIconView|-|488,19-488,19|8|1.0
+8|StatusBarMobileView|mobile_combo|526,19-568,63|0|1.0
+9|AlphaOptimizedLinearLayout|mobile_group|526,19-526,63|0|1.0
+10|ImageView|mobile_volte|526,19-526,19|8|1.0
+10|FrameLayout|inout_container|526,19-526,19|8|1.0
+11|ImageView|mobile_in|526,19-526,19|8|1.0
+11|ImageView|mobile_out|526,19-526,19|8|1.0
+10|Space|mobile_roaming_space|526,19-526,19|8|1.0
+10|ImageView|mobile_roaming_large|526,19-526,19|8|1.0
+9|FrameLayout|mobile_combo_real|526,19-568,63|0|1.0
+10|AnimatedImageView|mobile_signal|530,29-568,53|0|1.0
+10|ImageView|mobile_type|526,29-568,53|0|1.0
+10|ImageView|mobile_roaming|526,19-526,19|8|1.0
+10|ImageView|data_inout|526,19-526,19|8|1.0
+9|StatusBarIconView|-|526,19-526,19|8|1.0
+7|AirplaneImageView|airplane|488,15-488,15|8|1.0
+7|ViewStub|stealth_mode_group|488,15-488,15|8|1.0
+7|StatBatteryMeterView|battery|568,15-672,68|0|1.0
+8|ImageView|battery_charge_reverse|568,15-568,68|0|1.0
+8|FrameLayout|battery_content|571,29-619,53|0|1.0
+9|LinearLayout|-|571,29-619,53|0|1.0
+10|ProgressBar|stat_battery_view|571,29-619,53|0|1.0
+9|TextView|battery_text|571,29-571,29|8|1.0
+8|ImageView|battery_charge_icon|568,15-568,15|8|1.0
+8|ImageView|battery_icon_view|568,15-568,15|8|1.0
+8|TwoBatteryDashChargeView|battery_dash_charge_view|568,15-568,15|8|1.0
+8|TextView|battery_percentage_view|619,15-672,68|0|1.0

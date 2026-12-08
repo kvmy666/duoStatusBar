@@ -1,0 +1,82 @@
+# source: u1209-16
+# family: samsung
+# sdk: 37
+# surface: shade+qs
+# window: 0,0-1440,3120
+# battery: ComposeView#battery_meter_composable_view 97x109 vis=0 @1259,86
+# other_battery: BatteryMeterView#- 0x0 vis=0 @985,23
+# other_battery: BatteryMeterView#batteryRemainingIcon 0x0 vis=8 @989,98
+# other_battery: BatteryMeterView#battery 0x0 vis=8 @1314,41
+# percent: -
+# row: LinearLayout#hover_system_icons_container 367x84 vis=0 @989,98
+# duo_size: duo size: stage=duo_size state=ready side=97 height=109 base=105 cap=128 owner=home [diagnostics.txt:980]
+0|NotificationShadeWindowView|legacy_window_root|0,0-1440,3120|4|1.0
+1|NotificationPanelView|notification_panel|0,0-1440,3120|4|1.0
+2|SecKeyguardStatusView|keyguard_status_view|0,0-1440,3120|0|1.0
+3|LinearLayout|common_statusbar_battery_container|985,0-1440,140|0|1.0
+4|LinearLayout|common_battery_statusbar_container|985,23-1395,113|0|1.0
+5|LinearLayout|common_statusbar_battery_container_internal|985,23-985,23|8|1.0
+6|BatteryMeterView|-|985,23-985,23|0|1.0
+7|ImageView|-|985,23-985,23|0|1.0
+2|NotificationsQuickSettingsContainer|notification_container_parent|0,0-1440,3120|0|1.0
+3|NoRemeasureMotionLayout|split_shade_status_bar|0,-30-1440,182|0|1.0
+4|FrameLayout|shade_header_system_icons|989,98-1356,182|0|1.0
+5|LinearLayout|hover_system_icons_container|989,98-1356,182|0|1.0
+6|NetspeedView|networkSpeed|989,98-989,98|8|1.0
+7|SwitchableDoubleShadowTextView|network_speed_contentview|989,98-989,98|0|1.0
+6|StatusIconContainer|statusIcons|989,113-1259,166|0|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+7|SingleBindableStatusBarIconView|-|989,139-989,139|0|1.0
+8|ImageView|icon_view|989,139-989,139|0|1.0
+8|StatusBarIconView|status_bar_dot|989,139-989,139|0|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+7|StatusBarIconView|-|989,139-989,139|0|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+7|StatusBarIconView|-|1003,113-1058,166|0|1.0
+7|StatusBarIconView|-|1065,113-1120,166|0|1.0
+7|StatusBarIconView|-|989,139-989,139|0|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+7|StatusBarIconView|-|1127,113-1180,166|0|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+7|StatusBarIconView|-|1187,113-1245,166|0|1.0
+7|ModernStatusBarMobileView|mobile_combo|1252,113-1329,166|0|1.0
+8|AlphaOptimizedLinearLayout|mobile_group|1252,113-1252,166|0|1.0
+9|FrameLayout|inout_container|1252,110-1252,170|0|1.0
+10|ImageView|mobile_in|1252,110-1252,110|8|1.0
+10|ImageView|mobile_out|1252,110-1252,110|8|1.0
+9|FrameLayout|mobile_type_container|1252,113-1252,113|8|1.0
+10|ImageView|mobile_type|1252,113-1252,113|0|1.0
+10|AnimatedImageView|data_activity|1252,113-1252,113|0|1.0
+9|FrameLayout|voice_no_service_container|1252,113-1252,113|8|1.0
+10|ImageView|voice_no_service|1252,113-1252,113|0|1.0
+9|Space|mobile_roaming_space|1252,113-1252,113|8|1.0
+9|FrameLayout|-|1252,139-1252,139|0|1.0
+10|AnimatedImageView|mobile_signal|1252,139-1252,139|0|1.0
+10|ImageView|mobile_roaming|1252,139-1252,139|8|1.0
+9|ImageView|mobile_roaming_updated|1252,113-1252,113|8|1.0
+8|StatusBarIconView|status_bar_dot|1252,101-1329,178|0|1.0
+7|SingleBindableStatusBarComposeIconView|-|989,139-989,139|0|1.0
+8|ComposeView|compose_view|989,139-989,139|0|1.0
+9|AndroidComposeView|-|989,139-989,139|0|1.0
+10|View|-|989,139-989,139|0|1.0
+8|StatusBarIconView|status_bar_dot|989,139-989,139|0|1.0
+7|StatusBarIconView|-|989,139-989,139|8|1.0
+6|BatteryMeterView|batteryRemainingIcon|989,98-989,98|8|1.0
+7|ImageView|-|989,98-989,98|0|1.0
+6|ComposeView|battery_meter_composable_view|1259,86-1356,195|0|1.0
+7|AndroidComposeView|-|1259,86-1356,195|0|1.0
+8|View|-|1259,86-1259,86|0|1.0
+3|KeyguardStatusBarView|keyguard_header|0,0-1440,128|4|1.0
+4|RelativeLayout|keyguard_status_bar_container|0,23-1440,113|0|1.0
+5|IndicatorGardenMaxWidthLinearLayout|status_icon_area|1314,23-1395,113|0|1.0
+6|FrameLayout|system_icons_container|1314,23-1395,113|0|1.0
+7|LinearLayout|system_icons|1314,41-1395,94|0|1.0
+8|BatteryMeterView|battery|1314,41-1314,41|8|1.0
+9|ImageView|-|1314,41-1314,41|0|1.0

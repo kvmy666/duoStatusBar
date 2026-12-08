@@ -1,0 +1,114 @@
+# source: u1209-08
+# family: oneplus
+# sdk: 37
+# surface: shade+qs
+# window: 0,0-1272,2772
+# battery: StatBatteryMeterView#batteryRemainingIcon 141x159 vis=0 @1059,162
+# other_battery: StatBatteryMeterView#batteryRemainingIcon 0x0 vis=0 @0,0
+# other_battery: StatBatteryMeterView#battery 141x159 vis=0 @1047,4
+# other_battery: StatBatteryMeterView#batteryRemainingIcon 141x159 vis=0 @1007,3
+# percent: TextView#battery_percentage_view 63x77 vis=0
+# row: ConstraintLayout#quick_qs_status_icons 291x77 vis=0 @909,203
+# duo_size: duo size: stage=duo_size state=ready side=141 height=159 base=153 cap=141 owner=home [diagnostics.txt:2269]
+0|NotificationShadeWindowView|legacy_window_root|0,0-1272,2772|4|1.0
+1|OplusPanelViewPager|panel_view_pager|0,0-1272,2772|0|1.0
+2|NotificationPanelView|notification_panel|0,0-1272,2772|4|1.0
+3|NotificationsQuickSettingsContainer|notification_container_parent|0,0-1272,2772|0|1.0
+4|FrameLayout|qs_frame|48,0-1224,2772|0|1.0
+5|OplusQSSimpleHeader|simple_qs_footer|48,0-1224,2772|4|1.0
+6|LinearLayout|simple_qs_container|48,13-1224,339|0|1.0
+7|LinearLayout|header_container|48,172-1224,312|0|1.0
+8|OplusQuickStatusBarHeader|header|72,203-1200,280|0|1.0
+9|LinearLayout|qs_clock_container|72,203-909,280|0|1.0
+9|ConstraintLayout|quick_qs_status_icons|909,203-1200,280|0|1.0
+10|Space|cutout_space_view|909,203-909,203|8|1.0
+10|FrameLayout|header_text_container|909,203-909,203|8|1.0
+10|ShadeCarrierGroup|carrier_group|909,203-909,203|8|1.0
+10|AlphaOptimizedLinearLayout|icons|909,203-1059,280|0|1.0
+11|OngoingPrivacyChip|privacy_chip|909,203-909,280|0|1.0
+12|LaunchableLinearLayout|icons_container|909,241-909,241|0|1.0
+11|StatusIconContainer|statusIcons|918,203-1059,280|0|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|NetworkSpeedView|network_speed|918,203-983,280|0|1.0
+13|TextView|number|918,203-983,264|0|1.0
+13|TextView|unit|918,225-983,280|0|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|StatIconView|-|918,241-918,241|8|1.0
+12|SingleBindableStatusBarIconView|-|918,241-918,241|0|1.0
+13|ImageView|icon_view|918,241-918,241|4|1.0
+13|StatusBarIconView|status_bar_dot|918,241-918,241|4|1.0
+12|OplusSingleBindableStatusBarComposeIconView|-|983,211-1059,271|0|1.0
+13|ComposeView|compose_view|983,217-1059,265|0|1.0
+14|AndroidComposeView|-|983,217-1059,265|0|1.0
+13|StatusBarIconView|status_bar_dot|983,211-1043,271|8|1.0
+12|StatIconView|-|978,211-1026,271|8|1.0
+12|OplusModernStatusBarWifiView|wifi_combo|1059,211-1127,271|0|1.0
+13|AlphaOptimizedLinearLayout|wifi_group|1059,211-1127,271|0|1.0
+14|FrameLayout|inout_container|1059,211-1059,211|8|1.0
+14|FrameLayout|wifi_combo|1059,217-1127,265|0|1.0
+14|View|wifi_signal_spacer|1059,211-1059,211|8|1.0
+14|ViewStub|connected_device_signals_stub|1059,211-1059,211|8|1.0
+14|View|wifi_airplane_spacer|1059,211-1059,211|8|1.0
+13|StatusBarIconView|status_bar_dot|1059,211-1119,271|8|1.0
+10|StatBatteryMeterView|batteryRemainingIcon|1059,162-1200,321|0|1.0
+11|ImageView|battery_charge_reverse|1059,162-1059,162|8|1.0
+11|FrameLayout|battery_content|1059,162-1059,162|8|1.0
+12|LinearLayout|-|1059,162-1059,162|0|1.0
+13|ProgressBar|stat_battery_view|1059,162-1059,162|0|1.0
+12|TextView|battery_text|1059,162-1059,162|8|1.0
+11|ImageView|battery_icon_view|1062,217-1148,265|0|1.0
+11|ImageView|battery_charge_icon|1059,162-1059,162|8|1.0
+11|TextView|battery_percentage_view|1149,203-1212,280|0|1.0
+4|LinearLayout|split_shade_status_bar|0,0-0,0|8|1.0
+5|LinearLayout|rightLayout|0,0-0,0|0|1.0
+6|ConstraintLayout|quick_qs_status_icons|0,0-0,0|0|1.0
+7|StatBatteryMeterView|batteryRemainingIcon|0,0-0,0|0|1.0
+8|ImageView|battery_charge_reverse|0,0-0,0|8|1.0
+8|FrameLayout|battery_content|0,0-0,0|8|1.0
+9|LinearLayout|-|0,0-0,0|0|1.0
+10|ProgressBar|stat_battery_view|0,0-0,0|0|1.0
+9|TextView|battery_text|0,0-0,0|8|1.0
+8|ImageView|battery_icon_view|0,0-0,0|0|1.0
+8|ImageView|battery_charge_icon|0,0-0,0|8|1.0
+8|TextView|battery_percentage_view|0,0-0,0|0|1.0
+4|KeyguardStatusBarView|keyguard_header|0,0-1272,141|4|1.0
+5|RelativeLayout|status_bar_content_container|0,0-1272,141|0|1.0
+6|LinearLayout|status_icon_area|687,39-1188,127|0|1.0
+7|KeyguardEndSideContentLayout|system_icons_container|906,39-1188,127|0|1.0
+8|LinearLayout|system_icons|906,39-1188,127|0|1.0
+9|StatBatteryMeterView|battery|1047,4-1188,163|0|1.0
+10|ImageView|battery_charge_reverse|1047,4-1047,4|8|1.0
+10|FrameLayout|battery_content|1047,4-1047,4|8|1.0
+11|LinearLayout|-|1047,4-1047,4|0|1.0
+12|ProgressBar|stat_battery_view|1047,4-1047,4|0|1.0
+11|TextView|battery_text|1047,4-1047,4|8|1.0
+10|ImageView|battery_icon_view|1050,59-1136,107|0|1.0
+10|ImageView|battery_charge_icon|1047,4-1047,4|8|1.0
+10|TextView|battery_percentage_view|1137,53-1200,113|0|1.0
+2|OplusQSRootView|-|0,-287-1272,2485|4|1.0
+3|ConstraintLayout|qs_container_area_layout|0,-287-1272,2485|0|1.0
+4|LinearLayout|qs_status_bar_container_layout|0,48-1272,118|0|1.0
+5|OplusQuickStatusBarHeader|header|124,48-1148,118|0|1.0
+6|ConstraintLayout|quick_qs_status_icons|873,53-1148,112|0|1.0
+7|StatBatteryMeterView|batteryRemainingIcon|1007,3-1148,162|0|1.0
+8|ImageView|battery_charge_reverse|1007,3-1007,3|8|1.0
+8|FrameLayout|battery_content|1007,3-1007,3|8|1.0
+9|LinearLayout|-|1007,3-1007,3|0|1.0
+10|ProgressBar|stat_battery_view|1007,3-1007,3|0|1.0
+9|TextView|battery_text|1007,3-1007,3|8|1.0
+8|ImageView|battery_icon_view|1010,58-1096,106|0|1.0
+8|ImageView|battery_charge_icon|1007,3-1007,3|8|1.0
+8|TextView|battery_percentage_view|1097,53-1160,112|0|1.0

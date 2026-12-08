@@ -1,0 +1,59 @@
+# source: u1209-03
+# family: samsung
+# sdk: 37
+# surface: home
+# window: 0,0-1080,1
+# battery: BatteryMeterView#battery 0x0 vis=8 @940,28
+# percent: -
+# capture_ink: 73x82 (ComposeView#-)
+# row: LinearLayout#system_icons 73x68 vis=0 @940,28
+# duo_size: duo size: stage=duo_size state=ready side=1 height=1 base=79 cap=1 owner=home [diagnostics.txt:1094]
+0|StatusBarWindowView|-|0,0-1080,1|0|1.0
+1|FrameLayout|status_bar_container|0,0-1080,1|0|1.0
+2|ComposeView|-|0,0-1080,1|0|1.0
+3|AndroidComposeView|-|0,0-1080,1|0|1.0
+4|AndroidViewsHandler|-|0,0-1080,1|0|1.0
+5|ViewFactoryHolder|-|0,0-1080,1|0|1.0
+6|PhoneStatusBarView|status_bar|0,0-1080,1|0|1.0
+7|RelativeLayout|status_bar_contents|0,28-1080,96|0|1.0
+8|IndicatorGardenMaxWidthLinearLayout|system_icon_area|940,28-1013,96|0|1.0
+9|AlphaOptimizedLinearLayout|status_bar_end_side_content|940,28-1013,96|0|1.0
+10|FrameLayout|-|940,28-1013,96|0|1.0
+11|LinearLayout|system_icons|940,28-1013,96|0|1.0
+12|NetspeedView|networkSpeed|940,28-940,28|8|1.0
+13|SwitchableDoubleShadowTextView|network_speed_contentview|940,28-940,28|0|1.0
+12|StatusIconContainer|statusIcons|940,62-940,62|0|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|SingleBindableStatusBarIconView|-|940,62-940,62|0|1.0
+14|ImageView|icon_view|940,62-940,62|0|1.0
+14|StatusBarIconView|status_bar_dot|940,62-940,62|0|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+13|ModernStatusBarWifiView|wifi_combo|940,62-940,62|0|1.0
+14|AlphaOptimizedLinearLayout|wifi_group|940,62-940,62|0|1.0
+14|StatusBarIconView|status_bar_dot|940,62-940,62|0|1.0
+13|ModernStatusBarMobileView|mobile_combo|940,62-940,62|0|1.0
+14|AlphaOptimizedLinearLayout|mobile_group|940,62-940,62|0|1.0
+14|StatusBarIconView|status_bar_dot|940,62-940,62|0|1.0
+13|SingleBindableStatusBarComposeIconView|-|940,62-940,62|0|1.0
+14|ComposeView|compose_view|940,62-940,62|0|1.0
+14|StatusBarIconView|status_bar_dot|940,62-940,62|0|1.0
+13|StatusBarIconView|-|940,62-940,62|8|1.0
+12|BatteryMeterView|battery|940,28-940,28|8|1.0
+13|ImageView|-|940,28-940,28|0|1.0
+12|ComposeView|-|940,-81-1013,1|0|1.0
+13|AndroidComposeView|-|940,-81-1013,1|0|1.0
+14|View|-|940,-81-940,-81|0|1.0
