@@ -101,6 +101,8 @@ class SurfaceFactsCollectTest {
             qsShown = false,
             displayOn = true
         )
+        // R41: the copy path is only taken when the runtime measured one shared row.
+        SurfaceFacts.noteDuoShadeQsShared(true)
         val lines = SurfaceFacts.collect(
             context = activity,
             mode = "duo",
@@ -119,6 +121,75 @@ class SurfaceFactsCollectTest {
         )
         val qs = line(lines, "qs")
         assertTrue(qs, qs.contains("verdict=pending reason=surface_hidden"))
+    }
+
+    @Test
+    fun `a shared shade qs copies the shade host and marks shared shade`() {
+        val shadeRoot = FrameLayout(activity)
+        val shadeHost = View(activity)
+        shadeRoot.addView(shadeHost, FrameLayout.LayoutParams(49, 63))
+        activity.setContentView(shadeRoot)
+        val token = HostFacts.viewToken(shadeHost)
+        SurfaceFacts.noteDuoShadeQsShared(true)
+
+        val qs = line(collect(listOf(row("shade", token, 49, 63, 1)), shadeRoot), "qs")
+        assertTrue("the shared QS inherits the shade host: $qs", qs.contains("host=$token"))
+        assertTrue("the shared row is named: $qs", qs.contains("shared=shade"))
+    }
+
+    @Test
+    fun `a distinct qs row keeps its own host and shared none`() {
+        val container = FrameLayout(activity)
+        val shadeRoot = FrameLayout(activity)
+        val shadeHost = View(activity)
+        shadeRoot.addView(shadeHost, FrameLayout.LayoutParams(49, 63))
+        val qsRoot = FrameLayout(activity)
+        val qsHost = View(activity)
+        qsRoot.addView(qsHost, FrameLayout.LayoutParams(49, 63))
+        container.addView(shadeRoot)
+        container.addView(qsRoot)
+        activity.setContentView(container)
+        val shadeToken = HostFacts.viewToken(shadeHost)
+        val qsToken = HostFacts.viewToken(qsHost)
+
+        // The marker is false after setUp: QS must use its own row, not the shade's.
+        val lines = SurfaceFacts.collect(
+            context = activity,
+            mode = "duo",
+            surfaces = listOf(
+                IosSurface("home", null),
+                IosSurface("keyguard", null),
+                IosSurface("shade", shadeRoot),
+                IosSurface("qs", qsRoot)
+            ),
+            settings = ModuleSettings.DEFAULT,
+            hideFacts = emptyList(),
+            tintLines = emptyList(),
+            duoRows = listOf(
+                row("shade", shadeToken, 49, 63, 1),
+                row("qs", qsToken, 49, 63, 1)
+            ),
+            v3Status = emptyMap(),
+            screen = screen()
+        )
+        val qs = line(lines, "qs")
+        assertTrue("QS keeps its own host: $qs", qs.contains("host=$qsToken"))
+        assertFalse("QS must not borrow the shade host: $qs", qs.contains("host=$shadeToken"))
+        assertTrue("a distinct QS row is not shared: $qs", qs.contains("shared=none"))
+    }
+
+    @Test
+    fun `a duo row lastDrawAgeMs token is preferred over the child scan`() {
+        val root = FrameLayout(activity)
+        val host = View(activity)
+        root.addView(host, FrameLayout.LayoutParams(49, 63))
+        activity.setContentView(root)
+        val token = HostFacts.viewToken(host)
+        val withAge = "duo row: surface=home host=$token size=0x0 seat=49x63 " +
+            "draw=1 container=- lastDrawAgeMs=1234"
+
+        val home = line(collect(listOf(withAge), root), "home")
+        assertTrue("the runtime's own age is used: $home", home.contains("lastDrawAgeMs=1234"))
     }
 
     @Test

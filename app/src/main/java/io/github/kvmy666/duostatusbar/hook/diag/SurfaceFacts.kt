@@ -75,8 +75,15 @@ internal object SurfaceFacts {
 
     private const val WALK_LIMIT = 600
 
-    /** Last draw time per element view, keyed weakly so a torn-down bar is not retained. */
-    private val drawTimes = WeakHashMap<View, Long>()
+    /**
+     * Last draw timestamp per element view, keyed weakly so a torn-down bar is not retained. R41: a
+     * preallocated per-view holder is mutated in place, so a per-frame draw never boxes a `Long`; the
+     * holder is allocated only on a view's first draw.
+     */
+    private val drawTimes = WeakHashMap<View, DrawStamp>()
+
+    /** One mutable draw stamp; the map value is reused and only its [atMs] changes. */
+    internal class DrawStamp(@Volatile var atMs: Long)
 
     /** Cumulative real draw counts per `surface|hostToken`, mirrored from the row/registry evidence. */
     private val cumulative = HashMap<String, Int>()
@@ -104,10 +111,22 @@ internal object SurfaceFacts {
     /** Records that [view] really drew. Additive: never throws, never touches the view. */
     fun noteDraw(view: View) {
         try {
-            synchronized(drawTimes) { drawTimes[view] = SystemClock.elapsedRealtime() }
+            val now = SystemClock.elapsedRealtime()
+            synchronized(drawTimes) {
+                val stamp = drawTimes[view]
+                if (stamp != null) {
+                    stamp.atMs = now
+                } else {
+                    drawTimes[view] = DrawStamp(now)
+                }
+            }
         } catch (_: Throwable) {
         }
     }
+
+    /** Test seam: the live holder for [view], so a test can prove it is reused instead of re-boxed. */
+    internal fun drawStampForTest(view: View): DrawStamp? =
+        synchronized(drawTimes) { drawTimes[view] }
 
     /** Registers the screen-on receiver once for the process; safe to call from every dump. */
     fun ensureMonitor(context: Context) {
@@ -168,6 +187,22 @@ internal object SurfaceFacts {
     /** Test seam: arm the screen-on epoch (as the receiver would) without a Context. */
     internal fun noteScreenOnForTest() = noteScreenOn()
 
+    /**
+     * R41: whether Duo's shade and QS share one host row in this process. False until the Duo runtime
+     * measures a shared row and calls [noteDuoShadeQsShared]; when false the QS surface is measured
+     * from its own `duo row:` and keeps `shared=none`, never borrowing the shade's host.
+     */
+    @Volatile
+    private var duoShadeQsSharedFlag: Boolean = false
+
+    /** Records whether the Duo shade and QS are one shared row (called by the Duo runtime). */
+    fun noteDuoShadeQsShared(shared: Boolean) {
+        duoShadeQsSharedFlag = shared
+    }
+
+    /** The current share marker; read by [collect] for the Duo QS surface. */
+    internal fun duoShadeQsShared(): Boolean = duoShadeQsSharedFlag
+
     /** Test isolation: forget the store. The screen-on receiver stays registered for the process. */
     fun resetForTest() {
         synchronized(this) {
@@ -175,6 +210,7 @@ internal object SurfaceFacts {
             cumulative.clear()
             screenOnBaseline.clear()
             screenOnAt = 0L
+            duoShadeQsSharedFlag = false
         }
     }
 
@@ -308,7 +344,9 @@ internal object SurfaceFacts {
         val host: String?,
         val seatW: Int?,
         val seatH: Int?,
-        val draw: Int?
+        val draw: Int?,
+        /** R41: the runtime's additive `lastDrawAgeMs=<n|unknown>` token, when it publishes one. */
+        val lastDrawAgeMs: Long? = null
     )
 
     /**
@@ -352,12 +390,16 @@ internal object SurfaceFacts {
                     else -> baseFact(name, mode, enabled, screen, screenOff)
                 }
                 if (name == "shade") shadeFact = fact
-                val emit = if (name == "qs" && mode == "duo" && shadeFact != null) {
+                // R41: only copy the shade facts onto QS when the runtime measured one shared row.
+                // Otherwise QS is measured from its own `duo row:` and keeps `shared=none`, so a
+                // distinct QS host is never reported as the shade's host.
+                val emit = if (name == "qs" && mode == "duo" && shadeFact != null &&
+                    duoShadeQsShared()
+                ) {
                     val shade = shadeFact!!
-                    val shared = if (evaluate(shade).verdict == "visible") "shade" else "none"
                     shade.copy(
                         surface = "qs",
-                        shared = shared,
+                        shared = "shade",
                         enabled = qsEnabled && shadeEnabled,
                         // The shared host belongs to the shade, but a closed QS panel is pending, not
                         // visible: never inherit the shade's `showing` state for the QS copy.
@@ -424,7 +466,9 @@ internal object SurfaceFacts {
         } else {
             null
         }
-        val age = hostView?.let { latestDrawUnder(it) }?.let {
+        // R41: the runtime's own last-draw age wins when it published one; fall back to the child
+        // scan for an older runtime that does not emit `lastDrawAgeMs`.
+        val age = row?.lastDrawAgeMs ?: hostView?.let { latestDrawUnder(it) }?.let {
             (SystemClock.elapsedRealtime() - it).coerceAtLeast(0)
         }
         return SurfaceFact(
@@ -479,17 +523,25 @@ internal object SurfaceFacts {
         val spec = runCatching { IosV3HostGate.spec(host) }.getOrNull()
         val token = HostFacts.viewToken(host)
         val drawCalls = runCatching { IosV3HostGate.drawCalls(host) }.getOrDefault(0)
+        // R41: the host's own draw stamp is the exact per-host evidence.
+        val evidence = runCatching { IosV3HostGate.drawEvidence(host) }.getOrNull()
         val last = spec?.renderer?.let { renderer ->
-            synchronized(drawTimes) { drawTimes[renderer] }
+            synchronized(drawTimes) { drawTimes[renderer]?.atMs }
         }
         val freshStamp = last != null && screenOnAt > 0L && last >= screenOnAt
         val delta = drawDelta(name, token, drawCalls)
         val draws = if (freshStamp) 1 else delta
-        var age: Long? = last?.let { (SystemClock.elapsedRealtime() - it).coerceAtLeast(0) }
+        val now = SystemClock.elapsedRealtime()
+        // The host stamp is preferred; the renderer stamp and a child scan remain the fallbacks for a
+        // host that has not drawn through the gate yet. `drawCalls` semantics are unchanged.
+        var age: Long? = evidence?.lastDrawElapsedMs?.takeIf { it > 0L }?.let {
+            (now - it).coerceAtLeast(0)
+        }
         if (age == null) {
-            age = latestDrawUnder(host)?.let {
-                (SystemClock.elapsedRealtime() - it).coerceAtLeast(0)
-            }
+            age = last?.let { (now - it).coerceAtLeast(0) }
+        }
+        if (age == null) {
+            age = latestDrawUnder(host)?.let { (now - it).coerceAtLeast(0) }
         }
         return SurfaceFact(
             surface = name,
@@ -544,7 +596,8 @@ internal object SurfaceFacts {
                 host = token(line, "host"),
                 seatW = seat?.first,
                 seatH = seat?.second,
-                draw = token(line, "draw")?.toIntOrNull()
+                draw = token(line, "draw")?.toIntOrNull(),
+                lastDrawAgeMs = token(line, "lastDrawAgeMs")?.toLongOrNull()
             )
             grouped.getOrPut(surface) { ArrayList() }.add(row)
         }
@@ -653,7 +706,7 @@ internal object SurfaceFacts {
         var budget = WALK_LIMIT
         while (stack.isNotEmpty() && budget-- > 0) {
             val view = stack.removeAt(stack.size - 1)
-            val time = synchronized(drawTimes) { drawTimes[view] }
+            val time = synchronized(drawTimes) { drawTimes[view]?.atMs }
             if (time != null && (latest == null || time > latest!!)) latest = time
             if (view is ViewGroup) {
                 for (i in 0 until view.childCount) stack.add(view.getChildAt(i))

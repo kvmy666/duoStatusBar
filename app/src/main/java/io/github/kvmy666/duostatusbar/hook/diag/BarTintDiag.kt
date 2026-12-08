@@ -30,8 +30,9 @@ internal object BarTintDiag {
         shadeMeasured: Boolean,
         commits: Int
     ): String {
-        val effective = if (color != 0) color else commit
-        val mismatch = effective != 0 && stock != 0 && effective != stock
+        // R41: an honest mismatch needs a measured commit on both sides (the C-lane rule). The old
+        // fallback-to-commit comparison reported a false mismatch whenever no tint was ever committed.
+        val mismatch = BarTint.measuredMismatch(commit, stock, commits)
         val out = "bar tint: surface=$surface source=${sourceToken(source)}" +
             " commit=${colorToken(commit)} color=${colorToken(color)} stock=${colorToken(stock)}" +
             " shadeMeasured=$shadeMeasured commits=$commits mismatch=${if (mismatch) 1 else 0}"

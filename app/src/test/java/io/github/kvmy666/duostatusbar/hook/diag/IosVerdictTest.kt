@@ -246,6 +246,22 @@ class IosVerdictTest {
     // ---- the strict invariant ---------------------------------------------------------------------
 
     @Test
+    fun `a vendor fight hide is broken with hide_vendor_fight`() {
+        // R41: a named vendor fight is its own token, not the generic hide_failed.
+        val result = IosVerdict.evaluate(baseV3().copy(hide = "vendor_fight"))
+        assertEquals("broken", result.device)
+        assertEquals("hide_vendor_fight", result.reason)
+        assertTrue(
+            "the verdict line keeps the token: ${result.line}",
+            result.line.contains("hide=vendor_fight")
+        )
+        assertTrue(
+            "the reason survives the formatter: ${result.line}",
+            result.line.contains("reason=hide_vendor_fight")
+        )
+    }
+
+    @Test
     fun `works is never reported while any single strict rule fails`() {
         val broken = listOf(
             baseV3().copy(moduleLoaded = false),

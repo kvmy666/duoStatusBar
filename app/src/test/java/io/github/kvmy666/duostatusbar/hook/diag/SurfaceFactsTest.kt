@@ -2,12 +2,15 @@ package io.github.kvmy666.duostatusbar.hook.diag
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 
 /**
  * R41-B1: the pure surface-fact evaluator and renderer. The evaluator/renderer touch no Android
@@ -138,6 +141,26 @@ class SurfaceFactsTest {
     fun `an unarmed screen-on epoch yields unknown rather than a fabricated delta`() {
         SurfaceFacts.resetForTest()
         assertNull(SurfaceFacts.drawDeltaForTest("home", "h", 7))
+    }
+
+    @Test
+    fun `noteDraw reuses one holder per view and updates it to the later time`() {
+        // R41: a per-frame draw mutates a preallocated holder instead of boxing a new Long.
+        SurfaceFacts.resetForTest()
+        val view = android.view.View(org.robolectric.RuntimeEnvironment.getApplication())
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(100))
+        SurfaceFacts.noteDraw(view)
+        val stamp = SurfaceFacts.drawStampForTest(view)
+        assertNotNull("the first draw allocates a holder", stamp)
+        val first = stamp!!.atMs
+        assertTrue("the first stamp is a real time: $first", first > 0L)
+
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))
+        SurfaceFacts.noteDraw(view)
+        val again = SurfaceFacts.drawStampForTest(view)
+        assertSame("the same holder is reused, not re-boxed", stamp, again)
+        assertTrue("the holder is updated to the later time", again!!.atMs > first)
+        SurfaceFacts.resetForTest()
     }
 
     @Test

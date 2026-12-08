@@ -1,6 +1,7 @@
 package io.github.kvmy666.duostatusbar.hook.v3
 
 import android.graphics.Canvas
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import de.robv.android.xposed.XC_MethodHook
@@ -113,6 +114,8 @@ internal class HostGateRegistry {
         @Volatile var drawCalls: Int = 0,
         @Volatile var lastDrawWidth: Int = 0,
         @Volatile var lastDrawHeight: Int = 0,
+        /** R41: the elapsedRealtime of the last real draw, stamped once per draw under the lock. */
+        @Volatile var lastDrawElapsedMs: Long = 0L,
         @Volatile var drawLogged: Boolean = false
     )
 
@@ -232,6 +235,23 @@ internal class HostGateRegistry {
         if (entry.drawCalls <= 0) null else intArrayOf(entry.lastDrawWidth, entry.lastDrawHeight)
     }
 
+    /**
+     * R41: a read-only snapshot of one host's draw evidence (label, last-draw time and call count),
+     * copied out under the entries lock so a caller can compute an age without holding the registry.
+     * Null when [view] is not a host; `lastDrawElapsedMs` is 0 before the first real draw.
+     */
+    internal data class DrawEvidence(
+        val label: String,
+        val lastDrawElapsedMs: Long,
+        val drawCalls: Int
+    )
+
+    /** The draw evidence for [view], or null when it is not a registered host. */
+    fun drawEvidence(view: View): DrawEvidence? = synchronized(entries) {
+        val entry = entries[view] ?: return null
+        DrawEvidence(entry.label, entry.lastDrawElapsedMs, entry.drawCalls)
+    }
+
     fun spec(view: View): Spec? = synchronized(entries) {
         entries[view]?.let { Spec(view, it.renderer, it.width, it.height) }
     }
@@ -320,6 +340,8 @@ internal class HostGateRegistry {
             entry.drawCalls += 1
             entry.lastDrawWidth = entry.width
             entry.lastDrawHeight = entry.height
+            // One clock read per real draw, inside the same block; no allocation is added to the path.
+            entry.lastDrawElapsedMs = SystemClock.elapsedRealtime()
             if (entry.drawCalls == 1 && !entry.drawLogged) {
                 entry.drawLogged = true
                 "v3 host draw: surface=${entry.label} calls=1 " +

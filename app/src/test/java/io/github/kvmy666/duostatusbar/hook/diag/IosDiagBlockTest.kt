@@ -456,6 +456,55 @@ class IosDiagBlockTest {
     }
 
     @Test
+    fun `a vendor fight hide names its own token and is broken`() {
+        IosV3Status.active = true
+        IosV3Status.beta = true
+        publishEmulatorV3(
+            proof = "failed:hide:vendor_fight",
+            hideFailures = listOf("hide:vendor_fight")
+        )
+        IosDiagBlock.setReadersForTest(IosReadersFact("live", "live", "live", "none", 2))
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+
+        val module = IosDiagBlock.moduleLines(context, settings, surfaces(home()), rom("aosp"))
+
+        val verdict = module.firstOrNull { it.startsWith("ios verdict:") }
+        assertNotNull("a verdict line must be emitted: $module", verdict)
+        assertTrue("the vendor fight is named: $verdict", verdict!!.contains("hide=vendor_fight"))
+        assertTrue("the vendor fight is broken: $verdict", verdict.contains("device=broken"))
+        assertTrue("the reason names the fight: $verdict", verdict.contains("reason=hide_vendor_fight"))
+
+        // The surface formatter keeps the same token (SURFACE_HIDES).
+        val surface = IosDiagFormat.surface(
+            IosSurfaceLineFact(
+                surface = "home", root = "View", attached = true, row = true,
+                hide = "vendor_fight", reason = "none"
+            )
+        )
+        assertTrue("the surface line keeps the token: $surface", surface.contains("hide=vendor_fight"))
+    }
+
+    @Test
+    fun `the hide aggregate prefers vendor fight over failed and pending`() {
+        val fight = IosV3SurfaceStatus(
+            attached = true,
+            reason = "attached",
+            creations = 1,
+            hideFailures = listOf("hide:vendor_fight"),
+            proof = "pending:unmeasured"
+        )
+        assertEquals("vendor_fight", IosDiagBlock.v3Hide(listOf(fight)))
+        // The engine folds the failures into the verdict, so a proof-only observation is a fight too.
+        val proofOnly = IosV3SurfaceStatus(
+            attached = true,
+            reason = "attached",
+            creations = 1,
+            proof = "failed:hide:vendor_fight"
+        )
+        assertEquals("vendor_fight", IosDiagBlock.v3Hide(listOf(proofOnly)))
+    }
+
+    @Test
     fun `an ignored slot unavailable v3 hide is never works`() {
         IosV3Status.active = true
         IosV3Status.beta = true

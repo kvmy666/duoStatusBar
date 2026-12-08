@@ -84,6 +84,12 @@ internal object IosV3HostGate {
     /** The last real host draw size `[width, height]`, or null before the first draw. */
     fun lastDrawSize(view: View): IntArray? = iosGate.lastDrawSize(view)
 
+    /**
+     * R41: the last-draw evidence (label/time/calls) for [view], or null when it is not a host. The
+     * time is the host's own `SystemClock.elapsedRealtime()` stamp, preferred over a child-view scan.
+     */
+    fun drawEvidence(view: View): HostGateRegistry.DrawEvidence? = iosGate.drawEvidence(view)
+
     fun spec(view: View): Spec? {
         val spec = iosGate.spec(view) ?: return null
         val renderer = spec.renderer as? IosBlockView ?: return null

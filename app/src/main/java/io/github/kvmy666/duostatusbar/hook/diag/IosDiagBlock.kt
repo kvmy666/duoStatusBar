@@ -718,9 +718,17 @@ internal object IosDiagBlock {
         }
     }
 
-    /** The v3 hide aggregate: a named hide refusal or a failed proof wins over a clean pass. */
-    private fun v3Hide(statuses: List<IosV3SurfaceStatus>): String {
+    /**
+     * The v3 hide aggregate: a named hide refusal or a failed proof wins over a clean pass. R41: a
+     * vendor fight names its own token, with precedence over the generic `failed`, so a report can tell
+     * a bounded re-show fight from any other hide refusal. `internal` so the aggregate is testable.
+     */
+    internal fun v3Hide(statuses: List<IosV3SurfaceStatus>): String {
         if (statuses.isEmpty()) return "none"
+        val vendorFight = statuses.any { status ->
+            status.hideFailures.any { it.contains("vendor_fight") } ||
+                (status.proof.startsWith("failed:") && status.proof.contains("vendor_fight"))
+        }
         val failed = statuses.any { status ->
             status.hideFailures.isNotEmpty() || status.proof.startsWith("failed")
         }
@@ -728,6 +736,7 @@ internal object IosDiagBlock {
         // is `proven`. `pending` is not a proven token, so the verdict can never read hide=proven early.
         val pending = statuses.any { status -> status.proof.startsWith("pending") }
         return when {
+            vendorFight -> "vendor_fight"
             failed -> "failed"
             pending -> "pending"
             else -> "proven"

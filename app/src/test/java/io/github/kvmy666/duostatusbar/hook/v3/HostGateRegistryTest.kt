@@ -11,6 +11,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -19,6 +20,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 
 /**
  * R36b-P2a proof for the shared host gate: the per-mode [HostGateRegistry] and the process-wide
@@ -174,6 +176,31 @@ class HostGateRegistryTest {
         assertEquals("layout returns four edges", 4, edges.size)
         assertEquals("the stock right edge is preserved", 500, edges[2])
         assertEquals("the host grows left by the block width", 270, edges[0])
+    }
+
+    @Test
+    fun `draw evidence reports the host label time and call count`() {
+        assertNull("a non-host has no evidence", registry.drawEvidence(hostB))
+        val before = registry.drawEvidence(hostA)
+        assertNotNull("a registered host has an entry before its first draw", before)
+        assertEquals("no draw time before the first real draw", 0L, before!!.lastDrawElapsedMs)
+
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(100))
+        assertTrue(HostGateRuntime.drawForTest(hostA, emptyCanvas()))
+        val first = registry.drawEvidence(hostA)
+        assertNotNull(first)
+        assertEquals("home", first!!.label)
+        assertEquals(1, first.drawCalls)
+        assertTrue("the draw time is stamped: ${first.lastDrawElapsedMs}", first.lastDrawElapsedMs > 0L)
+
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(50))
+        assertTrue(HostGateRuntime.drawForTest(hostA, emptyCanvas()))
+        val second = registry.drawEvidence(hostA)!!
+        assertEquals(2, second.drawCalls)
+        assertTrue(
+            "the later draw time replaces the earlier one: ${second.lastDrawElapsedMs}",
+            second.lastDrawElapsedMs > first.lastDrawElapsedMs
+        )
     }
 
     @Test

@@ -63,4 +63,38 @@ class BarTintDiagTest {
             line
         )
     }
+
+    @Test
+    fun `a never-committed colour over a stock strip is not a mismatch`() {
+        // Red before the C-lane measured rule: the effective tint fell back to `color` (BLACK), so it
+        // disagreed with a WHITE stock even though nothing was ever committed (`commits=0`).
+        val line = BarTintDiag.line(
+            surface = "shade",
+            source = "-",
+            commit = 0,
+            color = BarTint.BLACK,
+            stock = BarTint.WHITE,
+            shadeMeasured = true,
+            commits = 0
+        )
+        assertTrue(line, line.contains("commit=none color=BLACK stock=WHITE"))
+        assertTrue("no measured commit can never be a mismatch: $line", line.endsWith("mismatch=0"))
+    }
+
+    @Test
+    fun `an unmeasured commit over a stock strip is not a mismatch`() {
+        // Red before the C-lane measured rule: `effective` fell back to the commit (WHITE) and
+        // disagreed with BLACK, even though the commit count proves the surface was never measured.
+        val line = BarTintDiag.line(
+            surface = "keyguard",
+            source = "-",
+            commit = BarTint.WHITE,
+            color = 0,
+            stock = BarTint.BLACK,
+            shadeMeasured = false,
+            commits = 0
+        )
+        assertTrue(line, line.contains("commit=WHITE color=none stock=BLACK"))
+        assertTrue("an unmeasured commit can never be a mismatch: $line", line.endsWith("mismatch=0"))
+    }
 }

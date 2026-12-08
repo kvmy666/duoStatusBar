@@ -28,7 +28,7 @@ internal object IosDiagFormat {
     private val READER_CELL = setOf("live", "partial", "none")
     private val READER_BATTERY = setOf("live", "stale", "none")
     private val READER_LABEL = setOf("stock", "api", "none")
-    private val SURFACE_HIDES = setOf("proven", "failed", "stock", "none")
+    private val SURFACE_HIDES = setOf("proven", "failed", "vendor_fight", "stock", "none")
     private val SURFACE_STATES = setOf("ok", "pending", "failed", "unmeasured", "na")
     /**
      * Route tokens. This build only emits `v3`/`none`; `v2` is a parser alias so an old dump from the
@@ -44,7 +44,7 @@ internal object IosDiagFormat {
     internal val REASONS = setOf(
         "source_unavailable", "stock_unreadable", "api_unreadable", "host_not_found", "slot_not_found",
         "surface_not_attached", "surface_disabled", "surface_unmeasured", "unsupported_family",
-        "proof_not_ready", "proof_failed", "hide_failed", "vendor_reshown",
+        "proof_not_ready", "proof_failed", "hide_failed", "hide_vendor_fight", "vendor_reshown",
         "blacklist_not_honoured", "compose_whole_cluster", "battery_structural",
         "tint_missing", "reader_stale", "vendor_override", "agree", "no_evidence",
         "installs_zero", "composite_uncovered", "not_observed", "duplicate", "none"

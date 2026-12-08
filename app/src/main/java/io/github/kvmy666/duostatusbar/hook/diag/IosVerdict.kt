@@ -51,6 +51,9 @@ internal object IosVerdict {
     private fun v3(facts: IosVerdictFacts): IosVerdictResult {
         if (facts.doubled.isNotEmpty()) return result(facts, "broken", "duplicate")
         if (facts.blanks.isNotEmpty()) return result(facts, "broken", "proof_failed")
+        // R41: a vendor fight is a named hide refusal, reported on its own reason (never the generic
+        // `hide_failed`) so the report names the fight that stopped the hide.
+        if (facts.hide == "vendor_fight") return result(facts, "broken", "hide_vendor_fight")
         if (facts.hide == "failed") return result(facts, "broken", "hide_failed")
 
         val surfaceNames = listOf("home", "keyguard", "shade", "qs")
