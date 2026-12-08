@@ -1914,8 +1914,10 @@ internal class IosV3Engine(
      * the sink so the next surface can reuse it. R38 item 2: with no stock ink the row's own clock cap
      * (else the surface clock) produces the size. R39-KG item 1: an own CLOCK is published too, so a
      * surface that measures neither ink nor a clock (the field keyguard case) reuses the published
-     * clock instead of resolving NONE. NONE means no surface measured anything, so the caller refuses
-     * and the stock icons stay whole.
+     * clock instead of resolving NONE. M15: a published STOCK_INK owner outranks a clock in the NONE
+     * branch; only HOME reaches it (a non-HOME owner returns above), so the home bar keeps the one
+     * stock-ink owner another surface already measured instead of adopting that surface's clock. NONE
+     * means no surface measured anything, so the caller refuses and the stock icons stay whole.
      */
     private fun resolvedSize(row: ViewGroup? = attachedNode?.row): IosV3Size {
         if (surface != IosV3Surface.HOME) {
@@ -1940,6 +1942,17 @@ internal class IosV3Engine(
             runCatching { clockSizeSink(size, surface) }
         }
         if (size.source == IosV3SizeSource.NONE) {
+            // M15 edge: one size owner. A published STOCK_INK owner is preferred over a clock, so the
+            // home bar never draws a clock-derived size while another surface measured the stock ink.
+            val stockOwner = runCatching { sizeOwnerProvider() }.getOrNull()
+            if (stockOwner != null && stockOwner.source == IosV3SizeSource.STOCK_INK) {
+                val reused = stockOwner.copy(
+                    ownerSurface = stockOwner.ownerSurface.takeIf { it != "-" } ?: "first",
+                    reusedBy = surfaceKey()
+                )
+                resolver().logOnce(reused, surfaceKey())
+                return reused
+            }
             val reused = IosV3SizeShare.reuseClock(
                 runCatching { clockSizeProvider() }.getOrNull(),
                 surfaceKey()

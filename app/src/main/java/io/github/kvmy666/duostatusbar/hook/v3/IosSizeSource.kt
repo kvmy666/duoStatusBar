@@ -46,9 +46,9 @@ internal data class IosV3Size(
  * is shared, so a keyguard with no measurable stock ink and no clock reuses the home clock size
  * instead of resolving [IosV3SizeSource.NONE].
  *
- * Root cause this fixes: [IosV3Engine.resolvedSize] published only STOCK_INK as a process-wide owner
- * (formerly lines 1911-1938), so a keyguard with no ink and no clock resolved NONE, the attach gate
- * refused `size_none` (line 820) and [IosVerdict] turned one failed surface into device broken.
+ * Root cause this fixes: [IosV3Engine.resolvedSize] published only STOCK_INK as a process-wide owner,
+ * so a keyguard with no ink and no clock resolved NONE, [IosV3Engine.attach] refused `size_none` and
+ * [IosVerdict] turned one failed surface into device broken.
  *
  * Home wins; otherwise the first measured clock is kept. Pure: no Android objects, no logging.
  */

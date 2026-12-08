@@ -21,7 +21,8 @@ import java.io.File
  * [IosV3SizeShare] is the production helper under test; nothing here re-implements its rule. The
  * simulation mirrors the engine's `resolvedSize` order: a non-HOME surface reuses a published stock
  * owner first, an own STOCK_INK is published as the stock owner, an own CLOCK is published as the
- * clock owner (home always wins, else the first clock), and an own NONE reuses the published clock.
+ * clock owner (home always wins, else the first clock), and an own NONE reuses a published stock
+ * owner before the published clock.
  * Every event is processed, then a final attach/applyLayout pass resolves each surface from its last
  * observed source.
  *
@@ -180,6 +181,15 @@ class V3FieldU1208SizeReplayTest {
                     clockOwner = IosV3SizeShare.publishClock(clockOwner, own, surface)
                 }
                 IosV3SizeSource.NONE -> if (shareClock) {
+                    // Mirror the fixed engine: a published STOCK_INK owner outranks a clock in the NONE
+                    // branch, so HOME never adopts a clock while another surface measured the ink.
+                    val stockReuse = stockOwner
+                    if (stockReuse != null && stockReuse.source == IosV3SizeSource.STOCK_INK) {
+                        return stockReuse.copy(
+                            ownerSurface = stockReuse.ownerSurface.takeIf { it != "-" } ?: "first",
+                            reusedBy = surfaceKey
+                        )
+                    }
                     IosV3SizeShare.reuseClock(clockOwner, surfaceKey)?.let { return it }
                 }
                 else -> Unit
@@ -201,15 +211,44 @@ class V3FieldU1208SizeReplayTest {
 
         val index = File(dir, "index.tsv")
         check(index.isFile) { "missing index.tsv in replay/field-u1208" }
+        val lines = index.readLines()
+        val header = lines.firstOrNull { it.startsWith("# columns:") }
+            ?.substringAfter("columns:", "")
+            ?.trim()
+            ?.split('\t')
+            ?: error("index.tsv has no '# columns:' header")
+        check(header == INDEX_COLUMNS) { "index.tsv columns $header expected $INDEX_COLUMNS" }
         val fixtures = mutableListOf<Fixture>()
-        for (line in index.readLines()) {
+        for (line in lines) {
             if (line.isBlank() || line.startsWith("#")) continue
             val columns = line.split('\t')
-            val name = columns.getOrNull(0)?.trim().orEmpty()
+            check(columns.size == INDEX_COLUMNS.size) {
+                "index row has ${columns.size} columns, expected ${INDEX_COLUMNS.size}: $line"
+            }
+            val name = columns[0].trim()
             if (name.isEmpty()) continue
             val file = File(dir, name)
             check(file.isFile) { "index lists missing fixture $name" }
-            fixtures += parseFixture(name, file.readText())
+            val fixture = parseFixture(name, file.readText())
+            // The index row must agree with the fixture header and body it points at.
+            check(name.removeSuffix(".tsv") == fixture.source) {
+                "$name fixture source=${fixture.source} expected ${name.removeSuffix(".tsv")}"
+            }
+            check(columns[1].trim() == fixture.family) {
+                "$name family=${columns[1]} header=${fixture.family}"
+            }
+            check(columns[2].trim() == fixture.sdk) {
+                "$name sdk=${columns[2]} header=${fixture.sdk}"
+            }
+            val events = columns[3].trim().toIntOrNull()
+            check(events == fixture.events.size) {
+                "$name events=${columns[3]} body=${fixture.events.size}"
+            }
+            val surfaces = fixture.events.map { it.surface }.distinct().size
+            check(columns[4].trim().toIntOrNull() == surfaces) {
+                "$name surfaces=${columns[4]} body=$surfaces"
+            }
+            fixtures += fixture
         }
         return fixtures
     }
@@ -353,6 +392,9 @@ class V3FieldU1208SizeReplayTest {
         const val FIXTURE_COUNT = 5
         const val HOME = "home"
         const val KEYGUARD = "keyguard"
+
+        /** The index columns, asserted against every fixture header/body. */
+        val INDEX_COLUMNS = listOf("fixture", "family", "sdk", "events", "surfaces")
 
         /** Final attach/applyLayout pass order. */
         val SURFACES = listOf(
