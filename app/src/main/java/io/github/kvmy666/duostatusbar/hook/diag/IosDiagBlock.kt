@@ -46,7 +46,9 @@ internal fun iosSlotKey(fact: IosSlotFact): String = "${fact.surface}:${fact.slo
  * snapshot only reads [BarTint]'s weak map, and the hide proof only reads view state. A surface that
  * is re-inflated gets a new generation and a fresh scan; the old scan is dropped from [IosDiagState]
  * so a detached view is not retained (D14). Nothing is written to settings, no layout is requested
- * and no line is emitted on a healthy OxygenOS dump, because [enabled] is false before any read.
+ * and no line is emitted on a Duo OxygenOS dump (`iosMode=false`), because [enabled] is false before any
+ * read. A live iOS mode (or an active v3 runtime) opens the gate on every family, including a
+ * misdetected OxygenOS, so the verdict always accompanies an active iOS run.
  */
 internal object IosDiagBlock {
 
@@ -102,7 +104,9 @@ internal object IosDiagBlock {
     fun enabled(context: Context, settings: ModuleSettings?, rom: RomAdapter): Boolean = try {
         IosDiagGate.enabled(
             rom.id,
-            settings?.iosMode == true,
+            // R39-KG item 2: the runtime's active flag is the truthful "iOS is active" fact; a frozen
+            // or stale settings snapshot must not suppress the verdict while v3 owns the bar.
+            settings?.iosMode == true || IosV3Status.active,
             settings?.hideOtherIcons == true,
             settings?.hiddenStockIcons.orEmpty()
         )
@@ -875,7 +879,9 @@ internal object IosDiagBlock {
         }
         // The v3 engine is the only route: `v3` while it owns the bar, otherwise `none`.
         val route = if (v3Active) "v3" else "none"
-        val iosRequested = settings?.iosMode == true
+        // R39-KG item 2: an active v3 run requested iOS even when the settings snapshot is stale or
+        // frozen (`iosMode=false`, `mode freeze: frozen=ios`); never report device=n/a for a live run.
+        val iosRequested = settings?.iosMode == true || v3Active
         // v3 is available on every known family. The support answer is owner IOS / a live v3 runtime;
         // the retired V2 capability table no longer decides it.
         val supported = v3Active ||
