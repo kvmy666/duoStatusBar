@@ -422,10 +422,21 @@ class U1209LocatorReplayTest {
             ?: error("missing classpath fixture directory replay/field-u1209")
         check(url.protocol == "file") { "replay/field-u1209 is not a filesystem directory: $url" }
         val dir = File(url.toURI())
-        return dir.listFiles { file -> file.isFile && file.name.endsWith(".txt") }
-            .orEmpty()
-            .sortedBy { it.name }
-            .map { it.name to it.readText() }
+        // index.tsv is the fixture list; the raw *.txt glob also picks up flood-worst.txt (the log-flood
+        // fixture consumed by LogDedupeFloodTest), which is not a view tree, so prefer the index.
+        val index = File(dir, "index.tsv")
+        val names = if (index.isFile) {
+            index.readLines()
+                .filter { it.isNotBlank() && !it.startsWith("#") }
+                .map { it.substringBefore('\t').trim() }
+                .filter { it.isNotEmpty() }
+        } else {
+            dir.listFiles { file -> file.isFile && file.name.endsWith(".txt") }
+                .orEmpty()
+                .map { it.name }
+                .sorted()
+        }
+        return names.map { it to File(dir, it).readText() }
     }
 
     private fun parseFixture(name: String, text: String): Fixture {

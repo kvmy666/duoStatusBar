@@ -347,10 +347,23 @@ class DuoHostCoverageReplayTest {
                 ?: error("missing classpath fixture directory replay/$pack")
             check(url.protocol == "file") { "replay/$pack is not a filesystem directory: $url" }
             val dir = File(url.toURI())
-            dir.listFiles { file -> file.isFile && file.name.endsWith(".txt") }
-                .orEmpty()
-                .sortedBy { it.name }
-                .forEach { out += RawFixture(pack, it.name, it.readText()) }
+            // field-u1209's index.tsv is its 6-field view-tree list; the raw *.txt glob also picks up
+            // flood-worst.txt (the log-flood fixture consumed by LogDedupeFloodTest), which is not a
+            // view tree, so prefer the index. u1207/u1208 ship a differently-shaped index (their own
+            // fixture lists/`.tsv` targets), so this test keeps the raw *.txt glob for those packs.
+            val index = File(dir, "index.tsv")
+            val names = if (pack == "field-u1209" && index.isFile) {
+                index.readLines()
+                    .filter { it.isNotBlank() && !it.startsWith("#") }
+                    .map { it.substringBefore('\t').trim() }
+                    .filter { it.isNotEmpty() }
+            } else {
+                dir.listFiles { file -> file.isFile && file.name.endsWith(".txt") }
+                    .orEmpty()
+                    .map { it.name }
+                    .sorted()
+            }
+            names.forEach { out += RawFixture(pack, it, File(dir, it).readText()) }
         }
         return out
     }
