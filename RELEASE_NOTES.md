@@ -1,7 +1,6 @@
-# Duo Status Bar 2.2.1
+# Duo Status Bar 2.2.2
 
-- iOS status bar (beta): the battery is now found on more phones, including Samsung One UI 8 and Xiaomi HyperOS on Android 17.
-- iOS status bar (beta): the block takes its size from the clock of each row when the stock icons cannot be measured.
-- iOS status bar (beta): a hidden shade or Quick Settings row waits until it is shown instead of turning the block off.
-- Duo ring: the animation retries a few times before it falls back to the simple ring.
-- Bug reports now show the module as loaded when it is running, and show the current attach stage.
+- Fixes a System UI freeze with the iOS status bar (beta), mostly on Samsung phones: system listeners are now registered once and released correctly.
+- iOS status bar (beta): no longer attaches to a hidden battery container in Quick Settings.
+- iOS status bar (beta): the lock screen takes its size from the home screen clock when it has no clock of its own.
+- Bug reports now always include the iOS status bar result when iOS mode is on.
