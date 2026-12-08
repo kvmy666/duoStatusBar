@@ -15,6 +15,7 @@ import io.github.kvmy666.duostatusbar.hook.ModuleSettings
 import io.github.kvmy666.duostatusbar.hook.Mode
 import io.github.kvmy666.duostatusbar.hook.ModeRuntime
 import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
+import io.github.kvmy666.duostatusbar.hook.locate.HostLocator
 import io.github.kvmy666.duostatusbar.hook.v3.trace.PullTrace
 
 /**
@@ -731,8 +732,8 @@ internal class IosV3Runtime(
      * filter runs before any assignment or extra-engine creation.
      */
     private fun adoptableRows(root: ViewGroup): List<IosV3BatteryNode> =
-        runCatching { rowsFor(root) }.getOrDefault(emptyList())
-            .filter { node -> IosV3HostPolicy.isAdoptableRow(node.row, root) }
+        runCatching { HostLocator.adoptable(rowsFor(root), root).map { it.node } }
+            .getOrDefault(emptyList())
 
     private fun rowCacheMatches(cache: RowCache, root: ViewGroup): Boolean {
         if (cache.generation != IosV3Status.rowGeneration) return false

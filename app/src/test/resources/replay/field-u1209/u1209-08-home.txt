@@ -1,0 +1,60 @@
+# source: u1209-08
+# family: oneplus
+# sdk: 37
+# surface: home
+# window: 0,0-1272,141
+# battery: StatBatteryMeterView#battery 141x159 vis=0 @1047,-18
+# percent: TextView#battery_percentage_view 63x60 vis=0
+# ink: 86x48 (battery_icon_view)
+# row: LinearLayout#system_icons 282x60 vis=0 @906,53
+# duo_size: duo size: stage=duo_size state=ready side=141 height=159 base=153 cap=141 owner=home [diagnostics.txt:2269]
+0|StatusBarWindowView|-|0,0-1272,141|0|1.0
+1|FrameLayout|status_bar_container|0,0-1272,141|0|1.0
+2|ComposeView|-|0,0-1272,141|0|1.0
+3|AndroidComposeView|-|0,0-1272,141|0|1.0
+4|AndroidViewsHandler|-|0,0-1272,141|0|1.0
+5|ViewFactoryHolder|-|0,0-1272,141|0|1.0
+6|PhoneStatusBarView|status_bar|0,0-1272,141|0|1.0
+7|LinearLayout|status_bar_contents|0,0-1272,141|0|1.0
+8|FrameLayout|status_bar_end_side_container|687,39-1272,127|0|1.0
+9|FrameLayout|status_bar_end_side_container_for_fake|906,39-1188,127|0|1.0
+10|EndSideContentLayout|status_bar_end_side_content|906,39-1188,127|0|1.0
+11|LinearLayout|system_icons|906,53-1188,113|0|1.0
+12|StatusIconContainer|statusIcons|906,53-1047,113|0|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,53-960,113|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|NetworkSpeedView|network_speed|838,53-903,113|0|1.0
+14|TextView|number|838,53-903,97|0|1.0
+14|TextView|unit|838,75-903,113|0|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|SingleBindableStatusBarIconView|-|906,83-906,83|0|1.0
+14|ImageView|icon_view|906,83-906,83|4|1.0
+14|StatusBarIconView|status_bar_dot|906,83-906,83|4|1.0
+13|OplusSingleBindableStatusBarComposeIconView|-|903,53-979,113|0|1.0
+14|ComposeView|compose_view|903,59-979,107|0|1.0
+14|StatusBarIconView|status_bar_dot|903,53-963,113|8|1.0
+13|StatIconView|-|906,83-906,83|8|1.0
+13|OplusModernStatusBarWifiView|wifi_combo|1047,53-1115,113|0|1.0
+14|AlphaOptimizedLinearLayout|wifi_group|1047,53-1115,113|0|1.0
+14|StatusBarIconView|status_bar_dot|1047,53-1107,113|8|1.0
+12|StatBatteryMeterView|battery|1047,-18-1188,141|0|1.0
+13|ImageView|battery_charge_reverse|1047,-18-1047,-18|8|1.0
+13|FrameLayout|battery_content|1047,-18-1047,-18|8|1.0
+14|LinearLayout|-|1047,-18-1047,-18|0|1.0
+14|TextView|battery_text|1047,-18-1047,-18|8|1.0
+13|ImageView|battery_icon_view|1050,37-1136,85|0|1.0
+13|ImageView|battery_charge_icon|1047,-18-1047,-18|8|1.0
+13|TextView|battery_percentage_view|1137,31-1200,91|0|1.0

@@ -1,0 +1,78 @@
+# source: u1209-14
+# family: motorola
+# sdk: 37
+# surface: shade+qs
+# window: 0,0-1220,2712
+# battery: ComposeView#battery_meter_composable_view 57x64 vis=0 @1113,32
+# other_battery: BatteryMeterView#- 57x64 vis=0 @208,1246
+# percent: -
+# row: LinearLayout#hover_system_icons_container 121x60 vis=0 @1049,34
+# duo_size: duo size: stage=duo_size state=ready side=57 height=64 base=68 cap=128 owner=home [diagnostics.txt:1020]
+0|NotificationShadeWindowView|legacy_window_root|0,0-1220,2712|4|1.0
+1|NotificationPanelView|notification_panel|0,0-1220,2712|4|1.0
+2|NotificationsQuickSettingsContainer|notification_container_parent|0,0-1220,2712|0|1.0
+3|NoRemeasureMotionLayout|split_shade_status_bar|0,0-1220,316|0|1.0
+4|FrameLayout|shade_header_system_icons|1049,34-1170,94|0|1.0
+5|LinearLayout|hover_system_icons_container|1049,34-1170,94|0|1.0
+6|StatusIconContainer|statusIcons|1049,36-1113,91|0|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|SingleBindableStatusBarComposeIconView|-|1049,63-1049,63|0|1.0
+8|ComposeView|compose_view|1049,63-1049,63|4|1.0
+9|AndroidComposeView|-|1049,63-1049,63|0|1.0
+10|View|-|1049,63-1049,63|0|1.0
+8|StatusBarIconView|status_bar_dot|1049,63-1049,63|4|1.0
+7|SingleBindableStatusBarIconView|-|1049,63-1049,63|0|1.0
+8|ImageView|icon_view|1049,63-1049,63|4|1.0
+8|StatusBarIconView|status_bar_dot|1049,63-1049,63|4|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+7|ModernStatusBarMobileView|mobile_combo_dual|1049,36-1105,91|0|1.0
+8|AlphaOptimizedLinearLayout|mobile_group|1057,36-1097,91|0|1.0
+9|AlphaOptimizedLinearLayout|mobile_group_slot1|1057,36-1097,63|0|1.0
+10|AlphaOptimizedLinearLayout|rat_slot1|1057,36-1057,63|0|1.0
+11|ImageView|mobile_type_slot1|1057,43-1057,63|8|1.0
+11|AnimatedImageView|mobile_inout_slot1|1057,36-1057,36|8|1.0
+10|FrameLayout|-|1062,36-1097,63|0|1.0
+11|AnimatedImageView|mobile_signal_slot1|1062,43-1097,63|0|1.0
+11|AnimatedImageView|mobile_roaming_slot1|1062,36-1062,36|8|1.0
+10|AlphaOptimizedLinearLayout|rat_slot1_vzw|1102,36-1102,63|8|1.0
+11|ImageView|mobile_type_slot1_vzw|1102,36-1102,36|8|1.0
+9|AlphaOptimizedLinearLayout|mobile_group_slot2|1057,63-1097,91|0|1.0
+10|AlphaOptimizedLinearLayout|rat_slot2|1057,63-1057,91|0|1.0
+11|ImageView|mobile_type_slot2|1057,63-1057,63|8|1.0
+11|AnimatedImageView|mobile_inout_slot2|1057,63-1057,63|8|1.0
+10|FrameLayout|-|1062,63-1097,91|0|1.0
+11|AnimatedImageView|mobile_signal_slot2|1062,63-1097,83|0|1.0
+11|AnimatedImageView|mobile_roaming_slot2|1062,63-1062,63|8|1.0
+10|AlphaOptimizedLinearLayout|rat_slot2_vzw|1102,63-1102,91|8|1.0
+11|ImageView|mobile_type_slot2_vzw|1102,63-1102,63|8|1.0
+8|StatusBarIconView|status_bar_dot|1064,36-1090,91|8|1.0
+7|StatusBarIconView|-|1049,63-1049,63|8|1.0
+6|ComposeView|battery_meter_composable_view|1113,32-1170,96|0|1.0
+7|AndroidComposeView|-|1113,32-1170,96|0|1.0
+8|View|-|1113,32-1113,32|0|1.0
+1|KeyguardRootView|keyguard_root_view|2,4-1222,2716|0|1.0
+2|MotoClockFaceContainer|0x1|3,4-1223,2716|0|1.0
+3|FrameLayout|zz_moto_lockscreen_clock_bg|3,4-1223,2716|0|1.0
+4|PluginRootView|ls_plugin_root_view|3,4-1223,1323|0|1.0
+5|ClassicClockFaceView|ls_clock_face_view|3,366-1223,1322|0|1.0
+6|ConstraintLayout|-|90,366-1222,1322|0|1.0
+7|FrameLayout|ls_widget_edit_indicator|90,1237-1222,1319|0|1.0
+8|LinearLayout|aod_ls_extra_views_container|137,1237-265,1319|4|1.0
+9|BatteryMeterView|-|208,1246-265,1310|0|1.0
+10|ImageView|-|223,1263-274,1293|0|1.0

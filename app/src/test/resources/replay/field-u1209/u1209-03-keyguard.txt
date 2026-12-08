@@ -1,0 +1,54 @@
+# source: u1209-03
+# family: samsung
+# sdk: 37
+# surface: keyguard
+# window: 939,28-1012,96
+# battery: BatteryMeterView#battery 0x0 vis=8 @939,28
+# percent: -
+# row: LinearLayout#system_icons 73x68 vis=0 @939,28
+# duo_size: duo size: stage=duo_size state=ready side=1 height=1 base=79 cap=1 owner=home [diagnostics.txt:1094]
+0|LinearLayout|system_icons|939,28-1012,96|0|1.0
+1|NetspeedView|networkSpeed|939,28-939,28|8|1.0
+2|SwitchableDoubleShadowTextView|network_speed_contentview|939,28-939,28|0|1.0
+1|StatusIconContainer|statusIcons|939,62-939,62|0|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|SingleBindableStatusBarIconView|-|939,62-939,62|0|1.0
+3|ImageView|icon_view|939,62-939,62|4|1.0
+3|StatusBarIconView|status_bar_dot|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|StatusBarIconView|-|939,62-939,62|8|1.0
+2|ModernStatusBarWifiView|wifi_combo|939,62-939,62|0|1.0
+3|AlphaOptimizedLinearLayout|wifi_group|939,62-939,62|0|1.0
+4|FrameLayout|inout_container|939,62-939,62|0|1.0
+5|ImageView|wifi_in|939,62-939,62|8|1.0
+5|ImageView|wifi_out|939,62-939,62|8|1.0
+4|FrameLayout|wifi_iconset|939,62-939,62|0|1.0
+5|AnimatedImageView|wifi_signal|939,62-939,62|0|1.0
+5|ImageView|wifi_activity|939,62-939,62|0|1.0
+4|View|wifi_signal_spacer|939,62-939,62|8|1.0
+4|View|wifi_airplane_spacer|939,62-939,62|8|1.0
+3|StatusBarIconView|status_bar_dot|939,62-939,62|0|1.0
+2|ModernStatusBarMobileView|mobile_combo|939,43-1001,82|0|1.0
+3|AlphaOptimizedLinearLayout|mobile_group|939,43-939,82|4|1.0
+4|FrameLayout|inout_container|939,39-939,87|8|1.0
+5|ImageView|mobile_in|939,39-939,39|8|1.0
+5|ImageView|mobile_out|939,39-939,39|8|1.0
+4|FrameLayout|mobile_type_container|939,43-939,43|8|1.0
+5|ImageView|mobile_type|939,43-939,43|0|1.0
+5|AnimatedImageView|data_activity|939,43-939,43|0|1.0
+4|FrameLayout|voice_no_service_container|939,43-939,43|8|1.0
+1|BatteryMeterView|battery|939,28-939,28|8|1.0
+2|ImageView|-|939,28-939,28|0|1.0

@@ -282,6 +282,11 @@ class SystemListenerOwnerGateTest {
         Allow("hook/DuoProbe.kt", "addOnViewListener", 1,
             "DuoProbe debug probe (enabled=false default; DuoRuntime L958 gates the caller): battery " +
                 "listener L359 removed by removeOnLayoutChangeListener L784 / unregisterRow L478"),
+        // DuoRuntime: one shared layout listener instance on each adopted host row and the status-bar
+        // root; removed in unwatchAllLayouts (stop) and dropStale.
+        Allow("hook/DuoRuntime.kt", "addOnViewListener", 1,
+            "DuoRuntime size watcher (one instance): watchLayout L674 added per adopted row + bar root; " +
+                "removed by unwatchLayout/unwatchAllLayouts on stop and dropStale"),
 
         // In-process listener list: not a system registration. The definition is the only owner and
         // every returned Handle removes its exact callback; stop() clears the list.

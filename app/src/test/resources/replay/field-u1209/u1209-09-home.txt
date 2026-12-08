@@ -1,0 +1,62 @@
+# source: u1209-09
+# family: vivo
+# sdk: 36
+# surface: home
+# window: 0,0-1080,114
+# battery: VivoBatteryMeterView#battery 114x129 vis=0 @906,-15
+# percent: TextView#battery_percentage_view 105x108 vis=0
+# ink: 63x36 (VivoHorBatteryIconView)
+# row: LinearLayout#system_icons 441x108 vis=0 @579,6
+# duo_size: duo size: stage=duo_size state=ready side=114 height=129 base=168 cap=114 owner=home [diagnostics.txt:1554]
+0|StatusBarWindowView|-|0,0-1080,114|0|1.0
+1|FrameLayout|status_bar_container|0,0-1080,114|0|1.0
+2|PhoneStatusBarView|status_bar|0,0-1080,114|0|1.0
+3|LinearLayout|status_bar_contents|60,0-1020,114|0|1.0
+4|FrameLayout|status_bar_end_side_container|579,6-1020,114|0|1.0
+5|AlphaOptimizedLinearLayout|status_bar_end_side_content|579,6-1020,114|4|1.0
+6|RelativeLayout|-|579,6-1020,114|0|1.0
+7|LinearLayout|system_icons|579,6-1020,114|0|1.0
+8|StatusIconContainer|statusIcons|579,6-906,114|0|1.0
+9|SingleBindableStatusBarIconView|-|579,60-579,60|4|1.0
+10|ImageView|icon_view|579,60-579,60|0|1.0
+10|StatusBarIconView|status_bar_dot|579,60-579,60|8|1.0
+9|StatusBarIconView|-|710,21-747,99|0|1.0
+9|StatusBarIconView|-|756,21-789,99|0|1.0
+9|ColoredStatusBarIconView|-|798,42-831,78|0|1.0
+9|StatusBarIconView|-|579,60-579,60|4|1.0
+9|VivoNetworkSpeedView|-|840,40-897,79|0|1.0
+10|FrameLayout|speed_container|840,40-897,79|0|1.0
+11|LinearLayout|networkspeed_vertical|840,40-897,79|0|1.0
+12|NoPaddingTextView|networkspeed_num|840,40-897,59|0|1.0
+12|NoPaddingTextView|networkspeed_unit|840,60-897,79|0|1.0
+11|TextView|networkspeed|840,40-840,40|8|1.0
+9|ModernStatusBarMobileView|mobile_combo|787,21-843,99|4|1.0
+10|AlphaOptimizedLinearLayout|mobile_group|787,42-843,78|0|1.0
+11|FrameLayout|-|787,42-787,78|0|1.0
+12|ImageView|mobile_roaming|787,42-787,42|8|1.0
+12|Space|mobile_roaming_space|787,42-787,42|8|1.0
+11|FrameLayout|-|787,42-843,78|0|1.0
+12|ImageView|mobile_type|787,42-811,56|0|1.0
+12|LinearLayout|-|787,42-843,78|0|1.0
+13|FrameLayout|inout_container|787,42-799,78|8|1.0
+14|ImageView|mobile_in|787,42-799,78|0|1.0
+14|ImageView|mobile_out|787,42-799,78|0|1.0
+13|VivoMobileSignal|mobile_signal|799,42-843,78|0|1.0
+12|ImageView|vivo_mobile_hd|787,42-787,42|8|1.0
+9|StatusBarIconView|-|579,60-579,60|4|1.0
+9|ModernStatusBarWifiView|wifi_combo|579,60-579,60|4|1.0
+10|AlphaOptimizedLinearLayout|wifi_group|579,60-579,60|0|1.0
+11|FrameLayout|wifi_combo|579,60-579,60|0|1.0
+12|FrameLayout|inout_container|579,60-579,60|8|1.0
+13|ImageView|wifi_in|579,60-579,60|8|1.0
+13|ImageView|wifi_out|579,60-579,60|8|1.0
+12|ImageView|wifi_subscript|579,60-579,60|8|1.0
+12|ImageView|wifi_unavailable|579,60-579,60|8|1.0
+12|AlphaOptimizedImageView|wifi_signal|579,60-579,60|0|1.0
+10|StatusBarIconView|status_bar_dot|579,60-579,60|8|1.0
+9|VivoDemoModeView|-|579,60-579,60|4|1.0
+10|TextView|vivo_demo_mode|579,60-579,60|8|1.0
+8|VivoBatteryMeterView|battery|906,-15-1020,114|0|1.0
+9|TextView|battery_percentage_view|906,-5-1011,103|0|1.0
+9|VivoHorBatteryIconView|-|1011,31-1074,67|0|1.0
+7|ImageView|vivo_superX_system_icon_image|966,33-1020,87|0|1.0

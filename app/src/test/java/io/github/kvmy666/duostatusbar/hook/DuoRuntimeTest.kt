@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
@@ -30,6 +31,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -201,6 +203,20 @@ class DuoRuntimeTest {
             entry.battery.layout(195 - 86, 0, 195, 63)
         }
         return Tree(window, built)
+    }
+
+    /** A degenerate status-bar root (height 1) over one host row, for the cap/seat proofs. */
+    private fun shortRootTree(rowHeight: Int, batteryWidth: Int, batteryHeight: Int): Tree {
+        val window = FrameLayout(context)
+        val built = row()
+        window.addView(built.row)
+        window.layout(0, 0, 1272, 1)
+        built.row.layout(0, 0, 195, rowHeight)
+        built.container.layout(0, 0, 190, rowHeight)
+        built.container.getChildAt(0).layout(0, 0, 8, 8)
+        built.container.getChildAt(1).layout(0, 0, 8, 8)
+        built.battery.layout(0, 0, batteryWidth, batteryHeight)
+        return Tree(window, listOf(built))
     }
 
     // --------------------------------------------------------------------------- shade/QS tree
@@ -625,8 +641,11 @@ class DuoRuntimeTest {
 
     @Test
     fun `two rows share one DuoState and one state change reaches both`() {
-        val tree = tree(rows = 2)
-        val (duo, _) = runtime(tree)
+        // Exactly one host per surface, so the two rows are two surfaces (home + keyguard), which is
+        // also the shape the runtime runs in the field.
+        val home = tree()
+        val kg = keyguardTree()
+        val (duo, _) = keyguardRuntime(home, kg)
         try {
             duo.start()
             assertEquals(2, duo.rowCountForTest())
@@ -646,8 +665,8 @@ class DuoRuntimeTest {
                 duo.stateForTest().currentVisual(),
                 renderers[0].visualForTest
             )
-            assertTrue(pixels(duo, tree.rows[0].battery) > 0)
-            assertTrue(pixels(duo, tree.rows[1].battery) > 0)
+            assertTrue(pixels(duo, home.rows[0].battery) > 0)
+            assertTrue(pixels(duo, kg.battery) > 0)
         } finally {
             duo.stop()
         }
@@ -1219,7 +1238,7 @@ class DuoRuntimeTest {
     }
 
     @Test
-    fun `an unproven shade role keeps every row (archive fallback)`() {
+    fun `an unproven shade role falls back to the locator candidates`() {
         val home = tree()
         val shade = shadeTree(includeZero = false)
         // A row whose ancestry proves nothing: its id resolves to no known role.
@@ -1235,10 +1254,12 @@ class DuoRuntimeTest {
         )
         try {
             duo.start()
-            assertEquals("home + all three shade-window rows", 4, duo.rowCountForTest())
+            // One host per surface (shade + qs) remains the hard rule; the unproven role only drops
+            // the per-role filtering, never the one-per-surface bound.
+            assertEquals("home + two shade-window hosts", 3, duo.rowCountForTest())
             assertTrue(duo.gateForTest().isHost(shade.simple.battery))
             assertTrue(duo.gateForTest().isHost(shade.expanded.battery))
-            assertTrue(duo.gateForTest().isHost(unknown.battery))
+            assertFalse(duo.gateForTest().isHost(unknown.battery))
         } finally {
             duo.stop()
         }
@@ -1269,6 +1290,140 @@ class DuoRuntimeTest {
             "the effective value is restored verbatim on stop",
             kg.header.hasOverlappingRendering
         )
+    }
+
+    // --------------------------------------------------------------------------- R41-A locator/size
+
+    @Test
+    fun `degenerate root caps at the host row and the seat scales with the percentage`() {
+        val tree = shortRootTree(rowHeight = 90, batteryWidth = 84, batteryHeight = 90)
+        val sides = listOf(50 to 39, 100 to 78, 200 to 90).map { (percent, expected) ->
+            val (duo, _) = runtime(tree, settingsOverride = settings().copy(sizePercent = percent))
+            try {
+                duo.start()
+                assertEquals("home ink is the base", 84, duo.sizeBaseForTest())
+                val spec = duo.gateForTest().spec(tree.rows[0].battery)
+                assertNotNull(spec)
+                assertEquals("the host row height caps a 1 px root at $percent %", expected, spec!!.width)
+                spec.width
+            } finally {
+                duo.stop()
+            }
+        }
+        assertEquals("the three percentages are distinct seats", 3, sides.toSet().size)
+        for (index in 1 until sides.size) {
+            assertTrue("seats must rise with the percentage: $sides", sides[index] > sides[index - 1])
+        }
+    }
+
+    @Test
+    fun `a row layout change 1 to 63 recomputes the size exactly once`() {
+        val tree = shortRootTree(rowHeight = 1, batteryWidth = 84, batteryHeight = 63)
+        val (duo, _) = runtime(tree, settingsOverride = settings().copy(sizePercent = 100))
+        try {
+            duo.start()
+            assertEquals(1, duo.rowCountForTest())
+            assertEquals("a 1 px cap is unknown, never a cap", 0, duo.sizeRecomputesForTest())
+
+            tree.rows[0].row.layout(0, 0, 195, 63)
+            tree.rows[0].container.layout(0, 0, 190, 63)
+            tree.rows[0].battery.layout(0, 0, 84, 63)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals("one recompute per real layout pass", 1, duo.sizeRecomputesForTest())
+            assertEquals("the row height is the new cap", 63, duo.gateForTest().spec(tree.rows[0].battery)!!.width)
+
+            // An identical layout pass is idempotent: no second recompute.
+            tree.rows[0].row.layout(0, 0, 195, 63)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, duo.sizeRecomputesForTest())
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `two shade rows give one host named shade and one named qs`() {
+        val home = tree(rows = 0)
+        val shade = shadeTree()
+        val (duo, _) = runtime(
+            home = home,
+            shade = shade,
+            surfaces = setOf(IosV3Surface.SHADE, IosV3Surface.QS)
+        )
+        try {
+            duo.start()
+            assertEquals("exactly one host per shade-window surface", 2, duo.rowCountForTest())
+            val rowLines = duo.diagnosticRows().filter { it.startsWith("duo row: surface=") }
+            assertEquals(1, rowLines.count { it.contains("surface=shade ") })
+            assertEquals(1, rowLines.count { it.contains("surface=qs ") })
+            assertTrue(duo.gateForTest().isHost(shade.simple.battery))
+            assertTrue(duo.gateForTest().isHost(shade.expanded.battery))
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `a GONE keyguard stub is never adopted`() {
+        val home = tree()
+        val kg = keyguardTree()
+        kg.header.visibility = View.GONE
+        val (duo, _) = runtime(
+            home = home,
+            keyguard = kg,
+            surfaces = setOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD)
+        )
+        try {
+            duo.start()
+            assertEquals("only the live home surface adopts a host", 1, duo.rowCountForTest())
+            assertFalse("the GONE keyguard stub must never be a host", duo.gateForTest().isHost(kg.battery))
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `a pending U1 row recovers once the cap row and battery are laid out`() {
+        val tree = shortRootTree(rowHeight = 0, batteryWidth = 0, batteryHeight = 0)
+        val (duo, _) = runtime(tree)
+        try {
+            duo.start()
+            assertEquals("a 0x0 row/root stays pending", 0, duo.rowCountForTest())
+            assertTrue(duo.gateForTest().isEmpty())
+            assertEquals(0, duo.sizeBaseForTest())
+
+            tree.window.layout(0, 0, 1272, 117)
+            tree.rows[0].row.layout(0, 0, 195, 90)
+            tree.rows[0].container.layout(0, 0, 190, 90)
+            tree.rows[0].battery.layout(109, 0, 195, 63)
+            assertEquals(1, duo.attachNowForTest())
+
+            assertTrue("the recovered row is the host", duo.gateForTest().isHost(tree.rows[0].battery))
+            assertEquals("the battery ink is the base", 86, duo.sizeBaseForTest())
+            val spec = duo.gateForTest().spec(tree.rows[0].battery)
+            assertNotNull(spec)
+            assertEquals("135 % of 86 ink under a sane 117 cap", 107, spec!!.width)
+            assertEquals(121, spec.height)
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `zero ink adopts no host and leaves the stock battery visible`() {
+        val tree = tree()
+        tree.rows[0].battery.layout(0, 0, 0, 0)
+        val (duo, _) = runtime(tree)
+        try {
+            duo.start()
+            assertEquals("an unmeasurable ink stays pending", 0, duo.rowCountForTest())
+            assertTrue(duo.gateForTest().isEmpty())
+            assertEquals(View.VISIBLE, tree.rows[0].battery.visibility)
+            assertEquals(0, duo.sizeBaseForTest())
+        } finally {
+            duo.stop()
+        }
     }
 
     // --------------------------------------------------------------------------- teardown

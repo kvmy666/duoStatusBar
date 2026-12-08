@@ -6,6 +6,8 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
+import io.github.kvmy666.duostatusbar.hook.locate.HostLocator
+import io.github.kvmy666.duostatusbar.hook.locate.toHostSurface
 import java.util.Collections
 import java.util.Locale
 import java.util.WeakHashMap
@@ -92,24 +94,14 @@ internal object IosV3BatteryFinder {
         !isOwnBlock(anchor) && !isBatteryContainer(anchor) && isBatteryShape(anchor, row)
 
     fun find(surface: IosV3Surface, root: View): IosV3FindResult {
-        // R38 item 1: one battery locator. DuoRuntime uses the same rows(); a measured row is a battery
-        // even when the node or its end-side ancestor is hidden (Samsung 17 / vivo field trees). A
-        // visible discovered row wins. The visible-only collect below stays the fallback for a tree
-        // with no visible row, and only then the hidden row itself is returned.
+        // R41-A: one locator for both modes. It applies the GONE/ink/top-band rules that used to live
+        // only in Duo and in collect(). A locator refusal still falls back to raw row discovery so a
+        // hidden/pending battery never turns into a proven absence.
+        val choice = runCatching { HostLocator.locate(surface.toHostSurface(), root) }.getOrNull()
+        if (choice != null) return IosV3FindResult.Found(choice.node)
+        val ranked = runCatching { HostLocator.ranked(root) }.getOrNull().orEmpty()
+        ranked.firstOrNull()?.let { return IosV3FindResult.Found(it.node) }
         val rows = runCatching { IosV3RowDiscovery.rows(root) }.getOrNull().orEmpty()
-        rows.firstOrNull { effectivelyVisible(it.view, root) }?.let {
-            return IosV3FindResult.Found(it)
-        }
-        val classic = ArrayList<IosV3BatteryNode>()
-        val compose = ArrayList<IosV3BatteryNode>()
-        val structural = ArrayList<IosV3BatteryNode>()
-        collect(root, root, classic, compose, structural)
-
-        classic.firstOrNull()?.let { return IosV3FindResult.Found(it) }
-        compose.firstOrNull()?.let { return IosV3FindResult.Found(it) }
-        structural.firstOrNull()?.let { return IosV3FindResult.Found(it) }
-        // R38 item 1: no visible anchor anywhere, but row discovery measured the battery's own row;
-        // return the discovered node (a hidden-chain battery) instead of refusing the surface.
         rows.firstOrNull()?.let { return IosV3FindResult.Found(it) }
         return IosV3FindResult.None(
             if (surface == IosV3Surface.QS) "no_battery_row" else "no_battery_node"
@@ -207,71 +199,6 @@ internal object IosV3BatteryFinder {
         if (!isComposeHost(view)) return false
         if (!hasIconContainerChild(row)) return false
         return lastNonIconChild(row) === view
-    }
-
-    private fun collect(
-        v: View,
-        root: View,
-        classic: MutableList<IosV3BatteryNode>,
-        compose: MutableList<IosV3BatteryNode>,
-        structural: MutableList<IosV3BatteryNode>
-    ) {
-        val row = v.parent as? ViewGroup
-        val visible = effectivelyVisible(v, root)
-        val measured = v.width > 0 && v.height > 0
-
-        if (isBatteryView(v) && visible && measured && row != null) {
-            classic += IosV3BatteryNode(
-                view = v,
-                kind = IosV3BatteryKind.CLASSIC,
-                row = row,
-                idName = IosV3NodeNames.idName(v),
-                evidence = "attach_points_10:classic_battery_view",
-                laidOut = true
-            )
-        }
-
-        if (isComposeHost(v) && visible && measured && row != null) {
-            val id = IosV3NodeNames.idName(v)
-            val idHit = id.contains("battery")
-            val positional = hasIconContainerChild(row) && lastNonIconChild(row) === v
-            if (idHit || positional) {
-                compose += IosV3BatteryNode(
-                    view = v,
-                    kind = IosV3BatteryKind.COMPOSE,
-                    row = row,
-                    idName = id,
-                    evidence = if (idHit) {
-                        "attach_points_8:compose_battery_id"
-                    } else {
-                        "attach_points_8:visible_compose_position"
-                    },
-                    laidOut = true
-                )
-            }
-        }
-
-        if (v is ViewGroup && visible && !isBatteryContainer(v) && hasIconContainerChild(v)) {
-            val candidate = lastNonIconChild(v)
-            if (candidate != null && effectivelyVisible(candidate, root) &&
-                candidate.width > 0 && candidate.height > 0 &&
-                !isComposeHost(candidate) &&
-                structuralBatteryEvidence(candidate, v)
-            ) {
-                structural += IosV3BatteryNode(
-                    view = candidate,
-                    kind = IosV3BatteryKind.STRUCTURAL,
-                    row = v,
-                    idName = IosV3NodeNames.idName(candidate),
-                    evidence = "attach_points_2:last_non_icon_child",
-                    laidOut = true
-                )
-            }
-        }
-
-        if (v is ViewGroup) {
-            for (i in 0 until v.childCount) collect(v.getChildAt(i), root, classic, compose, structural)
-        }
     }
 
     internal fun isComposeHost(v: View): Boolean {

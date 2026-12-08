@@ -1,0 +1,92 @@
+# source: u1209-05
+# family: samsung
+# sdk: 37
+# surface: shade+qs
+# window: 0,0-1440,3120
+# battery: ComposeView#battery_meter_composable_view 114x90 vis=0 @1146,89
+# other_battery: BatteryMeterView#- 0x0 vis=0 @952,25
+# other_battery: BatteryMeterView#batteryRemainingIcon 0x0 vis=8 @732,89
+# other_battery: BatteryMeterView#battery 0x0 vis=8 @1059,55
+# percent: -
+# row: LinearLayout#hover_system_icons_container 528x90 vis=0 @732,89
+# duo_size: duo size: stage=duo_size state=ready side=1 height=1 base=114 cap=1 owner=home [diagnostics.txt:1199]
+0|NotificationShadeWindowView|legacy_window_root|0,0-1440,3120|0|1.0
+1|NotificationPanelView|notification_panel|0,0-1440,3120|0|1.0
+2|SecKeyguardStatusView|keyguard_status_view|0,0-1440,3120|8|1.0
+3|LinearLayout|common_statusbar_battery_container|952,0-1440,150|0|1.0
+4|LinearLayout|common_battery_statusbar_container|952,25-1395,142|0|1.0
+5|LinearLayout|common_statusbar_battery_container_internal|952,25-952,25|8|1.0
+6|BatteryMeterView|-|952,25-952,25|0|1.0
+7|ImageView|-|952,25-952,25|0|1.0
+2|NotificationsQuickSettingsContainer|notification_container_parent|0,0-1440,3120|0|1.0
+3|NoRemeasureMotionLayout|split_shade_status_bar|0,-50-1440,179|0|1.0
+4|FrameLayout|shade_header_system_icons|732,89-1260,179|0|1.0
+5|LinearLayout|hover_system_icons_container|732,89-1260,179|0|1.0
+6|NetspeedView|networkSpeed|732,89-822,179|8|1.0
+7|SwitchableDoubleShadowTextView|network_speed_contentview|811,116-822,151|0|1.0
+6|StatusIconContainer|statusIcons|732,106-1146,162|0|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|SingleBindableStatusBarIconView|-|732,134-732,134|0|1.0
+8|ImageView|icon_view|732,134-732,134|4|1.0
+8|StatusBarIconView|status_bar_dot|732,134-732,134|8|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|StatusBarIconView|-|747,106-806,162|0|1.0
+7|StatusBarIconView|-|814,106-863,162|0|1.0
+7|StatusBarIconView|-|871,106-924,162|0|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|StatusBarIconView|-|932,106-988,162|0|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+7|ModernStatusBarWifiView|wifi_combo|996,106-1071,162|0|1.0
+8|AlphaOptimizedLinearLayout|wifi_group|996,106-1071,162|0|1.0
+9|FrameLayout|inout_container|996,102-996,166|0|1.0
+10|ImageView|wifi_in|996,102-996,102|8|1.0
+10|ImageView|wifi_out|996,102-996,102|8|1.0
+9|FrameLayout|wifi_iconset|996,106-1071,162|0|1.0
+10|AnimatedImageView|wifi_signal|996,106-1071,162|0|1.0
+10|ImageView|wifi_activity|996,106-1071,162|0|1.0
+9|View|wifi_signal_spacer|996,106-996,106|8|1.0
+9|View|wifi_airplane_spacer|996,106-996,106|8|1.0
+8|StatusBarIconView|status_bar_dot|996,93-1079,176|8|1.0
+7|ModernStatusBarMobileView|mobile_combo|1079,106-1131,162|0|1.0
+8|AlphaOptimizedLinearLayout|mobile_group|1079,106-1131,162|0|1.0
+9|FrameLayout|inout_container|1079,102-1079,166|8|1.0
+10|ImageView|mobile_in|1079,102-1079,102|8|1.0
+10|ImageView|mobile_out|1079,102-1079,102|8|1.0
+9|FrameLayout|mobile_type_container|1079,106-1143,162|8|1.0
+10|ImageView|mobile_type|1079,106-1135,162|0|1.0
+10|AnimatedImageView|data_activity|1079,106-1135,162|0|1.0
+9|FrameLayout|voice_no_service_container|1079,106-1079,106|8|1.0
+10|ImageView|voice_no_service|1079,106-1079,106|8|1.0
+9|Space|mobile_roaming_space|1079,106-1079,106|8|1.0
+9|FrameLayout|-|1079,106-1131,162|0|1.0
+10|AnimatedImageView|mobile_signal|1079,106-1131,162|0|1.0
+10|ImageView|mobile_roaming|1079,106-1079,106|8|1.0
+9|ImageView|mobile_roaming_updated|1079,106-1079,106|8|1.0
+8|StatusBarIconView|status_bar_dot|1079,93-1162,176|8|1.0
+7|SingleBindableStatusBarComposeIconView|-|732,134-732,134|0|1.0
+8|ComposeView|compose_view|732,134-732,134|4|1.0
+9|AndroidComposeView|-|732,134-732,134|0|1.0
+10|View|-|732,134-732,134|0|1.0
+8|StatusBarIconView|status_bar_dot|732,134-732,134|8|1.0
+7|StatusBarIconView|-|732,134-732,134|8|1.0
+6|BatteryMeterView|batteryRemainingIcon|732,89-732,89|8|1.0
+7|ImageView|-|732,89-732,89|0|1.0
+6|ComposeView|battery_meter_composable_view|1146,89-1260,179|0|1.0
+7|AndroidComposeView|-|1146,89-1260,179|0|1.0
+8|View|-|1146,89-1146,89|0|1.0
+3|KeyguardStatusBarView|keyguard_header|0,0-1440,149|4|1.0
+4|RelativeLayout|keyguard_status_bar_container|0,25-1440,142|0|1.0
+5|IndicatorGardenMaxWidthLinearLayout|status_icon_area|1059,25-1395,142|0|1.0
+6|FrameLayout|system_icons_container|1059,25-1395,142|0|1.0
+7|LinearLayout|system_icons|1059,55-1395,111|0|1.0
+8|BatteryMeterView|battery|1059,55-1059,55|8|1.0
+9|ImageView|-|1059,55-1059,55|0|1.0

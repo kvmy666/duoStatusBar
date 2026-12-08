@@ -1,0 +1,60 @@
+# source: u1209-01
+# family: samsung
+# sdk: 37
+# surface: home
+# window: 0,0-1440,1
+# battery: BatteryMeterView#battery 0x0 vis=8 @1192,23
+# percent: -
+# capture_ink: 1x1 (ComposeView#-)
+# row: LinearLayout#system_icons 1x90 vis=0 @1192,23
+# duo_size: duo size: stage=duo_size state=ready side=1 height=1 base=84 cap=1 owner=home [diagnostics.txt:1406]
+0|StatusBarWindowView|-|0,0-1440,1|0|1.0
+1|FrameLayout|status_bar_container|0,0-1440,1|0|1.0
+2|ComposeView|-|0,0-1440,1|0|1.0
+3|AndroidComposeView|-|0,0-1440,1|0|1.0
+4|AndroidViewsHandler|-|0,0-1440,1|0|1.0
+5|ViewFactoryHolder|-|0,0-1440,1|0|1.0
+6|PhoneStatusBarView|status_bar|0,0-1440,1|0|1.0
+7|RelativeLayout|status_bar_contents|0,23-1440,113|0|1.0
+8|IndicatorGardenMaxWidthLinearLayout|system_icon_area|1192,23-1398,113|0|1.0
+9|AlphaOptimizedLinearLayout|status_bar_end_side_content|1192,23-1398,113|4|1.0
+10|FrameLayout|-|1192,23-1193,113|0|1.0
+11|LinearLayout|system_icons|1192,23-1193,113|0|1.0
+12|NetspeedView|networkSpeed|1192,23-1265,113|8|1.0
+13|SwitchableDoubleShadowTextView|network_speed_contentview|1196,37-1265,98|0|1.0
+12|StatusIconContainer|statusIcons|1192,68-1192,68|0|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|SingleBindableStatusBarIconView|-|1192,68-1192,68|0|1.0
+14|ImageView|icon_view|1192,68-1192,68|4|1.0
+14|StatusBarIconView|status_bar_dot|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|0|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|0|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+13|ModernStatusBarWifiView|wifi_combo|1266,42-1335,95|0|1.0
+14|AlphaOptimizedLinearLayout|wifi_group|1266,42-1266,95|4|1.0
+14|StatusBarIconView|status_bar_dot|1266,34-1335,103|8|1.0
+13|ModernStatusBarMobileView|mobile_combo|1342,42-1388,95|0|1.0
+14|AlphaOptimizedLinearLayout|mobile_group|1342,42-1388,95|4|1.0
+14|StatusBarIconView|status_bar_dot|1342,34-1411,103|8|1.0
+13|SingleBindableStatusBarComposeIconView|-|1192,68-1192,68|0|1.0
+14|ComposeView|compose_view|1192,68-1192,68|4|1.0
+14|StatusBarIconView|status_bar_dot|1192,68-1192,68|8|1.0
+13|StatusBarIconView|-|1192,68-1192,68|8|1.0
+12|BatteryMeterView|battery|1192,23-1192,23|8|1.0
+13|ImageView|-|1192,23-1192,23|0|1.0
+12|ComposeView|-|1192,0-1193,1|0|1.0
+13|AndroidComposeView|-|1192,0-1193,1|0|1.0
+14|View|-|1192,0-1192,0|0|1.0
