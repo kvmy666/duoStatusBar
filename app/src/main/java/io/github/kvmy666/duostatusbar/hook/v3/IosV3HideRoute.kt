@@ -461,12 +461,28 @@ internal class IosV3ViewHider(
         Unit
     },
     /** R38 item 4: true when the attached row is actually visible; diagnostic only. */
-    private val rowShown: () -> Boolean = { true }
+    private val rowShown: () -> Boolean = { true },
+    /** R41-C U8: the monotonic clock for the reassert bound; a test seam. */
+    private val nowMs: () -> Long = { SystemClock.uptimeMillis() }
 ) {
 
     private val originals: MutableMap<View, Int> =
         Collections.synchronizedMap(WeakHashMap<View, Int>())
     private val logOnce = LogOnce()
+
+    /** R41-C U8: caps vendor re-shows so a fighting vendor restores the stock row instead of looping. */
+    private val reassertGuard = HideReassertGuard()
+
+    /**
+     * R41-C U8: one re-show listener per owned leaf, owned by this hider. Weak keys keep a discarded
+     * surface collectable; the listener only schedules the normal coalesced reassert path.
+     */
+    private val hideListeners: MutableMap<View, View.OnLayoutChangeListener> =
+        Collections.synchronizedMap(WeakHashMap<View, View.OnLayoutChangeListener>())
+
+    /** The surface named on a `vendor_fight` line; updated from the hide/row/ensure entry points. */
+    @Volatile
+    private var lastSurface: String = "unknown"
 
     /** R31 fix 1: one deferred reassert key per hider (never shared across surfaces). */
     private val reassertKey: String = "hide_reassert:${System.identityHashCode(this)}"
@@ -522,38 +538,41 @@ internal class IosV3ViewHider(
     private var reassertCount: Int = 0
 
     /** Hides every valid node in [decision]; returns what was hidden and every named refusal. */
-    fun hide(decision: IosV3HideDecision): IosV3HideOutcome = when (decision.kind) {
-        IosV3HideRouteKind.NONE -> {
-            // R31i: a hidden row has no visible node, so `no_visible_node` is pending, never proof and
-            // never a hard failure (the row hide owns wifi/mobile; data is genuinely absent on some
-            // images). Any other NONE reason stays a named failure.
-            val pending = !decision.proven && decision.reason == "no_visible_node"
-            val failures = if (decision.proven || pending) {
-                emptyList()
-            } else {
-                listOf("${decision.piece}:${decision.reason}")
+    fun hide(decision: IosV3HideDecision): IosV3HideOutcome {
+        observeSurface(decision.surface)
+        return when (decision.kind) {
+            IosV3HideRouteKind.NONE -> {
+                // R31i: a hidden row has no visible node, so `no_visible_node` is pending, never proof
+                // and never a hard failure (the row hide owns wifi/mobile; data is genuinely absent on
+                // some images). Any other NONE reason stays a named failure.
+                val pending = !decision.proven && decision.reason == "no_visible_node"
+                val failures = if (decision.proven || pending) {
+                    emptyList()
+                } else {
+                    listOf("${decision.piece}:${decision.reason}")
+                }
+                val reason = if (failures.isEmpty()) decision.reason else failures.joinToString(";")
+                val state = when {
+                    decision.proven -> "proven"
+                    pending -> "pending"
+                    else -> "failed"
+                }
+                log(decision, state, reason, emptyList())
+                IosV3HideOutcome(emptyList(), failures, reason)
             }
-            val reason = if (failures.isEmpty()) decision.reason else failures.joinToString(";")
-            val state = when {
-                decision.proven -> "proven"
-                pending -> "pending"
-                else -> "failed"
+            IosV3HideRouteKind.BLACKLIST -> {
+                // Lane 1's in-memory augmenter owns this route; no view is touched here.
+                IosV3HideOutcome(emptyList(), emptyList(), decision.reason)
             }
-            log(decision, state, reason, emptyList())
-            IosV3HideOutcome(emptyList(), failures, reason)
-        }
-        IosV3HideRouteKind.BLACKLIST -> {
-            // Lane 1's in-memory augmenter owns this route; no view is touched here.
-            IosV3HideOutcome(emptyList(), emptyList(), decision.reason)
-        }
-        IosV3HideRouteKind.HOLD -> hideBattery(decision)
-        IosV3HideRouteKind.IGNORED_SLOTS -> hideByIgnoredSlots(decision)
-        IosV3HideRouteKind.VIEW, IosV3HideRouteKind.COMPOSE -> {
-            val (hidden, failures) = hideLeaves(decision)
-            val reason = if (failures.isEmpty()) decision.reason else failures.joinToString(";")
-            val state = if (failures.isEmpty() && decision.proven) "proven" else "failed"
-            log(decision, state, reason, emptyList())
-            IosV3HideOutcome(hidden, failures, reason)
+            IosV3HideRouteKind.HOLD -> hideBattery(decision)
+            IosV3HideRouteKind.IGNORED_SLOTS -> hideByIgnoredSlots(decision)
+            IosV3HideRouteKind.VIEW, IosV3HideRouteKind.COMPOSE -> {
+                val (hidden, failures) = hideLeaves(decision)
+                val reason = if (failures.isEmpty()) decision.reason else failures.joinToString(";")
+                val state = if (failures.isEmpty() && decision.proven) "proven" else "failed"
+                log(decision, state, reason, emptyList())
+                IosV3HideOutcome(hidden, failures, reason)
+            }
         }
     }
 
@@ -744,6 +763,7 @@ internal class IosV3ViewHider(
     private fun hideLeaves(decision: IosV3HideDecision): Pair<List<View>, List<String>> {
         val hidden = ArrayList<View>()
         val failures = ArrayList<String>()
+        val newlyTracked = ArrayList<View>(decision.nodes.size)
         for (node in decision.nodes) {
             val refusal = refusal(node)
             if (refusal != null) {
@@ -754,12 +774,19 @@ internal class IosV3ViewHider(
             // The vendor already hid this node (not us): it is already hidden, so there is
             // nothing to do and nothing to fail. Only a node we hid is re-asserted here.
             if (!tracked && node.visibility != View.VISIBLE) continue
-            synchronized(originals) {
-                if (!originals.containsKey(node)) originals[node] = node.visibility
+            val added = synchronized(originals) {
+                if (originals.containsKey(node)) {
+                    false
+                } else {
+                    originals[node] = node.visibility
+                    true
+                }
             }
+            if (added) newlyTracked += node
             node.visibility = View.GONE
             hidden += node
         }
+        for (node in newlyTracked) registerHideListener(node)
         return hidden to failures
     }
 
@@ -794,6 +821,7 @@ internal class IosV3ViewHider(
      * pass retries; it is never marked proven.
      */
     fun hideRowSlots(surface: IosV3Surface, row: ViewGroup): IosV3RowIgnoreOutcome {
+        observeSurface(surface)
         val previous = synchronized(rowStates) { rowStates[row] }
         val preferred = previous?.container?.takeIf { isUnder(it, row) && IosV3IgnoredSlots.supports(it) }
         val container = preferred ?: IosV3IgnoredSlots.findRowContainer(row)
@@ -885,18 +913,26 @@ internal class IosV3ViewHider(
     /** Makes every currently visible `wifi`/`mobile` leaf under [row] GONE, tracking its original state. */
     private fun hideVisibleRowLeaves(row: ViewGroup, scan: RowScan): List<View> {
         val hidden = ArrayList<View>()
+        val newlyTracked = ArrayList<View>(scan.leaves.size)
         for (leaf in scan.leaves) {
             val view = leaf.view
             if (!leafVisible(view, row)) continue
             val tracked = synchronized(originals) { originals.containsKey(view) }
             if (tracked || view.visibility == View.VISIBLE) {
-                synchronized(originals) {
-                    if (!originals.containsKey(view)) originals[view] = view.visibility
+                val added = synchronized(originals) {
+                    if (originals.containsKey(view)) {
+                        false
+                    } else {
+                        originals[view] = view.visibility
+                        true
+                    }
                 }
+                if (added) newlyTracked += view
                 view.visibility = View.GONE
                 hidden += view
             }
         }
+        for (view in newlyTracked) registerHideListener(view)
         return hidden
     }
 
@@ -1021,6 +1057,7 @@ internal class IosV3ViewHider(
      * and never a failure.
      */
     fun ensureIgnoredSlots(surface: IosV3Surface, root: View): IosV3IgnoredEnsure {
+        observeSurface(surface)
         val tracked = synchronized(originals) {
             originals.keys.filter { it.visibility == View.GONE && isUnder(it, root) }
         }
@@ -1161,6 +1198,49 @@ internal class IosV3ViewHider(
         return false
     }
 
+    /** R41-C U8: remembers the surface for the fight line and re-arms a guard left over from a dead hold. */
+    private fun observeSurface(surface: IosV3Surface) {
+        lastSurface = surface.name.lowercase()
+        reclaimGuardIfIdle()
+    }
+
+    /**
+     * A guard that already stopped on a fight is only reused once its hide was fully restored (no owned
+     * nodes remain); a live hold must keep its current window/budget instead of resetting every pass.
+     */
+    private fun reclaimGuardIfIdle() {
+        val idle = synchronized(originals) { originals.isEmpty() }
+        if (idle && reassertGuard.reasserts > 0) {
+            reassertGuard.reset()
+            // The guard is re-armed for a NEW hide cycle, so the cached count must start from zero:
+            // otherwise a later 1-flip cycle would still report the previous cycle's total.
+            reassertCount = 0
+        }
+    }
+
+    /** One re-show listener for one owned leaf; it only schedules the coalesced reassert path. */
+    private fun registerHideListener(node: View) {
+        val already = synchronized(hideListeners) { hideListeners.containsKey(node) }
+        if (already) return
+        val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            // Never mutate inside layout: reassertIfNeeded posts through IosV3LayoutPass when needed.
+            reassertIfNeeded()
+        }
+        synchronized(hideListeners) { hideListeners[node] = listener }
+        runCatching { node.addOnLayoutChangeListener(listener) }
+    }
+
+    private fun removeAllHideListeners() {
+        val snapshot = synchronized(hideListeners) {
+            val copy = hideListeners.entries.map { it.key to it.value }
+            hideListeners.clear()
+            copy
+        }
+        for ((node, listener) in snapshot) {
+            runCatching { node.removeOnLayoutChangeListener(listener) }
+        }
+    }
+
     /** Re-hides only nodes we already hid that the vendor re-showed; returns how many. */
     fun reassertIfNeeded(): Int {
         // R31 fix 1: this normally runs from the posted state queue, but guard the visibility mutation
@@ -1172,23 +1252,63 @@ internal class IosV3ViewHider(
         return count
     }
 
+    /**
+     * R41-C U8: re-hide every node the vendor flipped back, bounded by [reassertGuard]. One reassert
+     * pass takes exactly ONE guard decision, however many leaves the vendor re-showed: a single
+     * multi-icon relayout is one vendor event and must spend one budget slot, not one per leaf. A
+     * vendor that fights past the budget is not answered forever: the guard stops, the stock row is
+     * restored whole and the failure is reported once. A pass with no flip never touches the guard.
+     *
+     * Returns the number of re-hidden leaves (the guard event count is [reasserts]).
+     */
     private fun reassertNow(): Int {
         val pending = synchronized(originals) {
             originals.keys.filter { it.visibility != View.GONE }
         }
-        for (view in pending) view.visibility = View.GONE
-        if (pending.isNotEmpty()) reassertCount += pending.size
-        // R31i: a vendor reset can clear the row container's list without replacing the view; re-apply
-        // only the slots this hider added on the row it was bound to. No host/attach work happens here.
-        reassertRows()
-        return pending.size
+        if (pending.isEmpty()) {
+            // R31i: a vendor reset can clear the row container's list without replacing the view; re-apply
+            // only the slots this hider added on the row it was bound to. No host/attach work happens here.
+            reassertRows()
+            return 0
+        }
+        return when (val decision = reassertGuard.onVendorReshow(nowMs())) {
+            is HideReassertGuard.Decision.Reassert -> {
+                for (view in pending) view.visibility = View.GONE
+                // One vendor event, one budget slot: a multi-leaf relayout never spends several.
+                reassertCount = (reassertCount + 1).coerceAtMost(MAX_REASSERTS)
+                reassertRows()
+                pending.size
+            }
+            is HideReassertGuard.Decision.VendorFight -> {
+                reassertCount = maxOf(reassertCount, decision.count).coerceAtMost(MAX_REASSERTS)
+                logVendorFight(decision.count)
+                runCatching { onProofFailure("hide:vendor_fight") }
+                // Fail silent: restore the stock row whole (which also drops the listeners).
+                restoreAll()
+                0
+            }
+        }
+    }
+
+    /** One `vendor_fight` line per hider lifetime (never per frame); the fight already stopped us. */
+    private fun logVendorFight(reasserts: Int) {
+        logOnce.once("vendor_fight|$lastSurface") {
+            L.i(
+                "v3 hide: surface=$lastSurface state=vendor_fight reason=vendor_fight " +
+                    "reasserts=$reasserts"
+            )
+        }
     }
 
     /**
      * Restores each node's original visibility exactly, releases every ignored slot this hider added
-     * and every held battery. The reassert counter stays cumulative.
+     * and every held battery. The reassert counter is cumulative within one hide cycle and is reset
+     * when the guard is re-armed after an idle restore (see [reclaimGuardIfIdle]).
      */
     fun restoreAll() {
+        // Drop the per-leaf re-show listeners before the nodes are restored (and before a fight's
+        // restore) so a restored node cannot schedule another reassert.
+        removeAllHideListeners()
         val snapshot = synchronized(originals) {
             originals.entries.map { it.key to it.value }
         }
@@ -1345,5 +1465,8 @@ internal class IosV3ViewHider(
 
         /** A bounded row scan: a cyclic/absurd tree is undeterminable rather than a hang. */
         const val ROW_SCAN_LIMIT = 512
+
+        /** R41-C U8: the measured acceptance bound: never report more than three reasserts. */
+        const val MAX_REASSERTS = 3
     }
 }

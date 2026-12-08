@@ -40,7 +40,13 @@ internal data class TintFact(
     val intensity: String,
     val areas: Int,
     val commits: Int,
-    val lastAtMs: Long
+    val lastAtMs: Long,
+    /**
+     * R41-C U9: true only when this commit came from a surface with real bounds
+     * ([seedSurfaceIfVisible] or a visible root's own callback). A seed taken from hidden icons is
+     * not measured evidence, so a mismatch must not be computed from it.
+     */
+    val measured: Boolean = false
 )
 
 /**
@@ -101,6 +107,16 @@ internal object BarTint {
         Collections.synchronizedSet(Collections.newSetFromMap(surfaceRootStore))
 
     /**
+     * R41-C U9: roots that have committed a seed while shown at least once in this process. Weak keys,
+     * for the same reason as [surfaceRoots]. A panel-edge reseed may re-read such a root even when it is
+     * momentarily INVISIBLE (the shade/keyguard root is often hidden at the edge of a pull); a root that
+     * has never been shown stays PENDING. Never removed while the view lives.
+     */
+    private val everMeasuredStore = WeakHashMap<View, Boolean>()
+    private val everMeasured: MutableSet<View> =
+        Collections.synchronizedSet(Collections.newSetFromMap(everMeasuredStore))
+
+    /**
      * R27: per-owner commit facts. Weak keys for the same reason as [surfaces]: a detached bar tree must
      * not be kept alive by diagnostics. The observation is the last one delivered, so a settle commit
      * (which has no callback of its own) reports the reading that produced it.
@@ -143,6 +159,9 @@ internal object BarTint {
         var color = 0
         var commits = 0
         var lastAtMs = 0L
+
+        /** R41-C U9: whether the last commit came from a measured (attached, shown, sized) surface. */
+        var measured = false
     }
 
     /** Monotonic milliseconds; the settle handler and the callbacks share it. */
@@ -201,7 +220,7 @@ internal object BarTint {
         var committed = when (val decision = stabilizer.reading(next, nowMs)) {
             is TintStabilizer.TintDecision.Commit -> {
                 log(owner, decision.color)
-                commit(record, decision.color, nowMs)
+                commit(record, decision.color, nowMs, measured = ownerMeasured(owner))
                 true
             }
             is TintStabilizer.TintDecision.Schedule -> {
@@ -224,7 +243,7 @@ internal object BarTint {
                 committed = when (val decision = rootStabilizer.reading(next, nowMs)) {
                     is TintStabilizer.TintDecision.Commit -> {
                         log(root, decision.color)
-                        commit(rootRecord, decision.color, nowMs)
+                        commit(rootRecord, decision.color, nowMs, measured = isMeasuredSurface(root))
                         true
                     }
                     is TintStabilizer.TintDecision.Schedule -> {
@@ -243,6 +262,7 @@ internal object BarTint {
         global.reset()
         synchronized(surfaces) { surfaces.clear() }
         synchronized(surfaceRoots) { surfaceRoots.clear() }
+        synchronized(everMeasured) { everMeasured.clear() }
         synchronized(recordMap) { recordMap.clear() }
         resetIconColorCacheForTest()
         settledListener = null
@@ -317,7 +337,8 @@ internal object BarTint {
                 intensity = record.committedObservation.intensity,
                 areas = record.committedObservation.areas,
                 commits = record.commits,
-                lastAtMs = record.lastAtMs
+                lastAtMs = record.lastAtMs,
+                measured = record.measured
             )
         }
     }
@@ -325,6 +346,10 @@ internal object BarTint {
     /**
      * R27-A1: records [root] as a surface owner and seeds it from its own stock icons. Called on every
      * surface adoption, so a surface that never delivers a callback still gets its own fact.
+     *
+     * R41-C U9: this stays unconditional for the OxygenOS frozen path and existing callers. Production
+     * adoption uses [registerSurfaceIfVisible] so a surface hidden at birth is not seeded from its own
+     * hidden icons.
      */
     internal fun registerSurface(root: View) {
         synchronized(surfaceRoots) { surfaceRoots.add(root) }
@@ -333,22 +358,80 @@ internal object BarTint {
     }
 
     /**
+     * R41-C U9: records [root] as a surface owner, but seeds it only when that surface is measured
+     * (attached, shown and with real bounds). A hidden/unmeasured surface stays PENDING: it is still
+     * discoverable through [nearestRegisteredRoot], but it has no tint fact and never borrows another
+     * surface's colour. Returns whether the surface was seeded.
+     */
+    internal fun registerSurfaceIfVisible(root: View): Boolean {
+        synchronized(surfaceRoots) { surfaceRoots.add(root) }
+        return seedSurfaceIfVisible(root)
+    }
+
+    /**
+     * R41-C U9: [seedSurface] behind a measured gate.
+     *
+     * A birth seed ([force] false) requires the surface to be measured (attached, shown, sized): a
+     * hidden root is PENDING and gets no fact until it is shown. An edge reseed ([force] true, see
+     * [reseedRegisteredSurfaces]) only requires the root to be attached and sized and to have been
+     * shown at least once, so an R34 panel edge can still re-read the shade/keyguard root while it is
+     * momentarily INVISIBLE. Returns whether the surface was seeded.
+     */
+    internal fun seedSurfaceIfVisible(root: View, force: Boolean = false): Boolean {
+        val seedable = if (force) isEdgeReseedableSurface(root) else isMeasuredSurface(root)
+        if (!seedable) return false
+        return seedSurface(root, force)
+    }
+
+    /** R41-C U9: attached, shown and laid out with non-zero bounds. Guarded against a broken tree. */
+    private fun isMeasuredSurface(root: View): Boolean = try {
+        root.isAttachedToWindow && root.isShown && root.width > 0 && root.height > 0
+    } catch (t: Throwable) {
+        logSurfaceProbeFailure(t)
+        false
+    }
+
+    /**
+     * R41-C U9: the edge-reseed predicate. Attached and sized, and either currently shown or shown at
+     * least once before (a real panel edge often leaves the shade/keyguard root INVISIBLE). A root that
+     * was never shown has no evidence to re-read and stays PENDING.
+     */
+    private fun isEdgeReseedableSurface(root: View): Boolean = try {
+        root.isAttachedToWindow && root.width > 0 && root.height > 0 &&
+            (root.isShown || synchronized(everMeasured) { everMeasured.contains(root) })
+    } catch (t: Throwable) {
+        logSurfaceProbeFailure(t)
+        false
+    }
+
+    /** One-shot warning: a broken tree must not turn every probe into another log line. */
+    private fun logSurfaceProbeFailure(t: Throwable) {
+        logOnce.once("surface-probe") {
+            L.w("bar surface probe: ${t.javaClass.simpleName}: ${t.message}")
+        }
+    }
+
+    /**
      * R27-A1: sets [root]'s colour directly from the tint its own stock icon views carry, as a `seed`
      * commit (no 40 ms/150 ms delay). An already-seeded surface is left alone unless [force]; an
-     * unreadable strip is left unseeded so [fgColor] keeps its day/night fallback.
+     * unreadable strip is left unseeded so [fgColor] keeps its day/night fallback. Returns whether a
+     * seed commit was written.
      */
-    internal fun seedSurface(root: View, force: Boolean = false) {
+    internal fun seedSurface(root: View, force: Boolean = false): Boolean {
         // "If unregistered, register": the root becomes a surface owner even when it was only seeded.
         synchronized(surfaceRoots) { surfaceRoots.add(root) }
         val stabilizer = ensureSurface(root)
-        if (!force && stabilizer.currentColor() != 0) return
+        if (!force && stabilizer.currentColor() != 0) return false
         val read = readSurfaceTint(root)
-        if (read == 0) return
+        if (read == 0) return false
         val now = clock()
         stabilizer.seed(read, now)
         val record = recordFor(root)
         record.lastObservation = TintObservation("seed", read, "-", 0)
-        commit(record, read, now)
+        val measured = isMeasuredSurface(root)
+        commit(record, read, now, measured = measured)
+        if (measured) synchronized(everMeasured) { everMeasured.add(root) }
+        return true
     }
 
     /**
@@ -357,11 +440,25 @@ internal object BarTint {
      * R34 A2: a real panel edge is the only caller, and the frequency is bounded by the DuoHook
      * edge check, so the read is always repeated. Skipping on a cached key froze a stale tint when
      * the vendor changed the stock icon colour without a commit the key could see.
+     *
+     * R41-C U9: an edge reseed uses the relaxed predicate in [isEdgeReseedableSurface] rather than the
+     * birth gate: the root must be attached and sized and either shown now or shown at least once
+     * before. That keeps the R34 "always re-read on a real edge" behaviour for a shade/keyguard root
+     * that is momentarily INVISIBLE during the pull, while a root that was never shown stays PENDING
+     * and never borrows a tint from its hidden icons.
      */
     internal fun reseedRegisteredSurfaces() {
         val roots = synchronized(surfaceRoots) { surfaceRoots.toList() }
-        for (root in roots) seedSurface(root, force = true)
+        for (root in roots) seedSurfaceIfVisible(root, force = true)
     }
+
+    /**
+     * R41-C U9: an honest mismatch needs both sides measured: a real commit from a measured surface
+     * and a measured stock tint. A day/night fallback or a seed taken while hidden is not a commit, so
+     * it can never be reported as a mismatch.
+     */
+    internal fun measuredMismatch(commit: Int, stock: Int, commits: Int): Boolean =
+        commits > 0 && commit != 0 && stock != 0 && commit != stock
 
     /**
      * R27-A1: the nearest registered surface root at or above [view], or null. Bounded, so a broken
@@ -760,11 +857,21 @@ internal object BarTint {
     }
 
     /** One stabilizer Commit: the only place the per-owner commit counter moves. */
-    private fun commit(record: TintRecord, color: Int, nowMs: Long) {
+    private fun commit(record: TintRecord, color: Int, nowMs: Long, measured: Boolean? = null) {
         record.committedObservation = record.lastObservation
         record.color = color
         record.commits++
         record.lastAtMs = nowMs
+        // A settle commit has no surface of its own; it keeps the provenance of the reading that
+        // produced it. Callbacks and seeds pass the measured state of their surface explicitly.
+        if (measured != null) record.measured = measured
+    }
+
+    /** R41-C U9: whether a callback's own surface (its registered root, else itself) is measured. */
+    private fun ownerMeasured(owner: Any): Boolean {
+        val view = owner as? View ?: return false
+        val root = nearestRegisteredRoot(view)
+        return isMeasuredSurface(root ?: view)
     }
 
     private fun log(owner: Any?, color: Int) {

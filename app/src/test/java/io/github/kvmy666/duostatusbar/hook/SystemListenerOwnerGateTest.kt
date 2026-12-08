@@ -272,6 +272,13 @@ class SystemListenerOwnerGateTest {
         // Per-attach view listeners: every owner removes its exact listener instance on detach.
         Allow("hook/DuoStockHold.kt", "addOnViewListener", 1,
             "DuoStockHold per-adopted-view listener L199; removed in restore L248"),
+        // R41-C U8: one re-show listener per owned stock leaf, owned by the hider / DuoHideHold.
+        Allow("hook/v3/IosV3HideRoute.kt", "addOnViewListener", 1,
+            "IosV3ViewHider.registerHideListener (one per owned leaf); removed by " +
+                "removeAllHideListeners in restoreAll (and before a vendor_fight restore)"),
+        Allow("hook/DuoHideProof.kt", "addOnViewListener", 1,
+            "DuoHideHold.install (one per owned leaf); removed per container by " +
+                "DuoHideHold.release (stop/drop/reapply) and releaseAll at runtime stop"),
         Allow("hook/v3/IosV3BatteryHold.kt", "addOnViewListener", 2,
             "IosV3BatteryHold: proof waiter L199 removed on check L238; re-apply listener L271 " +
                 "removed in release L88"),

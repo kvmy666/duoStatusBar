@@ -92,6 +92,12 @@ internal object IosV3HostGate {
 
     fun isHost(view: View): Boolean = iosGate.isHost(view)
 
+    /** The number of registered hosts; a stopped runtime must leave this at zero. */
+    fun count(): Int = iosGate.count()
+
+    /** True when no host is registered; a stopped runtime must leave this true. */
+    fun isEmpty(): Boolean = iosGate.isEmpty()
+
     /** The parent's stock right edge captured by the last layout rewrite, or null before one. */
     fun stockEnd(view: View): Int? = iosGate.stockEnd(view)
 

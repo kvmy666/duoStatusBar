@@ -327,11 +327,16 @@ internal class DuoRuntime(
         val gateBefore = gate.count()
         for (row in rows) {
             row.renderer.close()
-            row.container?.let { ignored.release(it) }
+            row.container?.let {
+                DuoHideHold.release(it)
+                ignored.release(it)
+            }
             DuoProbe.unregisterRow(row.container ?: row.row)
             clips.release(row.host)
             gate.unregister(row.host)
         }
+        // Safety net: a hide observer must never survive a stop, even if its row was not in `rows`.
+        runCatching { DuoHideHold.releaseAll() }
         val gateAfterUnregister = gate.count()
         rows.clear()
         adopted.clear()
@@ -747,7 +752,10 @@ internal class DuoRuntime(
         for (row in stale) {
             unwatchLayout(row.row)
             row.renderer.close()
-            row.container?.let { ignored.release(it) }
+            row.container?.let {
+                DuoHideHold.release(it)
+                ignored.release(it)
+            }
             DuoProbe.unregisterRow(row.container ?: row.row)
             clips.release(row.host)
             gate.unregister(row.host)
@@ -1170,7 +1178,10 @@ internal class DuoRuntime(
 
     override fun reapplyHiding() {
         DuoProbe.noteEntry("duo", "reapplyHiding")
-        for (row in rows) applyHiding(row)
+        for (row in rows) {
+            row.container?.let { DuoHideHold.release(it) }
+            applyHiding(row)
+        }
     }
 
     // ------------------------------------------------------------------------------- live events
@@ -1356,6 +1367,27 @@ internal class DuoRuntime(
         // writes a line when a leak remains.
         val widthBefore = container.width
         row.hideResult = ignored.apply(container, row.hideSlots)
+        // R41-C U8: keep the leaves this row hid hidden when the vendor flips one back. The owner holds
+        // one weak listener per owned leaf and bounds a fight; the lambdas capture the container only
+        // weakly so a dead row is never retained by the hold.
+        val surface = row.surface
+        val slots = row.hideSlots
+        val containerRef = java.lang.ref.WeakReference(container)
+        DuoHideHold.install(
+            surface = surface,
+            container = container,
+            slots = slots,
+            reapply = { containerRef.get()?.let { ignored.apply(it, slots) } },
+            onVendorFight = {
+                containerRef.get()?.let { live ->
+                    ignored.release(live)
+                    val line = "duo hide proof: surface=$surface slots=${slots.joinToString(",")} " +
+                        "state=vendor_fight reasserts=${DuoHideHold.reassertsFor(live)}"
+                    recordHideProof(surface, line)
+                    logOnce.once("hideproof|$surface|vendor_fight") { L.i(line) }
+                }
+            }
+        )
         scheduleHideProof(row, container, widthBefore)
     }
 
@@ -1380,7 +1412,8 @@ internal class DuoRuntime(
                     widthBefore = widthBefore,
                     widthAfter = container.width,
                     container = container,
-                    root = probeRoot
+                    root = probeRoot,
+                    reasserts = DuoHideHold.reassertsFor(container)
                 )
             }.getOrNull()
             recordHideProof(surface, line)

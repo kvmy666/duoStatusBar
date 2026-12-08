@@ -189,10 +189,12 @@ class BarTintSurfaceSeedTest {
     fun `a panel edge reseed reads the new tint and the class lookup stays warm`() {
         // R34 fix 3: the reseed skip froze a stale tint when the vendor changed the stock icon colour
         // without a commit the key could see. A panel edge must always re-read the surface.
-        val root = FrameLayout(activity)
+        // R41-C U9: the reseed is measured-gated, so the surface must be a measured (visible) root.
+        val root = MeasuredRoot(activity)
         val leaf = MutableIconColorLeaf(activity, BarTint.WHITE)
         root.addView(leaf)
         val probe = View(activity).also { root.addView(it) }
+        root.layoutTo(200, 40)
         BarTint.registerSurface(root)
         assertEquals(BarTint.WHITE, BarTint.fgColor(context, probe))
 
@@ -224,6 +226,21 @@ class BarTintSurfaceSeedTest {
     private class IconColorView(context: Context, private val color: Int) : View(context) {
         @Suppress("unused")
         fun getIconColor(): Int = color
+    }
+
+    /** R41-C U9: a surface root reported as visible/measured, so the visible-gated reseed runs. */
+    private class MeasuredRoot(context: Context) : FrameLayout(context) {
+        override fun isAttachedToWindow(): Boolean = true
+
+        override fun isShown(): Boolean = true
+
+        fun layoutTo(width: Int, height: Int) {
+            measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+            )
+            layout(0, 0, width, height)
+        }
     }
 
     /** A stock icon whose colour can change, for the panel-edge reseed proof. */

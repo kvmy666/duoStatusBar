@@ -1444,4 +1444,142 @@ class IosV3HideRouteTest {
         )
         assertEquals("the leaves stay GONE as the view fallback", View.GONE, wifi.visibility)
     }
+
+    // R41-C U8: a hidden stock leaf stays hidden, but the reassert is bounded. A vendor that keeps
+    // flipping past the budget must get the stock row back whole, never a loop of re-hides.
+    @Test
+    fun `three vendor flips are reasserted within the bound`() {
+        var now = 0L
+        val wifi = laid(ModernStatusBarWifiView(context))
+        val root = root().apply { addView(wifi) }
+        val hider = IosV3ViewHider(nowMs = { now })
+        hider.hide(route(root = root, piece = "wifi"))
+        assertEquals(View.GONE, wifi.visibility)
+
+        repeat(3) {
+            wifi.visibility = View.VISIBLE
+            now += 100
+            assertEquals("each flip inside the window is re-hidden", 1, hider.reassertIfNeeded())
+            assertEquals(View.GONE, wifi.visibility)
+        }
+
+        assertEquals("three flips -> three reasserts", 3, hider.reasserts())
+        assertEquals("the hide is still held", 1, hider.hiddenCount())
+    }
+
+    @Test
+    fun `a vendor fighting past three flips restores the stock row whole`() {
+        var now = 0L
+        val failures = mutableListOf<String>()
+        val wifi = laid(ModernStatusBarWifiView(context))
+        val root = root().apply { addView(wifi) }
+        val hider = IosV3ViewHider(onProofFailure = { failures += it }, nowMs = { now })
+        hider.hide(route(root = root, piece = "wifi"))
+        assertEquals(View.GONE, wifi.visibility)
+
+        repeat(3) {
+            wifi.visibility = View.VISIBLE
+            now += 100
+            hider.reassertIfNeeded()
+        }
+        assertEquals(3, hider.reasserts())
+
+        // The fourth flip inside the same 1 s window is a vendor fight.
+        wifi.visibility = View.VISIBLE
+        now += 100
+        hider.reassertIfNeeded()
+
+        assertTrue(
+            "the fight is reported through the proof failure: $failures",
+            failures.any { it.contains("vendor_fight") }
+        )
+        assertEquals("the stock row is restored whole", 0, hider.hiddenCount())
+        assertEquals("the vendor leaf is visible again", View.VISIBLE, wifi.visibility)
+    }
+
+    @Test
+    fun `a re-armed guard reports only the new hide cycle`() {
+        var now = 0L
+        val wifi = laid(ModernStatusBarWifiView(context))
+        val root = root().apply { addView(wifi) }
+        val hider = IosV3ViewHider(nowMs = { now })
+        hider.hide(route(root = root, piece = "wifi"))
+
+        repeat(3) {
+            wifi.visibility = View.VISIBLE
+            now += 100
+            hider.reassertIfNeeded()
+        }
+        // The fourth flip inside the same window is a vendor fight: the stock row is restored whole.
+        wifi.visibility = View.VISIBLE
+        now += 100
+        hider.reassertIfNeeded()
+        assertEquals("the previous cycle reached the bound", 3, hider.reasserts())
+        assertEquals("the fight restored the stock row", 0, hider.hiddenCount())
+
+        // A fresh hide of the same leaf re-arms the guard; its first flip must report 1, not the old 3.
+        hider.hide(route(root = root, piece = "wifi"))
+        assertEquals(View.GONE, wifi.visibility)
+        wifi.visibility = View.VISIBLE
+        now += 100
+        assertEquals(1, hider.reassertIfNeeded())
+        assertEquals("the new cycle reports its own count", 1, hider.reasserts())
+    }
+
+    @Test
+    fun `one multi-leaf relayout consumes one reassert event`() {
+        // Adversarial review: a single layout pass can re-show 2-4 leaves. Each pass is ONE vendor
+        // event, so it must spend exactly one budget slot even when several leaves are re-hidden.
+        var now = 0L
+        val wifi = laid(ModernStatusBarWifiView(context))
+        val mobile = laid(ModernStatusBarMobileView(context))
+        val root = root().apply {
+            addView(wifi)
+            addView(mobile)
+        }
+        val hider = IosV3ViewHider(nowMs = { now })
+        hider.hide(route(root = root, piece = "wifi"))
+        hider.hide(route(root = root, piece = "mobile"))
+        assertEquals("both leaves are held", 2, hider.hiddenCount())
+
+        repeat(3) { pass ->
+            wifi.visibility = View.VISIBLE
+            mobile.visibility = View.VISIBLE
+            now += 100
+            assertEquals(
+                "the pair is re-hidden in one pass and returns the leaf count",
+                2,
+                hider.reassertIfNeeded()
+            )
+            assertEquals(View.GONE, wifi.visibility)
+            assertEquals(View.GONE, mobile.visibility)
+            assertEquals("the pass spends one budget slot", pass + 1, hider.reasserts())
+        }
+    }
+
+    @Test
+    fun `twenty vendor flips in one second stop at three and restore once`() {
+        var now = 0L
+        val failures = mutableListOf<String>()
+        val wifi = laid(ModernStatusBarWifiView(context))
+        val root = root().apply { addView(wifi) }
+        val hider = IosV3ViewHider(onProofFailure = { failures += it }, nowMs = { now })
+        hider.hide(route(root = root, piece = "wifi"))
+        assertEquals(View.GONE, wifi.visibility)
+
+        repeat(20) {
+            wifi.visibility = View.VISIBLE
+            now += 10
+            hider.reassertIfNeeded()
+        }
+
+        assertEquals("the bound is three reasserts", 3, hider.reasserts())
+        assertEquals("the stock row is restored whole", 0, hider.hiddenCount())
+        assertEquals("the vendor leaf is visible again", View.VISIBLE, wifi.visibility)
+        assertEquals(
+            "the fight is reported exactly once: $failures",
+            1,
+            failures.count { it.contains("vendor_fight") }
+        )
+    }
 }

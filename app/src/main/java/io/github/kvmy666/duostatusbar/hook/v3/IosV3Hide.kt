@@ -61,6 +61,69 @@ internal data class IosV3HidePlan(
 }
 
 /**
+ * R41-C U8: the bound on re-asserting a hide when the vendor flips a leaf back.
+ *
+ * Field evidence (iOS QS) had no fight bound: `IosV3ViewHider.reassertNow` re-hid every re-shown node
+ * forever. This pure guard caps a fight at [maxReasserts] re-asserts inside [windowMs], measured from
+ * the first flip of a window. The 1st..Nth flip returns [Decision.Reassert]; the (N+1)th in the same
+ * window returns [Decision.VendorFight] and the guard stays fighting until [reset]. A flip that arrives
+ * after the window has elapsed starts a new window. It holds no view and does no I/O, so it is tested
+ * on the JVM.
+ *
+ * The measured acceptance is 20 flips in 1 s -> stop at N: [onVendorReshow] therefore yields exactly
+ * three [Decision.Reassert] then [Decision.VendorFight] for the rest of that window.
+ *
+ * A caller invokes this once per vendor re-show event (one layout pass / posted burst), never once per
+ * re-shown leaf: a multi-icon relayout is one event and must spend one budget slot, not several.
+ */
+internal class HideReassertGuard(
+    maxReasserts: Int = 3,
+    windowMs: Long = 1000L
+) {
+
+    sealed class Decision {
+        /** The vendor flipped a leaf back and there is still budget: re-hide it. */
+        data class Reassert(val count: Int) : Decision()
+
+        /** The vendor fought past the budget: stop and restore the stock row whole. */
+        data class VendorFight(val count: Int) : Decision()
+    }
+
+    private val max = maxReasserts.coerceAtLeast(1)
+    private val window = windowMs.coerceAtLeast(0L)
+
+    private var windowStartMs: Long = 0L
+    private var count: Int = 0
+    private var fighting: Boolean = false
+
+    /** Re-asserts performed in the current window (or [max] once fighting); never above [max]. */
+    val reasserts: Int get() = count
+
+    fun onVendorReshow(nowMs: Long): Decision {
+        if (fighting) return Decision.VendorFight(count)
+        // A flip after the window has elapsed starts a new window from this flip.
+        if (count > 0 && nowMs - windowStartMs > window) {
+            windowStartMs = nowMs
+            count = 0
+        }
+        if (count == 0) windowStartMs = nowMs
+        if (count >= max) {
+            fighting = true
+            return Decision.VendorFight(count)
+        }
+        count++
+        return Decision.Reassert(count)
+    }
+
+    /** Clears the window and the fight latch so a fresh hide can re-assert again. */
+    fun reset() {
+        windowStartMs = 0L
+        count = 0
+        fighting = false
+    }
+}
+
+/**
  * The pure substitution the `onTuningChanged` hook applies: only the `icon_blacklist` key, and only
  * while the plan is active. Every other key and value passes through untouched.
  */

@@ -90,6 +90,72 @@ class HostGateRegistryTest {
     }
 
     @Test
+    fun `re-registering the same renderer keeps the entry and its draw proof`() {
+        // Seed the two pieces of Entry state a re-attach must not lose: the real draw count and the
+        // captured stock end edge.
+        assertTrue(HostGateRuntime.drawForTest(hostA, emptyCanvas()))
+        assertEquals(1, registry.drawCalls(hostA))
+        HostGateRuntime.layoutForTest(hostA, 0, 10, 500, 92)
+        assertEquals(500, registry.stockEnd(hostA))
+
+        // The same row re-attaches with a new block size/label: same renderer instance.
+        assertTrue(registry.register(hostA, renderer, width = 200, height = 40, label = "qs"))
+
+        assertEquals("a re-register must keep the draw proof", 1, registry.drawCalls(hostA))
+        assertEquals("a re-register must keep the stock end edge", 500, registry.stockEnd(hostA))
+        assertArrayEquals(
+            "the same Entry only refreshes its size",
+            intArrayOf(200, 40),
+            HostGateRuntime.measureForTest(hostA)
+        )
+
+        // The next real draw appends to the same Entry, never a fresh one starting at zero.
+        assertTrue(HostGateRuntime.drawForTest(hostA, emptyCanvas(200, 40)))
+        assertEquals(2, registry.drawCalls(hostA))
+        assertEquals(2, renderer.calls)
+    }
+
+    @Test
+    fun `a different renderer replaces the entry and starts a fresh draw count`() {
+        assertTrue(HostGateRuntime.drawForTest(hostA, emptyCanvas()))
+        HostGateRuntime.layoutForTest(hostA, 0, 10, 500, 92)
+        assertEquals(1, registry.drawCalls(hostA))
+        assertEquals(500, registry.stockEnd(hostA))
+
+        val replacement = RecordingRenderer()
+        assertTrue(registry.register(hostA, replacement, width = 210, height = 42, label = "qs"))
+
+        assertEquals("a new renderer is a new host Entry", 0, registry.drawCalls(hostA))
+        assertNull("the old stock end edge belongs to the old Entry", registry.stockEnd(hostA))
+        assertNull("no draw proof before the replacement draws", registry.lastDrawSize(hostA))
+        assertTrue(HostGateRuntime.drawForTest(hostA, emptyCanvas(210, 42)))
+        assertEquals(1, registry.drawCalls(hostA))
+        assertEquals("the old renderer must not paint the new host", 1, renderer.calls)
+        assertEquals(1, replacement.calls)
+    }
+
+    @Test
+    fun `unregister removes the host so a transient release cannot leave a stale draw`() {
+        assertTrue(HostGateRuntime.drawForTest(hostA, emptyCanvas()))
+        assertEquals(1, registry.drawCalls(hostA))
+        assertEquals(1, registry.count())
+
+        registry.unregister(hostA)
+
+        assertFalse("the host identity is gone", registry.isHost(hostA))
+        assertEquals("no host remains registered", 0, registry.count())
+        assertEquals("an unregistered host records no draw", 0, registry.drawCalls(hostA))
+        assertFalse(
+            "an unregistered host falls through to stock",
+            HostGateRuntime.drawForTest(hostA, emptyCanvas())
+        )
+
+        // A later registration of the same renderer is a fresh Entry, never the stale draw proof.
+        assertTrue(registry.register(hostA, renderer, width = 230, height = 41, label = "home"))
+        assertEquals("a fresh registration starts at zero", 0, registry.drawCalls(hostA))
+    }
+
+    @Test
     fun `a registered host draws once and reports its size and stock end edge`() {
         assertTrue(HostGateRuntime.active === registry)
         assertTrue("host A is registered", registry.isHost(hostA))
