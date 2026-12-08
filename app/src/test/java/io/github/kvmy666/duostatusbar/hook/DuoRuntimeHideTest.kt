@@ -112,6 +112,7 @@ class DuoRuntimeHideTest {
         HostGateRuntime.resetForTest()
         IosV3IgnoredSlots.resetReflectionCacheForTest()
         DuoIgnoredSlots.resetReflectionCacheForTest()
+        DuoHideHold.releaseAll()
         DuoProbe.resetForTest()
         BarTint.reset()
     }
@@ -121,6 +122,7 @@ class DuoRuntimeHideTest {
         HostGateRuntime.resetForTest()
         IosV3IgnoredSlots.resetReflectionCacheForTest()
         DuoIgnoredSlots.resetReflectionCacheForTest()
+        DuoHideHold.releaseAll()
         DuoProbe.resetForTest()
         BarTint.reset()
     }
