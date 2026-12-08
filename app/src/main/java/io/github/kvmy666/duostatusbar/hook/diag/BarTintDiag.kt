@@ -49,7 +49,20 @@ internal object BarTintDiag {
         keyguardRoot: View?,
         rom: RomAdapter
     ): List<String> = try {
-        val surfaces = IosSurfaceRoots.resolve(context, home, extras, rom, keyguardRoot)
+        lines(context, IosSurfaceRoots.resolve(context, home, extras, rom, keyguardRoot), rom)
+    } catch (_: Throwable) {
+        emptyList()
+    }
+
+    /**
+     * R41-B1 overload: the same bounded tint lines from surfaces the caller already resolved once, so
+     * the dump does not walk the tree twice. Output is identical to the resolver overload.
+     */
+    fun lines(
+        context: Context,
+        surfaces: List<IosSurface>,
+        rom: RomAdapter
+    ): List<String> = try {
         val facts = BarTint.diagnosticSnapshot()
         val out = ArrayList<String>(SURFACES.size)
         for (name in SURFACES) {

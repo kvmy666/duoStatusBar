@@ -1,0 +1,209 @@
+package io.github.kvmy666.duostatusbar.hook.diag
+
+import android.app.Activity
+import android.view.View
+import android.widget.FrameLayout
+import io.github.kvmy666.duostatusbar.hook.ModuleSettings
+import io.github.kvmy666.duostatusbar.hook.v3.IosBlockView
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3HostGate
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * R41-B1: the collector over real views. The evaluator is covered purely; here the host walk, the
+ * `isShown`/`GONE` reads and the seat gate are exercised with Robolectric.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SurfaceFactsCollectTest {
+
+    private lateinit var activity: Activity
+
+    @Before
+    fun setUp() {
+        SurfaceFacts.resetForTest()
+        activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    }
+
+    @After
+    fun tearDown() {
+        IosV3HostGate.clear()
+        SurfaceFacts.resetForTest()
+    }
+
+    private fun screen() = ScreenState(
+        interactive = true,
+        keyguardLocked = false,
+        shadeShown = false,
+        qsShown = false,
+        displayOn = true
+    )
+
+    private fun row(surface: String, token: String, seatW: Int, seatH: Int, draw: Int): String =
+        "duo row: surface=$surface host=$token size=0x0 seat=${seatW}x${seatH} " +
+            "draw=$draw container=-"
+
+    private fun surfaces(home: View?): List<IosSurface> = listOf(
+        IosSurface("home", home),
+        IosSurface("keyguard", null),
+        IosSurface("shade", null),
+        IosSurface("qs", null)
+    )
+
+    private fun collect(rows: List<String>, home: View?): List<String> = SurfaceFacts.collect(
+        context = activity,
+        mode = "duo",
+        surfaces = surfaces(home),
+        settings = ModuleSettings.DEFAULT,
+        hideFacts = emptyList(),
+        tintLines = emptyList(),
+        duoRows = rows,
+        v3Status = emptyMap(),
+        screen = screen()
+    )
+
+    private fun line(lines: List<String>, surface: String): String =
+        lines.first { it.contains("surface=$surface ") }
+
+    @Test
+    fun `a null root never throws and still yields four lines`() {
+        val lines = collect(emptyList(), null)
+        assertEquals(4, lines.size)
+        for (surface in listOf("home", "keyguard", "shade", "qs")) {
+            assertTrue(lines.any { it.contains("surface=$surface ") })
+            val one = line(lines, surface)
+            assertTrue(one, one.contains("host=unknown"))
+            assertTrue("a missing host is not one fabricated host: $one", one.contains("hosts=0"))
+        }
+    }
+
+    @Test
+    fun `the duo qs copy does not inherit the shade showing state`() {
+        val root = FrameLayout(activity)
+        val host = View(activity)
+        root.addView(host, FrameLayout.LayoutParams(49, 63))
+        activity.setContentView(root)
+        val token = HostFacts.viewToken(host)
+        // The shade is visible but the QS panel is closed: the shared host makes the QS copy visible
+        // only if it wrongly inherits the shade's showing state.
+        val screen = ScreenState(
+            interactive = true,
+            keyguardLocked = false,
+            shadeShown = null,
+            qsShown = false,
+            displayOn = true
+        )
+        val lines = SurfaceFacts.collect(
+            context = activity,
+            mode = "duo",
+            surfaces = listOf(
+                IosSurface("home", null),
+                IosSurface("keyguard", null),
+                IosSurface("shade", root),
+                IosSurface("qs", null)
+            ),
+            settings = ModuleSettings.DEFAULT,
+            hideFacts = emptyList(),
+            tintLines = emptyList(),
+            duoRows = listOf(row("shade", token, 49, 63, 1)),
+            v3Status = emptyMap(),
+            screen = screen
+        )
+        val qs = line(lines, "qs")
+        assertTrue(qs, qs.contains("verdict=pending reason=surface_hidden"))
+    }
+
+    @Test
+    fun `a synthetic visible host yields visible`() {
+        val root = FrameLayout(activity)
+        val host = View(activity)
+        root.addView(host, FrameLayout.LayoutParams(49, 63))
+        activity.setContentView(root)
+        val token = HostFacts.viewToken(host)
+
+        // First observation only arms the screen-on baseline; the later increase is the real delta.
+        collect(listOf(row("home", token, 49, 63, 1)), root)
+        val home = line(collect(listOf(row("home", token, 49, 63, 2)), root), "home")
+        assertTrue(home, home.contains("verdict=visible reason=none"))
+    }
+
+    @Test
+    fun `each ios surface names only its own host`() {
+        IosV3HostGate.markInstalledForTest()
+        val container = FrameLayout(activity)
+        val homeRoot = FrameLayout(activity)
+        val keyguardRoot = FrameLayout(activity)
+        val homeHost = View(activity)
+        val keyguardHost = View(activity)
+        homeRoot.addView(homeHost, FrameLayout.LayoutParams(49, 63))
+        keyguardRoot.addView(keyguardHost, FrameLayout.LayoutParams(49, 63))
+        container.addView(homeRoot)
+        container.addView(keyguardRoot)
+        activity.setContentView(container)
+        assertTrue(IosV3HostGate.register(homeHost, IosBlockView(activity), 49, 63, "home"))
+        assertTrue(IosV3HostGate.register(keyguardHost, IosBlockView(activity), 49, 63, "keyguard"))
+
+        val lines = SurfaceFacts.collect(
+            context = activity,
+            mode = "ios",
+            surfaces = listOf(
+                IosSurface("home", homeRoot),
+                IosSurface("keyguard", keyguardRoot),
+                IosSurface("shade", null),
+                IosSurface("qs", null)
+            ),
+            settings = ModuleSettings.DEFAULT,
+            hideFacts = emptyList(),
+            tintLines = emptyList(),
+            duoRows = emptyList(),
+            v3Status = emptyMap(),
+            screen = screen()
+        )
+        val homeToken = HostFacts.viewToken(homeHost)
+        val keyToken = HostFacts.viewToken(keyguardHost)
+
+        val home = line(lines, "home")
+        val keyguard = line(lines, "keyguard")
+        assertTrue(home, home.contains("host=$homeToken"))
+        assertFalse(home, home.contains(keyToken))
+        assertTrue(keyguard, keyguard.contains("host=$keyToken"))
+        assertFalse(keyguard, keyguard.contains(homeToken))
+        assertTrue(home, home.contains("hosts=1"))
+        assertTrue(keyguard, keyguard.contains("hosts=1"))
+    }
+
+    @Test
+    fun `a GONE ancestor yields gone_ancestor`() {
+        val root = FrameLayout(activity)
+        val container = FrameLayout(activity)
+        val host = View(activity)
+        container.addView(host, FrameLayout.LayoutParams(52, 58))
+        root.addView(container, FrameLayout.LayoutParams(52, 58))
+        activity.setContentView(root)
+        container.visibility = View.GONE
+
+        val home = line(collect(listOf(row("home", HostFacts.viewToken(host), 52, 58, 1)), root), "home")
+        assertTrue(home, home.contains("gone_ancestor"))
+        assertTrue(home, home.contains("verdict=attached_not_visible reason=gone_ancestor"))
+    }
+
+    @Test
+    fun `a 1x1 seat yields seat below minimum`() {
+        val root = FrameLayout(activity)
+        val host = View(activity)
+        root.addView(host, FrameLayout.LayoutParams(1, 1))
+        activity.setContentView(root)
+
+        val home = line(collect(listOf(row("home", HostFacts.viewToken(host), 1, 1, 1)), root), "home")
+        assertTrue(home, home.contains("seat=1x1"))
+        assertTrue(home, home.contains("verdict=attached_not_visible reason=seat<min"))
+    }
+}

@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.View
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.diag.SurfaceFacts
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 
 /**
@@ -116,6 +117,8 @@ internal class DuoCanvasView(
     }
 
     override fun onDraw(canvas: Canvas) {
+        // R41-B1: last-draw evidence; additive and never throws.
+        SurfaceFacts.noteDraw(this)
         try {
             ring.draw(
                 canvas,
