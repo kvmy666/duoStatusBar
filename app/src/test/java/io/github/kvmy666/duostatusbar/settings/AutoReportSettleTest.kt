@@ -224,6 +224,89 @@ class AutoReportSettleTest {
         assertEquals(listOf("home"), deadline.pendingSurfaces)
     }
 
+    // R42/HOTFIX: a surface verdict of `pending reason=not_attached` is the pre-attach state, not a
+    // real observation. The u1210 baseline reports finalized with four such lines and `attachPending=true`
+    // before the 2.5 s post-settings attach timer, then attach succeeded seconds later.
+    private fun preAttachDump(): String = surfaceDump()
+        .replace("verdict=visible", "verdict=pending")
+        .replace("verdict=attached_not_visible", "verdict=pending")
+        .replace("verdict=absent", "verdict=pending")
+        .replace("reason=disabled", "reason=not_attached")
+        .replace("reason=not_shown", "reason=not_attached")
+        .replace("reason=none", "reason=not_attached")
+        .replace("reason=surface_hidden", "reason=not_attached")
+        .replace(
+            "features: owner=duo renderer=rive stage=2 rev=6",
+            "features: owner=duo renderer=rive stage=2 rev=6\n    attachPending=true"
+        )
+
+    private fun attachedDump(): String = preAttachDump()
+        .replace("attachPending=true", "attachPending=false")
+        .replace("verdict=pending", "verdict=visible")
+        .replace("reason=not_attached", "reason=none")
+
+    @Test
+    fun `an attach pending dump is not settled then settles once attached`() {
+        val pending = AutoReportSettle.facts("owner=duo attached=pending", preAttachDump())
+        assertTrue(pending.attachPending)
+        val waiting = AutoReportSettle.decide(pending)
+        assertFalse("pre-attach surfaces must not settle", waiting.ready)
+        assertEquals(SettleReason.ATTACHED_PENDING, waiting.reason)
+        assertEquals(listOf("home", "keyguard", "shade", "qs"), waiting.pendingSurfaces)
+
+        val attached = AutoReportSettle.facts("owner=duo attached=true", attachedDump())
+        assertFalse(attached.attachPending)
+        assertEquals(SettleDecision(true, SettleReason.NONE), AutoReportSettle.decide(attached))
+    }
+
+    // The stored dump can lag a newer status-history line. The newest history proves the attach, so the
+    // stale pre-attach dump is not shipped as if the bar were still pending; the report waits for a
+    // fresh post-attach dump (or sends with the explicit timeout note at the bounded deadline).
+    @Test
+    fun `a newer attached history is preferred over a pre-attach dump`() {
+        val history = listOf(
+            "1796790995181 process=com.android.systemui pid=30560 · owner=duo · " +
+                "stage=2 · renderer=none · attached=pending",
+            "1796790996546 process=com.android.systemui pid=30560 · owner=duo · " +
+                "stage=2 · renderer=Canvas · attached=true"
+        )
+        val facts = AutoReportSettle.facts(
+            "owner=duo attached=pending",
+            preAttachDump(),
+            history
+        )
+        assertEquals("true", facts.attached)
+        val decision = AutoReportSettle.decide(facts)
+        assertFalse("the stale pre-attach dump must not be finalized", decision.ready)
+        assertTrue(decision.reason != SettleReason.NONE)
+
+        val fresh = AutoReportSettle.facts("owner=duo attached=true", attachedDump(), history)
+        assertEquals(SettleDecision(true, SettleReason.NONE), AutoReportSettle.decide(fresh))
+    }
+
+    @Test
+    fun `a newer settings retry in history keeps the report waiting`() {
+        val history = listOf(
+            "1796790996546 process=com.android.systemui pid=30560 · attached=true",
+            "attach: stage=settings state=retry reason=no_answer"
+        )
+        val facts = AutoReportSettle.facts("owner=duo attached=true", attachedDump(), history)
+        assertEquals("pending", facts.attached)
+        assertFalse(AutoReportSettle.decide(facts).ready)
+    }
+
+    @Test
+    fun `an attach pending deadline still sends with an explicit pending reason`() {
+        val facts = AutoReportSettle.facts("owner=duo attached=pending", preAttachDump())
+            .copy(waitedMs = AutoReportSettle.MAX_WAIT_MS)
+        val decision = AutoReportSettle.decide(facts)
+        assertTrue("the deadline must send, not hang", decision.ready)
+        assertEquals(SettleReason.TIMEOUT, decision.reason)
+        assertEquals(listOf("home", "keyguard", "shade", "qs"), decision.pendingSurfaces)
+        val token = AutoReportSettle.reportSettle(true, decision.reason.token, decision.pendingSurfaces)
+        assertEquals("timeout surfaces=home,keyguard,shade,qs", token)
+    }
+
     @Test
     fun `the report settle token names timeout surfaces or ready`() {
         assertEquals("", AutoReportSettle.reportSettle(false, "", emptyList()))

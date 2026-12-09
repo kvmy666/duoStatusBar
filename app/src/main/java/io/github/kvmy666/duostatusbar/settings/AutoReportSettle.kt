@@ -28,7 +28,12 @@ internal data class SettleFacts(
     /** The surfaces whose verdict this report must wait for. */
     val enabledSurfaces: Set<String> = emptySet(),
     /** True when the dump carries the new surface facts (not an old build). */
-    val hasSurfaceFacts: Boolean = false
+    val hasSurfaceFacts: Boolean = false,
+    /** R42: the module's own `attachPending=true` line (post-settings attach still queued). */
+    val attachPending: Boolean = false,
+    /** R42: each surface's `reason=` token, so `pending reason=not_attached` can be told from a
+     *  real observation like `pending reason=surface_hidden`. */
+    val surfaceReasons: Map<String, String> = emptyMap()
 )
 
 internal data class SettleDecision(
@@ -62,6 +67,10 @@ internal object AutoReportSettle {
     /** R41-B3 surface facts: `surface: surface=home … verdict=visible reason=none`. */
     private val SURFACE_LINE = Regex("""(?m)^\s*surface: surface=(\S+)\b""")
     private val SURFACE_VERDICT = Regex("""\bverdict=(\S+)""")
+    private val SURFACE_REASON = Regex("""\breason=(\S+)""")
+    private val ATTACH_PENDING = Regex("""(?m)^\s*attachPending=(true|false)\b""")
+    /** An attach attempt that has not reached the element yet (settings bridge retry, no answer). */
+    private val SETTINGS_RETRY = Regex("""\bstage=settings\b.*\bstate=retry\b""")
     private val OWNER = Regex("""\bowner=(none|duo|ios)\b""")
     private val SHOW_IN_QS = Regex("""\bshowInQs=(true|false)\b""")
     private val SHOW_IN_SHADE = Regex("""\bshowInShade=(true|false)\b""")
@@ -69,11 +78,20 @@ internal object AutoReportSettle {
 
     private val SURFACE_ORDER = listOf("home", "keyguard", "shade", "qs")
 
-    /** Parse the status (then the dump) into the settling facts. Missing values fail safe. */
-    fun facts(status: String, dump: String): SettleFacts {
-        val attached = ATTACHED.find(status)?.groupValues?.get(1)
+    /**
+     * Parse the status (then the dump) into the settling facts. [history] is the stored status sequence
+     * oldest-first; its newest attach token can be newer than the snapshot being reported (the module
+     * wrote the attach a moment after the dump), so an `attached=true` there supersedes a stale pending
+     * status/dump. Missing values fail safe.
+     */
+    fun facts(status: String, dump: String, history: List<String> = emptyList()): SettleFacts {
+        val snapshotAttached = ATTACHED.find(status)?.groupValues?.get(1)
             ?: ATTACHED.find(dump)?.groupValues?.get(1)
             ?: "unknown"
+        val attached = when (val newestHistory = newestHistoryAttach(history)) {
+            "true", "pending" -> newestHistory
+            else -> snapshotAttached
+        }
         val iosRequested = dump.contains("iosMode=true") ||
             dump.contains("features: owner=ios")
         val renderer = RENDERER_READY.find(dump)
@@ -85,6 +103,8 @@ internal object AutoReportSettle {
             else -> true
         }
         val surfaceVerdicts = surfaceVerdicts(dump)
+        val surfaceReasons = surfaceReasons(dump)
+        val attachPending = ATTACH_PENDING.find(dump)?.groupValues?.get(1) == "true"
         val owner = OWNER.find(status)?.groupValues?.get(1)
             ?: OWNER.find(dump)?.groupValues?.get(1)
         val showInQs = SHOW_IN_QS.find(dump)?.groupValues?.get(1)?.toBooleanStrictOrNull()
@@ -111,7 +131,9 @@ internal object AutoReportSettle {
             waitedMs = 0L,
             surfaceVerdicts = surfaceVerdicts,
             enabledSurfaces = enabled,
-            hasSurfaceFacts = surfaceVerdicts.isNotEmpty()
+            hasSurfaceFacts = surfaceVerdicts.isNotEmpty(),
+            attachPending = attachPending,
+            surfaceReasons = surfaceReasons
         )
     }
 
@@ -126,16 +148,65 @@ internal object AutoReportSettle {
         return out
     }
 
+    private fun surfaceReasons(dump: String): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (line in dump.lineSequence()) {
+            if (!SURFACE_LINE.containsMatchIn(line)) continue
+            val surface = SURFACE_LINE.find(line)?.groupValues?.get(1) ?: continue
+            val reason = SURFACE_REASON.find(line)?.groupValues?.get(1) ?: continue
+            out[surface] = reason
+        }
+        return out
+    }
+
+    /**
+     * The newest attach state in the stored history: the last `attached=` token, or a later settings
+     * retry (which has no `attached=` token). Only `true`/`pending` are returned; an older `false` is not
+     * allowed to override a newer pending/attached snapshot.
+     */
+    private fun newestHistoryAttach(history: List<String>): String? {
+        var newest: String? = null
+        for (line in history) {
+            val attached = ATTACHED.find(line)?.groupValues?.get(1)
+            when {
+                attached == "true" || attached == "pending" -> newest = attached
+                SETTINGS_RETRY.containsMatchIn(line) -> newest = "pending"
+            }
+        }
+        return newest
+    }
+
     /**
      * Wait for attach, then the first draw, then a keyguard/shade sample. When the dump carries the
-     * new per-surface facts, wait until every enabled surface has a real verdict (any token other
-     * than `unknown`); at the deadline send anyway with [SettleReason.TIMEOUT].
+     * new per-surface facts, wait until every enabled surface has a real verdict (not `unknown`, and
+     * not the pre-attach `pending reason=not_attached`); at the deadline send anyway with
+     * [SettleReason.TIMEOUT]. `attachPending=true`/`attached=pending` always waits for a fresh dump.
      */
     fun decide(facts: SettleFacts): SettleDecision {
+        // R42: `attached=pending`/`attachPending=true` means the post-settings attach is still queued.
+        // A `surface: … verdict=pending reason=not_attached` line is that same pre-attach state, not an
+        // observation, so it must not settle the report (the u1210 baselines did, ~2 s before attach).
+        val attachPending = facts.attachPending || facts.attached == "pending"
         if (facts.hasSurfaceFacts) {
-            val pending = SURFACE_ORDER.filter {
-                it in facts.enabledSurfaces &&
-                    (facts.surfaceVerdicts[it] ?: "unknown") == "unknown"
+            val pending = SURFACE_ORDER.filter { surface ->
+                if (surface !in facts.enabledSurfaces) return@filter false
+                val verdict = facts.surfaceVerdicts[surface] ?: "unknown"
+                verdict == "unknown" ||
+                    (verdict == "pending" && facts.surfaceReasons[surface] == "not_attached")
+            }
+            if (attachPending) {
+                val surfaces = pending.ifEmpty {
+                    SURFACE_ORDER.filter { it in facts.enabledSurfaces }
+                }
+                return if (facts.waitedMs >= MAX_WAIT_MS) {
+                    SettleDecision(ready = true, reason = SettleReason.TIMEOUT, pendingSurfaces = surfaces)
+                } else {
+                    SettleDecision(
+                        ready = false,
+                        reason = SettleReason.ATTACHED_PENDING,
+                        pendingSurfaces = surfaces
+                    )
+                }
             }
             if (pending.isEmpty()) {
                 return SettleDecision(ready = true, reason = SettleReason.NONE)
@@ -147,7 +218,7 @@ internal object AutoReportSettle {
             }
         }
         val pending = when {
-            facts.attached == "pending" -> SettleReason.ATTACHED_PENDING
+            attachPending -> SettleReason.ATTACHED_PENDING
             !facts.firstDraw -> SettleReason.FIRST_DRAW_PENDING
             facts.iosRequested && !facts.keyguard && !facts.shade ->
                 SettleReason.SURFACE_NOT_OBSERVED

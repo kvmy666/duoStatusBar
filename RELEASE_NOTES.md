@@ -1,4 +1,10 @@
-# Duo Status Bar 2.2.3
+# Duo Status Bar 2.2.4
+
+- Automatic reports and the per-version baseline now wait for the status bar element to finish its post-settings attach before the snapshot is sent. A dump written before the attach timer is refreshed instead of being reported as `attached=pending`.
+- The first automatic pulse after an update follows the same rule, so it no longer describes a bar that attaches a moment later.
+- If the bar still has not attached when the wait ends, the report is sent with an explicit `report settle: timeout surfaces=…` note; it is not dropped and does not silently claim the bar is pending.
+
+## 2.2.3
 
 - The element size is now measured from the battery icon and the real bar layout, so the ring no longer collapses to a dot when the status bar is briefly 1 px high.
 - One element per surface: no doubled rings when several battery rows exist (home, lock screen, shade, Quick Settings).

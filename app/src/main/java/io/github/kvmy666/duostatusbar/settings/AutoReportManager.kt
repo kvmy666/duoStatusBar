@@ -156,6 +156,10 @@ internal object AutoReportManager {
         val baselineOwed = target != null &&
             ConsentGate.enabled(state.consent, ReportDefaults.ON_BY_DEFAULT) &&
             state.baselineSentVersion != target.versionCode
+        // R42/HOTFIX: the first pulse is the other pre-attach window. Even when its baseline was already
+        // sent, it must not ship a `surface: … verdict=pending reason=not_attached` snapshot before the
+        // post-settings attach timer fires. An already-attached snapshot settles on the first decision.
+        val firstPulse = trigger.startsWith("first:")
         AutoReportPulse(
             store = AutoReportStore.open(app),
             clock = { now },
@@ -164,7 +168,7 @@ internal object AutoReportManager {
             collector = {
                 collect(
                     app,
-                    waitForSettle = baselineOwed,
+                    waitForSettle = baselineOwed || firstPulse,
                     trigger = trigger,
                     baselineVersion = target?.versionCode ?: BuildConfig.VERSION_CODE
                 )
@@ -351,8 +355,13 @@ internal object AutoReportManager {
             val startedAt = System.nanoTime() / 1_000_000L
             while (true) {
                 val waited = (System.nanoTime() / 1_000_000L - startedAt).coerceAtLeast(0L)
+                // The status history is written by the module as it goes; its newest attach line can be
+                // fresher than the snapshot read above (u1210: attach landed 1.3 s after the dump). Feeding
+                // it in keeps a stale pre-attach dump from being read as the current state.
+                val history = runCatching { DuoPrefs.statusHistory(context) }
+                    .getOrDefault(emptyList())
                 val decision = AutoReportSettle.decide(
-                    AutoReportSettle.facts(status, dump).copy(waitedMs = waited)
+                    AutoReportSettle.facts(status, dump, history).copy(waitedMs = waited)
                 )
                 settleReason = decision.reason.token
                 settlePending = decision.pendingSurfaces
