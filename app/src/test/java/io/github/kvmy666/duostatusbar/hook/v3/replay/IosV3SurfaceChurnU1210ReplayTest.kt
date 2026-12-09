@@ -2,6 +2,7 @@ package io.github.kvmy666.duostatusbar.hook.v3.replay
 
 import android.content.Context
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.L
@@ -20,7 +21,6 @@ import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
 import io.github.kvmy666.duostatusbar.hook.v3.MiuiStatusBatteryContainer
 import io.github.kvmy666.duostatusbar.hook.v3.NamedResources
-import io.github.kvmy666.duostatusbar.hook.v3.StatusIconContainer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -107,6 +107,11 @@ class IosV3SurfaceChurnU1210ReplayTest {
         val shadeRenderer = shadeEngine!!.rendererForTest()
         assertNotNull("the QS row must be hosted after the start pass", qsRenderer)
         assertNotNull("the shade row must be hosted after the start pass", shadeRenderer)
+        // Both stock leaves of every hosted row are hidden by the row-slot route on the first attach.
+        for (row in listOf(rowA, rowB)) {
+            assertEquals("the Wi-Fi leaf must be hidden after the first attach", View.GONE, row.wifi.visibility)
+            assertEquals("the mobile leaf must be hidden after the first attach", View.GONE, row.mobile.visibility)
+        }
 
         val unhosted = ArrayList<String>()
         val rendererChanges = ArrayList<String>()
@@ -307,6 +312,9 @@ class IosV3SurfaceChurnU1210ReplayTest {
         val shade = rows.first { it !== qs }
         assertTrue("the QS row must be hosted before the churn", IosV3HostGate.isHost(qs.battery))
         assertTrue("the SHADE row must be hosted before the churn", IosV3HostGate.isHost(shade.battery))
+        // The blocker proof needs the pre-stop state: the row-slot route has hidden both QS leaves.
+        assertEquals("the QS Wi-Fi leaf must be hidden before the stop", View.GONE, qs.wifi.visibility)
+        assertEquals("the QS mobile leaf must be hidden before the stop", View.GONE, qs.mobile.visibility)
 
         val createsBefore = IosV3HostCreates.count
         L.clearRecentForTest()
@@ -321,6 +329,13 @@ class IosV3SurfaceChurnU1210ReplayTest {
         )
         assertFalse("the QS host must be unregistered", IosV3HostGate.isHost(qs.battery))
         assertEquals("the QS stock battery stays visible", View.VISIBLE, qs.battery.visibility)
+        // The blocker regression: engine.stop() restores the row slots/view, so the leaves are visible.
+        assertEquals("the QS Wi-Fi leaf must be restored", View.VISIBLE, qs.wifi.visibility)
+        assertEquals("the QS mobile leaf must be restored", View.VISIBLE, qs.mobile.visibility)
+        assertTrue(
+            "the stopped QS ignored-slot container must be clean: ${qs.icons.mIgnoredSlots}",
+            qs.icons.mIgnoredSlots.none { it == "wifi" || it == "mobile" }
+        )
         assertEquals("a guard stop must not create a host", createsBefore, IosV3HostCreates.count)
         assertTrue("SHADE may stay hosted", IosV3HostGate.isHost(shade.battery))
 
@@ -334,6 +349,82 @@ class IosV3SurfaceChurnU1210ReplayTest {
         )
         assertEquals("no later pass may count a QS creation", createsBefore, IosV3HostCreates.count)
         assertTrue("SHADE keeps working", IosV3HostGate.isHost(shade.battery))
+
+        val afterStopLog = L.recentText()
+        println(
+            "R43-A replay3: stopLine=${log.contains("v3 surface_churn_stop: surface=qs creates=4 windowMs=10000")} " +
+                "qsCreateLines=${createLines(afterStopLog, "qs").size} " +
+                "totalCreates=${IosV3HostCreates.count} createsBefore=$createsBefore " +
+                "qsLeafWifi=${qs.wifi.visibility} qsLeafMobile=${qs.mobile.visibility} " +
+                "qsHosted=${IosV3HostGate.isHost(qs.battery)} shadeHosted=${IosV3HostGate.isHost(shade.battery)}"
+        )
+    }
+
+    /**
+     * Scenario 3 reverse (finding 2): four SHADE host creations stop only SHADE. The real SHADE birth
+     * is creation 1; three seam calls make the fourth trip. A stopped SHADE row must never be re-hosted
+     * as a QS extra on a later pass, its stock leaves must be restored, and QS keeps working.
+     */
+    @Test
+    fun `forced SHADE surface churn stops only SHADE and never re-hosts it`() {
+        reset()
+        val context = fixedContext()
+        val window = AttachedFrameLayout(context)
+        val rowA = addRow(context, window, ROW_A_ID, CONTAINER_A_ID, iconsWidth = 200)
+        val rowB = addRow(context, window, ROW_B_ID, CONTAINER_B_ID, iconsWidth = 0)
+        layoutWindow(window)
+
+        val runtime = enterIos(context, window)
+        this.runtime = runtime
+
+        val rows = listOf(rowA, rowB)
+        val shade = rows.first { runtime.assignedSurfaceForTest(it.layout) == IosV3Surface.SHADE }
+        val qs = rows.first { it !== shade }
+        assertTrue("the SHADE row must be hosted before the churn", IosV3HostGate.isHost(shade.battery))
+        assertTrue("the QS row must be hosted before the churn", IosV3HostGate.isHost(qs.battery))
+        // The blocker proof needs the pre-stop state: the row-slot route has hidden both SHADE leaves.
+        assertEquals("the SHADE Wi-Fi leaf must be hidden before the stop", View.GONE, shade.wifi.visibility)
+        assertEquals("the SHADE mobile leaf must be hidden before the stop", View.GONE, shade.mobile.visibility)
+
+        val createsBefore = IosV3HostCreates.count
+        L.clearRecentForTest()
+
+        // The real SHADE birth is creation 1; these are creations 2, 3 and 4 (the trip).
+        repeat(3) { runtime.noteSurfaceCreationForTest(IosV3Surface.SHADE) }
+
+        val log = L.recentText()
+        assertTrue(
+            "the 4th SHADE creation must stop the SHADE surface: $log",
+            log.contains("v3 surface_churn_stop: surface=shade creates=4 windowMs=10000")
+        )
+        assertFalse("the SHADE host must be unregistered", IosV3HostGate.isHost(shade.battery))
+        assertEquals("the SHADE stock battery stays visible", View.VISIBLE, shade.battery.visibility)
+        // The stopped row's leaves are restored by engine.stop(), not by a hold-only release.
+        assertEquals("the SHADE Wi-Fi leaf must be restored", View.VISIBLE, shade.wifi.visibility)
+        assertEquals("the SHADE mobile leaf must be restored", View.VISIBLE, shade.mobile.visibility)
+        assertEquals("a guard stop must not create a host", createsBefore, IosV3HostCreates.count)
+        assertTrue("QS may stay hosted", IosV3HostGate.isHost(qs.battery))
+
+        L.clearRecentForTest()
+        repeat(10) { runtime.attachPass() }
+        assertFalse("no later pass may host the stopped SHADE row", IosV3HostGate.isHost(shade.battery))
+        assertEquals(
+            "the stopped SHADE row must never be re-hosted as a QS extra: ${L.recentText()}",
+            0,
+            createLines(L.recentText(), "qs").size
+        )
+        assertEquals("no later pass may count a creation", createsBefore, IosV3HostCreates.count)
+        assertTrue("QS keeps working", IosV3HostGate.isHost(qs.battery))
+
+        val afterStopLog = L.recentText()
+        println(
+            "R43-A replay4(reversed-shade): " +
+                "stopLine=${log.contains("v3 surface_churn_stop: surface=shade creates=4 windowMs=10000")} " +
+                "qsCreateLines=${createLines(afterStopLog, "qs").size} " +
+                "totalCreates=${IosV3HostCreates.count} createsBefore=$createsBefore " +
+                "shadeLeafWifi=${shade.wifi.visibility} shadeLeafMobile=${shade.mobile.visibility} " +
+                "shadeHosted=${IosV3HostGate.isHost(shade.battery)} qsHosted=${IosV3HostGate.isHost(qs.battery)}"
+        )
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -380,10 +471,43 @@ class IosV3SurfaceChurnU1210ReplayTest {
         }
     }
 
+    /**
+     * A stock Wi-Fi leaf that carries the `wifi` slot. It is a group with a visible child so the
+     * window-wide visible router never treats it as the leaf; the per-row row-slot hide owns it.
+     */
+    private class WifiLeafView(context: Context) : FrameLayout(context) {
+        fun getSlot(): String = "wifi"
+    }
+
+    /** A stock mobile leaf that carries the `mobile` slot; its id deliberately does not read `mobile`. */
+    private class MobileLeafView(context: Context) : View(context) {
+        fun getSlot(): String = "mobile"
+    }
+
+    /** A local icon container with the ignored-slot API the production row hide binds to. */
+    private class StatusIconContainer(context: Context) : ViewGroup(context) {
+        val mIgnoredSlots: MutableList<String> = mutableListOf()
+
+        fun setIgnoredSlots(slots: List<String>) {
+            mIgnoredSlots.clear()
+            mIgnoredSlots.addAll(slots)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                child.layout(0, 0, child.measuredWidth, child.measuredHeight)
+            }
+        }
+    }
+
     private class Row(
         val layout: AttachedFrameLayout,
         val container: MiuiStatusBatteryContainer,
-        val battery: MiuiBatteryMeterView
+        val battery: MiuiBatteryMeterView,
+        val icons: StatusIconContainer,
+        val wifi: WifiLeafView,
+        val mobile: MobileLeafView
     )
 
     /**
@@ -403,6 +527,14 @@ class IosV3SurfaceChurnU1210ReplayTest {
         val container = MiuiStatusBatteryContainer(context).apply { this.id = containerId }
         val icons = StatusIconContainer(context).apply { this.id = ICONS_ID }
         val battery = MiuiBatteryMeterView(context).apply { this.id = BATTERY_ID }
+        // Two visible stock leaves per row; they are the rows' hidden (and later restored) icons.
+        val wifi = WifiLeafView(context).apply {
+            this.id = WIFI_ID
+            addView(View(context))
+        }
+        val mobile = MobileLeafView(context).apply { this.id = MOBILE_ID }
+        icons.addView(wifi)
+        icons.addView(mobile)
         container.addView(icons)
         container.addView(battery)
         layout.addView(container)
@@ -410,7 +542,7 @@ class IosV3SurfaceChurnU1210ReplayTest {
         layoutView(container, 0, 0, CONTAINER_W, CONTAINER_H)
         layoutView(layout, 0, 0, ROW_W, ROW_H)
         window.addView(layout)
-        return Row(layout, container, battery)
+        return Row(layout, container, battery, icons, wifi, mobile)
     }
 
     /** Lay out the window and then pin the pieces; the shared test container lays only its first child. */
@@ -423,6 +555,9 @@ class IosV3SurfaceChurnU1210ReplayTest {
             val battery = container.getChildAt(1) as? MiuiBatteryMeterView ?: continue
             val iconsWidth = if (container.id == CONTAINER_B_ID) 0 else ICONS_W
             layoutView(icons, 0, 0, iconsWidth, PIECE_H)
+            for (leafIndex in 0 until icons.childCount) {
+                layoutView(icons.getChildAt(leafIndex), 0, 0, LEAF_W, LEAF_H)
+            }
             layoutView(battery, 0, 0, BATTERY_W, BATTERY_H)
         }
     }
@@ -456,7 +591,11 @@ class IosV3SurfaceChurnU1210ReplayTest {
             CONTAINER_A_ID to "system_icons",
             CONTAINER_B_ID to "system_icon_area",
             ICONS_ID to "statusIcons",
-            BATTERY_ID to "battery"
+            BATTERY_ID to "battery",
+            // The leaves carry their slot through `getSlot()`, not through a name the window-wide
+            // visible router would match; the per-row row-slot hide owns them.
+            WIFI_ID to "wifi_leaf",
+            MOBILE_ID to "mobile_leaf"
         )
         return FixedResourcesContext(appContext, NamedResources(appContext.resources, ids))
     }
@@ -488,6 +627,8 @@ class IosV3SurfaceChurnU1210ReplayTest {
         const val BATTERY_H = 50
         const val PIECE_H = 50
         const val ICONS_W = 200
+        const val LEAF_W = 20
+        const val LEAF_H = 50
 
         const val ROW_A_ID = 0x7f210101
         const val ROW_B_ID = 0x7f210102
@@ -495,6 +636,8 @@ class IosV3SurfaceChurnU1210ReplayTest {
         const val CONTAINER_B_ID = 0x7f210104
         const val ICONS_ID = 0x7f210105
         const val BATTERY_ID = 0x7f210106
+        const val WIFI_ID = 0x7f210107
+        const val MOBILE_ID = 0x7f210108
 
         val FOLDED_COUNT = Regex(""" ×(\d+) first=""")
     }
