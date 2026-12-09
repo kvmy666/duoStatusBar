@@ -38,63 +38,130 @@ internal object IosSlotInventory {
         if (root == null) {
             IosScan(surface, emptyList(), 0, false, emptyList())
         } else {
-            val entries = ArrayList<Entry>()
-            val counts = HashMap<String, Int>()
-            walk(root, depth = 0, isRoot = true, out = entries, counts = counts)
-
-            val expanded = ArrayList<IosScannedSlot>(entries.size + 2)
-            val compose = ArrayList<IosComposeFact>(2)
-            for (entry in entries) {
-                val fact = factOf(surface, entry)
-                expanded.add(IosScannedSlot(fact, entry.view))
-                if (fact.compose) compose.add(composeOf(fact, entry.view))
-                if (fact.role == "mobile" || fact.compose) {
-                    val leaf = findMobileType(entry.view, depth = 0)
-                    if (leaf != null) {
-                        expanded.add(IosScannedSlot(dataFactOf(surface, fact.occ, leaf), leaf))
-                    }
-                }
-            }
-
-            val total = expanded.size
-            val shown = if (total > MAX_SLOTS) expanded.subList(0, MAX_SLOTS).toList() else expanded
-            IosScan(
-                surface = surface,
-                slots = shown,
-                total = total,
-                truncated = total > MAX_SLOTS,
-                compose = compose
-            )
+            // The direct scan is the cursor with an unlimited budget, so both paths share the exact
+            // same walk and expansion.
+            val cursor = ScanCursor(surface, root)
+            cursor.advance(Long.MAX_VALUE)
+            cursor.finish()
         }
     } catch (_: Throwable) {
         IosScan(surface, emptyList(), 0, false, emptyList())
     }
 
     /**
-     * The slot name and how it was read: declared `mSlot` field, public `getSlot()`, `getSlotTag()`,
-     * then the resource id / class fallbacks. The name is null whenever no slot API answered.
+     * An iterative, resumable version of the inventory walk. [advance] processes DFS nodes only until
+     * [deadlineNanos] (checked before each node, so a zero-budget slice makes no progress); [finish]
+     * expands the collected entries exactly like [scan]. Child order, depth limit, ignore rules and
+     * `#n` occurrence stay identical to the recursive walk, so a walk split into time slices yields the
+     * same [IosScan].
      */
-    internal fun slotOf(view: View): Pair<String?, String> = try {
-        val field = fieldSlot(view)
-        if (!field.isNullOrBlank()) {
-            field to "field"
-        } else {
-            val getSlot = reflectedString(view, "getSlot")
-            if (!getSlot.isNullOrBlank()) {
-                getSlot to "getSlot"
-            } else {
-                val tag = reflectedString(view, "getSlotTag")
-                if (!tag.isNullOrBlank()) {
-                    tag to "tag"
-                } else if (idName(view) != null) {
-                    null to "id"
-                } else if (view.javaClass.simpleName.isNotBlank()) {
-                    null to "class"
-                } else {
-                    null to "none"
+    internal class ScanCursor(
+        private val surface: String,
+        root: View,
+        private val now: () -> Long = System::nanoTime
+    ) {
+
+        private class Frame(val view: View, val depth: Int, val isRoot: Boolean) {
+            var entered = false
+            var descend = false
+            var childCount = 0
+            var nextChild = 0
+        }
+
+        private val entries = ArrayList<Entry>()
+        private val counts = HashMap<String, Int>()
+        private val stack = ArrayList<Frame>()
+
+        init {
+            stack.add(Frame(root, depth = 0, isRoot = true))
+        }
+
+        /** True when the whole tree was walked; false when [deadlineNanos] ran out first. */
+        fun advance(deadlineNanos: Long): Boolean {
+            while (stack.isNotEmpty()) {
+                if (now() >= deadlineNanos) return false
+                val frame = stack[stack.size - 1]
+                if (!frame.entered) {
+                    frame.entered = true
+                    enter(frame)
+                    if (!frame.descend) {
+                        stack.removeAt(stack.size - 1)
+                        continue
+                    }
+                    frame.childCount = childCountOf(frame.view)
+                }
+                if (frame.nextChild >= frame.childCount) {
+                    stack.removeAt(stack.size - 1)
+                    continue
+                }
+                val index = frame.nextChild++
+                val child = childAt(frame.view, index) ?: continue
+                stack.add(Frame(child, frame.depth + 1, isRoot = false))
+            }
+            return true
+        }
+
+        /** Expands the entries collected so far exactly like [scan] (16 slots, data rows, compose). */
+        fun finish(): IosScan = try {
+            expand(surface, entries)
+        } catch (_: Throwable) {
+            IosScan(surface, emptyList(), 0, false, emptyList())
+        }
+
+        private fun enter(frame: Frame) {
+            val view = frame.view
+            if (frame.depth > MAX_DEPTH) return
+            if (!frame.isRoot) {
+                if (ignored(view)) return
+                val kind = kindOf(view)
+                if (kind != StockIconKind.IGNORED) {
+                    val base = baseKey(view)
+                    val occurrence = (counts[base] ?: 0) + 1
+                    counts[base] = occurrence
+                    entries.add(Entry(view, occurrence, kind))
+                    return
+                }
+                if (view !is ViewGroup) return
+            }
+            if (view !is ViewGroup) return
+            frame.descend = true
+        }
+    }
+
+    /** The bounded expansion shared by [scan] and [ScanCursor.finish]. */
+    private fun expand(surface: String, entries: List<Entry>): IosScan {
+        val expanded = ArrayList<IosScannedSlot>(entries.size + 2)
+        val compose = ArrayList<IosComposeFact>(2)
+        for (entry in entries) {
+            val fact = factOf(surface, entry)
+            expanded.add(IosScannedSlot(fact, entry.view))
+            if (fact.compose) compose.add(composeOf(fact, entry.view))
+            if (fact.role == "mobile" || fact.compose) {
+                val leaf = findMobileType(entry.view, depth = 0)
+                if (leaf != null) {
+                    expanded.add(IosScannedSlot(dataFactOf(surface, fact.occ, leaf), leaf))
                 }
             }
         }
+
+        val total = expanded.size
+        val shown = if (total > MAX_SLOTS) expanded.subList(0, MAX_SLOTS).toList() else expanded
+        return IosScan(
+            surface = surface,
+            slots = shown,
+            total = total,
+            truncated = total > MAX_SLOTS,
+            compose = compose
+        )
+    }
+
+    /**
+     * The slot name and how it was read: declared `mSlot` field, public `getSlot()`, `getSlotTag()`,
+     * then the resource id / class fallbacks. Resolution is shared with [StockIconKey]'s per-class
+     * cache, so a scan never repeats the reflective lookup per view.
+     */
+    internal fun slotOf(view: View): Pair<String?, String> = try {
+        StockIconKey.slotWithSource(view, fieldFirst = true)
     } catch (_: Throwable) {
         null to "none"
     }
@@ -105,40 +172,16 @@ internal object IosSlotInventory {
         val kind: StockIconKind
     )
 
-    private fun walk(
-        view: View,
-        depth: Int,
-        isRoot: Boolean,
-        out: MutableList<Entry>,
-        counts: MutableMap<String, Int>
-    ) {
-        if (depth > MAX_DEPTH) return
-        if (!isRoot) {
-            if (ignored(view)) return
-            val kind = kindOf(view)
-            if (kind != StockIconKind.IGNORED) {
-                val base = baseKey(view)
-                val occurrence = (counts[base] ?: 0) + 1
-                counts[base] = occurrence
-                out.add(Entry(view, occurrence, kind))
-                return
-            }
-            if (view !is ViewGroup) return
-        }
-        if (view !is ViewGroup) return
-        val childCount = try {
-            view.childCount
-        } catch (_: Throwable) {
-            0
-        }
-        for (index in 0 until childCount) {
-            val child = try {
-                view.getChildAt(index)
-            } catch (_: Throwable) {
-                null
-            } ?: continue
-            walk(child, depth + 1, isRoot = false, out = out, counts = counts)
-        }
+    private fun childCountOf(view: View): Int = try {
+        (view as? ViewGroup)?.childCount ?: 0
+    } catch (_: Throwable) {
+        0
+    }
+
+    private fun childAt(view: View, index: Int): View? = try {
+        (view as? ViewGroup)?.getChildAt(index)
+    } catch (_: Throwable) {
+        null
     }
 
     private fun factOf(surface: String, entry: Entry): IosSlotFact {
@@ -229,30 +272,6 @@ internal object IosSlotInventory {
         idName(view) == "mobile_type" || view.javaClass.simpleName.contains("mobile_type")
     } catch (_: Throwable) {
         false
-    }
-
-    private fun fieldSlot(view: View): String? {
-        var cls: Class<*>? = view.javaClass
-        var guard = 0
-        while (cls != null && guard < 8) {
-            try {
-                val field = cls.getDeclaredField("mSlot")
-                field.isAccessible = true
-                return field.get(view) as? String
-            } catch (_: NoSuchFieldException) {
-                cls = cls.superclass
-                guard++
-            } catch (_: Throwable) {
-                return null
-            }
-        }
-        return null
-    }
-
-    private fun reflectedString(view: View, method: String): String? = try {
-        view.javaClass.getMethod(method).invoke(view) as? String
-    } catch (_: Throwable) {
-        null
     }
 
     private fun baseKey(view: View): String = try {
