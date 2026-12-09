@@ -428,6 +428,26 @@ class ReportFactsTest {
     }
 
     @Test
+    fun `r43 v3 host churn lines do not change the ios verdict`() {
+        val withChurn = dump.replace(
+            "  ios verdict:",
+            "  v3 host create: row=MiuiStatusBatteryContainer#system_icons surface=qs count=1 pass=4 surfaceCreates=4 rowHex=0x1 engine=0x2\n" +
+                "  v3 host release: surface=qs row=MiuiStatusBatteryContainer#system_icons rowHex=0x1 engine=0x2 reason=surface_churn\n" +
+                "  v3 host reap: surface=qs row=MiuiStatusBatteryContainer#system_icons rowHex=0x1 engine=0x2\n" +
+                "  v3 surface_churn_stop: surface=qs creates=4 windowMs=10000\n" +
+                "  ios verdict:"
+        )
+        assertEquals(facts(), facts(dump = withChurn))
+        val out = facts(dump = withChurn)
+        assertTrue(out.contains("v3 attach: surface=home creations=1"))
+        assertTrue(out.contains("ios verdict: family=oxygenos route=v3 beta=on"))
+        assertFalse(
+            "internal churn log lines must not be printed as report facts",
+            out.contains("surface_churn_stop")
+        )
+    }
+
+    @Test
     fun `v3 facts are bounded even with many hide lines`() {
         val many = buildString {
             appendLine("Duo Status Bar diagnostic dump")

@@ -21,6 +21,11 @@ import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
 import io.github.kvmy666.duostatusbar.hook.v3.MiuiStatusBatteryContainer
 import io.github.kvmy666.duostatusbar.hook.v3.NamedResources
+import io.github.kvmy666.duostatusbar.hook.diag.HostDrawProbe
+import io.github.kvmy666.duostatusbar.hook.diag.IosDiagBlock
+import io.github.kvmy666.duostatusbar.hook.diag.IosReadersFact
+import io.github.kvmy666.duostatusbar.hook.diag.IosSurface
+import io.github.kvmy666.duostatusbar.hook.rom.RomAdapter
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,6 +80,7 @@ class IosV3SurfaceChurnU1210ReplayTest {
         IosV3Status.reset()
         IosV3Status.beta = false
         IosV3Status.publish(emptyMap())
+        IosDiagBlock.resetForTest()
         L.clearRecentForTest()
     }
 
@@ -424,6 +430,106 @@ class IosV3SurfaceChurnU1210ReplayTest {
                 "totalCreates=${IosV3HostCreates.count} createsBefore=$createsBefore " +
                 "shadeLeafWifi=${shade.wifi.visibility} shadeLeafMobile=${shade.mobile.visibility} " +
                 "shadeHosted=${IosV3HostGate.isHost(shade.battery)} qsHosted=${IosV3HostGate.isHost(qs.battery)}"
+        )
+    }
+
+    /**
+     * R43-MERGE cross-check b: the R43-B `host probe:` line is built from registered hosts. A churn
+     * stop runs engine.stop() -> unregister; the stopped surface must vanish from the probe list
+     * (no stale counters), while the live SHADE host keeps its line.
+     */
+    @Test
+    fun `a churn-stopped QS surface leaves no host probe`() {
+        reset()
+        val context = fixedContext()
+        val window = AttachedFrameLayout(context)
+        val rowA = addRow(context, window, ROW_A_ID, CONTAINER_A_ID, iconsWidth = 200)
+        val rowB = addRow(context, window, ROW_B_ID, CONTAINER_B_ID, iconsWidth = 0)
+        layoutWindow(window)
+
+        val runtime = enterIos(context, window)
+        this.runtime = runtime
+
+        val rows = listOf(rowA, rowB)
+        val qs = rows.first { runtime.assignedSurfaceForTest(it.layout) == IosV3Surface.QS }
+        val shade = rows.first { it !== qs }
+
+        val before = HostDrawProbe.lines()
+        assertEquals("both live hosts must be probed once: $before", 2, before.size)
+        assertTrue("the QS host must be probed before the stop: $before", before.any { it.contains("surface=qs") })
+        assertTrue("the SHADE host must be probed before the stop: $before", before.any { it.contains("surface=shade") })
+
+        repeat(3) { runtime.noteSurfaceCreationForTest(IosV3Surface.QS) }
+
+        val after = HostDrawProbe.lines()
+        assertFalse("the stopped QS host must not leave a probe line: $after", after.any { it.contains("surface=qs") })
+        assertTrue("the live SHADE host must keep its probe line: $after", after.any { it.contains("surface=shade") })
+
+        repeat(10) { runtime.attachPass() }
+        val later = HostDrawProbe.lines()
+        assertFalse("no later pass may probe the stopped QS host: $later", later.any { it.contains("surface=qs") })
+        assertTrue("SHADE keeps its probe line: $later", later.any { it.contains("surface=shade") })
+        println("R43-MERGE probe-after-churn: before=$before after=$after later=$later")
+    }
+
+    /**
+     * R43-MERGE cross-check c: on the u1210d HyperOS 4 tree, the R43-C deferred inventory must not
+     * suppress the `ios verdict:` line on the first dump or after the deferred walk completes.
+     */
+    @Test
+    fun `the u1210d deferred inventory still forms the ios verdict`() {
+        reset()
+        IosDiagBlock.resetForTest()
+        IosDiagBlock.setReadersForTest(IosReadersFact("live", "live", "live", "none", 2))
+        val context = fixedContext()
+        val window = AttachedFrameLayout(context)
+        addRow(context, window, ROW_A_ID, CONTAINER_A_ID, iconsWidth = 200)
+        addRow(context, window, ROW_B_ID, CONTAINER_B_ID, iconsWidth = 0)
+        layoutWindow(window)
+
+        val runtime = enterIos(context, window)
+        this.runtime = runtime
+
+        val settings = ModuleSettings.DEFAULT.copy(iosMode = true)
+        val surfaces = listOf(IosSurface("qs", window), IosSurface("shade", window))
+        val rom = RomAdapter(
+            id = "hyperos",
+            label = "HyperOS",
+            systemUiPackage = "com.android.systemui",
+            containerIds = emptyList(),
+            batteryId = "battery",
+            notes = "test"
+        )
+
+        val first = IosDiagBlock.moduleLines(context, settings, surfaces, rom)
+        assertTrue(
+            "the first u1210d dump must defer the QS inventory: $first",
+            first.any { it.contains("ios inventory: surface=qs inventory=deferred") }
+        )
+        assertTrue(
+            "the first u1210d dump must defer the SHADE inventory: $first",
+            first.any { it.contains("ios inventory: surface=shade inventory=deferred") }
+        )
+        assertTrue(
+            "the ios verdict line must still form with a deferred inventory: $first",
+            first.any { it.startsWith("ios verdict:") }
+        )
+
+        IosDiagBlock.runPendingScansForTest()
+
+        val second = IosDiagBlock.moduleLines(context, settings, surfaces, rom)
+        assertFalse(
+            "a completed walk must stop deferring on the u1210d tree: $second",
+            second.any { it.contains("inventory=deferred") }
+        )
+        assertTrue(
+            "the ios verdict line must survive the completed walk: $second",
+            second.any { it.startsWith("ios verdict:") }
+        )
+        println(
+            "R43-MERGE deferred-verdict: firstDeferred=" +
+                first.filter { it.contains("inventory=deferred") } +
+                " verdict=" + second.firstOrNull { it.startsWith("ios verdict:") }
         )
     }
 
