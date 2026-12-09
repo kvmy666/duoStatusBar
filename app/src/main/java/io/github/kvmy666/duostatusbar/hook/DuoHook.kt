@@ -316,9 +316,6 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         L.guardStack("DuoHook settings changed") guard@{
             // R36 P0: the only other switch read (a settings change), never per frame.
             DuoProbe.apply(ctx, lp.classLoader)
-            // R34/B4: a newer apply owns the decision; a pending live Duo->iOS start must not fire
-            // after this read and override it.
-            cancelDeferredIosStart()
             val applySavedSize = orientationPending.getAndSet(false)
             val guard = DuoGuard(ctx)
             // One immutable session per apply: stage, settings, override, revision and authority all
@@ -347,6 +344,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                 // boot re-read is used.
                 if (applySavedSize) orientationPending.set(true)
                 if (duoRuntime?.duo != null || iosLive) scheduleSettingsReread() else scheduleGateRetry(ctx)
+                // The old unconditional cancel ran before this branch; an unreachable snapshot still
+                // owns the decision, so a pending start is dropped before it reports/returns.
+                cancelDeferredIosStart()
                 reporter.report(ctx, stage, null, features.owner)
                 return@guard
             }
@@ -358,6 +358,30 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             // may only ask for another owner. `next` is the frozen owner's set (or the provisional
             // derived set while the process has no authoritative answer yet).
             val next = frozenFeatures(snap, snapshot)
+            // R43-C item 2: repeated settings pushes carry the SAME revision (owner evidence: u1210c
+            // rev 19345 read/applied twice, u1209 rev 6, u1210d rev 178). Once a revision/owner is
+            // committed, a second authoritative push for it has nothing to apply: return before the
+            // diagnostic walk/report. Rotation, unreachable snapshots, the first apply and pending
+            // mode changes all keep their existing paths (the predicate rejects them).
+            if (shouldSkipRepeatedSettingsApply(
+                    authoritative = snap.authoritative,
+                    revision = snap.revision,
+                    lastCommittedRevision = loggedFeatureRevision,
+                    owner = next.owner,
+                    lastCommittedOwner = loggedFeatureOwner,
+                    applySavedSize = applySavedSize,
+                    modePending = modePending
+                )
+            ) {
+                logOnce.once("settings-apply-noop") {
+                    L.i("settings apply: rev=${snap.revision} unchanged - skipped")
+                }
+                return@guard
+            }
+            // R34/B4: a newer apply owns the decision; a pending live Duo->iOS start must not fire
+            // after this read and override it. The repeated no-op push above returns before this, so it
+            // can no longer cancel a start that a genuine apply is about to commit.
+            cancelDeferredIosStart()
             // Kill switch (settings/DuoPrefs.kt:27-29): `duo_statusbar_stage 0` is the safety exception
             // and tears a live Duo/iOS runtime down now. It is not an app mode change, so it does not
             // wait for a restart; the override 1/2 force-on and app mode changes stay frozen (pending).
@@ -2722,3 +2746,29 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
  */
 internal fun keepIosOnUnreachable(owner: BarOwner, action: SettingsApplyAction): Boolean =
     owner == BarOwner.NONE && action == SettingsApplyAction.KEEP_UNREACHABLE
+
+/**
+ * R43-C item 2: a repeated settings push for the revision/owner already committed cannot change the
+ * runtime, so the apply must return before the diagnostic walk and the report. It is deliberately
+ * strict: only an authoritative answer with a real revision that matches the last committed one, the
+ * same owner, no rotation pending and no live pending mode may be skipped. The first apply
+ * ([lastCommittedRevision] = [Long.MIN_VALUE]), an unreachable snapshot, a rotation ([applySavedSize])
+ * and a pending mode change all fall through to the existing apply path.
+ *
+ * Pure, so the skip order is pinned without an Android/SystemUI seam.
+ */
+internal fun shouldSkipRepeatedSettingsApply(
+    authoritative: Boolean,
+    revision: Long?,
+    lastCommittedRevision: Long,
+    owner: BarOwner,
+    lastCommittedOwner: BarOwner?,
+    applySavedSize: Boolean,
+    modePending: BarOwner?
+): Boolean =
+    authoritative &&
+        revision != null &&
+        revision == lastCommittedRevision &&
+        owner == lastCommittedOwner &&
+        !applySavedSize &&
+        modePending == null
