@@ -2,6 +2,8 @@ package io.github.kvmy666.duostatusbar.hook.diag
 
 import android.content.Context
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import io.github.kvmy666.duostatusbar.hook.CellReader
 import io.github.kvmy666.duostatusbar.hook.DuoGuard
@@ -75,9 +77,34 @@ internal object IosDiagBlock {
         var rootRef: WeakReference<View>? = null
         var generation: Int = 0
         var attached: Boolean = false
+        /** The generation whose [IosSlotInventory.ScanCursor] result is stored in [IosDiagState]. */
+        var scanGeneration: Int = -1
     }
 
     private data class ScanResult(val generation: Int, val scan: IosScan?)
+
+    /**
+     * One deferred inventory walk. Only a weak [root] is held until a slice runs, so a job that is
+     * queued but never drained (for example no main handler) cannot retain the surface tree; a new
+     * generation or [resetForTest] cancels the job and releases it (D14).
+     */
+    private class ScanJob(
+        val surface: String,
+        val generation: Int,
+        root: View
+    ) {
+        val root: WeakReference<View> = WeakReference(root)
+
+        /** Built on the first slice from the live [root], so an undrained job holds no tree. */
+        var cursor: IosSlotInventory.ScanCursor? = null
+        var cancelled: Boolean = false
+    }
+
+    /** How long one main-loop slice may spend walking before it yields (R43-C item 1). */
+    private val SLICE_BUDGET_NANOS = 4_000_000L
+
+    /** The yield after a slice, so a large tree never holds the main thread for a whole walk. */
+    private val SLICE_YIELD_MS = 1L
 
     /** The readers fact plus the API tokens the `ios state` lines compare against stock. */
     private data class ReaderData(
@@ -100,6 +127,18 @@ internal object IosDiagBlock {
      * `none` placeholder never overwrites a real fact.
      */
     private val lastTints = HashMap<String, IosTintFact>()
+
+    /**
+     * R43-C item 1: the deferred inventory queue, keyed by surface so duplicate reports within one
+     * generation coalesce into a single walk. Insertion order is the dump order. Everything below is
+     * guarded by [lock] and advanced by one main [Handler], so a report never walks a tree inline.
+     */
+    private val scanQueue = LinkedHashMap<String, ScanJob>()
+    private var scanDrainPosted = false
+    private var scanHandler: Handler? = null
+
+    /** Test-only: run [IosSlotInventory.scan] inline, the pre-R43 behaviour existing tests assert. */
+    private var synchronousScan = false
 
     // ---- gate / surfaces ------------------------------------------------------------------------
 
@@ -183,9 +222,17 @@ internal object IosDiagBlock {
             val ordered = ordered(surfaces)
             val surfaceFacts = IosSurfaceRoots.facts(ordered)
             val scans = ArrayList<IosScan>(ordered.size)
+            val deferredSurfaces = ArrayList<String>(ordered.size)
             for (surface in ordered) {
                 val result = ensureScan(surface)
-                result.scan?.let { scans.add(it) }
+                val scan = result.scan
+                if (scan != null) {
+                    scans.add(scan)
+                } else if (surface.root != null) {
+                    // R43-C item 1: a bounded, once-per-surface marker for this dump; the real
+                    // inventory rows appear on a later dump once the deferred walk has completed.
+                    deferredSurfaces.add(surface.name)
+                }
             }
 
             // §3.1: one root line per attached surface, updated in place so the current root/class is
@@ -355,6 +402,12 @@ internal object IosDiagBlock {
             out.addAll(IosDiag.snapshot("m:surface:"))
             out.addAll(IosDiag.snapshot("m:verdict"))
             out.addAll(IosDiag.snapshot("m:listeners"))
+            // R43-C item 1: exactly one bounded deferral marker per surface per dump.
+            for (name in deferredSurfaces) {
+                out.add(
+                    "ios inventory: surface=$name inventory=deferred".take(IosDiag.MAX_LINE)
+                )
+            }
             // R43 item 2: the per-host draw probe, appended once per dump; existing lines unchanged.
             out.addAll(HostDrawProbe.lines())
             out
@@ -393,10 +446,53 @@ internal object IosDiagBlock {
             synchronized(lock) {
                 entries.clear()
                 lastTints.clear()
+                // Drop every queued/active walk and its callback so no view stays retained (D14).
+                for (job in scanQueue.values) job.cancelled = true
+                scanQueue.clear()
+                scanDrainPosted = false
+                synchronousScan = false
+                scanHandler?.removeCallbacks(drainRunnable)
             }
             lastReaders = null
         } catch (_: Throwable) {
             // A test reset that cannot clear must still not throw.
+        }
+    }
+
+    /**
+     * Test seam: run the inventory walk inline instead of deferring it. The existing R26/R27
+     * assertions read the inventory in the same call that builds the dump, so they opt into the
+     * pre-R43 synchronous behaviour; production always defers.
+     */
+    internal fun setSynchronousScanForTest(value: Boolean) {
+        synchronized(lock) {
+            synchronousScan = value
+            if (value) {
+                // The inline path re-scans, so any queued walk is stale now.
+                for (job in scanQueue.values) job.cancelled = true
+                scanQueue.clear()
+                scanDrainPosted = false
+                scanHandler?.removeCallbacks(drainRunnable)
+            }
+        }
+    }
+
+    /**
+     * Test seam: drive the queued 4 ms slices directly (the same [runHeadSliceLocked] path the main
+     * [Handler] uses) until the queue is empty or [maxSlices] slices ran. A test that just called a
+     * report can therefore prove the deferred walk completes without waiting on the real looper.
+     */
+    internal fun runPendingScansForTest(maxSlices: Int = 10_000) {
+        synchronized(lock) {
+            var slices = 0
+            while (slices < maxSlices && scanQueue.isNotEmpty()) {
+                runHeadSliceLocked()
+                slices++
+            }
+            if (scanQueue.isEmpty()) {
+                scanDrainPosted = false
+                scanHandler?.removeCallbacks(drainRunnable)
+            }
         }
     }
 
@@ -411,6 +507,8 @@ internal object IosDiagBlock {
             // verdict builders cannot reuse the previous tree (D14). The recorded snapshot lines still
             // re-emit through storedReaders/storedModule, so a missing surface stays honestly unmeasured.
             entry.attached = false
+            // A queued walk over a root that is gone must not keep that tree alive.
+            cancelJobLocked(name)
             return@synchronized ScanResult(entry.generation, null)
         }
         val previous = entry.rootRef?.get()
@@ -424,15 +522,128 @@ internal object IosDiagBlock {
         if (changed) {
             entry.rootRef = WeakReference(root)
             entry.generation += 1
+            entry.scanGeneration = -1
             // Drop the old scan so its views (and the tree behind them) are not retained.
             IosDiagState.remove(name)
+            cancelJobLocked(name)
         }
         entry.attached = attachedNow
-        // R27-A2: re-scan on every dump so the inventory's vis/box reflect the live tree (the airplane
-        // proof reads `vis=8` after a hide). The generation only keys the line; it is not a scan cache.
-        val scan = IosSlotInventory.scan(name, root)
+
+        // Test-only: the pre-R43 inline walk the existing inventory assertions still read.
+        if (synchronousScan) {
+            val scan = IosSlotInventory.scan(name, root)
+            IosDiagState.put(scan)
+            entry.scanGeneration = entry.generation
+            return@synchronized ScanResult(entry.generation, scan)
+        }
+
+        // R43-C item 1: only a scan that belongs to the current generation may be reused. On a miss,
+        // enqueue a chunked walk and return null; the dump reports `inventory=deferred` for this pass.
+        val cached = IosDiagState.get(name)
+        if (cached != null && entry.scanGeneration == entry.generation) {
+            return@synchronized ScanResult(entry.generation, cached)
+        }
+        enqueueScanLocked(name, entry.generation, root)
+        ScanResult(entry.generation, null)
+    }
+
+    // ---- deferred inventory scheduler (R43-C item 1) -------------------------------------------
+
+    private val drainRunnable = Runnable { drainOnce() }
+
+    /** Enqueues a walk for [name]; a duplicate request within one generation coalesces. */
+    private fun enqueueScanLocked(name: String, generation: Int, root: View) {
+        val existing = scanQueue[name]
+        if (existing != null && existing.generation == generation) return
+        if (existing != null) {
+            existing.cancelled = true
+            scanQueue.remove(name)
+        }
+        scanQueue[name] = ScanJob(
+            surface = name,
+            generation = generation,
+            root = root
+        )
+        postDrainLocked()
+    }
+
+    private fun cancelJobLocked(name: String) {
+        scanQueue.remove(name)?.let { it.cancelled = true }
+    }
+
+    /** The single main handler that advances one job; created lazily so a test can avoid it. */
+    private fun handlerLocked(): Handler? = try {
+        scanHandler ?: Handler(Looper.getMainLooper()).also { scanHandler = it }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun postDrainLocked() {
+        if (scanDrainPosted || scanQueue.isEmpty()) return
+        val handler = handlerLocked() ?: return
+        scanDrainPosted = true
+        handler.postDelayed(drainRunnable, SLICE_YIELD_MS)
+    }
+
+    private fun drainOnce() {
+        synchronized(lock) {
+            scanDrainPosted = false
+            if (runHeadSliceLocked()) postDrainLocked()
+        }
+    }
+
+    /**
+     * Advances the head job by one ~4 ms slice. Returns true while work remains. When a walk completes
+     * it is stored only if its generation and root are still current; a stale walk is discarded (D14).
+     */
+    private fun runHeadSliceLocked(): Boolean {
+        val iterator = scanQueue.values.iterator()
+        if (!iterator.hasNext()) return false
+        val head = iterator.next()
+        if (head.cancelled) {
+            iterator.remove()
+            return scanQueue.isNotEmpty()
+        }
+        val root = head.root.get()
+        if (root == null) {
+            // The surface was collected before this slice ran: abandon the walk rather than retain a
+            // dead tree or publish stale rows (D14).
+            head.cancelled = true
+            iterator.remove()
+            return scanQueue.isNotEmpty()
+        }
+        val cursor = head.cursor ?: IosSlotInventory.ScanCursor(head.surface, root).also {
+            head.cursor = it
+        }
+        val deadline = System.nanoTime() + SLICE_BUDGET_NANOS
+        val done = try {
+            cursor.advance(deadline)
+        } catch (_: Throwable) {
+            true
+        }
+        if (done) {
+            iterator.remove()
+            completeScanLocked(head)
+        }
+        return scanQueue.isNotEmpty()
+    }
+
+    private fun completeScanLocked(job: ScanJob) {
+        if (job.cancelled) return
+        // A collected root cannot own a scan; the job is abandoned, never pressed on the entry.
+        if (job.root.get() == null) return
+        val entry = entries[job.surface] ?: return
+        // Discard a walk whose surface moved on (a re-inflate/re-attach is a new generation).
+        if (entry.generation != job.generation) return
+        if (entry.rootRef?.get() !== job.root.get()) return
+        val cursor = job.cursor ?: return
+        val scan = try {
+            cursor.finish()
+        } catch (_: Throwable) {
+            return
+        }
         IosDiagState.put(scan)
-        ScanResult(entry.generation, scan)
+        entry.scanGeneration = job.generation
     }
 
     // ---- inventory / stock / readers -----------------------------------------------------------

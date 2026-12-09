@@ -86,6 +86,7 @@ class IosDiagBlockTest {
     @Before
     fun setUp() {
         IosDiagBlock.resetForTest()
+        IosDiagBlock.setSynchronousScanForTest(true)
         DuoGuard.resetForTest()
         BarTint.reset()
         IosV3Status.reset()
