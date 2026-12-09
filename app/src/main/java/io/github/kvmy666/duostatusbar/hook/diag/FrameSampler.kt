@@ -45,6 +45,27 @@ internal object FrameSampler {
 
     private var clock: () -> Long = { SystemClock.elapsedRealtime() }
 
+    /**
+     * R43-B item 1: a seam over Choreographer so a test can drive the real callback posts. The
+     * production ticker delegates to the one Choreographer; a test installs a recording ticker.
+     */
+    internal interface FrameTicker {
+        fun post(cb: Choreographer.FrameCallback)
+        fun remove(cb: Choreographer.FrameCallback)
+    }
+
+    private val defaultTicker = object : FrameTicker {
+        override fun post(cb: Choreographer.FrameCallback) {
+            Choreographer.getInstance().postFrameCallback(cb)
+        }
+
+        override fun remove(cb: Choreographer.FrameCallback) {
+            Choreographer.getInstance().removeFrameCallback(cb)
+        }
+    }
+
+    private var ticker: FrameTicker = defaultTicker
+
     private val callback = Choreographer.FrameCallback { frameTimeNanos -> onFrame(frameTimeNanos) }
 
     /** Starts a sampling window once; safe from any thread and safe to call on every dump. */
@@ -101,7 +122,7 @@ internal object FrameSampler {
             windowStartNanos = 0L
         }
         val ok = runCatching {
-            Choreographer.getInstance().postFrameCallback(callback)
+            ticker.post(callback)
         }.isSuccess
         if (!ok) {
             synchronized(lock) {
@@ -113,28 +134,39 @@ internal object FrameSampler {
 
     private fun onFrame(frameTimeNanos: Long) {
         var stop = false
+        var repost = false
         synchronized(lock) {
             if (!active) return
             if (windowStartNanos == 0L) {
+                // The first frame opens the window and must keep the chain alive; the old code
+                // returned here without a re-post, so `active` stayed true forever and no window
+                // ever completed (every u1210 dump printed `frames: unknown(samples=0)`).
                 windowStartNanos = frameTimeNanos
                 lastFrameNanos = frameTimeNanos
-                return
+                repost = true
+            } else {
+                val deltaNanos = frameTimeNanos - lastFrameNanos
+                lastFrameNanos = frameTimeNanos
+                if (deltaNanos > 0) {
+                    intervals.add(deltaNanos / 1_000_000L)
+                }
+                val elapsedMs = (frameTimeNanos - windowStartNanos) / 1_000_000L
+                if (elapsedMs >= WINDOW_MS || intervals.size >= MAX_SAMPLES) {
+                    stop = true
+                } else {
+                    repost = true
+                }
             }
-            val deltaNanos = frameTimeNanos - lastFrameNanos
-            lastFrameNanos = frameTimeNanos
-            if (deltaNanos > 0) {
-                intervals.add(deltaNanos / 1_000_000L)
-            }
-            val elapsedMs = (frameTimeNanos - windowStartNanos) / 1_000_000L
-            if (elapsedMs >= WINDOW_MS || intervals.size >= MAX_SAMPLES) stop = true
         }
         if (stop) {
-            runCatching { Choreographer.getInstance().removeFrameCallback(callback) }
+            runCatching { ticker.remove(callback) }
             synchronized(lock) {
                 completed = statsOf(ArrayList(intervals))
                 completedAtElapsed = clock()
                 active = false
             }
+        } else if (repost) {
+            runCatching { ticker.post(callback) }
         }
     }
 
@@ -199,7 +231,13 @@ internal object FrameSampler {
             completed = null
             completedAtElapsed = 0L
             clock = { SystemClock.elapsedRealtime() }
+            ticker = defaultTicker
         }
+    }
+
+    /** Test seam: replace the Choreographer posts with a recording ticker. */
+    internal fun setTickerForTest(value: FrameTicker) {
+        synchronized(lock) { ticker = value }
     }
 
     /** Test seam: inject a wall clock so the age/stale rule is provable without real time. */
