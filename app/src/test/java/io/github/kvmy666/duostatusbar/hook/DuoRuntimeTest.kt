@@ -458,15 +458,52 @@ class DuoRuntimeTest {
     }
 
     @Test
-    fun `an empty home root logs not_found`() {
+    fun `an empty home root logs a pending no_battery_row`() {
         val tree = tree(rows = 0)
         val (duo, _) = runtime(tree)
         try {
             L.clearRecentForTest()
             duo.start()
             val log = L.recentText()
-            assertTrue(log.contains("duo host: stage=duo_host_home state=not_found"))
+            assertTrue(log.contains("duo host: stage=duo_host_home state=pending"))
             assertTrue(log.contains("reason=no_battery_row"))
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `a missing home root logs pending root_missing once`() {
+        val registry = ActiveRegistry()
+        val duo = DuoRuntime(
+            context = context,
+            classLoader = context.classLoader,
+            registry = registry,
+            roots = DuoRoots(home = { null }, bar = { null }),
+            settingsProvider = { settings() },
+            featuresProvider = { features() },
+            surfaces = setOf(IosV3Surface.HOME),
+            installHooks = false,
+            startMonitor = false
+        )
+        try {
+            L.clearRecentForTest()
+            duo.start()
+            val log = L.recentText()
+            assertEquals(
+                "one pending root_missing line",
+                1,
+                log.lineSequence().count {
+                    it.contains("duo host: stage=duo_host_home state=pending") &&
+                        it.contains("reason=root_missing")
+                }
+            )
+            L.clearRecentForTest()
+            duo.attachNowForTest()
+            assertTrue(
+                "an unchanged root does not repeat the line",
+                L.recentText().lineSequence().none { it.contains("reason=root_missing") }
+            )
         } finally {
             duo.stop()
         }
@@ -1336,6 +1373,8 @@ class DuoRuntimeTest {
 
             assertEquals("one recompute per real layout pass", 1, duo.sizeRecomputesForTest())
             assertEquals("the row height is the new cap", 63, duo.gateForTest().spec(tree.rows[0].battery)!!.width)
+            assertEquals("the layout recheck never re-bases", 84, duo.sizeBaseForTest())
+            assertEquals("the stock instance stays the owner", tree.rows[0].battery, duo.sizeOwnerViewForTest())
 
             // An identical layout pass is idempotent: no second recompute.
             tree.rows[0].row.layout(0, 0, 195, 63)
@@ -1425,6 +1464,90 @@ class DuoRuntimeTest {
             assertTrue(duo.gateForTest().isEmpty())
             assertEquals(View.VISIBLE, tree.rows[0].battery.visibility)
             assertEquals(0, duo.sizeBaseForTest())
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `zero ink logs one pending ink_zero line and no premature found`() {
+        val tree = tree()
+        tree.rows[0].battery.layout(0, 0, 0, 0)
+        val (duo, _) = runtime(tree)
+        try {
+            L.clearRecentForTest()
+            duo.start()
+            val log = L.recentText()
+            assertEquals(
+                "one pending ink_zero line",
+                1,
+                log.lineSequence().count {
+                    it.contains("duo host: stage=duo_host_home state=pending") &&
+                        it.contains("reason=ink_zero")
+                }
+            )
+            assertTrue("the pending candidate size is reported", log.contains("size=0x0"))
+            assertTrue(
+                "zero ink is never reported as a found host",
+                log.lineSequence().none {
+                    it.contains("duo host: stage=duo_host_home state=found")
+                }
+            )
+            L.clearRecentForTest()
+            duo.attachNowForTest()
+            assertTrue(
+                "an unchanged pending state does not repeat",
+                L.recentText().lineSequence().none { it.contains("reason=ink_zero") }
+            )
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `a 1x1 capture stays pending and a later real measure captures the base`() {
+        val tree = tree()
+        tree.rows[0].battery.layout(0, 0, 1, 1)
+        val (duo, _) = runtime(tree)
+        try {
+            duo.start()
+            assertEquals("a 1x1 ghost is never adopted", 0, duo.rowCountForTest())
+            assertFalse("the stock battery is not a host", duo.gateForTest().isHost(tree.rows[0].battery))
+            assertEquals("a 1x1 ink is not a base", 0, duo.sizeBaseForTest())
+
+            tree.rows[0].battery.layout(109, 0, 195, 63)
+            assertEquals(1, duo.attachNowForTest())
+            assertTrue("the real stock measure is the host", duo.gateForTest().isHost(tree.rows[0].battery))
+            assertEquals("the real ink pins the base", 86, duo.sizeBaseForTest())
+            assertEquals("the real instance owns the size", tree.rows[0].battery, duo.sizeOwnerViewForTest())
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `a gated host never re-bases the pinned owner`() {
+        val tree = tree()
+        val battery = tree.rows[0].battery
+        val (duo, _) = runtime(tree)
+        try {
+            duo.start()
+            assertEquals(86, duo.sizeBaseForTest())
+            assertEquals(tree.rows[0].battery, duo.sizeOwnerViewForTest())
+            val cap = duo.sizeCapForTest()
+
+            // The gate resized the host to its own seat; a layout recheck must not read it back as ink.
+            battery.layout(88, -29, 195, 92)
+            duo.requestSizeRecheckForTest()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("the base is pinned to the stock ink", 86, duo.sizeBaseForTest())
+            assertEquals("the cap is refreshed, not re-based", cap, duo.sizeCapForTest())
+            assertEquals("the same stock instance owns the size", battery, duo.sizeOwnerViewForTest())
+
+            duo.attachNowForTest()
+            assertEquals("a later attach never re-bases from the gated host", 86, duo.sizeBaseForTest())
+            assertEquals(107, duo.gateForTest().spec(battery)!!.width)
+            assertEquals(121, duo.gateForTest().spec(battery)!!.height)
         } finally {
             duo.stop()
         }

@@ -168,6 +168,12 @@ internal class DuoRuntime(
     /** The size owner: the home battery's width at its first adoption, before any hide runs. */
     private var sizeBasePx = 0
 
+    /** The exact stock battery instance whose ink pinned [sizeBasePx]; never re-based while owned. */
+    private var sizeOwnerHost: View? = null
+
+    /** The config (orientation|density|fontScale) the base was captured under; a change re-pins it. */
+    private var sizeCapturedConfigKey: String = ""
+
     /**
      * True only once [sizeBasePx] came from a home row. A provisional base from another surface never
      * spends the owner: the first home row recomputes once.
@@ -257,6 +263,9 @@ internal class DuoRuntime(
     private var attachPasses = 0
     @Volatile
     private var adoptCalls = 0
+
+    /** The last `duo attach:` state, so the truthful adoption line is written once per transition. */
+    private var lastAttachSignature = ""
 
     /**
      * D1-A: the panel is moving or open. False means fully closed (the home host draws). One owner,
@@ -427,24 +436,39 @@ internal class DuoRuntime(
             val discovered = discoverRows()
             if (discovered.isEmpty() && rows.isEmpty()) return
             captureSizeOwner(discovered)
+            var pendingHomeInk = false
             for (candidate in discovered) {
+                // Watch every candidate row, even a pending 0x0 one, so the existing layout listener
+                // (not a new one) brings the attach back once the row measures. Idempotent per view.
+                watchLayout(candidate.node.row)
                 val host = candidate.node.view
                 if (adopted.containsKey(host) || gate.isHost(host)) continue
                 if (rows.any { it.surface == candidate.surface }) continue
-                if (candidate.choice.ink.widthPx <= 0) continue
+                if (!hasResolvedInk(candidate.choice)) {
+                    if (candidate.surface == "home") pendingHomeInk = true
+                    continue
+                }
                 adopt(candidate)
             }
             dropStale(discovered)
+            pruneCandidateWatchers(discovered)
+            logAttachTransition()
             if (rows.isNotEmpty()) {
                 installGestures()
                 handler.removeCallbacks(lockRunnable)
                 handler.post(lockRunnable)
+                StageTrace.clear("duo_attach")
+            } else if (pendingHomeInk) {
+                // Pending is not a failure: record the retry once, then let the row layout re-run us.
+                val pending = discovered.firstOrNull {
+                    it.surface == "home" && !hasResolvedInk(it.choice)
+                }
+                StageTrace.retry("duo_attach", "ink_zero", pending?.node?.view)
             }
             ensureMonitor()
             // Animated mode: start the one offscreen renderer once the size is captured and rows are
             // adopted. It is a no-op when the engine is Canvas or the process already latched a failure.
             syncRive()
-            StageTrace.clear("duo_attach")
         } catch (t: Throwable) {
             onPathFailure(t.javaClass.simpleName)
             StageTrace.stop("duo_attach", "attach_throw")
@@ -564,37 +588,63 @@ internal class DuoRuntime(
     /**
      * Writes one `duo host:` line per enabled surface, on a real transition only. [rootsSeen] says
      * whether each named surface had a root; [filtered] is the candidate list that will be adopted, so
-     * the host named is the one the caller will use. Per-transition, never per frame.
+     * the host named is the one the caller will use. A rootless surface or a missing row is
+     * `state=pending`, never `not_found`: adoption is still coming. A measured candidate with a 0x0/1x1
+     * ink is `state=pending reason=ink_zero` (the first-attach case); only a resolved node is `found`.
+     * The QS line borrows the shade host and names `reason=shared` when both names are one row.
+     * Per-transition, never per frame.
      */
     private fun logHostStates(rootsSeen: Map<String, Boolean>, filtered: List<Candidate>) {
+        val shadeRow = filtered.firstOrNull { it.surface == "shade" }?.choice?.row
         for (name in listOf("home", "keyguard", "shade")) {
             if (surfaces.none { surfaceName(it) == name }) continue
-            val candidate = filtered.firstOrNull { it.surface == name }
-            val host = candidate?.node?.view
-            val row = candidate?.node?.row
-            val state: String
-            val reason: String
-            when {
-                rootsSeen[name] != true -> {
-                    state = "not_found"
-                    reason = "root_missing"
-                }
-                candidate == null -> {
-                    state = "not_found"
-                    reason = "no_battery_row"
-                }
-                else -> {
-                    state = "found"
-                    reason = "none"
-                }
+            logHostState(name, rootsSeen[name] == true, filtered.firstOrNull { it.surface == name }, false)
+        }
+        if (surfaces.any { it == IosV3Surface.QS }) {
+            val qs = filtered.firstOrNull { it.surface == "qs" }
+            val shared = qs != null && shadeRow != null && qs.choice.row === shadeRow
+            logHostState("qs", rootsSeen["shade"] == true, qs, shared)
+        }
+    }
+
+    private fun logHostState(
+        name: String,
+        rootPresent: Boolean,
+        candidate: Candidate?,
+        shared: Boolean
+    ) {
+        val host = candidate?.node?.view
+        val row = candidate?.node?.row
+        val state: String
+        val reason: String
+        when {
+            !rootPresent -> {
+                state = "pending"
+                reason = "root_missing"
             }
-            val line = HostFacts.hostLine(name, state, host, row, reason)
-            val key = "$state|$reason|${HostFacts.viewToken(host)}"
-            if (hostStates[name] != key) {
-                hostStates[name] = key
-                hostLineBySurface[name] = line
-                L.i(line)
+            candidate == null -> {
+                state = "pending"
+                reason = "no_battery_row"
             }
+            shared -> {
+                state = "found"
+                reason = "shared"
+            }
+            !hasResolvedInk(candidate.choice) -> {
+                state = "pending"
+                reason = "ink_zero"
+            }
+            else -> {
+                state = "found"
+                reason = "none"
+            }
+        }
+        val line = HostFacts.hostLine(name, state, host, row, reason)
+        val key = "$state|$reason|${HostFacts.viewToken(host)}"
+        if (hostStates[name] != key) {
+            hostStates[name] = key
+            hostLineBySurface[name] = line
+            L.i(line)
         }
     }
 
@@ -643,43 +693,91 @@ internal class DuoRuntime(
     private fun saneBarCap(): Int =
         (roots.bar()?.height ?: 0).takeIf { it >= HostSize.MIN_SIDE_PX } ?: 0
 
+    /** Orientation, density and font scale: the config a pinned slot base belongs to. */
+    private fun configKey(): String {
+        val configuration = context.resources.configuration
+        return configuration.orientation.toString() + "|" +
+            configuration.densityDpi + "|" + (configuration.fontScale * 100).toInt()
+    }
+
     /**
-     * Pins the size owner from a **home** row's ink. A first attach without home takes only a
-     * provisional base from the first inked choice; when a home ink appears the size is recomputed once
-     * and every adopted host is resized. A row width is never a base.
+     * Pins the size owner once per stock battery instance/config. The base is the stock battery's ink
+     * at its first adoption, before any hide runs. A row width is never a base, and a gated host is
+     * never re-measured: that was the release-pulling loop (our own resized box fed the next base).
+     *
+     * A home candidate wins over a provisional non-home base. A different stock instance may replace
+     * the owner only when the current home host is absent from this pass (a duplicate cannot hijack the
+     * base). A candidate that is already a gated host, or the same instance under the same config,
+     * refreshes only the cap; base/ink are never touched. A 0x0/1x1 ink stays pending (no base, no
+     * adopt).
      */
     private fun captureSizeOwner(discovered: List<Candidate>) {
         val home = discovered.firstOrNull {
-            it.surface == "home" && it.choice.ink.widthPx > 0
+            it.surface == "home" && hasResolvedInk(it.choice)
         }
-        if (home != null) {
-            val base = home.choice.ink.widthPx
-            val cap = home.choice.capPx
-            if (sizeOwnerIsHome && base == sizeBasePx && cap == sizeCapPx) return
-            val previous = sidePx
-            sizeBasePx = base
-            sizeCapPx = cap
-            sizeInkWidthPx = home.choice.ink.widthPx
-            sizeInkHeightPx = home.choice.ink.heightPx
-            sizeCapSource = when {
-                cap <= 0 -> "none"
-                home.choice.capRow === home.choice.row -> "row"
-                else -> "root"
-            }
-            sizeOwnerIsHome = true
-            recomputeSize()
-            if (sidePx != previous) resizeAdoptedRows()
+        if (home == null) {
+            if (sizeBasePx > 0) return
+            val provisional = discovered.firstOrNull { hasResolvedInk(it.choice) } ?: return
+            pinBase(provisional, homeOwner = false)
             return
         }
-        if (sizeBasePx > 0) return
-        val provisional = discovered.firstOrNull { it.choice.ink.widthPx > 0 } ?: return
-        sizeBasePx = provisional.choice.ink.widthPx
-        sizeCapPx = saneBarCap()
-        sizeInkWidthPx = provisional.choice.ink.widthPx
-        sizeInkHeightPx = provisional.choice.ink.heightPx
-        sizeCapSource = if (sizeCapPx > 0) "root" else "none"
-        sizeOwnerIsHome = false
+        val view = home.node.view
+        val key = configKey()
+        val configChanged = sizeCapturedConfigKey.isNotEmpty() && key != sizeCapturedConfigKey
+        val sameInstance = view === sizeOwnerHost
+        if (gate.isHost(view) || (sameInstance && !configChanged)) {
+            refreshCapOnly(home)
+            return
+        }
+        if (sizeBasePx > 0 && sizeOwnerIsHome && !sameInstance) {
+            // A second stock instance may take over only when the current home host is gone.
+            val currentHome = homeRow?.host
+            val currentPresent = currentHome != null &&
+                discovered.any { it.node.view === currentHome }
+            if (currentPresent) {
+                refreshCapOnly(home)
+                return
+            }
+        }
+        pinBase(home, homeOwner = true)
+    }
+
+    /** A measured ink; `0`/`1` on either axis is still pending, never a ghost base. */
+    private fun hasResolvedInk(choice: HostChoice): Boolean =
+        choice.ink.widthPx > 1 && choice.ink.heightPx > 1
+
+    private fun pinBase(candidate: Candidate, homeOwner: Boolean) {
+        val previous = sidePx
+        sizeBasePx = candidate.choice.ink.widthPx
+        sizeCapPx = if (homeOwner) candidate.choice.capPx else saneBarCap()
+        sizeInkWidthPx = candidate.choice.ink.widthPx
+        sizeInkHeightPx = candidate.choice.ink.heightPx
+        sizeCapSource = if (homeOwner) capSourceOf(candidate.choice) else {
+            if (sizeCapPx > 0) "root" else "none"
+        }
+        sizeOwnerHost = candidate.node.view
+        sizeCapturedConfigKey = configKey()
+        sizeOwnerIsHome = homeOwner
         recomputeSize()
+        if (sidePx != previous) resizeAdoptedRows()
+    }
+
+    /** Refreshes only the cap of the already-pinned owner; never the base/ink/owner facts. */
+    private fun refreshCapOnly(candidate: Candidate) {
+        if (candidate.choice.capPx > 0) {
+            sizeCapPx = candidate.choice.capPx
+            sizeCapSource = capSourceOf(candidate.choice)
+        }
+        if (sizeBasePx <= 0) return
+        val previous = sidePx
+        recomputeSize()
+        if (sidePx != previous) resizeAdoptedRows()
+    }
+
+    private fun capSourceOf(choice: HostChoice): String = when {
+        choice.capPx <= 0 -> "none"
+        choice.capRow === choice.row -> "row"
+        else -> "root"
     }
 
     /** Applies a size that arrived after hosts were adopted; one requestLayout per host. */
@@ -717,29 +815,23 @@ internal class DuoRuntime(
     }
 
     /**
-     * One coalesced recompute from a real row/root layout change. It locates HOME again, updates the
-     * base/cap only when a dimension actually moved, and retries adoption while the home host is missing.
+     * One coalesced recompute from a real row/root layout change. It re-locates HOME only to refresh
+     * the cap, then recomputes from the cached base: it never re-bases from the gated host (the old
+     * release-pulling loop). It still retries adoption while the home host is missing.
      */
     private fun recheckSizeFromLayout() {
         if (!started) return
         val root = roots.home() ?: roots.bar()
         val home = root?.let { runCatching { HostLocator.locate(HostSurface.HOME, it) }.getOrNull() }
-        if (home != null && home.ink.widthPx > 0 &&
-            (home.ink.widthPx != sizeBasePx || home.capPx != sizeCapPx)
-        ) {
-            sizeBasePx = home.ink.widthPx
+        if (home != null && home.capPx > 0) {
             sizeCapPx = home.capPx
-            sizeInkWidthPx = home.ink.widthPx
-            sizeInkHeightPx = home.ink.heightPx
-            sizeCapSource = when {
-                home.capPx <= 0 -> "none"
-                home.capRow === home.row -> "row"
-                else -> "root"
-            }
-            sizeOwnerIsHome = true
+            sizeCapSource = capSourceOf(home)
+        }
+        if (sizeBasePx > 0) {
+            val previous = sidePx
             recomputeSize()
             sizeRecomputes++
-            resizeAdoptedRows()
+            if (sidePx != previous) resizeAdoptedRows()
         }
         if (homeRow == null) requestAttach()
     }
@@ -772,6 +864,31 @@ internal class DuoRuntime(
     private fun unwatchAllLayouts() {
         for (view in ArrayList(watchedViews.keys)) unwatchLayout(view)
         watchedRoot = null
+    }
+
+    /**
+     * Drops candidate-row listeners that are neither adopted nor in the latest discovery. Bounded by
+     * the number of watched views (adopted rows are released by [releaseRow]); the root watcher stays.
+     */
+    private fun pruneCandidateWatchers(discovered: List<Candidate>) {
+        val liveCandidateRows = IdentityHashMap<View, Boolean>()
+        for (candidate in discovered) liveCandidateRows[candidate.node.row] = true
+        for (view in ArrayList(watchedViews.keys)) {
+            if (view === watchedRoot) continue
+            if (rows.any { it.row === view }) continue
+            if (liveCandidateRows.containsKey(view)) continue
+            unwatchLayout(view)
+        }
+    }
+
+    /** One truthful adoption line per real transition, never per frame. */
+    private fun logAttachTransition() {
+        val names = rows.map { it.surface }.distinct().sorted()
+        val signature = rows.size.toString() + "|" + names.joinToString(",")
+        if (signature == lastAttachSignature) return
+        lastAttachSignature = signature
+        val surfaces = if (names.isEmpty()) "none" else names.joinToString(",")
+        L.i("duo attach: pass=$attachPasses rows=${rows.size} surfaces=$surfaces")
     }
 
     private fun adopt(candidate: Candidate) {
@@ -1733,6 +1850,18 @@ internal class DuoRuntime(
     }
 
     internal fun sizeOwnerIsHomeForTest(): Boolean = sizeOwnerIsHome
+
+    internal fun sizeCapForTest(): Int = sizeCapPx
+
+    internal fun sizeOwnerViewForTest(): View? = sizeOwnerHost
+
+    internal fun sizeConfigKeyForTest(): String =
+        if (sizeCapturedConfigKey.isEmpty()) configKey() else sizeCapturedConfigKey
+
+    /** Test seam: run the production coalesced layout recheck (post, then the main looper runs it). */
+    internal fun requestSizeRecheckForTest() {
+        postSizeRecheck()
+    }
 
     /** Number of real layout-driven size recomputes (coalesced: at most one per layout pass). */
     internal fun sizeRecomputesForTest(): Int = sizeRecomputes

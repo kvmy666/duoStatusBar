@@ -1,0 +1,36 @@
+# source: u1210-01
+# family: a17
+# sdk: 37
+# surface: home
+# window: 0,0-1080,88
+# settings: size=100 design=old offset=0
+# settings_sequence: 100
+# battery: ComposeView#battery_composable_view 85x36 vis=0 @988,46
+# other_battery: BatteryBarController#battery_bar 981x6 vis=0 @44,0
+# reject_ink: 981x6
+# row: LinearLayout#system_icons 262x61 vis=0 @741,24
+# percent: -
+# ink: 85x36 (stock Compose box; first correct base)
+# expected_base: 85
+# expected_side: 78
+# expected_height: 88
+# expected_cap: 88
+# cap_source: root
+# duo_size: 1796782179533 process=com.android.systemui pid=13347 duo size: stage=duo_size state=ready side=78 height=88 base=85 cap=88 ink=85x36 capSource=root owner=home ×3 first=1796782179533 last=1796782209989 [module-log.txt:87]
+0|StatusBarWindowView|-|0,0-1080,88|0|1.0
+1|FrameLayout|status_bar_container|0,0-1080,88|0|1.0
+2|ComposeView|-|0,0-1080,88|0|1.0
+3|AndroidComposeView|-|0,0-1080,88|0|1.0
+4|AndroidViewsHandler|-|0,0-1080,88|0|1.0
+5|ViewFactoryHolder|-|0,0-1080,88|0|1.0
+6|PhoneStatusBarView|status_bar|0,0-1080,88|0|1.0
+7|LinearLayout|status_bar_contents|44,0-1025,88|0|1.0
+8|FrameLayout|status_bar_end_side_container|534,22-1003,88|0|1.0
+9|AlphaOptimizedLinearLayout|status_bar_end_side_content|741,22-1003,88|0|1.0
+10|LinearLayout|system_icons|741,24-1003,85|0|1.0
+11|StatusIconContainer|statusIcons|749,24-977,85|0|1.0
+12|StatusBarIconView|-|749,54-749,54|8|1.0
+12|StatusBarIconView|-|749,54-749,54|0|1.0
+11|ComposeView|battery_composable_view|988,46-1073,82|0|1.0
+12|AndroidComposeView|-|988,46-1073,82|0|1.0
+7|BatteryBarController|battery_bar|44,0-1025,6|0|1.0

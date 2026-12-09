@@ -1,0 +1,30 @@
+# source: u1210-03
+# family: a15
+# sdk: 35
+# surface: home
+# window: 0,0-1080,99
+# settings: size=100 design=old offset=0
+# settings_sequence: 100
+# battery: TrBatteryMeterView#battery 67x66 vis=0 @976,25
+# row: LinearLayout#system_icons 218x66 vis=0 @817,25
+# percent: -
+# ink: 67x34 (ImageView icon child 67x34)
+# expected_base: 67
+# expected_side: 62
+# expected_height: 70
+# expected_cap: 99
+# cap_source: root
+# duo_size: 1796802266428 process=com.android.systemui pid=13359 duo size: stage=duo_size state=ready side=62 height=70 base=67 cap=99 ink=67x34 capSource=root owner=home [module-log.txt:58]
+0|StatusBarWindowView|-|0,0-1080,99|0|1.0
+1|FrameLayout|status_bar_container|0,0-1080,99|0|1.0
+2|TrPhoneStatusBarView|status_bar|0,0-1080,99|0|1.0
+3|StatusBarBiasRelativeLayout|status_bar_contents|36,17-1044,99|0|1.0
+4|FrameLayout|status_bar_end_side_container|576,17-1035,99|0|1.0
+5|AlphaOptimizedLinearLayout|status_bar_end_side_content|817,17-1035,99|4|1.0
+6|LinearLayout|system_icons|817,25-1035,91|0|1.0
+7|FrameLayout|status_icons_container|825,25-1005,91|0|1.0
+8|StatusIconContainer|statusIcons|825,25-990,91|0|1.0
+9|StatusBarIconView|-|825,58-825,58|8|1.0
+9|StatusBarIconView|-|825,58-825,58|0|1.0
+7|TrBatteryMeterView|battery|976,25-1043,91|0|1.0
+8|ImageView|-|976,58-1043,92|0|1.0

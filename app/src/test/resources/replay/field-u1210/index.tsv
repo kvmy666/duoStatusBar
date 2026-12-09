@@ -1,0 +1,7 @@
+# columns: fixture	source	family	sdk	surface	report_id	evidence
+u1210-01-home.txt	u1210-01	a17	37	home	20261209-091012	diagnostics-dump.txt:59-140; module-log.txt:48,87
+u1210-02-home.txt	u1210-02	a16	36	home	20261209-003805	diagnostics-dump.txt:59-157; module-log.txt:52-53,55
+u1210-03-home.txt	u1210-03	a15	35	home	20261209-144437	diagnostics-dump.txt:59-160; module-log.txt:55-58
+u1210-04-home.txt	u1210-04	samsung	37	home	20261209-115111	diagnostics-dump.txt:59-166; module-log.txt:58-61,155
+u1210-05-home.txt	u1210-05	samsung	35	home	20261208-212056	diagnostics-dump.txt:59-155; module-log.txt:43-46,324
+u1210-06-home.txt	u1210-06	samsung	33	home	20261209-010631	diagnostics-dump.txt:59-125; module-log.txt:50-53

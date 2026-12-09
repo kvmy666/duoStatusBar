@@ -107,9 +107,54 @@ internal object HostLocator {
             if (isOutsideBand(row, root)) continue
             choices += buildChoice(node, root)
         }
-        val inked = choices.filter { it.ink.widthPx > 0 }
-        if (inked.isNotEmpty()) inked else choices
+        val plausible = choices.filter { choice ->
+            isPlausibleInk(
+                choice.ink.widthPx,
+                choice.ink.heightPx,
+                choice.rowHeightPx,
+                choice.node.view.width,
+                root.height
+            )
+        }
+        val inked = plausible.filter { it.ink.widthPx > 0 }
+        if (inked.isNotEmpty()) inked else plausible
     }.getOrDefault(emptyList())
+
+    /**
+     * A shape guard for a candidate ink, relative to the row and node it was measured in. It rejects
+     * the wide progress bars some status bars expose as a "battery" and keeps every real glyph,
+     * including narrow, tall ones.
+     *
+     * Evidence (measured field trees): a known-good widest glyph is 206x36 (aspect 5.72); the bar
+     * shapes that poisoned capture were 163.5 and 196.0 aspect. A box-like ink (as wide as the node)
+     * that is a sliver of its row is a bar: the smallest known-good box-like height/row ratio is
+     * 0.207 while those bars are 0.053 and 0.068. Narrow vertical glyphs (19x33, 20x43, 16x26) and
+     * ordinary glyphs (89x60, 91x65, 86x48, 63x36, 48x24, 32x36) stay well inside the aspect band.
+     *
+     * A 0x0/1x1 ink is pending, not a bar: it is exempt, as is a degenerate root shorter than
+     * [HostSize.MIN_SIDE_PX] (the ratio would be meaningless). No id/class name participates.
+     */
+    internal fun isPlausibleInk(
+        inkW: Int,
+        inkH: Int,
+        rowH: Int,
+        nodeW: Int,
+        rootH: Int
+    ): Boolean {
+        if (rootH < HostSize.MIN_SIDE_PX) return true
+        if (inkW <= 1 || inkH <= 1) return true
+        // Aspect outside 1/8..8 is a bar/strip, never a battery glyph.
+        if (inkW.toLong() > 8L * inkH.toLong()) return false
+        if (inkH.toLong() > 8L * inkW.toLong()) return false
+        // Box-like ink (>= 3/4 of the node width) that is less than 1/8 of the row is a bar.
+        if (nodeW > 0 &&
+            inkW.toLong() * 4 >= nodeW.toLong() * 3 &&
+            inkH.toLong() * 8 < rowH.toLong()
+        ) {
+            return false
+        }
+        return true
+    }
 
     fun locate(
         surface: HostSurface,

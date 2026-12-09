@@ -1,0 +1,39 @@
+# source: u1210-04
+# family: samsung
+# sdk: 37
+# surface: home
+# window: 0,0-1440,128
+# settings: size=106 design=old offset=0
+# settings_sequence: 106,138
+# battery: ComposeView#0x53222e2 84x90 vis=0 @1314,0
+# other_battery: BatteryMeterView#battery 0x0 vis=8 @1270,0
+# row: LinearLayout#system_icons 128x90 vis=0 @1270,0
+# percent: -
+# ink: 84x90 (stock Compose box; first correct base)
+# expected_base: 84
+# expected_side_first: 82
+# expected_side: 107
+# expected_height: 121
+# expected_cap: 128
+# cap_source: root
+# expected_side_at_106: 82
+# expected_side_at_138: 107
+# duo_size: 1796788103818 process=com.android.systemui pid=15358 duo size: stage=duo_size state=ready side=82 height=92 base=84 cap=128 ink=84x90 capSource=root owner=home [module-log.txt:61]
+0|StatusBarWindowView|-|0,0-1440,128|0|1.0
+1|FrameLayout|status_bar_container|0,0-1440,128|0|1.0
+2|ComposeView|-|0,0-1440,128|0|1.0
+3|AndroidComposeView|-|0,0-1440,128|0|1.0
+4|AndroidViewsHandler|-|0,0-1440,128|0|1.0
+5|ViewFactoryHolder|-|0,0-1440,128|0|1.0
+6|PhoneStatusBarView|status_bar|0,0-1440,128|0|1.0
+7|RelativeLayout|status_bar_contents|0,0-1440,90|0|1.0
+8|IndicatorGardenMaxWidthLinearLayout|system_icon_area|1270,0-1398,90|0|1.0
+9|AlphaOptimizedLinearLayout|status_bar_end_side_content|1270,0-1398,90|0|1.0
+10|FrameLayout|-|1270,0-1398,90|0|1.0
+11|LinearLayout|system_icons|1270,0-1398,90|0|1.0
+12|StatusIconContainer|statusIcons|1270,45-1270,45|0|1.0
+13|StatusBarIconView|-|1270,45-1270,45|8|1.0
+13|StatusBarIconView|-|1270,45-1270,45|0|1.0
+12|BatteryMeterView|battery|1270,0-1270,0|8|1.0
+12|ComposeView|0x53222e2|1314,0-1398,90|0|1.0
+13|AndroidComposeView|-|1314,0-1398,90|0|1.0

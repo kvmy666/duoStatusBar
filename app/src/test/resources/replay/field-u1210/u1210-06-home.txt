@@ -1,0 +1,30 @@
+# source: u1210-06
+# family: samsung
+# sdk: 33
+# surface: home
+# window: 0,0-1080,75
+# settings: size=113 design=old offset=-5
+# settings_sequence: 113
+# battery: BatteryMeterView#battery 21x53 vis=0 @674,1
+# row: LinearLayout#system_icons 23x53 vis=0 @687,1
+# percent: -
+# ink: 21x36 (ImageView icon child 21x36; GONE in the dump)
+# expected_base: 21
+# expected_side: 22
+# expected_height: 24
+# expected_cap: 75
+# cap_source: root
+# duo_size: 1796792781533 process=com.android.systemui pid=4459 duo size: stage=duo_size state=ready side=22 height=24 base=21 cap=75 ink=21x36 capSource=root owner=home [module-log.txt:53]
+0|StatusBarWindowView|-|0,0-1080,75|0|1.0
+1|FrameLayout|status_bar_container|0,0-1080,75|0|1.0
+2|PhoneStatusBarView|status_bar|0,0-1080,75|0|1.0
+3|FrameLayout|status_bar_area|0,0-1080,53|0|1.0
+4|RelativeLayout|status_bar_contents|0,0-1080,53|0|1.0
+5|IndicatorGardenMaxWidthLinearLayout|system_icon_area|687,1-1041,54|0|1.0
+6|FrameLayout|-|687,1-710,54|0|1.0
+7|LinearLayout|system_icons|687,1-710,54|0|1.0
+8|StatusIconContainer|statusIcons|687,1-687,54|0|1.0
+9|StatusBarIconView|-|687,27-687,27|8|1.0
+9|StatusBarIconView|-|687,27-687,27|0|1.0
+8|BatteryMeterView|battery|674,1-695,54|0|1.0
+9|ImageView|-|674,8-695,44|8|1.0

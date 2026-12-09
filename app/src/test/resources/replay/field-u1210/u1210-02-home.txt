@@ -1,0 +1,30 @@
+# source: u1210-02
+# family: a16
+# sdk: 36
+# surface: home
+# window: 0,0-1216,107
+# settings: size=100 design=old offset=0
+# settings_sequence: 100
+# battery: BatteryMeterView#battery 71x72 vis=0 @1140,21
+# row: LinearLayout#system_icons 81x72 vis=0 @1130,21
+# percent: -
+# ink: 71x42 (MFVBatteryMeterView 68x42 icon child; 4/5 width rule keeps 71)
+# expected_base: 71
+# expected_side: 65
+# expected_height: 73
+# expected_cap: 107
+# cap_source: root
+# duo_size: 1796787480220 process=com.android.systemui pid=18627 duo size: stage=duo_size state=ready side=65 height=73 base=71 cap=107 ink=71x42 capSource=root owner=home [module-log.txt:55]
+0|StatusBarWindowView|-|0,0-1216,107|0|1.0
+1|FrameLayout|status_bar_container|0,0-1216,107|0|1.0
+2|PhoneStatusBarView|status_bar|0,0-1216,107|0|1.0
+3|LinearLayout|status_bar_contents|0,0-1216,107|0|1.0
+4|FrameLayout|status_bar_end_side_container|650,7-1211,107|0|1.0
+5|AlphaOptimizedLinearLayout|status_bar_end_side_content|1130,7-1211,107|4|1.0
+6|LinearLayout|system_icons|1130,21-1211,93|0|1.0
+7|StatusIconContainer|statusIcons|1140,57-1140,57|0|1.0
+8|StatusBarIconView|-|1140,57-1140,57|8|1.0
+8|StatusBarIconView|-|1140,57-1140,57|0|1.0
+7|BatteryMeterView|battery|1140,21-1211,93|0|1.0
+8|FrameLayout|mfv_battery_container|1140,21-1211,93|0|1.0
+9|MFVBatteryMeterView|mfv_battery_meterview|1141,36-1209,78|0|1.0
