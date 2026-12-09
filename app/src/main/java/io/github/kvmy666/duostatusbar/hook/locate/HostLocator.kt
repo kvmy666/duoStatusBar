@@ -141,8 +141,9 @@ internal object HostLocator {
      * 0.207 while those bars are 0.053 and 0.068. Narrow vertical glyphs (19x33, 20x43, 16x26) and
      * ordinary glyphs (89x60, 91x65, 86x48, 63x36, 48x24, 32x36) stay well inside the aspect band.
      *
-     * A 0x0/1x1 ink is pending, not a bar: it is exempt, as is a degenerate root shorter than
-     * [HostSize.MIN_SIDE_PX] (the ratio would be meaningless). No id/class name participates.
+     * A 0x0/1x1 ink is pending, not a bar: it is exempt. A degenerate root is not: a 981x6 bar in a
+     * 1 px root is still a bar by its own aspect, so the root height never disables the shape rule.
+     * No id/class name participates.
      */
     internal fun isPlausibleInk(
         inkW: Int,
@@ -151,7 +152,6 @@ internal object HostLocator {
         nodeW: Int,
         rootH: Int
     ): Boolean {
-        if (rootH < HostSize.MIN_SIDE_PX) return true
         if (inkW <= 1 || inkH <= 1) return true
         // Aspect outside 1/8..8 is a bar/strip, never a battery glyph.
         if (inkW.toLong() > 8L * inkH.toLong()) return false

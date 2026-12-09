@@ -6,10 +6,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.hook.diag.SurfaceFacts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -256,6 +258,27 @@ class IosBlockViewTest {
         )
         assertSame("the cache must not be replaced", cache, cacheOf(view))
         assertEquals("blitting must not re-render", rendersBefore, renderCount(view))
+    }
+
+    @Test
+    fun `a failed host draw does not stamp the draw evidence`() {
+        val state = state()
+        val metrics = metrics(state)
+        val view = IosBlockView(context)
+        view.setBlock(state, metrics, lowThreshold = 20, percentInside = false)
+        SurfaceFacts.resetForTest()
+        val canvas = object : Canvas(
+            Bitmap.createBitmap(metrics.drawWidth, metrics.drawHeight, Bitmap.Config.ARGB_8888)
+        ) {
+            override fun clipRect(left: Int, top: Int, right: Int, bottom: Int): Boolean {
+                throw IllegalStateException("clip failed")
+            }
+        }
+
+        assertThrows(IllegalStateException::class.java) {
+            view.draw(canvas, metrics.drawWidth, metrics.drawHeight)
+        }
+        assertNull("a failed draw is not draw evidence", SurfaceFacts.drawStampForTest(view))
     }
 
     private fun drawOnDraw(view: IosBlockView, canvas: Canvas) {

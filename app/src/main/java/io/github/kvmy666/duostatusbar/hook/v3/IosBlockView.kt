@@ -90,11 +90,8 @@ internal class IosBlockView(context: Context) : View(context), HostRenderer {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        // R41-B1: one last-draw timestamp; the host-draw path is proven by the registry draw count.
-        SurfaceFacts.noteDraw(this)
-        val currentState = state
-        val currentMetrics = metrics
-        if (currentState == null || currentMetrics == null) return
+        val currentState = state ?: return
+        val currentMetrics = metrics ?: return
         // A scaled block must stay crisp: a cached bitmap would be filtered by the ancestor transform,
         // so render through the vector path and leave the cache alone (R30 review fix 2).
         if (isScaledForDraw()) {
@@ -105,10 +102,14 @@ internal class IosBlockView(context: Context) : View(context), HostRenderer {
                 lowThreshold,
                 percentInside
             )
+            // R42: a draw is evidence only after the renderer completed, never before save/clip.
+            SurfaceFacts.noteDraw(this)
             return
         }
         // One blit; the block does not animate between setBlock changes (R30 perf addendum 2).
-        cache?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+        val cached = cache ?: return
+        canvas.drawBitmap(cached, 0f, 0f, null)
+        SurfaceFacts.noteDraw(this)
     }
 
     /**
@@ -125,9 +126,6 @@ internal class IosBlockView(context: Context) : View(context), HostRenderer {
         if (width <= 0 || height <= 0) return
         val currentState = state ?: return
         val currentMetrics = metrics ?: return
-        // R42: host mode never runs onDraw, so stamp the real draw here too. Without it the report's
-        // "last draw after screen-on" rescue could never fire for a host-drawn block.
-        SurfaceFacts.noteDraw(this)
         val saved = canvas.save()
         try {
             canvas.clipRect(0, 0, width, height)
@@ -138,6 +136,9 @@ internal class IosBlockView(context: Context) : View(context), HostRenderer {
                 lowThreshold,
                 percentInside
             )
+            // R42: host mode never runs onDraw; stamp only a draw that actually completed. A failed
+            // save/clip/render must not look like visible evidence in the report.
+            SurfaceFacts.noteDraw(this)
         } finally {
             canvas.restoreToCount(saved)
         }

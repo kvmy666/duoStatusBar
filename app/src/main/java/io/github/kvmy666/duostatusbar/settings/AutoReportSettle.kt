@@ -71,6 +71,9 @@ internal object AutoReportSettle {
     private val ATTACH_PENDING = Regex("""(?m)^\s*attachPending=(true|false)\b""")
     /** An attach attempt that has not reached the element yet (settings bridge retry, no answer). */
     private val SETTINGS_RETRY = Regex("""\bstage=settings\b.*\bstate=retry\b""")
+    /** The current System UI pid: the status prefix, the dump's `systemui:` identity, or any pid. */
+    private val PID = Regex("""\bpid=(\d+)""")
+    private val SYSTEMUI_PROCESS = Regex("""process=com\.android\.systemui\b""")
     private val OWNER = Regex("""\bowner=(none|duo|ios)\b""")
     private val SHOW_IN_QS = Regex("""\bshowInQs=(true|false)\b""")
     private val SHOW_IN_SHADE = Regex("""\bshowInShade=(true|false)\b""")
@@ -80,18 +83,18 @@ internal object AutoReportSettle {
 
     /**
      * Parse the status (then the dump) into the settling facts. [history] is the stored status sequence
-     * oldest-first; its newest attach token can be newer than the snapshot being reported (the module
-     * wrote the attach a moment after the dump), so an `attached=true` there supersedes a stale pending
-     * status/dump. Missing values fail safe.
+     * oldest-first; its newest attach token for **this** System UI pid can be newer than the snapshot
+     * being reported (the module wrote the attach a moment after the dump), so it supersedes a stale
+     * pending status/dump. A history line whose pid differs from the current process is an old session
+     * and is ignored, so an old `attached=true` can neither settle a false report nor mask a real
+     * detach. When no current pid is recoverable the snapshot wins. Missing values fail safe.
      */
     fun facts(status: String, dump: String, history: List<String> = emptyList()): SettleFacts {
         val snapshotAttached = ATTACHED.find(status)?.groupValues?.get(1)
             ?: ATTACHED.find(dump)?.groupValues?.get(1)
             ?: "unknown"
-        val attached = when (val newestHistory = newestHistoryAttach(history)) {
-            "true", "pending" -> newestHistory
-            else -> snapshotAttached
-        }
+        val currentPid = currentSystemUiPid(status, dump)
+        val attached = newestHistoryAttach(history, currentPid) ?: snapshotAttached
         val iosRequested = dump.contains("iosMode=true") ||
             dump.contains("features: owner=ios")
         val renderer = RENDERER_READY.find(dump)
@@ -160,16 +163,37 @@ internal object AutoReportSettle {
     }
 
     /**
-     * The newest attach state in the stored history: the last `attached=` token, or a later settings
-     * retry (which has no `attached=` token). Only `true`/`pending` are returned; an older `false` is not
-     * allowed to override a newer pending/attached snapshot.
+     * The current StatusBar process identity. The status prefix is authoritative; otherwise the dump's
+     * `systemui:` identity line (or its first `pid=`) is the fallback. `null` means no pid was
+     * recoverable, so history cannot be attributed and the snapshot is used as-is.
      */
-    private fun newestHistoryAttach(history: List<String>): String? {
+    private fun currentSystemUiPid(status: String, dump: String): String? {
+        PID.find(status)?.groupValues?.get(1)?.let { return it }
+        val lines = dump.lineSequence()
+        for (line in lines) {
+            if (SYSTEMUI_PROCESS.containsMatchIn(line)) {
+                PID.find(line)?.groupValues?.get(1)?.let { return it }
+            }
+        }
+        return PID.find(dump)?.groupValues?.get(1)
+    }
+
+    /**
+     * The newest attach state in the stored history that belongs to [currentPid]: the last
+     * `attached=` token wins, including `false`, and a later settings retry is `pending`. A line with
+     * no pid, or a different pid, is another session and is ignored. With no [currentPid] nothing in
+     * the history can be attributed, so no old `true` may override the snapshot.
+     */
+    private fun newestHistoryAttach(history: List<String>, currentPid: String?): String? {
+        if (currentPid == null) return null
         var newest: String? = null
         for (line in history) {
+            val pid = PID.find(line)?.groupValues?.get(1)
+            if (pid != currentPid) continue
             val attached = ATTACHED.find(line)?.groupValues?.get(1)
             when {
-                attached == "true" || attached == "pending" -> newest = attached
+                attached == "true" || attached == "false" || attached == "pending" ->
+                    newest = attached
                 SETTINGS_RETRY.containsMatchIn(line) -> newest = "pending"
             }
         }
@@ -179,7 +203,8 @@ internal object AutoReportSettle {
     /**
      * Wait for attach, then the first draw, then a keyguard/shade sample. When the dump carries the
      * new per-surface facts, wait until every enabled surface has a real verdict (not `unknown`, and
-     * not the pre-attach `pending reason=not_attached`); at the deadline send anyway with
+     * not the pre-attach `pending reason=not_attached`); an in-progress wait reports
+     * [SettleReason.SURFACE_NOT_OBSERVED], and only the deadline sends anyway with
      * [SettleReason.TIMEOUT]. `attachPending=true`/`attached=pending` always waits for a fresh dump.
      */
     fun decide(facts: SettleFacts): SettleDecision {
@@ -214,7 +239,12 @@ internal object AutoReportSettle {
             return if (facts.waitedMs >= MAX_WAIT_MS) {
                 SettleDecision(ready = true, reason = SettleReason.TIMEOUT, pendingSurfaces = pending)
             } else {
-                SettleDecision(ready = false, reason = SettleReason.TIMEOUT, pendingSurfaces = pending)
+                // An in-progress wait is not a timeout: the deadline is the only TIMEOUT producer.
+                SettleDecision(
+                    ready = false,
+                    reason = SettleReason.SURFACE_NOT_OBSERVED,
+                    pendingSurfaces = pending
+                )
             }
         }
         val pending = when {

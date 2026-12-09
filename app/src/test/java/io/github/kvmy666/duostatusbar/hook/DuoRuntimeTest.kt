@@ -1553,6 +1553,108 @@ class DuoRuntimeTest {
         }
     }
 
+    // --------------------------------------------------------------------------- R42-HOTFIX size
+
+    // A transient 15 px root is below the sane cap floor. It must never collapse a proven 107x121
+    // seat (the field reports showed seats shrinking to 15/17 after a layout pass).
+    @Test
+    fun `a transient fifteen pixel root never collapses the pinned seat`() {
+        val tree = tree()
+        val battery = tree.rows[0].battery
+        val (duo, _) = runtime(tree)
+        try {
+            duo.start()
+            assertEquals(86, duo.sizeBaseForTest())
+            assertEquals(141, duo.sizeCapForTest())
+            assertEquals(107, duo.gateForTest().spec(battery)!!.width)
+            assertEquals(121, duo.gateForTest().spec(battery)!!.height)
+
+            tree.window.layout(0, 0, 1272, 15)
+            duo.requestSizeRecheckForTest()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals("a 15 px root is below the cap floor", 141, duo.sizeCapForTest())
+            assertEquals("the owner seat survives", 107, duo.gateForTest().spec(battery)!!.width)
+            assertEquals("the owner height survives", 121, duo.gateForTest().spec(battery)!!.height)
+        } finally {
+            duo.stop()
+        }
+    }
+
+    // First capture under a 15 px root: the candidate row (63 px) is the sane cap, not the root.
+    @Test
+    fun `a first capture under a fifteen pixel root uses the row height`() {
+        val tree = shortRootTree(rowHeight = 63, batteryWidth = 86, batteryHeight = 63)
+        tree.window.layout(0, 0, 1272, 15)
+        // The window layout above may re-lay its child; pin the 63 px row under the 15 px root.
+        tree.rows[0].row.layout(0, 0, 195, 63)
+        tree.rows[0].container.layout(0, 0, 190, 63)
+        tree.rows[0].battery.layout(0, 0, 86, 63)
+        val (duo, _) = runtime(tree)
+        try {
+            duo.start()
+            assertEquals(86, duo.sizeBaseForTest())
+            assertEquals("the row, not the 15 px root, caps the first capture", 63, duo.sizeCapForTest())
+        } finally {
+            duo.stop()
+        }
+    }
+
+    // A density change scales the cached stock base once; a second attach at the same config does not
+    // scale again, and an orientation-only change keeps the base (the cap handles the row).
+    @Test
+    fun `a density change rescales the cached base once and orientation keeps it`() {
+        val tree = tree()
+        val battery = tree.rows[0].battery
+        val (duo, _) = runtime(tree)
+        try {
+            duo.configKeyOverrideForTest("1|160|100")
+            duo.densityOverrideForTest(160)
+            duo.start()
+            assertEquals(86, duo.sizeBaseForTest())
+            assertEquals(107, duo.gateForTest().spec(battery)!!.width)
+            assertEquals(121, duo.gateForTest().spec(battery)!!.height)
+
+            duo.configKeyOverrideForTest("1|240|100")
+            duo.densityOverrideForTest(240)
+            duo.attachNowForTest()
+            assertEquals("86 px at 160 dpi becomes 129 px at 240 dpi", 129, duo.sizeBaseForTest())
+
+            duo.attachNowForTest()
+            assertEquals("the same density/config never scales twice", 129, duo.sizeBaseForTest())
+
+            duo.configKeyOverrideForTest("2|240|100")
+            duo.attachNowForTest()
+            assertEquals("orientation-only keeps the cached base", 129, duo.sizeBaseForTest())
+        } finally {
+            duo.stop()
+        }
+    }
+
+    @Test
+    fun `a QS only surface reports a found QS host`() {
+        val home = tree(rows = 0)
+        val shade = shadeTree()
+        val (duo, _) = runtime(
+            home = home,
+            shade = shade,
+            surfaces = setOf(IosV3Surface.QS)
+        )
+        try {
+            L.clearRecentForTest()
+            duo.start()
+            val log = L.recentText()
+            assertTrue(
+                "a QS-only set must not log root_missing: $log",
+                log.lineSequence().any {
+                    it.contains("duo host: stage=duo_host_qs state=found")
+                }
+            )
+        } finally {
+            duo.stop()
+        }
+    }
+
     // --------------------------------------------------------------------------- R41 merge wiring
 
     @Test

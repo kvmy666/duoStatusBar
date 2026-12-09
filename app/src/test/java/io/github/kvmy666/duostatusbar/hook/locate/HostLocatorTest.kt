@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3BatteryKind
 import io.github.kvmy666.duostatusbar.settings.DuoPrefs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -281,6 +282,16 @@ class HostLocatorTest {
         flatChoice!!
         assertEquals(0, flatChoice.capPx)
         assertNull(flatChoice.capRow)
+    }
+
+    // A degenerate root no longer exempts every ink from the shape rule: a 981x6 bar in a 1 px root
+    // is still a bar, and must never become the size base.
+    @Test
+    fun `a wide bar in a one pixel root is still implausible`() {
+        assertFalse(
+            "the root-height exemption must not let a 981x6 bar through",
+            HostLocator.isPlausibleInk(981, 6, 88, 981, 1)
+        )
     }
 
     // ---------------------------------------------------------------------------------------------

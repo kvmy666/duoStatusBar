@@ -174,6 +174,13 @@ internal class DuoRuntime(
     /** The config (orientation|density|fontScale) the base was captured under; a change re-pins it. */
     private var sizeCapturedConfigKey: String = ""
 
+    /** The density the stock base was measured at; a density change scales the cached px base once. */
+    private var sizeCapturedDensityDpi: Int = 0
+
+    /** Test seam: override the config key/density without installing a real config listener. */
+    private var configKeyOverrideForTest: String? = null
+    private var densityOverrideForTest: Int? = null
+
     /**
      * True only once [sizeBasePx] came from a home row. A provisional base from another surface never
      * spends the owner: the first home row recomputes once.
@@ -503,7 +510,7 @@ internal class DuoRuntime(
             // R41 merge: a surface detached after a vendor fight is never re-adopted by this runtime.
             if (name in suppressedSurfaces) continue
             val root = rootForSurface(surface)
-            if (surface != IosV3Surface.QS) rootsSeen[name] = root != null
+            rootsSeen[name] = root != null
             if (root == null) continue
             val excludeRoots = if (surface != IosV3Surface.KEYGUARD) {
                 listOfNotNull(roots.keyguard())
@@ -603,7 +610,7 @@ internal class DuoRuntime(
         if (surfaces.any { it == IosV3Surface.QS }) {
             val qs = filtered.firstOrNull { it.surface == "qs" }
             val shared = qs != null && shadeRow != null && qs.choice.row === shadeRow
-            logHostState("qs", rootsSeen["shade"] == true, qs, shared)
+            logHostState("qs", rootsSeen["qs"] == true, qs, shared)
         }
     }
 
@@ -691,10 +698,15 @@ internal class DuoRuntime(
 
     /** The sane status-bar root cap, or `0` when the root is degenerate/unknown. */
     private fun saneBarCap(): Int =
-        (roots.bar()?.height ?: 0).takeIf { it >= HostSize.MIN_SIDE_PX } ?: 0
+        (roots.bar()?.height ?: 0).takeIf { it >= HostSize.MIN_HEIGHT_PX } ?: 0
+
+    /** The active density, or the test override; a base is cached per density. */
+    private fun currentDensityDpi(): Int =
+        densityOverrideForTest ?: context.resources.configuration.densityDpi
 
     /** Orientation, density and font scale: the config a pinned slot base belongs to. */
     private fun configKey(): String {
+        configKeyOverrideForTest?.let { return it }
         val configuration = context.resources.configuration
         return configuration.orientation.toString() + "|" +
             configuration.densityDpi + "|" + (configuration.fontScale * 100).toInt()
@@ -710,6 +722,11 @@ internal class DuoRuntime(
      * base). A candidate that is already a gated host, or the same instance under the same config,
      * refreshes only the cap; base/ink are never touched. A 0x0/1x1 ink stays pending (no base, no
      * adopt).
+     *
+     * A config change on the same gated instance is handled before the gate check: the instance cannot
+     * be re-measured (that box is our seat), so the cached stock measurement is scaled by density once
+     * on a density change and reused unchanged on an orientation/font-scale-only change. A genuinely
+     * new stock instance still re-pins from its own stock ink below.
      */
     private fun captureSizeOwner(discovered: List<Candidate>) {
         val home = discovered.firstOrNull {
@@ -725,7 +742,11 @@ internal class DuoRuntime(
         val key = configKey()
         val configChanged = sizeCapturedConfigKey.isNotEmpty() && key != sizeCapturedConfigKey
         val sameInstance = view === sizeOwnerHost
-        if (gate.isHost(view) || (sameInstance && !configChanged)) {
+        if (sameInstance && configChanged) {
+            reapplyConfigChange(home)
+            return
+        }
+        if (gate.isHost(view) || sameInstance) {
             refreshCapOnly(home)
             return
         }
@@ -746,25 +767,80 @@ internal class DuoRuntime(
     private fun hasResolvedInk(choice: HostChoice): Boolean =
         choice.ink.widthPx > 1 && choice.ink.heightPx > 1
 
+    /** A sane cap and where it came from. Below [HostSize.MIN_HEIGHT_PX] a cap is never trusted. */
+    private data class SaneCap(val px: Int, val source: String)
+
+    /**
+     * The cap a home candidate is pinned with. A sub-floor choice cap (a transient 15/16 px root)
+     * defers to the candidate row, then to the status-bar root; it never reaches [HostSize].
+     */
+    private fun saneHomeCap(choice: HostChoice): SaneCap {
+        if (choice.capPx >= HostSize.MIN_HEIGHT_PX) {
+            return SaneCap(choice.capPx, capSourceOf(choice))
+        }
+        if (choice.rowHeightPx >= HostSize.MIN_HEIGHT_PX) {
+            return SaneCap(choice.rowHeightPx, "row")
+        }
+        val root = saneBarCap()
+        return SaneCap(root, if (root > 0) "root" else "none")
+    }
+
     private fun pinBase(candidate: Candidate, homeOwner: Boolean) {
         val previous = sidePx
         sizeBasePx = candidate.choice.ink.widthPx
-        sizeCapPx = if (homeOwner) candidate.choice.capPx else saneBarCap()
+        if (homeOwner) {
+            val cap = saneHomeCap(candidate.choice)
+            sizeCapPx = cap.px
+            sizeCapSource = cap.source
+        } else {
+            sizeCapPx = saneBarCap()
+            sizeCapSource = if (sizeCapPx > 0) "root" else "none"
+        }
         sizeInkWidthPx = candidate.choice.ink.widthPx
         sizeInkHeightPx = candidate.choice.ink.heightPx
-        sizeCapSource = if (homeOwner) capSourceOf(candidate.choice) else {
-            if (sizeCapPx > 0) "root" else "none"
-        }
         sizeOwnerHost = candidate.node.view
         sizeCapturedConfigKey = configKey()
+        sizeCapturedDensityDpi = currentDensityDpi()
         sizeOwnerIsHome = homeOwner
         recomputeSize()
         if (sidePx != previous) resizeAdoptedRows()
     }
 
+    /**
+     * The same gated instance under a changed config. The stock view can no longer be measured (the
+     * module owns its box), so a density change scales the cached base/ink once; orientation or font
+     * scale alone keeps the base and lets the refreshed cap handle the row.
+     */
+    private fun reapplyConfigChange(candidate: Candidate) {
+        val previous = sidePx
+        val newKey = configKey()
+        val newDensity = currentDensityDpi()
+        val oldDensity = sizeCapturedDensityDpi
+        if (sizeBasePx > 0 && newDensity > 0 && oldDensity > 0 && newDensity != oldDensity) {
+            sizeBasePx = scaleByDensity(sizeBasePx, newDensity, oldDensity)
+            sizeInkWidthPx = scaleByDensity(sizeInkWidthPx, newDensity, oldDensity)
+            sizeInkHeightPx = scaleByDensity(sizeInkHeightPx, newDensity, oldDensity)
+        }
+        val cap = saneHomeCap(candidate.choice)
+        sizeCapPx = cap.px
+        sizeCapSource = cap.source
+        sizeCapturedConfigKey = newKey
+        sizeCapturedDensityDpi = newDensity
+        if (sizeBasePx > 0) {
+            recomputeSize()
+            if (sidePx != previous) resizeAdoptedRows()
+        }
+    }
+
+    /** Scale a cached px measurement by a density ratio, rounded and never below 1 px. */
+    private fun scaleByDensity(value: Int, newDensity: Int, oldDensity: Int): Int {
+        if (value <= 0 || newDensity <= 0 || oldDensity <= 0) return value.coerceAtLeast(0)
+        return Math.round(value.toDouble() * newDensity / oldDensity).toInt().coerceAtLeast(1)
+    }
+
     /** Refreshes only the cap of the already-pinned owner; never the base/ink/owner facts. */
     private fun refreshCapOnly(candidate: Candidate) {
-        if (candidate.choice.capPx > 0) {
+        if (candidate.choice.capPx >= HostSize.MIN_HEIGHT_PX) {
             sizeCapPx = candidate.choice.capPx
             sizeCapSource = capSourceOf(candidate.choice)
         }
@@ -823,7 +899,8 @@ internal class DuoRuntime(
         if (!started) return
         val root = roots.home() ?: roots.bar()
         val home = root?.let { runCatching { HostLocator.locate(HostSurface.HOME, it) }.getOrNull() }
-        if (home != null && home.capPx > 0) {
+        // A sub-floor cap (a transient 15/16 px root) is not a measurement; keep the proven cap.
+        if (home != null && home.capPx >= HostSize.MIN_HEIGHT_PX) {
             sizeCapPx = home.capPx
             sizeCapSource = capSourceOf(home)
         }
@@ -1857,6 +1934,16 @@ internal class DuoRuntime(
 
     internal fun sizeConfigKeyForTest(): String =
         if (sizeCapturedConfigKey.isEmpty()) configKey() else sizeCapturedConfigKey
+
+    /** Test seam: drive a config-key change without installing a real configuration listener. */
+    internal fun configKeyOverrideForTest(key: String?) {
+        this.configKeyOverrideForTest = key
+    }
+
+    /** Test seam: drive a density change alongside [configKeyOverrideForTest]. */
+    internal fun densityOverrideForTest(dpi: Int?) {
+        this.densityOverrideForTest = dpi
+    }
 
     /** Test seam: run the production coalesced layout recheck (post, then the main looper runs it). */
     internal fun requestSizeRecheckForTest() {

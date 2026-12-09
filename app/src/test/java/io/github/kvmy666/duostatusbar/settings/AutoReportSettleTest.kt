@@ -184,7 +184,11 @@ class AutoReportSettleTest {
             "shade" to "pending", "qs" to "absent"), facts.surfaceVerdicts)
         val waiting = AutoReportSettle.decide(facts)
         assertFalse(waiting.ready)
-        assertEquals(SettleReason.TIMEOUT, waiting.reason)
+        assertEquals(
+            "an in-progress surface wait is not a timeout",
+            SettleReason.SURFACE_NOT_OBSERVED,
+            waiting.reason
+        )
         assertEquals(listOf("home"), waiting.pendingSurfaces)
 
         val deadline = AutoReportSettle.decide(
@@ -215,7 +219,11 @@ class AutoReportSettleTest {
         assertTrue("keyguard must stay enabled without an owner line", "keyguard" in facts.enabledSurfaces)
         val waiting = AutoReportSettle.decide(facts)
         assertFalse(waiting.ready)
-        assertEquals(SettleReason.TIMEOUT, waiting.reason)
+        assertEquals(
+            "an in-progress surface wait is not a timeout",
+            SettleReason.SURFACE_NOT_OBSERVED,
+            waiting.reason
+        )
         assertEquals(listOf("home"), waiting.pendingSurfaces)
         val deadline = AutoReportSettle.decide(
             facts.copy(waitedMs = AutoReportSettle.MAX_WAIT_MS)
@@ -271,7 +279,7 @@ class AutoReportSettleTest {
                 "stage=2 · renderer=Canvas · attached=true"
         )
         val facts = AutoReportSettle.facts(
-            "owner=duo attached=pending",
+            "process=com.android.systemui pid=30560 · owner=duo attached=pending",
             preAttachDump(),
             history
         )
@@ -280,17 +288,73 @@ class AutoReportSettleTest {
         assertFalse("the stale pre-attach dump must not be finalized", decision.ready)
         assertTrue(decision.reason != SettleReason.NONE)
 
-        val fresh = AutoReportSettle.facts("owner=duo attached=true", attachedDump(), history)
+        val fresh = AutoReportSettle.facts(
+            "process=com.android.systemui pid=30560 · owner=duo attached=true",
+            attachedDump(),
+            history
+        )
         assertEquals(SettleDecision(true, SettleReason.NONE), AutoReportSettle.decide(fresh))
+    }
+
+    // A killed/restarted System UI leaves old-pid lines in the history. Only the current process's
+    // lines may settle the report, or an old session's `attached=true` masks a genuine current detach.
+    @Test
+    fun `an old pid attached true never overrides the current pid detach`() {
+        val history = listOf(
+            "1796790900000 process=com.android.systemui pid=111 · owner=duo · attached=true",
+            "1796790910000 process=com.android.systemui pid=222 · owner=duo · attached=false"
+        )
+        val detached = AutoReportSettle.facts(
+            "process=com.android.systemui pid=222 · owner=duo attached=false",
+            attachedDump(),
+            history
+        )
+        assertEquals("false", detached.attached)
+
+        val pendingHistory = listOf(
+            "1796790900000 process=com.android.systemui pid=111 · owner=duo · attached=true",
+            "1796790910000 process=com.android.systemui pid=222 · owner=duo · attached=pending"
+        )
+        val pending = AutoReportSettle.facts(
+            "process=com.android.systemui pid=222 · owner=duo attached=false",
+            attachedDump(),
+            pendingHistory
+        )
+        assertEquals(
+            "a current-pid pending line wins over an old-pid attached=true",
+            "pending",
+            pending.attached
+        )
+    }
+
+    // Without a recoverable pid the history cannot prove which process wrote it, so it must not
+    // override the snapshot: a no-pid `attached=true` may be from a previous System UI.
+    @Test
+    fun `no pid history does not override a pending snapshot`() {
+        val history = listOf(
+            "1796790996546 attached=true"
+        )
+        val facts = AutoReportSettle.facts(
+            "owner=duo attached=pending",
+            preAttachDump(),
+            history
+        )
+        assertEquals("pending", facts.attached)
+        assertFalse(AutoReportSettle.decide(facts).ready)
     }
 
     @Test
     fun `a newer settings retry in history keeps the report waiting`() {
         val history = listOf(
             "1796790996546 process=com.android.systemui pid=30560 · attached=true",
-            "attach: stage=settings state=retry reason=no_answer"
+            "1796790997546 process=com.android.systemui pid=30560 · " +
+                "attach: stage=settings state=retry reason=no_answer"
         )
-        val facts = AutoReportSettle.facts("owner=duo attached=true", attachedDump(), history)
+        val facts = AutoReportSettle.facts(
+            "process=com.android.systemui pid=30560 · owner=duo attached=true",
+            attachedDump(),
+            history
+        )
         assertEquals("pending", facts.attached)
         assertFalse(AutoReportSettle.decide(facts).ready)
     }
