@@ -23,6 +23,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.BuildConfig
 import io.github.kvmy666.duostatusbar.Breadcrumb
+import io.github.kvmy666.duostatusbar.hook.diag.ScreenFacts
 import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import io.github.kvmy666.duostatusbar.hook.events.flashlightStateFromDispatch
 import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
@@ -969,6 +970,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
         qsExpanded = false
         notificationExpanded = false
         shadedOrQsExpanded = false
+        // ITEM 3: no callback will update the expansion fact once the runtime is torn down.
+        ScreenFacts.reset()
         if (!keepShadeLayoutListener(next)) detachShadeLayoutListener()
     }
 
@@ -2069,6 +2072,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                         // both owners; only a real edge does work, so a per-frame drag stays cheap.
                         val changed = shadedOrQsExpanded != expanded
                         shadedOrQsExpanded = expanded
+                        // ITEM 3: this is the one measured expansion fact shared by both owners. The
+                        // `screen:` line reads it instead of treating the keyguard shade root as proof.
+                        ScreenFacts.note(expanded)
                         // R29: the SHADE surface can attach only while its battery host is visible.
                         // On AOSP 17 neither the per-panel hook (PanelType is absent) nor the shade
                         // window's layout listener fires on an expansion, so nothing re-ran the v3
@@ -2194,6 +2200,9 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
                                 }
                                 val covered = qsExpanded || notificationExpanded
                                 shadedOrQsExpanded = covered
+                                // ITEM 3: the per-panel hook's computed aggregate is the same independent
+                                // expansion fact (kept for both owners, not just the Duo body below).
+                                ScreenFacts.note(covered)
                                 val changed = (wasPanelExpanded != null &&
                                     wasPanelExpanded != expanded) || wasCovered != covered
                                 // R31d fix 1: the shade header can already exist but not be shown at
@@ -2284,6 +2293,8 @@ class DuoHook(private val lp: XC_LoadPackage.LoadPackageParam) {
             qsExpanded = false
             notificationExpanded = false
             shadedOrQsExpanded = false
+            // ITEM 3: the shared hook is gone, so the measured expansion fact must not go stale.
+            ScreenFacts.reset()
         }
     }
 
