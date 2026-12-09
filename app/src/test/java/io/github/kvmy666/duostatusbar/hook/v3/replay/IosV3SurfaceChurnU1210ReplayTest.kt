@@ -138,6 +138,11 @@ class IosV3SurfaceChurnU1210ReplayTest {
         val totalCreates = IosV3HostCreates.count
         val log = L.recentText()
         val qsLines = createLines(log, "qs")
+        println(
+            "R43-A replay1: qsCreateLines=${qsLines.size} qsCreates=${createCount(log, "qs")} " +
+                "totalCreates=$totalCreates unhosted=${unhosted.size} " +
+                "rendererChanges=${rendererChanges.size}"
+        )
 
         // Green assertion. On 18d079f this sees two QS create lines (both container rows), each folded
         // with a large ×N; on the fixed tree the QS surface is born exactly once.
@@ -162,17 +167,26 @@ class IosV3SurfaceChurnU1210ReplayTest {
             "one renderer per surface: the engine renderer must not change: $rendererChanges",
             rendererChanges.isEmpty()
         )
+        val qsCreate = qsLines.single()
+        assertTrue(
+            "the QS create line must carry the row instance identity: $qsCreate",
+            qsCreate.contains("rowHex=0x")
+        )
+        assertTrue(
+            "the QS create line must carry the engine identity: $qsCreate",
+            qsCreate.contains("engine=0x")
+        )
     }
 
     /**
-     * Scenario 2: the vendor re-instantiates both rows every two passes (the u1210d dump shows two
-     * separate containers and the field cadence is ~580 ms). Each fresh row owns exactly one host, so QS
-     * creates exactly once per replacement cycle; a surface host is never stolen or re-created while the
-     * row sits under the window. On 18d079f the container/discovery key mismatch turns this into an
-     * extra-engine per pass, so both the hosted check and the QS create count fail.
+     * Scenario 2 (final rule): the vendor re-instantiates both rows every two passes. The surface host
+     * is born once and re-homed onto each fresh row with the same engine + renderer: zero new QS
+     * creations over the replacement cycles, every fresh row hosted, and at least one `v3 host reuse`
+     * line for QS as the rehome proof. On 18d079f the container/discovery key mismatch turns this into
+     * an extra-engine + QS create per pass, so the zero-create assertion fails.
      */
     @Test
-    fun `vendor row replacement re-hosts each new row once without QS churn`() {
+    fun `vendor row replacement re-homes each new row without a QS create`() {
         reset()
         val context = fixedContext()
         val window = AttachedFrameLayout(context)
@@ -225,22 +239,31 @@ class IosV3SurfaceChurnU1210ReplayTest {
         val qsLines = createLines(log, "qs")
         val qsCreates = createCount(log, "qs")
         val totalCreates = IosV3HostCreates.count
+        val reuseQs = log.lineSequence().count { line ->
+            line.contains("v3 host reuse:") && line.contains("surface=qs")
+        }
+        println(
+            "R43-A replay2: qsCreateLines=${qsLines.size} qsCreates=$qsCreates " +
+                "totalCreates=$totalCreates unhosted=${unhosted.size} " +
+                "rendererChanges=${rendererChanges.size} qsReuseLines=$reuseQs"
+        )
 
-        // One row instance per replacement, so exactly one QS host birth per cycle. The `v3 host create`
-        // line names the row by class#id (not by instance), so all 40 fresh QS rows fold into one line
-        // with a ×40 count. On 18d079f both container rows are stolen onto QS every pass, so the count is
-        // several times the cycle count and a second identity line appears.
+        // The QS host was born during the warm-up. Over 40 vendor row replacements the same engine +
+        // renderer is re-homed, so no new create is counted or logged.
         assertEquals(
-            "one QS host create per replacement cycle " +
+            "vendor row replacement must never create a new QS host " +
                 "(totalCreates=$totalCreates, qsLines=$qsLines, unhosted=${unhosted.size})",
-            CYCLES.toLong(),
-            qsCreates.toLong()
+            0,
+            qsCreates
+        )
+        assertTrue(
+            "the QS surface must not log a second create: (totalCreates=$totalCreates, qsLines=$qsLines)",
+            qsLines.isEmpty()
         )
         assertEquals(
-            "the QS surface must log exactly one row identity, not a QS churn " +
-                "(totalCreates=$totalCreates, qsLines=$qsLines)",
-            1,
-            qsLines.size
+            "only re-homes may occur after the warm-up: (totalCreates=$totalCreates, qsLines=$qsLines)",
+            0L,
+            totalCreates
         )
         assertTrue(
             "both current rows must be hosted after each pass: " +
@@ -251,6 +274,13 @@ class IosV3SurfaceChurnU1210ReplayTest {
             "one renderer per surface: the QS engine renderer must not change: " +
                 "first=${rendererChanges.firstOrNull()} count=${rendererChanges.size}",
             rendererChanges.isEmpty()
+        )
+        assertTrue(
+            "the replacement cycles must prove a QS rehome with a bounded reuse line: $log",
+            log.lineSequence().any { line ->
+                line.contains("v3 host reuse:") && line.contains("surface=qs") &&
+                    line.contains("rowHex=0x") && line.contains("engine=0x")
+            }
         )
     }
 
