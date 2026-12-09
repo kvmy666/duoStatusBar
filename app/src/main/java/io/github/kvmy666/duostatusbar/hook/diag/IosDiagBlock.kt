@@ -355,6 +355,8 @@ internal object IosDiagBlock {
             out.addAll(IosDiag.snapshot("m:surface:"))
             out.addAll(IosDiag.snapshot("m:verdict"))
             out.addAll(IosDiag.snapshot("m:listeners"))
+            // R43 item 2: the per-host draw probe, appended once per dump; existing lines unchanged.
+            out.addAll(HostDrawProbe.lines())
             out
         }
     } catch (_: Throwable) {

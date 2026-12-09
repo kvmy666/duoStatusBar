@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.diag.HostDrawProbe
 import io.github.kvmy666.duostatusbar.hook.diag.HostFacts
 import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import io.github.kvmy666.duostatusbar.hook.diag.SurfaceFacts
@@ -2060,6 +2061,8 @@ internal class DuoRuntime(
                 )
             }
             if (snapshot.isEmpty()) out += "duo row: none"
+            // R43 item 2: the per-host draw probe, appended once per dump; existing lines unchanged.
+            out += HostDrawProbe.lines()
             out
         } catch (_: Throwable) {
             listOf("duo row: unavailable")

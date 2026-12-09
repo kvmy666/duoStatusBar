@@ -10,9 +10,11 @@ import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.hook.diag.HostFacts
 import io.github.kvmy666.duostatusbar.hook.diag.StageTrace
 import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The renderer a host draws instead of its stock content. The gate owns the identity set, the measured
@@ -50,6 +52,23 @@ internal object HostPlacements {
         intArrayOf(right - width, newTop, right, newTop + height)
     }
 }
+
+/**
+ * R43: a read-only per-host snapshot for the draw probe. The counters are the lock-free hook counters;
+ * [rendererDrawn] is the existing [HostGateRegistry.drawCalls]; the host flags are read from the live
+ * view at dump time so a probe line shows the host's current drawing properties, not registration time.
+ */
+internal data class HostProbe(
+    val label: String,
+    val drawHookEntered: Int,
+    val dispatchDrawHookEntered: Int,
+    val rendererDrawn: Int,
+    val willNotDraw: Boolean,
+    val layerType: Int,
+    val hardwareAccelerated: Boolean,
+    val width: Int,
+    val height: Int
+)
 
 /**
  * Host-in-battery gate, now one instance per mode. The adopted stock battery view is the **host**; its
@@ -116,7 +135,10 @@ internal class HostGateRegistry {
         @Volatile var lastDrawHeight: Int = 0,
         /** R41: the elapsedRealtime of the last real draw, stamped once per draw under the lock. */
         @Volatile var lastDrawElapsedMs: Long = 0L,
-        @Volatile var drawLogged: Boolean = false
+        @Volatile var drawLogged: Boolean = false,
+        /** R43: lock-free draw-probe counters, incremented on the real hook path only. */
+        val drawHookEntered: AtomicInteger = AtomicInteger(0),
+        val dispatchDrawHookEntered: AtomicInteger = AtomicInteger(0)
     )
 
     private val entries: MutableMap<View, Entry> =
@@ -124,6 +146,14 @@ internal class HostGateRegistry {
 
     @Volatile
     private var snapshot: Set<View> = emptySet()
+
+    /**
+     * R43: the lock-free hot-path index for the probe counters. It is rebuilt (never mutated) whenever
+     * [entries]/[snapshot] change, so a host lookup is one volatile read plus one identity-map get and
+     * the counters are the lock-free [AtomicInteger]s on the [Entry].
+     */
+    @Volatile
+    private var probeIndex: Map<View, Entry> = emptyMap()
 
     /** Availability seam for tests; production install state lives in [HostGateRuntime]. */
     @Volatile
@@ -182,6 +212,7 @@ internal class HostGateRegistry {
                 )
             }
             snapshot = entries.keys.toSet()
+            probeIndex = IdentityHashMap(entries)
             runCatching { view.setWillNotDraw(false) }
         }
         StageTrace.clear("duo_host_gate")
@@ -206,6 +237,7 @@ internal class HostGateRegistry {
         val removed = synchronized(entries) {
             val previous = entries.remove(view)
             snapshot = entries.keys.toSet()
+            probeIndex = IdentityHashMap(entries)
             previous
         }
         // Restore the vendor's drawing property exactly; this is never our state to keep.
@@ -218,6 +250,7 @@ internal class HostGateRegistry {
             val values = entries.map { it.key to it.value.savedWillNotDraw }
             entries.clear()
             snapshot = emptySet()
+            probeIndex = emptyMap()
             values
         }
         restore.forEach { (view, flag) -> runCatching { view.setWillNotDraw(flag) } }
@@ -250,6 +283,28 @@ internal class HostGateRegistry {
     fun drawEvidence(view: View): DrawEvidence? = synchronized(entries) {
         val entry = entries[view] ?: return null
         DrawEvidence(entry.label, entry.lastDrawElapsedMs, entry.drawCalls)
+    }
+
+    /**
+     * R43: one read-only [HostProbe] per registered host, built at dump time under the entries lock so
+     * the live view flags and the counter values belong to the same host generation. Never called from
+     * a frame; a per-host count is the only work.
+     */
+    internal fun probes(): List<HostProbe> = synchronized(entries) {
+        entries.map { (view, entry) ->
+            HostProbe(
+                label = entry.label,
+                drawHookEntered = entry.drawHookEntered.get(),
+                dispatchDrawHookEntered = entry.dispatchDrawHookEntered.get(),
+                rendererDrawn = entry.drawCalls,
+                willNotDraw = runCatching { view.willNotDraw() }.getOrDefault(false),
+                layerType = runCatching { view.layerType }.getOrDefault(View.LAYER_TYPE_NONE),
+                hardwareAccelerated = runCatching { view.isHardwareAccelerated }
+                    .getOrDefault(false),
+                width = view.width,
+                height = view.height
+            )
+        }
     }
 
     fun spec(view: View): Spec? = synchronized(entries) {
@@ -327,8 +382,19 @@ internal class HostGateRegistry {
      * `ViewGroup.dispatchDraw` hooks and the in-process test doubles that mirror them call this, so
      * `drawCalls` is evidence of an actual draw, never of registration. The first successful draw per
      * registration emits exactly one `v3 host draw:` line.
+     *
+     * R43: the entry is counted for a registered host before the draw, split by the hook that ran
+     * ([viaDispatch] = the `ViewGroup.dispatchDraw` path). A non-host returns immediately with no
+     * counter change, exactly like the old `drawHost` early return; the draw/hide/skip result is
+     * unchanged and the counters are lock-free.
      */
-    fun drawViaHook(view: View, canvas: Canvas): Boolean {
+    fun drawViaHook(view: View, canvas: Canvas, viaDispatch: Boolean = false): Boolean {
+        val entry = probeIndex[view] ?: return false
+        if (viaDispatch) {
+            entry.dispatchDrawHookEntered.incrementAndGet()
+        } else {
+            entry.drawHookEntered.incrementAndGet()
+        }
         val handled = runCatching { drawHost(view, canvas) }.getOrDefault(false)
         if (handled) recordDraw(view)
         return handled
@@ -510,8 +576,12 @@ internal object HostGateRuntime {
         bottom: Int
     ): IntArray? = registry.rewriteLayout(view, left, top, right, bottom)
 
-    private fun drawDispatch(registry: HostGateRegistry, view: View, canvas: Canvas): Boolean =
-        registry.drawViaHook(view, canvas)
+    private fun drawDispatch(
+        registry: HostGateRegistry,
+        view: View,
+        canvas: Canvas,
+        viaDispatch: Boolean = false
+    ): Boolean = registry.drawViaHook(view, canvas, viaDispatch)
 
     /** Test seam: the active registry's measure policy, or null when no mode is active. */
     internal fun measureForTest(view: View): IntArray? = active?.let { measureDispatch(it, view) }
@@ -583,7 +653,7 @@ internal object HostGateRuntime {
             val registry = active ?: return
             val view = param.thisObject as? ViewGroup ?: return
             val canvas = param.args.getOrNull(0) as? Canvas ?: return
-            val handled = drawDispatch(registry, view, canvas)
+            val handled = drawDispatch(registry, view, canvas, viaDispatch = true)
             if (handled) param.result = null
         }
     }
