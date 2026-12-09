@@ -1,0 +1,419 @@
+package io.github.kvmy666.duostatusbar.hook.v3.replay
+
+import android.content.Context
+import android.view.View
+import android.widget.FrameLayout
+import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.L
+import io.github.kvmy666.duostatusbar.hook.Mode
+import io.github.kvmy666.duostatusbar.hook.ModeFactory
+import io.github.kvmy666.duostatusbar.hook.ModeKeyController
+import io.github.kvmy666.duostatusbar.hook.ModuleSettings
+import io.github.kvmy666.duostatusbar.hook.v3.AttachedFrameLayout
+import io.github.kvmy666.duostatusbar.hook.v3.FixedResourcesContext
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3HostCreates
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3HostGate
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3MeasureGate
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3RowDiscovery
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Runtime
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
+import io.github.kvmy666.duostatusbar.hook.v3.MiuiStatusBatteryContainer
+import io.github.kvmy666.duostatusbar.hook.v3.NamedResources
+import io.github.kvmy666.duostatusbar.hook.v3.StatusIconContainer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * R43-A item 1 RED replay: the u1210d HyperOS 4 (Redmi 25053RT47C, OS4.0.4, SDK 37) QS surface churn.
+ *
+ * Field evidence (PRIVATE, not copied here):
+ *  - `/home/abdulkarim/duoStatusBar/.pm/evidence/u1210d/r/module-log.txt:87`
+ *    `v3 host create: row=MiuiStatusBatteryContainer#system_icons surface=qs count=1 ×35`
+ *  - `module-log.txt:98`  `v3 host create: row=MiuiStatusBatteryContainer#system_icon_area surface=qs count=1 ×36`
+ *  - `module-log.txt:3079` `v3 hide row: row=…#system_icons surface=qs … containerWidth=0 ×35`
+ *  - `module-log.txt:3090` `v3 hide row: row=…#system_icon_area surface=qs … containerWidth=939/1061`
+ *  - `/home/abdulkarim/duoStatusBar/.pm/evidence/u1210d/r/diagnostics-dump.txt:2581-2763` is the view tree:
+ *    one `NotificationShadeWindowView` root, two `AlphaOptimizedLinearLayout` discovery rows, each with a
+ *    `MiuiStatusBatteryContainer` (`system_icons`, `system_icon_area`) that directly owns the
+ *    `MiuiStatusIconContainer#statusIcons` and `MiuiBatteryMeterView#battery` (248x50). `reasserts=0`
+ *    everywhere: the vendor never re-showed the stock row, so the host re-creations were ours.
+ *
+ * This tree is synthetic and privacy-clean: it is built from the class/id/bounds shape in the field dump,
+ * not from any report payload. Institutionally, the key difference from u1209 is the extra container:
+ * `IosV3RowDiscovery` climbs past the battery container and keys the row at the `AttachedFrameLayout`,
+ * while `IosV3Engine.attach` keys its `attachedNode.row` at the battery's direct parent (the container).
+ * The runtime therefore sees the already-hosted container row as an unrelated new row every pass, the two
+ * canonical surfaces never free up, and `ensureExtraEngine`/`reapExtraEngines` recreate an offscreen extra
+ * host over and over. The two tests below pin that: stable rows must keep one QS host, and a real vendor
+ * row replacement must only ever create the next row's single host.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class IosV3SurfaceChurnU1210ReplayTest {
+
+    private val appContext: Context get() = ApplicationProvider.getApplicationContext()
+
+    private var runtime: IosV3Runtime? = null
+
+    @After
+    fun tearDown() {
+        runCatching { runtime?.stop() }
+        runtime = null
+        ModeKeyController.resetForTest()
+        IosV3HostGate.clear()
+        IosV3MeasureGate.clear()
+        IosV3Status.reset()
+        IosV3Status.beta = false
+        IosV3Status.publish(emptyMap())
+        L.clearRecentForTest()
+    }
+
+    /**
+     * Scenario 1 (the primary acceptance): the two u1210d rows are stable instances; only the runtime
+     * itself runs, with no vendor replacement and no root flicker. 100 attach passes (the field cadence
+     * was ~580 ms) must still leave exactly one QS host creation and both rows hosted throughout.
+     */
+    @Test
+    fun `stable u1210 rows keep one QS host across 100 attach passes`() {
+        reset()
+        val context = fixedContext()
+        val window = AttachedFrameLayout(context)
+        val rowA = addRow(context, window, ROW_A_ID, CONTAINER_A_ID, iconsWidth = 200)
+        val rowB = addRow(context, window, ROW_B_ID, CONTAINER_B_ID, iconsWidth = 0)
+        layoutWindow(window)
+
+        // The production walker must resolve exactly the two field rows before the runtime starts.
+        val discovered = IosV3RowDiscovery.rows(window)
+        assertEquals("two u1210 battery rows must be discoverable: $discovered", 2, discovered.size)
+
+        val runtime = enterIos(context, window)
+        this.runtime = runtime
+
+        val qsEngine = runtime.engineForTest(IosV3Surface.QS)
+        assertNotNull("the QS engine must exist", qsEngine)
+        val shadeEngine = runtime.engineForTest(IosV3Surface.SHADE)
+        assertNotNull("the SHADE engine must exist", shadeEngine)
+        val qsRenderer = qsEngine!!.rendererForTest()
+        val shadeRenderer = shadeEngine!!.rendererForTest()
+        assertNotNull("the QS row must be hosted after the start pass", qsRenderer)
+        assertNotNull("the shade row must be hosted after the start pass", shadeRenderer)
+
+        val unhosted = ArrayList<String>()
+        val rendererChanges = ArrayList<String>()
+
+        repeat(PASSES) { pass ->
+            val beforeA = IosV3HostGate.isHost(rowA.battery)
+            val beforeB = IosV3HostGate.isHost(rowB.battery)
+            runtime.attachPass()
+            val afterA = IosV3HostGate.isHost(rowA.battery)
+            val afterB = IosV3HostGate.isHost(rowB.battery)
+
+            // "stock never re-shown between passes": a row that was a host before this pass and is still
+            // parented under the shaded window must still be a host after it. A row discovered only on
+            // this pass is allowed its one attach pass (before=false -> not recorded).
+            if (beforeA && rowA.layout.parent === window && !afterA) {
+                unhosted += "pass=$pass row=system_icons"
+            }
+            if (beforeB && rowB.layout.parent === window && !afterB) {
+                unhosted += "pass=$pass row=system_icon_area"
+            }
+
+            if (runtime.engineForTest(IosV3Surface.QS)?.rendererForTest() !== qsRenderer) {
+                rendererChanges += "pass=$pass qs"
+            }
+            if (runtime.engineForTest(IosV3Surface.SHADE)?.rendererForTest() !== shadeRenderer) {
+                rendererChanges += "pass=$pass shade"
+            }
+        }
+
+        val totalCreates = IosV3HostCreates.count
+        val log = L.recentText()
+        val qsLines = createLines(log, "qs")
+
+        // Green assertion. On 18d079f this sees two QS create lines (both container rows), each folded
+        // with a large ×N; on the fixed tree the QS surface is born exactly once.
+        assertEquals(
+            "the QS surface must be born exactly once " +
+                "(totalCreates=$totalCreates, qsLines=$qsLines, unhosted=$unhosted)",
+            1,
+            qsLines.size
+        )
+        assertEquals(
+            "the QS surface must create exactly one host " +
+                "(totalCreates=$totalCreates, qsLines=$qsLines)",
+            1,
+            createCount(log, "qs")
+        )
+        assertTrue(
+            "total host creates must stay at/below the two surfaces born: totalCreates=$totalCreates",
+            totalCreates <= SURFACES_BORN
+        )
+        assertTrue("a live row under the window must never lose its host: $unhosted", unhosted.isEmpty())
+        assertTrue(
+            "one renderer per surface: the engine renderer must not change: $rendererChanges",
+            rendererChanges.isEmpty()
+        )
+    }
+
+    /**
+     * Scenario 2: the vendor re-instantiates both rows every two passes (the u1210d dump shows two
+     * separate containers and the field cadence is ~580 ms). Each fresh row owns exactly one host, so QS
+     * creates exactly once per replacement cycle; a surface host is never stolen or re-created while the
+     * row sits under the window. On 18d079f the container/discovery key mismatch turns this into an
+     * extra-engine per pass, so both the hosted check and the QS create count fail.
+     */
+    @Test
+    fun `vendor row replacement re-hosts each new row once without QS churn`() {
+        reset()
+        val context = fixedContext()
+        val window = AttachedFrameLayout(context)
+        addRow(context, window, ROW_A_ID, CONTAINER_A_ID, iconsWidth = 200)
+        addRow(context, window, ROW_B_ID, CONTAINER_B_ID, iconsWidth = 0)
+        layoutWindow(window)
+        assertEquals("two rows must be discoverable before the replay", 2, IosV3RowDiscovery.rows(window).size)
+
+        val runtime = enterIos(context, window)
+        this.runtime = runtime
+        val qsEngine = runtime.engineForTest(IosV3Surface.QS)
+        assertNotNull("the QS engine must exist", qsEngine)
+        val qsRenderer = qsEngine!!.rendererForTest()
+        assertNotNull("the QS row must be hosted after the start pass", qsRenderer)
+
+        // Count only the replacement cycles, not the warm-up set.
+        IosV3HostCreates.resetForTest()
+        L.clearRecentForTest()
+
+        val unhosted = ArrayList<String>()
+        val rendererChanges = ArrayList<String>()
+
+        repeat(CYCLES) { cycle ->
+            // Vendor row replacement: remove both discovery rows, build fresh instances, lay them out.
+            window.removeAllViews()
+            val rowA = addRow(context, window, ROW_A_ID, CONTAINER_A_ID, iconsWidth = 200)
+            val rowB = addRow(context, window, ROW_B_ID, CONTAINER_B_ID, iconsWidth = 0)
+            layoutWindow(window)
+            assertEquals(
+                "cycle $cycle: two fresh rows must be discoverable",
+                2,
+                IosV3RowDiscovery.rows(window).size
+            )
+
+            repeat(PASSES_PER_CYCLE) { sub ->
+                runtime.attachPass()
+                if (!IosV3HostGate.isHost(rowA.battery)) {
+                    unhosted += "cycle=$cycle pass=$sub row=system_icons"
+                }
+                if (!IosV3HostGate.isHost(rowB.battery)) {
+                    unhosted += "cycle=$cycle pass=$sub row=system_icon_area"
+                }
+                if (runtime.engineForTest(IosV3Surface.QS)?.rendererForTest() !== qsRenderer) {
+                    rendererChanges += "cycle=$cycle pass=$sub qs"
+                }
+            }
+        }
+
+        val log = L.recentText()
+        val qsLines = createLines(log, "qs")
+        val qsCreates = createCount(log, "qs")
+        val totalCreates = IosV3HostCreates.count
+
+        // One row instance per replacement, so exactly one QS host birth per cycle. The `v3 host create`
+        // line names the row by class#id (not by instance), so all 40 fresh QS rows fold into one line
+        // with a ×40 count. On 18d079f both container rows are stolen onto QS every pass, so the count is
+        // several times the cycle count and a second identity line appears.
+        assertEquals(
+            "one QS host create per replacement cycle " +
+                "(totalCreates=$totalCreates, qsLines=$qsLines, unhosted=${unhosted.size})",
+            CYCLES.toLong(),
+            qsCreates.toLong()
+        )
+        assertEquals(
+            "the QS surface must log exactly one row identity, not a QS churn " +
+                "(totalCreates=$totalCreates, qsLines=$qsLines)",
+            1,
+            qsLines.size
+        )
+        assertTrue(
+            "both current rows must be hosted after each pass: " +
+                "first=${unhosted.firstOrNull()} count=${unhosted.size}",
+            unhosted.isEmpty()
+        )
+        assertTrue(
+            "one renderer per surface: the QS engine renderer must not change: " +
+                "first=${rendererChanges.firstOrNull()} count=${rendererChanges.size}",
+            rendererChanges.isEmpty()
+        )
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Runtime wiring
+    // ---------------------------------------------------------------------------------------------
+
+    private fun enterIos(context: Context, window: FrameLayout): IosV3Runtime {
+        var built: IosV3Runtime? = null
+        ModeKeyController.register(Mode.IOS, ModeFactory { registry ->
+            IosV3Runtime(
+                context = context,
+                registry = registry,
+                classLoader = context.classLoader,
+                systemUiPackage = "com.android.systemui",
+                family = { "hyperos" },
+                // One shade window is the root for both SHADE and QS, as DuoHook.v3Root does.
+                rootFor = { surface ->
+                    if (surface == IosV3Surface.SHADE || surface == IosV3Surface.QS) window else null
+                },
+                settings = { ModuleSettings.DEFAULT.copy(iosMode = true) },
+                beta = { true },
+                clockId = 0,
+                stockHeightProvider = { 34 },
+                keyguardLockedProvider = { false }
+            ).also { built = it }
+        })
+        val proof = ModeKeyController.enter(Mode.IOS)
+        assertTrue("the IOS runtime must be built: $proof", proof.built)
+        return checkNotNull(built) { "the IOS factory did not build a runtime" }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Fixture tree (built in code from the u1210d shape, no private data)
+    // ---------------------------------------------------------------------------------------------
+
+    private class MiuiBatteryMeterView(context: Context) : View(context) {
+        /** Mirror the identity rule of the production measure hook (it cannot install under Robolectric). */
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            if (IosV3MeasureGate.shouldZero(this)) {
+                setMeasuredDimension(0, 0)
+                return
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
+
+    private class Row(
+        val layout: AttachedFrameLayout,
+        val container: MiuiStatusBatteryContainer,
+        val battery: MiuiBatteryMeterView
+    )
+
+    /**
+     * One field row: discovery row (`AlphaOptimizedLinearLayout#status_bar_area`) ->
+     * `MiuiStatusBatteryContainer#system_icons|system_icon_area` -> icon strip + battery. The battery
+     * container is the battery's direct parent, so `IosV3Engine.attach` keys the row at the container
+     * while `IosV3RowDiscovery` keys it at the discovery row: the u1210d mismatch.
+     */
+    private fun addRow(
+        context: Context,
+        window: FrameLayout,
+        rowId: Int,
+        containerId: Int,
+        iconsWidth: Int
+    ): Row {
+        val layout = AttachedFrameLayout(context).apply { this.id = rowId }
+        val container = MiuiStatusBatteryContainer(context).apply { this.id = containerId }
+        val icons = StatusIconContainer(context).apply { this.id = ICONS_ID }
+        val battery = MiuiBatteryMeterView(context).apply { this.id = BATTERY_ID }
+        container.addView(icons)
+        container.addView(battery)
+        layout.addView(container)
+
+        layoutView(container, 0, 0, CONTAINER_W, CONTAINER_H)
+        layoutView(layout, 0, 0, ROW_W, ROW_H)
+        window.addView(layout)
+        return Row(layout, container, battery)
+    }
+
+    /** Lay out the window and then pin the pieces; the shared test container lays only its first child. */
+    private fun layoutWindow(window: FrameLayout) {
+        layoutView(window, 0, 0, WINDOW_W, WINDOW_H)
+        for (index in 0 until window.childCount) {
+            val layout = window.getChildAt(index) as? AttachedFrameLayout ?: continue
+            val container = layout.getChildAt(0) as? MiuiStatusBatteryContainer ?: continue
+            val icons = container.getChildAt(0) as? StatusIconContainer ?: continue
+            val battery = container.getChildAt(1) as? MiuiBatteryMeterView ?: continue
+            val iconsWidth = if (container.id == CONTAINER_B_ID) 0 else ICONS_W
+            layoutView(icons, 0, 0, iconsWidth, PIECE_H)
+            layoutView(battery, 0, 0, BATTERY_W, BATTERY_H)
+        }
+    }
+
+    private fun layoutView(view: View, left: Int, top: Int, width: Int, height: Int) {
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+        )
+        view.layout(left, top, left + width, top + height)
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Assertion helpers
+    // ---------------------------------------------------------------------------------------------
+
+    private fun reset() {
+        IosV3HostGate.clear()
+        IosV3HostGate.markInstalledForTest()
+        IosV3MeasureGate.clear()
+        IosV3Status.reset()
+        IosV3HostCreates.resetForTest()
+        L.clearRecentForTest()
+        ModeKeyController.resetForTest()
+    }
+
+    private fun fixedContext(): Context {
+        val ids = mapOf(
+            ROW_A_ID to "status_bar_area",
+            ROW_B_ID to "status_icons_container",
+            CONTAINER_A_ID to "system_icons",
+            CONTAINER_B_ID to "system_icon_area",
+            ICONS_ID to "statusIcons",
+            BATTERY_ID to "battery"
+        )
+        return FixedResourcesContext(appContext, NamedResources(appContext.resources, ids))
+    }
+
+    private fun createLines(log: String, surface: String): List<String> =
+        log.lineSequence()
+            .filter { it.contains("v3 host create:") && it.contains("surface=$surface") }
+            .toList()
+
+    /** Sums a folded line's `×N` suffix so a deduped churn still reports its real creation count. */
+    private fun createCount(log: String, surface: String): Int =
+        createLines(log, surface).sumOf { line ->
+            FOLDED_COUNT.find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+        }
+
+    private companion object {
+        const val PASSES = 100
+        const val CYCLES = 40
+        const val PASSES_PER_CYCLE = 2
+        const val SURFACES_BORN = 2L
+
+        const val WINDOW_W = 1280
+        const val WINDOW_H = 300
+        const val ROW_W = 594
+        const val ROW_H = 152
+        const val CONTAINER_W = 248
+        const val CONTAINER_H = 152
+        const val BATTERY_W = 248
+        const val BATTERY_H = 50
+        const val PIECE_H = 50
+        const val ICONS_W = 200
+
+        const val ROW_A_ID = 0x7f210101
+        const val ROW_B_ID = 0x7f210102
+        const val CONTAINER_A_ID = 0x7f210103
+        const val CONTAINER_B_ID = 0x7f210104
+        const val ICONS_ID = 0x7f210105
+        const val BATTERY_ID = 0x7f210106
+
+        val FOLDED_COUNT = Regex(""" ×(\d+) first=""")
+    }
+}
