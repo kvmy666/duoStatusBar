@@ -649,8 +649,14 @@ internal class IosV3Runtime(
         val config = runCatching { current.iosV3LayoutConfig(ownerSurface) }
             .getOrDefault(IosV3LayoutConfig())
         val result = runCatching {
-            // R43-A: adopt the exact discovery node (row identity), never the battery's parent.
-            engine.attachNode(ownerSurface, window, node, placement, config)
+            // R43-A: adopt the exact discovery node (row identity), never the battery's parent. A
+            // shared discovery node is not a host the engine may take (`node_shared`); fall back to
+            // the engine's finder, which resolves the battery-only leaf inside that row (R38 Samsung).
+            if (IosV3HostPolicy.isShared(node)) {
+                engine.attach(ownerSurface, window, node.view, placement, config)
+            } else {
+                engine.attachNode(ownerSurface, window, node, placement, config)
+            }
         }.getOrNull()
         if (result != AttachResult.Attached) return false
         StageTrace.clear("v3_host_${ownerSurface.name.lowercase()}")
