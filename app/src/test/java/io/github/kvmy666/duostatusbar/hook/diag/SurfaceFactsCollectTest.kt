@@ -1,14 +1,26 @@
 package io.github.kvmy666.duostatusbar.hook.diag
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.View
 import android.widget.FrameLayout
 import io.github.kvmy666.duostatusbar.hook.ModuleSettings
+import io.github.kvmy666.duostatusbar.hook.v3.IosBlockGeometry
 import io.github.kvmy666.duostatusbar.hook.v3.IosBlockView
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Battery
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3BlockState
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3HostGate
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3LayoutConfig
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Service
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Sim
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Surface
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3Wifi
+import io.github.kvmy666.duostatusbar.hook.v3.IosV3WifiState
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -16,6 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * R41-B1: the collector over real views. The evaluator is covered purely; here the host walk, the
@@ -277,4 +290,112 @@ class SurfaceFactsCollectTest {
         assertTrue(home, home.contains("seat=1x1"))
         assertTrue(home, home.contains("verdict=attached_not_visible reason=seat<min"))
     }
+
+    // Field u1210 212056 dump:2586/2591: the QS cluster root is null while the shade is explicitly
+    // closed, so the old `qs=unknown` + `null != false` showing rule claimed the QS surface was showing.
+    @Test
+    fun `a closed shade with a null qs root makes qs closed and pending`() {
+        val shadeRoot = FrameLayout(activity)
+        val shadeHost = View(activity)
+        shadeRoot.addView(shadeHost, FrameLayout.LayoutParams(49, 63))
+        // Deliberately not attached: the shade window is closed, so its own root is not shown.
+        val token = HostFacts.viewToken(shadeHost)
+        val surfaces = listOf(
+            IosSurface("home", null),
+            IosSurface("keyguard", null),
+            IosSurface("shade", shadeRoot),
+            IosSurface("qs", null)
+        )
+
+        val screen = SurfaceFacts.screenState(activity, surfaces)
+        assertTrue("the shade must be explicitly closed", screen.shadeShown == false)
+        assertEquals("a null QS root derives its state from the closed shade", false, screen.qsShown)
+        assertTrue(SurfaceFacts.screenLine(screen), SurfaceFacts.screenLine(screen).contains("qs=closed"))
+
+        SurfaceFacts.noteDuoShadeQsShared(true)
+        val lines = SurfaceFacts.collect(
+            context = activity,
+            mode = "duo",
+            surfaces = surfaces,
+            settings = ModuleSettings.DEFAULT,
+            hideFacts = emptyList(),
+            tintLines = emptyList(),
+            duoRows = listOf(row("shade", token, 49, 63, 1)),
+            v3Status = emptyMap(),
+            screen = screen
+        )
+        val qs = line(lines, "qs")
+        assertTrue("the shared QS host is named: $qs", qs.contains("host=$token"))
+        assertTrue("a not-showing surface is pending, never not_shown: $qs", qs.contains("verdict=pending"))
+        assertTrue(qs, qs.contains("reason=surface_hidden"))
+        assertFalse("never a false not_shown: $qs", qs.contains("reason=not_shown"))
+    }
+
+    // Field reports 104149/140256/120933: a real `v3 host draw ... calls=1` plus a stamped last draw,
+    // but `drawsSinceScreenOn=0` because the host-mode draw never called SurfaceFacts.noteDraw.
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a host mode draw stamps and yields visible after screen on`() {
+        IosV3HostGate.markInstalledForTest()
+        val root = FrameLayout(activity)
+        val host = View(activity)
+        root.addView(host, FrameLayout.LayoutParams(49, 63))
+        activity.setContentView(root)
+
+        val state = iosState()
+        val metrics = IosBlockGeometry.measure(state, 40f, 2f, IosV3LayoutConfig(), false)
+        val block = IosBlockView(activity)
+        block.setBlock(state, metrics, lowThreshold = 20, percentInside = false)
+        assertTrue(
+            IosV3HostGate.register(host, block, metrics.drawWidth, metrics.drawHeight, "home")
+        )
+
+        // A fresh screen-on epoch, then a host-mode draw (not the attached-view onDraw path).
+        SurfaceFacts.resetForTest()
+        SurfaceFacts.noteScreenOnForTest()
+        val canvas = Canvas(
+            Bitmap.createBitmap(metrics.drawWidth, metrics.drawHeight, Bitmap.Config.ARGB_8888)
+        )
+        block.draw(canvas, metrics.drawWidth, metrics.drawHeight)
+        assertNotNull("the host draw path must stamp the renderer", SurfaceFacts.drawStampForTest(block))
+
+        val home = line(
+            SurfaceFacts.collect(
+                context = activity,
+                mode = "ios",
+                surfaces = listOf(
+                    IosSurface("home", root),
+                    IosSurface("keyguard", null),
+                    IosSurface("shade", null),
+                    IosSurface("qs", null)
+                ),
+                settings = ModuleSettings.DEFAULT,
+                hideFacts = emptyList(),
+                tintLines = emptyList(),
+                duoRows = emptyList(),
+                v3Status = emptyMap(),
+                screen = screen()
+            ),
+            "home"
+        )
+        assertTrue("a real host draw is visible: $home", home.contains("verdict=visible"))
+        assertFalse("never a false no-draw verdict: $home", home.contains("no_draw_after_screen_on"))
+    }
+
+    private fun iosState() = IosV3BlockState(
+        surface = IosV3Surface.HOME,
+        battery = IosV3Battery(
+            level = 80,
+            charging = false,
+            plugged = false,
+            low = false,
+            powerSave = false,
+            status = 3
+        ),
+        sims = listOf(IosV3Sim(slot = 1, subId = 1, level = 3, service = IosV3Service.IN_SERVICE, dataSub = true)),
+        wifi = IosV3Wifi(3, IosV3WifiState.VALIDATED),
+        dataLabel = "5G",
+        airplane = false,
+        tint = 0xFF000000.toInt()
+    )
 }

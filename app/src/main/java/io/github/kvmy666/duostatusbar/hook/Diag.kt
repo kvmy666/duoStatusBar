@@ -173,7 +173,7 @@ internal object Diag {
          */
         hookFacts: List<String> = emptyList()
     ): String = try {
-        FrameSampler.arm()
+        FrameSampler.ensureArmed()
         val profiles = RomProfiles.load(context)
         val rom = RomResolver.resolve(context)
         // R26 logging upgrade: the new readers/module lines live inside the existing sections only.

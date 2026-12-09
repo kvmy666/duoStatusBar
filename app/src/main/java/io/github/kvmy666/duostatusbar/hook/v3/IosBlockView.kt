@@ -125,6 +125,9 @@ internal class IosBlockView(context: Context) : View(context), HostRenderer {
         if (width <= 0 || height <= 0) return
         val currentState = state ?: return
         val currentMetrics = metrics ?: return
+        // R42: host mode never runs onDraw, so stamp the real draw here too. Without it the report's
+        // "last draw after screen-on" rescue could never fire for a host-drawn block.
+        SurfaceFacts.noteDraw(this)
         val saved = canvas.save()
         try {
             canvas.clipRect(0, 0, width, height)

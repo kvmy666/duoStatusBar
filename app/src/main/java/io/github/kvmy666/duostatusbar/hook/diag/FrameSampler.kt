@@ -8,10 +8,12 @@ import android.view.Choreographer
 /**
  * R41-B1: a bounded sampler for SystemUI's main-thread frame intervals.
  *
- * It is armed at report time, never at boot: one window of at most [WINDOW_MS] keeps at most
- * [MAX_SAMPLES] intervals, then removes its Choreographer callback. The main thread is only read, so a
- * dump can never block or perturb the bar. The first dump after a fresh arm has no interval yet and
- * prints `frames=unknown(...)`; a later dump reads the completed window.
+ * R42: it is armed early (the module's first draw and every real screen-on), not only when the report
+ * line is read, so a dump taken seconds later can carry real samples. One window of at most [WINDOW_MS]
+ * keeps at most [MAX_SAMPLES] intervals, then removes its Choreographer callback; a current completed
+ * window is reused and only a stale one is re-armed. The main thread is only read, so a dump can never
+ * block or perturb the bar. A window with fewer than two intervals, a stale window or a missing main
+ * looper prints `frames: unknown(...)`; a measured window prints `frames: samples=...`.
  */
 internal object FrameSampler {
 
@@ -61,6 +63,33 @@ internal object FrameSampler {
         } else {
             runCatching { Handler(main).post(start) }
         }
+    }
+
+    /** R42: idempotent early arm; the module calls this before a dump so a window is already live. */
+    fun ensureArmed() = ensureArmedInternal(restart = false)
+
+    /**
+     * R42: a real screen-on starts a fresh window, so the first dump after unlock can carry samples
+     * from this session rather than a completed window measured before the screen went off.
+     */
+    fun onScreenOn() = ensureArmedInternal(restart = true)
+
+    /**
+     * Arms at most one window. A completed window that is still current is reused, so a dump does not
+     * throw away a fresh measurement and start an empty one; once it is stale the next call re-arms.
+     */
+    private fun ensureArmedInternal(restart: Boolean) {
+        synchronized(lock) {
+            if (restart) completed = null
+            if (active) return
+            val done = completed
+            if (!restart && done != null &&
+                (clock() - completedAtElapsed).coerceAtLeast(0L) <= STALE_AFTER_MS
+            ) {
+                return
+            }
+        }
+        arm()
     }
 
     private fun beginOnMain() {
@@ -120,14 +149,14 @@ internal object FrameSampler {
             ageMs = if (done != null) (clock() - completedAtElapsed).coerceAtLeast(0L) else null
             noLooper = noMainLooper
         }
-        if (noLooper) return "frames=unknown(no_main_looper)"
+        if (noLooper) return "frames: unknown(no_main_looper)"
         // A finished window is only current briefly. Past the stale bound, say so instead of reporting
         // an old frame rate as if it had just been measured.
         if (ageMs != null && ageMs > STALE_AFTER_MS) {
-            return "frames=unknown(stale ageMs=$ageMs)"
+            return "frames: unknown(stale ageMs=$ageMs)"
         }
         if (stats == null || stats.samples < 2) {
-            return "frames=unknown(samples=${stats?.samples ?: 0})"
+            return "frames: unknown(samples=${stats?.samples ?: 0})"
         }
         return "frames: samples=${stats.samples} total=${stats.samples}" +
             " over16_7=${stats.over16_7} over33=${stats.over33}" +
@@ -186,4 +215,7 @@ internal object FrameSampler {
             active = false
         }
     }
+
+    /** Test seam: deliver one frame timestamp exactly as the Choreographer callback would. */
+    internal fun noteFrameForTest(frameTimeNanos: Long) = onFrame(frameTimeNanos)
 }

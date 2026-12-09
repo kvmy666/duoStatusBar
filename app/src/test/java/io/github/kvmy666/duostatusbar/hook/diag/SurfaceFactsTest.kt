@@ -125,17 +125,19 @@ class SurfaceFactsTest {
     }
 
     @Test
-    fun `the first draw observation is zero and only a later increase is a delta`() {
+    fun `the first draw observation is unknown and only a later increase is a delta`() {
         SurfaceFacts.resetForTest()
         SurfaceFacts.noteScreenOnForTest()
-        assertEquals(0, SurfaceFacts.drawDeltaForTest("home", "h", 7))
+        // A key never seen before screen-on has no baseline: the historical count is not a post-on
+        // draw, so the delta is unknown rather than a fabricated 0 (`no_draw_after_screen_on`).
+        assertNull(SurfaceFacts.drawDeltaForTest("home", "h", 7))
         assertEquals(2, SurfaceFacts.drawDeltaForTest("home", "h", 9))
         // A re-created host whose count drops re-arms the baseline instead of reporting a negative.
         assertEquals(0, SurfaceFacts.drawDeltaForTest("home", "h", 5))
         assertEquals(1, SurfaceFacts.drawDeltaForTest("home", "h", 6))
         SurfaceFacts.resetForTest()
         SurfaceFacts.noteScreenOnForTest()
-        assertEquals(0, SurfaceFacts.drawDeltaForTest("home", "h", 100))
+        assertNull(SurfaceFacts.drawDeltaForTest("home", "h", 100))
     }
 
     @Test

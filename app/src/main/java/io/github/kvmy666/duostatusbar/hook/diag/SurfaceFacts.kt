@@ -92,6 +92,9 @@ internal object SurfaceFacts {
     private val screenOnBaseline = HashMap<String, Int>()
 
     @Volatile
+    private var frameArmRequested: Boolean = false
+
+    @Volatile
     private var screenOnAt: Long = 0L
 
     @Volatile
@@ -101,7 +104,7 @@ internal object SurfaceFacts {
         object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action != Intent.ACTION_SCREEN_ON) return
-                noteScreenOn()
+                noteScreenOn(restartFrameWindow = true)
             }
         }
     }
@@ -110,6 +113,12 @@ internal object SurfaceFacts {
 
     /** Records that [view] really drew. Additive: never throws, never touches the view. */
     fun noteDraw(view: View) {
+        // R42: the first real draw is the module's start signal. Arm the frame sampler there so a dump
+        // taken seconds later carries a live window; the flag keeps the per-frame path lock-free.
+        if (!frameArmRequested) {
+            frameArmRequested = true
+            FrameSampler.ensureArmed()
+        }
         try {
             val now = SystemClock.elapsedRealtime()
             synchronized(drawTimes) {
@@ -145,21 +154,25 @@ internal object SurfaceFacts {
         if (screenOnAt == 0L) noteScreenOn()
     }
 
-    private fun noteScreenOn() {
+    private fun noteScreenOn(restartFrameWindow: Boolean = false) {
         synchronized(this) {
             screenOnAt = SystemClock.elapsedRealtime()
             screenOnBaseline.clear()
             screenOnBaseline.putAll(cumulative)
         }
+        // A real screen-on restarts the frame window; the first monitor registration only makes sure
+        // an early-arm window exists, so a fresh completed window is not discarded by a dump.
+        if (restartFrameWindow) FrameSampler.onScreenOn() else FrameSampler.ensureArmed()
     }
 
     /**
      * Records the cumulative draw count for [surface]/[host] and returns draws since screen-on.
      *
-     * A key with no screen-on baseline is only just observed: it stores that count as the baseline and
-     * returns 0, so the whole historical count is never reported as "fresh after screen-on". Only a
-     * later increase over the stored baseline is a positive delta. A count that goes backwards
-     * (a re-created host) re-arms the baseline at the new value and returns 0, never a negative delta.
+     * A key with no screen-on baseline was never observed before screen-on: it stores that count as
+     * the baseline and returns `null` (unknown), so the whole historical count is never reported as
+     * "fresh after screen-on" and an unmeasured delta is never fabricated as 0. Only a later increase
+     * over the stored baseline is a positive delta. A count that goes backwards (a re-created host)
+     * re-arms the baseline at the new value and returns 0, never a negative delta.
      */
     private fun drawDelta(surface: String, host: String, count: Int): Int? {
         val key = "$surface|$host"
@@ -170,7 +183,13 @@ internal object SurfaceFacts {
             } else {
                 val base = screenOnBaseline[key]
                 when {
-                    base == null || count < base -> {
+                    // A key with no baseline was never observed before screen-on. Its historical count
+                    // cannot prove a post-on draw, so it is unknown (never a fabricated 0).
+                    base == null -> {
+                        screenOnBaseline[key] = count
+                        null
+                    }
+                    count < base -> {
                         screenOnBaseline[key] = count
                         0
                     }
@@ -210,6 +229,7 @@ internal object SurfaceFacts {
             cumulative.clear()
             screenOnBaseline.clear()
             screenOnAt = 0L
+            frameArmRequested = false
             duoShadeQsSharedFlag = false
         }
     }
@@ -297,11 +317,20 @@ internal object SurfaceFacts {
         val displayOn = runCatching { display?.state == Display.STATE_ON }.getOrNull()
         val shade = surfaces.firstOrNull { it.name == "shade" }?.root
         val qs = surfaces.firstOrNull { it.name == "qs" }?.root
+        val shadeShown = shade?.let { safeIsShown(it) }
+        // A null QS root is only unknown when the shade state is unknown or open. When the shade is
+        // explicitly closed, the QS cluster (which lives in the shade) is closed too: derive it from
+        // the shade instead of leaving `unknown` where the showing rule would read `null != false`.
+        val qsShown = when {
+            qs != null -> safeIsShown(qs)
+            shadeShown == false -> false
+            else -> null
+        }
         return ScreenState(
             interactive = interactive,
             keyguardLocked = locked,
-            shadeShown = shade?.let { safeIsShown(it) },
-            qsShown = qs?.let { safeIsShown(it) },
+            shadeShown = shadeShown,
+            qsShown = qsShown,
             displayOn = displayOn
         )
     }
@@ -528,15 +557,22 @@ internal object SurfaceFacts {
         val last = spec?.renderer?.let { renderer ->
             synchronized(drawTimes) { drawTimes[renderer]?.atMs }
         }
-        val freshStamp = last != null && screenOnAt > 0L && last >= screenOnAt
+        // The registry's own host stamp and the renderer stamp are both real draws. Whichever is newer
+        // proves the draw; a stale/hostile clock can only make it older, never invent a later one.
+        val evidenceAt = evidence?.lastDrawElapsedMs?.takeIf { it > 0L }
+        val lastDrawAt = when {
+            evidenceAt != null && (last == null || evidenceAt >= last) -> evidenceAt
+            else -> last
+        }
+        val freshStamp = lastDrawAt != null && screenOnAt > 0L && lastDrawAt >= screenOnAt
         val delta = drawDelta(name, token, drawCalls)
-        val draws = if (freshStamp) 1 else delta
+        // A real draw after screen-on is at least one draw, even when the count baseline is missing or
+        // was re-armed. This is the truthful rescue for a host-mode draw that never hits onDraw.
+        val draws = if (freshStamp) maxOf(delta ?: 0, 1) else delta
         val now = SystemClock.elapsedRealtime()
         // The host stamp is preferred; the renderer stamp and a child scan remain the fallbacks for a
         // host that has not drawn through the gate yet. `drawCalls` semantics are unchanged.
-        var age: Long? = evidence?.lastDrawElapsedMs?.takeIf { it > 0L }?.let {
-            (now - it).coerceAtLeast(0)
-        }
+        var age: Long? = evidenceAt?.let { (now - it).coerceAtLeast(0) }
         if (age == null) {
             age = last?.let { (now - it).coerceAtLeast(0) }
         }
@@ -673,7 +709,13 @@ internal object SurfaceFacts {
             "home" -> screen.keyguardLocked != true
             "keyguard" -> screen.keyguardLocked != false
             "shade" -> screen.shadeShown != false
-            "qs" -> screen.qsShown != false || screen.shadeShown == true
+            // `null` is not "showing": only an explicit QS `true`, or an open shade when QS is
+            // unmeasured, keeps the surface alive. A QS root absent beside a closed shade is hidden.
+            "qs" -> when (screen.qsShown) {
+                true -> true
+                false -> false
+                null -> screen.shadeShown != false
+            }
             else -> true
         }
     }

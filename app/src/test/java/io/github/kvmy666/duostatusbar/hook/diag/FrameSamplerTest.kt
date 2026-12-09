@@ -38,12 +38,26 @@ class FrameSamplerTest {
     }
 
     @Test
-    fun `a window with fewer than two samples prints unknown`() {
+    fun `a window with fewer than two samples prints a parseable unknown`() {
         val line = FrameSampler.line()
-        assertTrue(line, line.startsWith("frames=unknown(samples="))
+        assertTrue(line, line.startsWith("frames: unknown(samples="))
         FrameSampler.arm()
         // arm() starts an asynchronous window; no interval exists yet in this dump.
-        assertTrue(FrameSampler.line().startsWith("frames=unknown(samples=0)"))
+        assertTrue(FrameSampler.line().startsWith("frames: unknown(samples=0)"))
+    }
+
+    @Test
+    fun `an early arm plus two real frames yields a parseable frames line`() {
+        // The early seam is what the module uses at start/screen-on, so a dump seconds later already
+        // has a live (or completed) window instead of arming at the instant the line is read.
+        FrameSampler.ensureArmed()
+        FrameSampler.noteFrameForTest(1_000_000_000L)
+        FrameSampler.noteFrameForTest(1_016_000_000L)
+        FrameSampler.noteFrameForTest(1_033_000_000L)
+
+        val line = FrameSampler.line()
+        assertTrue(line, line.startsWith("frames: samples=2"))
+        assertTrue(line, line.contains("total=2"))
     }
 
     @Test
@@ -59,6 +73,6 @@ class FrameSamplerTest {
 
         FrameSampler.completeWindowForTest(stats, atElapsed = now - 16_000L)
         val stale = FrameSampler.line()
-        assertTrue(stale, stale.startsWith("frames=unknown(stale ageMs=16000)"))
+        assertTrue(stale, stale.startsWith("frames: unknown(stale ageMs=16000)"))
     }
 }

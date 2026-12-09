@@ -2,6 +2,9 @@ package io.github.kvmy666.duostatusbar.hook
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import io.github.kvmy666.duostatusbar.hook.diag.FrameSampler
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +35,33 @@ class DiagHookFactsTest {
         assertTrue(
             dump,
             dump.indexOf("  hooks:") > dump.indexOf("  stage=")
+        )
+    }
+
+    @Test
+    fun `the module section carries a parseable frames line after screen`() {
+        FrameSampler.resetForTest()
+        val dump = Diag.collect(
+            context = context,
+            root = null,
+            stage = 1,
+            settings = null,
+            element = null
+        )
+        val lines = dump.lines()
+        val screenAt = lines.indexOfFirst { it.trimStart().startsWith("screen:") }
+        val framesAt = lines.indexOfFirst { it.trimStart().startsWith("frames:") }
+        assertTrue("the screen line must exist:\n$dump", screenAt >= 0)
+        assertNotNull("the frames line must exist (a `frames:` token, not `frames=`):\n$dump", framesAt)
+        assertTrue("frames must follow screen inside module:\n$dump", framesAt > screenAt)
+        assertTrue(
+            "the frames line must stay parseable:\n$dump",
+            lines[framesAt].trimStart().startsWith("frames:")
+        )
+        assertEquals(
+            "one frames line, never a second dump section",
+            1,
+            lines.count { it.trimStart().startsWith("frames:") }
         )
     }
 }
