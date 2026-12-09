@@ -78,12 +78,18 @@ internal object HostLocator {
     /**
      * The surviving choices in **discovery order** (no sort). Callers that assign surfaces by tree
      * order — the iOS runtime — use this so an equal-scored group keeps its first/second/third order.
+     *
+     * [requirePlausibleInk] defaults to the Duo host rule; the iOS runtime passes `false` because it
+     * consumes this list as a row *inventory* (a row that exists is adopted even when a synthetic
+     * layout reports a degenerate node box), and its host choice goes through [ranked], which keeps
+     * the ink guard.
      */
     fun adoptable(
         nodes: List<IosV3BatteryNode>,
         root: View,
         excludeRows: Set<View> = emptySet(),
-        excludeRoots: List<View> = emptyList()
+        excludeRoots: List<View> = emptyList(),
+        requirePlausibleInk: Boolean = true
     ): List<HostChoice> = runCatching {
         val seenRows = HashSet<View>()
         val choices = ArrayList<HostChoice>(4)
@@ -107,14 +113,18 @@ internal object HostLocator {
             if (isOutsideBand(row, root)) continue
             choices += buildChoice(node, root)
         }
-        val plausible = choices.filter { choice ->
-            isPlausibleInk(
-                choice.ink.widthPx,
-                choice.ink.heightPx,
-                choice.rowHeightPx,
-                choice.node.view.width,
-                root.height
-            )
+        val plausible = if (!requirePlausibleInk) {
+            choices
+        } else {
+            choices.filter { choice ->
+                isPlausibleInk(
+                    choice.ink.widthPx,
+                    choice.ink.heightPx,
+                    choice.rowHeightPx,
+                    choice.node.view.width,
+                    root.height
+                )
+            }
         }
         val inked = plausible.filter { it.ink.widthPx > 0 }
         if (inked.isNotEmpty()) inked else plausible

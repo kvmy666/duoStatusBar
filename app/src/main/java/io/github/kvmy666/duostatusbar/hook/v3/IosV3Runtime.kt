@@ -820,8 +820,11 @@ internal class IosV3Runtime(
      * filter runs before any assignment or extra-engine creation.
      */
     private fun adoptableRows(root: ViewGroup): List<IosV3BatteryNode> =
-        runCatching { HostLocator.adoptable(rowsFor(root), root).map { it.node } }
-            .getOrDefault(emptyList())
+        runCatching {
+            // R42: the ink-plausibility guard is a host *base* rule for Duo; this list is an iOS row
+            // inventory, so keep base adoption and let ranked/locate enforce the guard on a host pick.
+            HostLocator.adoptable(rowsFor(root), root, requirePlausibleInk = false).map { it.node }
+        }.getOrDefault(emptyList())
 
     private fun rowCacheMatches(cache: RowCache, root: ViewGroup): Boolean {
         if (cache.generation != IosV3Status.rowGeneration) return false
