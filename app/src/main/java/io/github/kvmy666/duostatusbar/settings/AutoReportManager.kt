@@ -1,5 +1,6 @@
 package io.github.kvmy666.duostatusbar.settings
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
 import androidx.work.Constraints
@@ -169,6 +170,10 @@ internal object AutoReportManager {
                 collect(
                     app,
                     waitForSettle = baselineOwed || firstPulse,
+                    // ITEM 5: only the automatic baseline adds the first-user-present + current-pid
+                    // gate. The first pulse keeps its existing 12 s settle, and a manual report is
+                    // immediate.
+                    baselineWait = baselineOwed,
                     trigger = trigger,
                     baselineVersion = target?.versionCode ?: BuildConfig.VERSION_CODE
                 )
@@ -296,6 +301,7 @@ internal object AutoReportManager {
     private fun collect(
         context: Context,
         waitForSettle: Boolean = false,
+        baselineWait: Boolean = false,
         trigger: String = ReportTrigger.LEGACY,
         baselineVersion: Int = BuildConfig.VERSION_CODE
     ): AutoReportCollected {
@@ -353,6 +359,10 @@ internal object AutoReportManager {
         var settlePending: List<String> = emptyList()
         if (waitForSettle) {
             val startedAt = System.nanoTime() / 1_000_000L
+            // ITEM 5: the automatic baseline is bounded at two minutes; the first pulse keeps the
+            // existing 12 s settle rule.
+            val maxWaitMs =
+                if (baselineWait) BaselineWait.MAX_WAIT_MS else AutoReportSettle.MAX_WAIT_MS
             while (true) {
                 val waited = (System.nanoTime() / 1_000_000L - startedAt).coerceAtLeast(0L)
                 // The status history is written by the module as it goes; its newest attach line can be
@@ -360,14 +370,39 @@ internal object AutoReportManager {
                 // it in keeps a stale pre-attach dump from being read as the current state.
                 val history = runCatching { DuoPrefs.statusHistory(context) }
                     .getOrDefault(emptyList())
-                val decision = AutoReportSettle.decide(
-                    AutoReportSettle.facts(status, dump, history).copy(waitedMs = waited)
-                )
+                val settleFacts = AutoReportSettle.facts(status, dump, history)
+                // ITEM 5: for the baseline, the module settle must not hit its own 12 s deadline --
+                // BaselineWait owns the two-minute bound -- so `waitedMs` stays 0 and asks only "is it
+                // settled right now". The first pulse keeps the original waitedMs-driven timeout.
+                val moduleDecision = if (baselineWait) {
+                    AutoReportSettle.decide(settleFacts)
+                } else {
+                    AutoReportSettle.decide(settleFacts.copy(waitedMs = waited))
+                }
+                val decision = if (baselineWait) {
+                    val locked = keyguardLocked(context)
+                    val wait = BaselineWait.decide(
+                        // Unlocked => user present; `null` is unreadable and must not block.
+                        userPresent = locked?.let { !it },
+                        statusPid = AutoReportSettle.statusPid(status),
+                        dumpPid = AutoReportSettle.dumpPid(dump),
+                        settleReady = moduleDecision.ready,
+                        settleReason = moduleDecision.reason,
+                        waitedMs = waited
+                    )
+                    SettleDecision(wait.ready, wait.reason, moduleDecision.pendingSurfaces)
+                } else {
+                    moduleDecision
+                }
                 settleReason = decision.reason.token
                 settlePending = decision.pendingSurfaces
-                if (decision.ready || waited >= AutoReportSettle.MAX_WAIT_MS) break
+                if (decision.ready || waited >= maxWaitMs) break
+                // Keep the whole wait inside the two-minute bound: the refresh and the pacing sleep
+                // must never spend more than the budget that is left, so the final step cannot
+                // overshoot by one refresh + one sleep (~2.2 s).
+                val remaining = (maxWaitMs - waited).coerceAtLeast(0L)
                 snapshot = collectorRead("snapshot", failures) {
-                    SnapshotRefresh.refresh(context, timeoutMs = 1_200L)
+                    SnapshotRefresh.refresh(context, timeoutMs = minOf(1_200L, remaining))
                 } ?: snapshot
                 health = collectorRead("health", failures) { ModuleHealthCheck.of(context) } ?: health
                 status = snapshot.status
@@ -397,6 +432,19 @@ internal object AutoReportManager {
                         evidenceLive,
                         thinCause(evidenceLive, status, dump)
                     )
+                }
+                // ITEM 5: pace the baseline's extra gates; the refresh above is its own bounded call.
+                // Recompute the budget after the refresh/status/dump updates so the sleep uses only
+                // what is left after the refresh, never the stale pre-refresh `remaining`.
+                // Never sleep(0): once the budget is spent the next loop top breaks.
+                val leftMs = (maxWaitMs - (System.nanoTime() / 1_000_000L - startedAt)).coerceAtLeast(0L)
+                if (baselineWait && leftMs > 0L) {
+                    try {
+                        Thread.sleep(minOf(AutoReportSettle.POLL_MS, leftMs))
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
+                    }
                 }
             }
         }
@@ -506,6 +554,11 @@ internal object AutoReportManager {
         dump.isBlank() -> "dump-blank"
         else -> ""
     }
+
+    /** ITEM 5: the keyguard lock state; `null` is unreadable and must not block the baseline. */
+    private fun keyguardLocked(context: Context): Boolean? = runCatching {
+        (context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked
+    }.getOrNull()
 
     /** The class of the first guarded read that failed, so a thin detail names the real cause. */
     private fun failureClass(failures: List<String>): String? =

@@ -18,6 +18,7 @@ import io.github.kvmy666.duostatusbar.hook.rom.CapabilityLog
 import io.github.kvmy666.duostatusbar.hook.rom.RomProfiles
 import io.github.kvmy666.duostatusbar.hook.rom.RomResolver
 import io.github.kvmy666.duostatusbar.hook.rom.RomResources
+import io.github.kvmy666.duostatusbar.hook.rom.RomVersion
 import io.github.kvmy666.duostatusbar.hook.surface.SurfaceSnapshot
 import io.github.kvmy666.duostatusbar.hook.v3.IosV3Status
 
@@ -212,7 +213,13 @@ internal object Diag {
             appendLine("  SELINUX=${DeviceFacts.selinux()} ABI=${DeviceFacts.abi()}")
 
             appendLine("rom adapter:")
-            appendLine("  " + romIdLine(rom.id, rom.label, rom.measured, rom.marker))
+            appendLine("  " + romIdLine(
+                rom.id,
+                rom.label,
+                rom.measured,
+                rom.marker,
+                RomVersion.derived(rom.id, Build.VERSION.INCREMENTAL)
+            ))
             appendLine("  systemUiPackage=${rom.systemUiPackage}")
             appendLine("  containerIds=${rom.containerIds}")
             appendLine("  batteryId=${rom.batteryId} clockId=${rom.clockId}")
@@ -539,9 +546,17 @@ internal object Diag {
         CellReader.labelLine(reading, detail)
 
     /** The `id=` line the frozen parser reads; `measured` is appended without touching the id regexp. */
-    internal fun romIdLine(id: String, label: String, measured: Boolean, marker: String): String =
-        "id=$id label=$label measured=$measured" +
-            if (marker.isBlank()) "" else " marker=$marker"
+    internal fun romIdLine(
+        id: String,
+        label: String,
+        measured: Boolean,
+        marker: String,
+        version: String? = null
+    ): String = buildString {
+        append("id=$id label=$label measured=$measured")
+        if (marker.isNotBlank()) append(" marker=$marker")
+        if (!version.isNullOrBlank()) append(" version=$version")
+    }
 
     /**
      * R37 B6: a proof line only while the id set or shade strip was never measured on a device.

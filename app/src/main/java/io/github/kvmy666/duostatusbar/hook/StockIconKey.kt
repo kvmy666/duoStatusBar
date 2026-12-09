@@ -5,6 +5,8 @@ import android.view.ViewGroup
 import io.github.kvmy666.duostatusbar.L
 import io.github.kvmy666.duostatusbar.settings.StockIconInventory
 import io.github.kvmy666.duostatusbar.settings.StockIconInventoryItem
+import java.lang.reflect.Field
+import java.lang.reflect.Method
 
 /**
  * What a stock status-bar view is, for the per-icon hiding list (A4).
@@ -305,30 +307,94 @@ internal object StockIconKey {
     }
 
     /** `StatusBarIconView.getSlot()`, or the OEM `getSlotTag()`; null when neither exists. */
-    private fun slotOf(view: View): String? = try {
-        DuoProbe.addReflection(1)
-        view.javaClass.getMethod("getSlot").invoke(view) as? String
-    } catch (_: Throwable) {
-        try {
-            DuoProbe.addReflection(1)
-            view.javaClass.getMethod("getSlotTag").invoke(view) as? String
-        } catch (_: Throwable) {
-            // The measured dump reports `slotSrc=field`: some bars expose the slot only through the
-            // declared `mSlot` field. Read it last, bounded and guarded, exactly like the diagnostic.
-            fieldSlot(view)
+    private fun slotOf(view: View): String? = slotWithSource(view, fieldFirst = false).first
+
+    /**
+     * The slot and the source token (`field`, `getSlot`, `tag`, `id`, `class`, `none`).
+     *
+     * The stock resolution ([fieldFirst] = false) returns a `getSlot`/`getSlotTag` value even when it
+     * is null; only a throw falls through, then the declared field is read last. The diagnostic order
+     * ([fieldFirst] = true) takes the declared `mSlot` field first and skips blank values. Both use
+     * the same per-class cache, so no lookup is repeated per view.
+     */
+    internal fun slotWithSource(view: View, fieldFirst: Boolean = false): Pair<String?, String> {
+        val access = accessOf(view)
+        if (fieldFirst) {
+            val field = fieldString(view, access.slotField)
+            if (!field.isNullOrBlank()) return field to "field"
+            val bySlot = invokeString(view, access.getSlot)
+            if (!bySlot.value.isNullOrBlank()) return bySlot.value to "getSlot"
+            val byTag = invokeString(view, access.getSlotTag)
+            if (!byTag.value.isNullOrBlank()) return byTag.value to "tag"
+            return null to sourceOf(view)
         }
+        val bySlot = invokeString(view, access.getSlot)
+        if (bySlot.present) return bySlot.value to "getSlot"
+        val byTag = invokeString(view, access.getSlotTag)
+        if (byTag.present) return byTag.value to "tag"
+        val field = fieldString(view, access.slotField)
+        return field to if (field != null) "field" else "none"
     }
 
-    /** The declared `mSlot` field, walking at most 8 classes; null when it is not readable. */
-    private fun fieldSlot(view: View): String? {
-        var cls: Class<*>? = view.javaClass
+    private fun sourceOf(view: View): String = when {
+        hasId(view) -> "id"
+        view.javaClass.simpleName.isNotBlank() -> "class"
+        else -> "none"
+    }
+
+    private fun hasId(view: View): Boolean = try {
+        idName(view) != null
+    } catch (_: Throwable) {
+        false
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Per-class reflective slot access.
+    //
+    // A walk visits thousands of views but only a handful of View classes. Resolving `getSlot`,
+    // `getSlotTag` and the declared `mSlot` hierarchy per view threw a NoSuchMethod/FieldException on
+    // each visit (the measured SystemUI ANR stack). The ClassValue is weak and class-keyed, so the
+    // cache is bounded by the distinct classes and keeps no view alive; positive and negative results
+    // are both cached. Each resolution still reports once to `DuoProbe.addReflection`, never per view.
+    // ---------------------------------------------------------------------------------------------
+
+    private class SlotAccess(val getSlot: Method?, val getSlotTag: Method?, val slotField: Field?)
+
+    private val EMPTY_ACCESS = SlotAccess(null, null, null)
+
+    private val slotAccess = object : java.lang.ClassValue<SlotAccess>() {
+        override fun computeValue(type: Class<*>): SlotAccess = resolveAccess(type)
+    }
+
+    private fun accessOf(view: View): SlotAccess = try {
+        slotAccess.get(view.javaClass)
+    } catch (_: Throwable) {
+        EMPTY_ACCESS
+    }
+
+    private fun resolveAccess(type: Class<*>): SlotAccess = SlotAccess(
+        getSlot = lookupMethod(type, "getSlot"),
+        getSlotTag = lookupMethod(type, "getSlotTag"),
+        slotField = lookupSlotField(type)
+    )
+
+    private fun lookupMethod(type: Class<*>, name: String): Method? = try {
+        DuoProbe.addReflection(1)
+        type.getMethod(name)
+    } catch (_: Throwable) {
+        null
+    }
+
+    /** The first declared `mSlot` up to 8 superclasses; null when the hierarchy has none. */
+    private fun lookupSlotField(type: Class<*>): Field? {
+        var cls: Class<*>? = type
         var guard = 0
         while (cls != null && guard < 8) {
             try {
                 DuoProbe.addReflection(1)
                 val field = cls.getDeclaredField("mSlot")
                 field.isAccessible = true
-                return field.get(view) as? String
+                return field
             } catch (_: NoSuchFieldException) {
                 cls = cls.superclass
                 guard++
@@ -337,6 +403,27 @@ internal object StockIconKey {
             }
         }
         return null
+    }
+
+    /** A resolved invoke: [present] is false when the method is absent or the invoke threw. */
+    private class Invoked(val present: Boolean, val value: String?)
+
+    private fun invokeString(view: View, method: Method?): Invoked {
+        if (method == null) return Invoked(present = false, value = null)
+        return try {
+            Invoked(present = true, value = method.invoke(view) as? String)
+        } catch (_: Throwable) {
+            Invoked(present = false, value = null)
+        }
+    }
+
+    private fun fieldString(view: View, field: Field?): String? {
+        if (field == null) return null
+        return try {
+            field.get(view) as? String
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     /** The resource entry name, or null when the id is missing or belongs to another package. */

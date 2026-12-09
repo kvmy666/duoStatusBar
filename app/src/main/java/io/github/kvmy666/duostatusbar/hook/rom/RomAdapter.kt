@@ -483,7 +483,7 @@ internal object RomDetection {
             "system_icons_container"
         ),
         batteryId = "battery",
-        notes = if (measured) "measured on HyperOS 3 (24129PN74G, Android 17): system_icons -> " +
+        notes = if (measured) "measured profile: Xiaomi 24129PN74G (Android 17, SDK 37): system_icons -> " +
             "MiuiStatusBatteryContainer holding statusIcons + battery; system_icon_area is the parent" else
             BRAND_MATCH_PREFIX + "Xiaomi/Redmi/POCO brand matched" +
             (if (!verified) " on SDK $api, outside the measured 37 gate" else "") +

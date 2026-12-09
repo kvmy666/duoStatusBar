@@ -58,7 +58,12 @@ internal data class ScreenState(
     val keyguardLocked: Boolean?,
     val shadeShown: Boolean?,
     val qsShown: Boolean?,
-    val displayOn: Boolean?
+    val displayOn: Boolean?,
+    /**
+     * ITEM 3: the independent aggregate panel-expansion fact from [ScreenFacts]. `null` is unmeasured.
+     * Only the printed `shade=` token reads it; [shadeShown] stays the root fact for `showingFor`.
+     */
+    val shadeExpanded: Boolean? = null
 )
 
 /**
@@ -331,7 +336,8 @@ internal object SurfaceFacts {
             keyguardLocked = locked,
             shadeShown = shadeShown,
             qsShown = qsShown,
-            displayOn = displayOn
+            displayOn = displayOn,
+            shadeExpanded = ScreenFacts.shadeExpanded
         )
     }
 
@@ -347,10 +353,17 @@ internal object SurfaceFacts {
             false -> "hidden"
             null -> "unknown"
         }
-        val shade = when (state.shadeShown) {
-            true -> "open"
-            false -> "closed"
-            null -> "unknown"
+        // ITEM 3: the independent panel-expansion fact wins. When it is unmeasured on the keyguard the
+        // shade root is NOT expansion proof (u1210b/u1210c printed `keyguard=shown shade=open`), so the
+        // token is `unknown` there instead of borrowing the root. Off the keyguard (hidden/unknown) the
+        // old root-based behaviour is kept, and it stays the sole fact for `showingFor`/`collect`.
+        val shade = when {
+            state.shadeExpanded == true -> "open"
+            state.shadeExpanded == false -> "closed"
+            state.keyguardLocked == true -> "unknown"
+            state.shadeShown == true -> "open"
+            state.shadeShown == false -> "closed"
+            else -> "unknown"
         }
         val qs = when (state.qsShown) {
             true -> "open"
