@@ -434,10 +434,13 @@ internal object AutoReportManager {
                     )
                 }
                 // ITEM 5: pace the baseline's extra gates; the refresh above is its own bounded call.
+                // Recompute the budget after the refresh/status/dump updates so the sleep uses only
+                // what is left after the refresh, never the stale pre-refresh `remaining`.
                 // Never sleep(0): once the budget is spent the next loop top breaks.
-                if (baselineWait && remaining > 0L) {
+                val leftMs = (maxWaitMs - (System.nanoTime() / 1_000_000L - startedAt)).coerceAtLeast(0L)
+                if (baselineWait && leftMs > 0L) {
                     try {
-                        Thread.sleep(minOf(AutoReportSettle.POLL_MS, remaining))
+                        Thread.sleep(minOf(AutoReportSettle.POLL_MS, leftMs))
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
                         break
