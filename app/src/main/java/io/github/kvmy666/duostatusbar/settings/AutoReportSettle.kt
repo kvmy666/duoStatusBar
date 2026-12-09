@@ -13,7 +13,11 @@ internal enum class SettleReason(val token: String) {
     ATTACHED_PENDING("attached_pending"),
     FIRST_DRAW_PENDING("first_draw_pending"),
     SURFACE_NOT_OBSERVED("surface_not_observed"),
-    TIMEOUT("timeout")
+    TIMEOUT("timeout"),
+    /** ITEM 5: the automatic baseline reached two minutes while the device was still locked. */
+    USER_PRESENT("user_present"),
+    /** ITEM 5: the dump still belongs to the previous System UI pid when the bound expires. */
+    STALE_PID("stale_pid")
 }
 
 internal data class SettleFacts(
@@ -160,6 +164,25 @@ internal object AutoReportSettle {
             out[surface] = reason
         }
         return out
+    }
+
+    /**
+     * ITEM 5: the status-prefix pid (the current System UI identity). Reuses the same regex as
+     * [currentSystemUiPid]; `null` when the status carries no pid.
+     */
+    internal fun statusPid(status: String): String? =
+        PID.find(status)?.groupValues?.get(1)
+
+    /**
+     * ITEM 5: the stored dump's own System UI pid: the `process=com.android.systemui ... pid=` line,
+     * never the status prefix. `null` when the dump does not name a live System UI process.
+     */
+    internal fun dumpPid(dump: String): String? {
+        for (line in dump.lineSequence()) {
+            if (!SYSTEMUI_PROCESS.containsMatchIn(line)) continue
+            PID.find(line)?.groupValues?.get(1)?.let { return it }
+        }
+        return null
     }
 
     /**

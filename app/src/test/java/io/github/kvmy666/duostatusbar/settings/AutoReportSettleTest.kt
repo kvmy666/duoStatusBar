@@ -371,9 +371,22 @@ class AutoReportSettleTest {
         assertEquals("timeout surfaces=home,keyguard,shade,qs", token)
     }
 
+    // ITEM 5: the status prefix and the dump's own systemui process line are separate identities.
     @Test
-    fun `the report settle token names timeout surfaces or ready`() {
-        assertEquals("", AutoReportSettle.reportSettle(false, "", emptyList()))
+    fun `status and dump pids are read from their own lines`() {
+        assertEquals("25258", AutoReportSettle.statusPid("process=com.android.systemui pid=25258 · owner=duo"))
+        // No systemui process line in the status, so it cannot answer for the dump.
+        assertEquals(null, AutoReportSettle.dumpPid("owner=duo pid=25258"))
+        val dump = """
+            dump: stale pid=99999 current=25258
+            process: process=com.android.systemui pid=21544
+        """.trimIndent()
+        assertEquals("21544", AutoReportSettle.dumpPid(dump))
+        assertEquals(null, AutoReportSettle.statusPid("no pid here"))
+    }
+
+    @Test
+    fun `the report settle token names timeout surfaces or ready`() {        assertEquals("", AutoReportSettle.reportSettle(false, "", emptyList()))
         assertEquals("ready", AutoReportSettle.reportSettle(true, "none", emptyList()))
         assertEquals("ready", AutoReportSettle.reportSettle(true, "", emptyList()))
         assertEquals(
