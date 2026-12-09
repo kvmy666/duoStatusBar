@@ -111,8 +111,8 @@ android {
         // AOSP path and reports through the diagnostic dump if anything is off. targetSdk stays 36.
         minSdk = 33
         targetSdk = 36
-        versionCode = 159
-        versionName = "2.2.4"
+        versionCode = 160
+        versionName = "2.2.5"
         // Telegram log delivery. The relay URL is public (the Worker enforces its own rate limit), so it
         // is baked into every build by default; `.env`/CI can still override it. The relay key is the
         // designed client credential: it is sent as `X-Duo-Key`, and the Worker holds the Telegram bot

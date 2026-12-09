@@ -1,4 +1,10 @@
-# Duo Status Bar 2.2.4
+# Duo Status Bar 2.2.5
+
+- Fixed a freeze when opening Quick Settings with the iOS status bar (beta).
+- Fixed Control Centre flicker on HyperOS 4 with the iOS status bar (beta).
+- Bug reports are more accurate: frame timing, the real screen state and the ROM version are now correct, and automatic reports wait until the phone is unlocked.
+
+## 2.2.4
 
 - The ring size is now taken from your phone's battery icon and the real status bar, so it keeps a steady size and resizing works on phones where it was stuck, too big or too small.
 - One element per surface: no doubled rings, and hidden or empty battery rows are ignored.
