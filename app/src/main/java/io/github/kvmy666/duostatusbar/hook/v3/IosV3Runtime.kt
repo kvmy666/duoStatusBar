@@ -172,6 +172,12 @@ internal class IosV3Runtime(
     private var hostReuseLog: LogOnce = LogOnce()
     /** R41-C U6: the executed `attachPass` sequence, included in the reuse proof. */
     private var attachPassSeq: Int = 0
+    /**
+     * R43-A: a surface that re-creates its host more than [SurfaceChurnGuard] allows is stopped
+     * cleanly and skipped by every later pass; the other surfaces keep working.
+     */
+    private val churnGuard = SurfaceChurnGuard()
+    private val churnStopped: MutableSet<IosV3Surface> = HashSet()
     /** R43-A: real host creations per surface, for the bounded `v3 host create` line. */
     private val surfaceHostCreates: MutableMap<IosV3Surface, Int> = HashMap()
     private val surfaceReattaches: MutableMap<IosV3Surface, Int> = HashMap()
@@ -196,6 +202,9 @@ internal class IosV3Runtime(
     @Synchronized
     override fun start() {
         if (started) return
+        // R43-A: a fresh run starts with no churn history and no surface stopped by the guard.
+        churnGuard.reset()
+        churnStopped.clear()
         surfaceHostCreates.clear()
         surfaceReattaches.clear()
         surfaceHostLedger.clear()
@@ -259,6 +268,8 @@ internal class IosV3Runtime(
         rowHostCreationGen.clear()
         rowCaches.clear()
         settingsApplies.clear()
+        churnGuard.reset()
+        churnStopped.clear()
         surfaceHostCreates.clear()
         surfaceReattaches.clear()
         surfaceHostLedger.clear()
@@ -303,6 +314,8 @@ internal class IosV3Runtime(
         try {
             val roots = HashMap<IosV3Surface, ViewGroup>(SURFACES.size)
             for (surface in SURFACES) {
+                // R43-A: a surface stopped by the churn guard owns no host and is never re-attached.
+                if (churnStopped.contains(surface)) continue
                 val engine = engines[surface] ?: continue
                 val root = resolveRoot(surface)
                 if (root == null) {
@@ -322,6 +335,7 @@ internal class IosV3Runtime(
             }
 
             for (surface in listOf(IosV3Surface.HOME, IosV3Surface.KEYGUARD)) {
+                if (churnStopped.contains(surface)) continue
                 val engine = engines[surface] ?: continue
                 val root = roots[surface]
                 if (root == null) {
@@ -336,6 +350,7 @@ internal class IosV3Runtime(
             val shadeWindow = roots[IosV3Surface.SHADE] ?: roots[IosV3Surface.QS]
             if (shadeWindow == null) {
                 for (surface in listOf(IosV3Surface.SHADE, IosV3Surface.QS)) {
+                    if (churnStopped.contains(surface)) continue
                     val engine = engines[surface] ?: continue
                     if (!isAttached(engine)) {
                         runCatching { engine.noteUnavailable(unavailableReason(surface)) }
@@ -410,11 +425,11 @@ internal class IosV3Runtime(
         val effectiveRows = (rows.map { it.row } + assignedHere).distinctByIdentity()
         if (rows.isEmpty() && assignedHere.isEmpty()) {
             IosV3Status.sharedShadeQs = false
-            if (!isAttached(shadeEngine)) {
+            if (!isAttached(shadeEngine) && !churnStopped.contains(IosV3Surface.SHADE)) {
                 StageTrace.stop("v3_rows_shade", "no_shade_battery")
                 runCatching { shadeEngine.noteUnavailable("no_shade_battery") }
             }
-            if (!isAttached(qsEngine)) {
+            if (!isAttached(qsEngine) && !churnStopped.contains(IosV3Surface.QS)) {
                 StageTrace.stop("v3_rows_qs", "no_battery_row")
                 runCatching { qsEngine.noteUnavailable("no_battery_row") }
             }
@@ -453,6 +468,11 @@ internal class IosV3Runtime(
             val free = chooseFreeSurface(shadePresent, qsPresent)
             if (free != null) {
                 assignAndAttach(free, engines[free] ?: continue, window, node)
+                continue
+            }
+            // Extras are QS-labeled: a churn-stopped QS surface must never spawn one.
+            if (churnStopped.contains(IosV3Surface.QS)) {
+                L.i("v3 host: extra_row skipped row=${IosV3Identity.of(row)} reason=surface_churn")
                 continue
             }
             val extra = ensureExtraEngine()
@@ -648,6 +668,7 @@ internal class IosV3Runtime(
             listOf(IosV3Surface.SHADE, IosV3Surface.QS)
         }
         return order.firstOrNull { surface ->
+            if (churnStopped.contains(surface)) return@firstOrNull false
             val engine = engines[surface] ?: return@firstOrNull false
             canonicalRow(surface) == null && !isAttached(engine)
         }
@@ -714,9 +735,10 @@ internal class IosV3Runtime(
      * R41-C U6: one host per row instance for the process life. R43-A adds a surface-level ledger so a
      * canonical engine re-homed onto a *new* vendor row with the same engine and renderer is a reuse,
      * not a creation. The first birth or a different engine/renderer is a real creation (counted,
-     * logged and guarded by the surface churn guard). Extra engines keep the per-row reuse rule.
+     * logged and guarded by [SurfaceChurnGuard]). Extra engines keep the per-row reuse rule.
      */
     private fun noteHostCreated(row: ViewGroup, surface: IosV3Surface, engine: IosV3Engine) {
+        if (churnStopped.contains(surface)) return
         val generation = runCatching { engine.snapshot().creations }.getOrNull()
         val host = runCatching { engine.attachedHostForTest() }.getOrNull()
         val hostRegistered = host != null &&
@@ -764,6 +786,10 @@ internal class IosV3Runtime(
         }
 
         // R43-A guard: trip before counting/creating the (limit + 1)th host for one surface.
+        churnGuard.onCreation(surface)?.let { trip ->
+            stopSurfaceForChurn(trip)
+            return
+        }
         IosV3HostCreates.increment()
         val surfaceCreates = (surfaceHostCreates[surface] ?: 0) + 1
         surfaceHostCreates[surface] = surfaceCreates
@@ -777,6 +803,40 @@ internal class IosV3Runtime(
                 "surfaceCreates=$surfaceCreates rowHex=${IosV3HostLog.hex(row)} " +
                 "engine=${IosV3HostLog.hex(engine)}"
         )
+    }
+
+    /**
+     * R43-A: stops one churned surface cleanly. The canonical host is released through the normal
+     * release path (stock restored, renderer kept), the extra engines that own its rows are stopped,
+     * and every later attach pass skips it. The other surfaces keep working.
+     */
+    private fun stopSurfaceForChurn(trip: SurfaceChurnGuard.Trip) {
+        val surface = trip.surface
+        if (!churnStopped.add(surface)) return
+        L.i(
+            "v3 surface_churn_stop: surface=${surface.name.lowercase()} " +
+                "creates=${trip.creates} windowMs=${trip.windowMs}"
+        )
+        val iterator = extraEngines.iterator()
+        while (iterator.hasNext()) {
+            val extra = iterator.next()
+            val row = runCatching { extra.attachedRow() }.getOrNull()
+            if (row == null || rowAssignments[row] != surface) continue
+            runCatching { extra.releaseForRowAlive("surface_churn") }
+            IosV3HostLog.release(surface, row, extra, "surface_churn")
+            forgetRow(row)
+            IosV3HostLog.reap(surface, row, extra)
+            runCatching { extra.stop() }
+            iterator.remove()
+        }
+        val engine = engines[surface] ?: return
+        releaseSurface(surface, engine, "surface_churn")
+    }
+
+    /** R43-A test seam: runs exactly the production guard + stop path for one creation. */
+    @Synchronized
+    internal fun noteSurfaceCreationForTest(surface: IosV3Surface) {
+        churnGuard.onCreation(surface)?.let { stopSurfaceForChurn(it) }
     }
 
     /** Binds a row to its one engine; canonical surfaces also keep [surfaceRows] current. */

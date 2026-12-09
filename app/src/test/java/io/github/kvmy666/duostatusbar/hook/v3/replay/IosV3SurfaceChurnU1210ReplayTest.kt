@@ -23,6 +23,7 @@ import io.github.kvmy666.duostatusbar.hook.v3.NamedResources
 import io.github.kvmy666.duostatusbar.hook.v3.StatusIconContainer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -282,6 +283,57 @@ class IosV3SurfaceChurnU1210ReplayTest {
                     line.contains("rowHex=0x") && line.contains("engine=0x")
             }
         )
+    }
+
+    /**
+     * Scenario 3 (guard): four QS host creations inside the window stop only QS. The warm-up birth is
+     * creation 1; three test-seam calls make the fourth trip. After the trip no pass may create
+     * another QS host, the QS stock battery is visible, and SHADE keeps working.
+     */
+    @Test
+    fun `forced QS surface churn stops only QS`() {
+        reset()
+        val context = fixedContext()
+        val window = AttachedFrameLayout(context)
+        val rowA = addRow(context, window, ROW_A_ID, CONTAINER_A_ID, iconsWidth = 200)
+        val rowB = addRow(context, window, ROW_B_ID, CONTAINER_B_ID, iconsWidth = 0)
+        layoutWindow(window)
+
+        val runtime = enterIos(context, window)
+        this.runtime = runtime
+
+        val rows = listOf(rowA, rowB)
+        val qs = rows.first { runtime.assignedSurfaceForTest(it.layout) == IosV3Surface.QS }
+        val shade = rows.first { it !== qs }
+        assertTrue("the QS row must be hosted before the churn", IosV3HostGate.isHost(qs.battery))
+        assertTrue("the SHADE row must be hosted before the churn", IosV3HostGate.isHost(shade.battery))
+
+        val createsBefore = IosV3HostCreates.count
+        L.clearRecentForTest()
+
+        // The warm-up birth is creation 1; these are creations 2, 3 and 4 (the trip).
+        repeat(3) { runtime.noteSurfaceCreationForTest(IosV3Surface.QS) }
+
+        val log = L.recentText()
+        assertTrue(
+            "the 4th creation must stop the QS surface: $log",
+            log.contains("v3 surface_churn_stop: surface=qs creates=4 windowMs=10000")
+        )
+        assertFalse("the QS host must be unregistered", IosV3HostGate.isHost(qs.battery))
+        assertEquals("the QS stock battery stays visible", View.VISIBLE, qs.battery.visibility)
+        assertEquals("a guard stop must not create a host", createsBefore, IosV3HostCreates.count)
+        assertTrue("SHADE may stay hosted", IosV3HostGate.isHost(shade.battery))
+
+        L.clearRecentForTest()
+        repeat(10) { runtime.attachPass() }
+        assertFalse("no later pass may host the stopped QS row", IosV3HostGate.isHost(qs.battery))
+        assertEquals(
+            "no later pass may create a QS host: ${L.recentText()}",
+            0,
+            createLines(L.recentText(), "qs").size
+        )
+        assertEquals("no later pass may count a QS creation", createsBefore, IosV3HostCreates.count)
+        assertTrue("SHADE keeps working", IosV3HostGate.isHost(shade.battery))
     }
 
     // ---------------------------------------------------------------------------------------------
