@@ -842,7 +842,13 @@ class IosV3EngineTest {
         gateway.raw = raw(level = 78)
         gateway.trigger()
 
+        // R43-A: a state callback never re-attaches on its own; it releases the lost host and keeps
+        // the renderer. The runtime's coalesced attach pass re-homes the same engine afterwards.
         assertFalse("the old host is released", IosV3HostGate.isHost(hostA))
+        assertNull("the state callback leaves the engine detached", engine.attachedRow())
+        assertSame("the renderer survives the release", renderer, engine.rendererForTest())
+
+        assertEquals(AttachResult.Attached, engine.attach(IosV3Surface.HOME, root, hostB))
         assertTrue(IosV3HostGate.isHost(hostB))
         assertSame(hostB, engine.attachedHostForTest())
         assertSame("the renderer is reused", renderer, engine.rendererForTest())

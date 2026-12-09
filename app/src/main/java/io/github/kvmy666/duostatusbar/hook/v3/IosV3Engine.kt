@@ -127,6 +127,41 @@ internal sealed class AttachResult {
 }
 
 /**
+ * R43-A bounded identity log for the host lifecycle. A release is one line per (surface, row
+ * instance, reason) and a reap one line per engine instance, so a churn loop can never flood the
+ * log; every line carries the row/engine identityHashCode so the field can tell a reused instance
+ * from a fresh one.
+ */
+internal object IosV3HostLog {
+    private val releases = LogOnce()
+    private val reaps = LogOnce()
+
+    fun hex(value: Any?): String = "0x" + Integer.toHexString(System.identityHashCode(value))
+
+    fun release(surface: IosV3Surface, row: View?, engine: Any?, reason: String) {
+        val key = "release:${surface.name}:${hex(row)}:${hex(engine)}:$reason"
+        releases.once(key) {
+            L.i(
+                "v3 host release: surface=${surface.name.lowercase()} " +
+                    "row=${row?.let { IosV3Identity.of(it) } ?: "-"} rowHex=${hex(row)} " +
+                    "engine=${hex(engine)} reason=$reason"
+            )
+        }
+    }
+
+    fun reap(surface: IosV3Surface, row: View?, engine: Any?) {
+        val key = "reap:${hex(engine)}"
+        reaps.once(key) {
+            L.i(
+                "v3 host reap: surface=${surface.name.lowercase()} " +
+                    "row=${row?.let { IosV3Identity.of(it) } ?: "-"} rowHex=${hex(row)} " +
+                    "engine=${hex(engine)}"
+            )
+        }
+    }
+}
+
+/**
  * [ModeRuntime] adapter so R28 can register `ModeFactory { reg -> IosV3ModeRuntime(engine, reg) }`
  * without touching the engine. The engine's own `start()` reports assembly via a boolean; a refused
  * start is surfaced as [IllegalStateException] so [ModeKey] records `factory_threw` and stays OFF.
@@ -748,40 +783,7 @@ internal class IosV3Engine(
         placement: IosV3Placement = IosV3Placement.NONE,
         config: IosV3LayoutConfig = IosV3LayoutConfig()
     ): AttachResult {
-        if (!active) return AttachResult.Refused("not_active")
-        if (vendorFightLatched) return refuseAttach(surface, "vendor_fight")
-        // R38 item 4: a fresh attach starts with no pending host proof.
-        hostPending = null
-        hostPendingProbes = 0
-        // R31 review R4: never re-hold a root whose subtree proof already failed. A different root
-        // clears the instance latch; the stock row is not touched on the refused pass.
-        val failedRoot = holdFailedRoot
-        if (failedRoot != null && failedRoot !== parent) {
-            holdFailedRoot = null
-            // R31c fix 2: keep the reason while a shape latch still covers the new instance.
-            if (holdFailedShape == null) holdFailedReason = null
-        }
-        if (failedRoot === parent) {
-            return refuseAttach(surface, holdFailedReason ?: "hold_unproven")
-        }
-        // Idempotent only while the block is genuinely in the hierarchy on the same surface/root. A
-        // detached block must not report Attached while the stock battery stays hidden; tear down and
-        // attach for real. Any other target drops the old block first so a refused re-attach can never
-        // leave a block behind or keep the stock battery hidden.
-        if (view != null) {
-            val host = attachedHost
-            if (attachedSurface == surface && attachedRoot === parent && host != null &&
-                host.parent != null && isInRoot(host, parent)
-            ) {
-                return AttachResult.Attached
-            }
-            // A host released for a row replacement keeps the renderer offscreen; only an actually
-            // attached surface (or a stale root) needs the full teardown.
-            if (host != null || attachedRoot != null) detachAttachment()
-        }
-        val family = runCatching { familyProvider() }.getOrDefault("unknown")
-        val allowed = runCatching { capabilityGate(family) }.getOrDefault(false)
-        if (!allowed) return AttachResult.Refused("capability_off")
+        prepareAttach(surface, parent, expected = null)?.let { return it }
 
         // R30 fix 4.2: an anchor adopted on an earlier pass stays the node even after our hide made it
         // GONE/0x0. Only a detached/replaced anchor falls back to the visible-only finder.
@@ -803,6 +805,84 @@ internal class IosV3Engine(
             is IosV3FindResult.Found -> result.node
             is IosV3FindResult.None -> return refuseAttach(surface, result.reason)
         }
+        return attachResolved(surface, parent, node, placement, config)
+    }
+
+    /**
+     * R43-A: attaches the exact node the runtime discovered. The row identity is the discovery row
+     * ([IosV3BatteryNode.row]), never re-derived from the battery's parent, so the runtime's
+     * `rowAssignments` keys match [IosV3RowDiscovery.rows] and a stable vendor row keeps one host.
+     * The finder and anchor cache are not consulted.
+     */
+    @Synchronized
+    internal fun attachNode(
+        surface: IosV3Surface,
+        parent: ViewGroup,
+        node: IosV3BatteryNode,
+        placement: IosV3Placement = IosV3Placement.NONE,
+        config: IosV3LayoutConfig = IosV3LayoutConfig()
+    ): AttachResult {
+        prepareAttach(surface, parent, expected = node)?.let { return it }
+        return attachResolved(surface, parent, node, placement, config)
+    }
+
+    /**
+     * Every attach path shares this prologue: active/fight/latch checks, the identity-aware idempotent
+     * fast path, and the family capability gate. Returns a refusal or [AttachResult.Attached] when the
+     * exact node is already hosted; null means the caller may adopt [expected] (or a fresh find).
+     */
+    private fun prepareAttach(
+        surface: IosV3Surface,
+        parent: ViewGroup,
+        expected: IosV3BatteryNode?
+    ): AttachResult? {
+        if (!active) return AttachResult.Refused("not_active")
+        if (vendorFightLatched) return refuseAttach(surface, "vendor_fight")
+        // R38 item 4: a fresh attach starts with no pending host proof.
+        hostPending = null
+        hostPendingProbes = 0
+        // R31 review R4: never re-hold a root whose subtree proof already failed. A different root
+        // clears the instance latch; the stock row is not touched on the refused pass.
+        val failedRoot = holdFailedRoot
+        if (failedRoot != null && failedRoot !== parent) {
+            holdFailedRoot = null
+            // R31c fix 2: keep the reason while a shape latch still covers the new instance.
+            if (holdFailedShape == null) holdFailedReason = null
+        }
+        if (failedRoot === parent) {
+            return refuseAttach(surface, holdFailedReason ?: "hold_unproven")
+        }
+        // Idempotent only while the block is genuinely in the hierarchy on the same surface/root and
+        // the same node. A detached block must not report Attached while the stock battery stays
+        // hidden; tear down and attach for real. Any other target drops the old block first so a
+        // refused re-attach can never leave a block behind or keep the stock battery hidden.
+        if (view != null) {
+            val host = attachedHost
+            val sameNode = expected == null ||
+                (attachedNode?.row === expected.row && attachedNode?.view === expected.view)
+            if (sameNode && attachedSurface == surface && attachedRoot === parent && host != null &&
+                host.parent != null && isInRoot(host, parent)
+            ) {
+                return AttachResult.Attached
+            }
+            // A host released for a row replacement keeps the renderer offscreen; only an actually
+            // attached surface (or a stale root) needs the full teardown.
+            if (host != null || attachedRoot != null) detachAttachment()
+        }
+        val family = runCatching { familyProvider() }.getOrDefault("unknown")
+        val allowed = runCatching { capabilityGate(family) }.getOrDefault(false)
+        if (!allowed) return AttachResult.Refused("capability_off")
+        return null
+    }
+
+    /** Adopts [node] after the root/adoptability/shared checks and performs the attach. */
+    private fun attachResolved(
+        surface: IosV3Surface,
+        parent: ViewGroup,
+        node: IosV3BatteryNode,
+        placement: IosV3Placement,
+        config: IosV3LayoutConfig
+    ): AttachResult {
         // R39 hotfix (C6): never adopt a row under a GONE ancestor. Samsung A17 re-attaches the dead
         // `common_statusbar_battery_container_internal` (vis=8) inside `keyguard_status_view` (vis=8)
         // every ~550 ms; refusing before any hold/register/hide keeps the stock bar whole and stops
@@ -1038,11 +1118,13 @@ internal class IosV3Engine(
                     // re-arm.
                     val hostLive = isInRoot(host, root) && isUnder(host, node.row)
                     if (!hostLive) {
-                        // A vendor replaced/detached the row. Drop the stale host and re-adopt the
-                        // current one; the renderer is reused, no inserted view is ever involved.
-                        val placement = lastPlacement ?: IosV3Placement.NONE
-                        runCatching { releaseHostOnly() }
-                        runCatching { attach(verifySurface, root, null, placement, layoutConfig) }
+                        // R43-A: a vendor replaced/detached the row. Release the lost host only and
+                        // keep the offscreen renderer; the engine must never pick an arbitrary
+                        // candidate row from a state callback. The coalesced runtime attach pass
+                        // re-homes this same engine onto the discovered row.
+                        runCatching { releaseForRowAlive("row_gone") }
+                        IosV3HostLog.release(verifySurface, node.row, this, "row_gone")
+                        return
                     } else {
                         if (!IosV3HostGate.isHost(host)) {
                             val metrics = lastMetrics
